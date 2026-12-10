@@ -75,7 +75,12 @@ inline void applyDialogPresets(QDialog & d, const QString & name)
     if (auto * e = d.findChild<QLineEdit *>(obj)) { e->setText(value); continue; }
     if (auto * c = d.findChild<QCheckBox *>(obj)) { c->setChecked(value != "0"); continue; }
     if (auto * c = d.findChild<QComboBox *>(obj))
-    { bool isNum = false; const int ix = value.toInt(&isNum); if (isNum) c->setCurrentIndex(ix); else c->setCurrentText(value); continue; }
+    {
+      // a combo box that is typed into takes the value as text ("1000" is a group id, not the 1000th item)
+      bool isNum = false; const int ix = value.toInt(&isNum);
+      if (isNum && !c->isEditable()) c->setCurrentIndex(ix); else c->setCurrentText(value);
+      continue;
+    }
     if (auto * sp = d.findChild<QSpinBox *>(obj)) { sp->setValue(value.toInt()); continue; }
     fprintf(stderr, "[dialog] %s: no field named %s\n", name.toUtf8().constData(), obj.toUtf8().constData());
   }
@@ -90,6 +95,21 @@ inline int execDialog(QDialog & d, const QString & name)
     QTimer::singleShot(60, &d, [&d, name] { applyDialogPresets(d, name); });
     QTimer::singleShot(250, &d, [&d, dir, name, accept] {
       if (!dir.isEmpty()) d.grab().save(dir + "/" + name + ".png");
+      // WINSCP_DIALOG_DUMP=1: what the named fields hold (and a drop-down's choices), for scripted checks
+      if (!qEnvironmentVariableIsEmpty("WINSCP_DIALOG_DUMP"))
+      {
+        for (QComboBox * c : d.findChildren<QComboBox *>())
+          if (!c->objectName().isEmpty())
+          {
+            QStringList items; for (int i = 0; i < c->count(); ++i) items << c->itemText(i);
+            fprintf(stdout, "[field] %s.%s=<%s> items=<%s>\n", name.toUtf8().constData(), c->objectName().toUtf8().constData(),
+                    c->currentText().toUtf8().constData(), items.join("|").toUtf8().constData());
+          }
+        for (QLineEdit * e : d.findChildren<QLineEdit *>())
+          if (!e->objectName().isEmpty() && !e->objectName().startsWith("qt_"))
+            fprintf(stdout, "[field] %s.%s=<%s>\n", name.toUtf8().constData(), e->objectName().toUtf8().constData(), e->text().toUtf8().constData());
+        fflush(stdout);
+      }
       if (!accept) { d.reject(); return; }
       // A dialog that checks its input on OK names that button "dialogOk": click it, so the checks
       // run as they do for a user; if it refuses (the message went to the diagnostics output), cancel.

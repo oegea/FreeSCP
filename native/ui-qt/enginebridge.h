@@ -236,10 +236,21 @@ struct RemoteProps
 {
   bool setRights = false;  std::string octal;      // e.g. "644" (or "0644")
   bool addXToDirs = false;                         // recursive: directories also get x where r is set
-  bool setOwner = false;   std::string owner;      // a name, or a numeric id
+  bool setOwner = false;   std::string owner;      // as typed: a name, a numeric id, or "name [id]"
   bool setGroup = false;   std::string group;
   bool recursive = false;                          // apply to a directory's contents too
 };
+// Owner and group of entries of the CURRENT remote directory, as WinSCP's Properties dialog shows
+// them, and the users / groups the session knows (for the drop-down lists).
+struct OwnershipInfo
+{
+  bool byId = false;                          // the session changes ownership by numeric id only (SFTP before
+                                              // version 4): values read "name [id]" ("[id]" without a name)
+  std::string owner, group;                   // what all the named entries share; "" when they differ
+  std::vector<std::string> owners, groups;    // known users / groups; empty when the server cannot change them
+};
+OwnershipInfo remoteOwnership(const std::vector<std::string> & names);
+
 // Change the properties of an entry of the CURRENT remote directory. Only the parts marked "set" are sent.
 bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & props, std::string * error = nullptr);
 

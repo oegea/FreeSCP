@@ -172,6 +172,9 @@ if want agent; then
   run $NP "agentsock=$A" -- ls;  chk "the socket setting is used when SSH_AUTH_SOCK is not set" "[ $RC -eq 0 ]"
   SSH_AUTH_SOCK="$AD/nothing.sock" run $NP "agentsock=$A" -- ls;   chk "the socket setting wins over SSH_AUTH_SOCK" "[ $RC -eq 0 ]"
   mkdir -p "$W/aghome"; ln -sf "$A" "$W/aghome/agent.sock"
+  LONGS="$AD/$(printf 'x%.0s' $(seq 1 200)).sock"
+  SSH_AUTH_SOCK="$A" run $NP "agentsock=$LONGS" -- ls
+  chk "a socket setting too long to be a socket address is not replaced by the agent of SSH_AUTH_SOCK" "[ $RC -ne 0 ]"
   HOME="$W/aghome" run $NP "agentsock=~/agent.sock" -- ls;   chk "the setting may start with ~/ (and be a link to the socket)" "[ $RC -eq 0 ]"
 
   echo "== agent: the agent is gone, mute, or not an agent - the login goes on with the password"
@@ -707,8 +710,19 @@ if want ops; then
       chk "$name: change the group by name ($G0)" "[ $RC -eq 0 ] && [ -n \"$G0\" ] && has \"  L - .* winscp:$G0 a.txt\""
       if [ $name = sftp ]; then
         run $opts -- "ls|$o" "props|a.txt|group=e2e-nogroup" "props|a.txt|owner=e2e-nouser" "lsl|$o"
-        chk "sftp: a name whose id is not known is refused (it is never sent as id 0)" "[ $RC -eq 2 ] && [ \$(grep -c 'by numeric id only' $OUT) = 2 ] && has \"  L - .* winscp:$G0 a.txt\""
+        chk "sftp: a name whose id is not known is refused (it is never sent as id 0)" "[ $RC -eq 2 ] && [ \$(grep -c 'by UID only' $OUT) = 2 ] && has \"  L - .* winscp:$G0 a.txt\""
+        # as WinSCP's Properties dialog shows and takes them where ownership goes by id: "name [id]"
+        run $opts -- "ls|$o" "owninfo|a.txt" "owninfo|a.txt|c.bin"
+        chk "sftp: owner and group read \"name [id]\", and the known ones are listed" \
+            "[ $RC -eq 0 ] && has \"^OWNINFO byid=1 owner=<winscp \\[[0-9]*\\]> group=<$G0 \\[[0-9]*\\]> owners=<.*winscp \\[[0-9]*\\].*> groups=<.*$G0 \\[[0-9]*\\].*>\" && [ \$(grep -c '^OWNINFO' $OUT) = 2 ]"
+        run $opts -- "ls|$o" "props|a.txt|group=users [1000]" "lsl|$o" "props|a.txt|group=$G0" "props|a.txt|group=[1000]" "lsl|$o" "owninfo|a.txt|c.bin"
+        chk "sftp: \"name [id]\" and \"[id]\" are accepted; files of different groups share no group" \
+            "[ $RC -eq 0 ] && [ \$(grep -c '  L - .* winscp:users a.txt' $OUT) = 2 ] && has '^OWNINFO byid=1 owner=<winscp .*> group=<> '"
+        run $opts -- "ls|$o" "props|a.txt|group=users [abc]" "props|a.txt|group=$G0" "lsl|$o"
+        chk "sftp: a bracket that holds no number is refused (WinSCP's message)" "[ $RC -eq 2 ] && has 'Enter valid group name' && has \"  L - .* winscp:$G0 a.txt\""
       else
+        run $opts -- "ls|$o" "owninfo|a.txt"
+        chk "scp: owner and group are plain names (chown / chgrp take names)" "[ $RC -eq 0 ] && has \"^OWNINFO byid=0 owner=<winscp> group=<$G0> \""
         run $opts -- "ls|$o" "props|a.txt|group=users" "lsl|$o"
         chk "scp: change the group by a name not seen in the listing" "[ $RC -eq 0 ] && has '  L - .* winscp:users a.txt'"
       fi
@@ -716,6 +730,38 @@ if want ops; then
       chk "$name: changing the owner without the right to is an error, nothing changes, the session keeps working" \
           "[ $RC -eq 2 ] && has 'FAIL props|a.txt|owner=root' && has '  L - .* winscp:[a-z]* a.txt' && has 'cannot be empty' && [ \$(grep -c '^OK   ls|' $OUT) = 2 ]"
       tmo 60 "$C" $opts -- "ls|/tmp" "rm|e2e-own-$name" > /dev/null 2>&1
+
+      # --- owner and group as root (port 2225): the changes that an ordinary login may not make ---
+      RO="port=2225 user=root pass=rootpw789"; [ $name = scp ] && RO="$RO proto=scp"
+      ro="/tmp/e2e-rown-$name"
+      tmo 60 "$C" $RO -- "ls|/tmp" "rm|e2e-rown-$name" > /dev/null 2>&1
+      run $RO -- "ls|/tmp" "mkdir|e2e-rown-$name" "put|$OPS/a.txt|$ro" "put|$OPS/c.bin|$ro" "ls|$ro" "mkdir|tree" "put|$OPS/a.txt|$ro/tree" "ls|/opt/e2e-grp" "owninfo|a.txt" "lsl|$ro"
+      chk "$name as root: fixture" "[ $RC -eq 0 ] && has '  L - .* root:root a.txt' && has '  L d .* root:root tree'"
+      if [ $name = sftp ]; then WT="$(sed -n 's/^OWNINFO byid=1 owner=<\(winscp \[[0-9]*\]\)>.*/\1/p' "$OUT")"; else WT=winscp; fi
+      WI="$(printf %s "$WT" | sed 's/.*\[\(.*\)\]/\1/')"
+      run $RO -- "ls|$ro" "props|a.txt|owner=$WT" "lsl|$ro"
+      chk "$name as root: change the owner ($WT)" "[ $RC -eq 0 ] && [ -n \"$WT\" ] && has '  L - .* winscp:root a.txt' && has '  L - .* root:root c.bin'"
+      run $RO -- "ls|$ro" "props|a.txt|group=1000" "props|c.bin|group=1000" "lsl|$ro"
+      chk "$name as root: the group alone, of files of different owners - each keeps its owner" "[ $RC -eq 0 ] && has '  L - .* winscp:users a.txt' && has '  L - .* root:users c.bin'"
+      run $RO -- "ls|$ro" "props|c.bin|owner=65534|group=0" "lsl|$ro"
+      chk "$name as root: owner and group at once, by id" "[ $RC -eq 0 ] && has '  L - .* nobody:root c.bin' && has '  L - .* winscp:users a.txt'"
+      run $RO -- "ls|$ro" "props|tree|owner=$WT|group=1000|recursive" "lsl|$ro" "lsl|$ro/tree"
+      chk "$name as root: owner and group of a directory, recursively" "[ $RC -eq 0 ] && has '  L d .* winscp:users tree' && [ \$(grep -c '  L - .* winscp:users a.txt' $OUT) = 2 ]"
+      if [ $name = sftp ]; then
+        run $RO -- "ls|$ro" "props|a.txt|owner=[$WI]" "props|c.bin|owner=$WI" "lsl|$ro"
+        chk "sftp as root: \"[id]\" and the bare id name the same account" "[ $RC -eq 0 ] && has '  L - .* winscp:users a.txt' && has '  L - .* winscp:root c.bin'"
+        # numbers that are not ids must never wrap round to one (4294967296 would be 0 = root)
+        run $RO -- "ls|$ro" "props|a.txt|owner=4294967296" "props|a.txt|owner=x [4294967296]" "props|a.txt|owner=4294968296" "props|a.txt|group=99999999999" "props|a.txt|owner=1e3" "props|a.txt|owner=\xc4\xb1\xc4\xb0" "props|a.txt|owner= " "props|a.txt|owner=[]" "props|a.txt|owner=[-0]" "lsl|$ro"
+        chk "sftp as root: a number beyond 32 bits, look-alike digits, blanks: all refused, nothing changes" \
+            "[ $RC -eq 2 ] && [ \$(grep -c '^FAIL props' $OUT) = 9 ] && [ \$(grep -c 'by UID only' $OUT) = 5 ] && [ \$(grep -c 'Enter valid owner name' $OUT) = 3 ] && has 'cannot be empty' && has '  L - .* winscp:users a.txt'"
+        run $RO -- "ls|$ro" "props|c.bin|owner=[-2]" "lsl|$ro" "owninfo|c.bin" "props|c.bin|owner=4294967294" "props|c.bin|owner=[$WI]" "lsl|$ro"
+        chk "sftp as root: an id above 2^31 reads \"[-2]\" as in WinSCP, and is taken back that way" \
+            "[ $RC -eq 0 ] && has '  L - .* 4294967294:root c.bin' && has '^OWNINFO byid=1 owner=<4294967294 \\[-2\\]> ' && has '  L - .* winscp:root c.bin'"
+      else
+        run $RO -- "ls|$ro" "props|c.bin|owner=e2e-nouser" "lsl|$ro"
+        chk "scp as root: an account that does not exist is the server's error, nothing changes" "[ $RC -eq 2 ] && has '^FAIL props' && has '  L - .* nobody:root c.bin'"
+      fi
+      tmo 60 "$C" $RO -- "ls|/tmp" "rm|e2e-rown-$name" > /dev/null 2>&1
     fi
 
     # --- links ---
@@ -934,10 +980,36 @@ if want panels; then
   gui $AC WINSCP_DIALOG_SET="properties.octal=700" $PA WINSCP_UITEST="$N;select|right|sub;props|right"
   chk "Properties of a directory, not recursively: its contents are left alone" "[ \"\$(perm $HP/sub)\" = 700 ] && [ \"\$(perm $HP/sub/n.txt)\" = 640 ]"
   chmod 755 "$HP/sub"
-  gui $AC WINSCP_DIALOG_SET="properties.group=1000" $PA WINSCP_UITEST="nav|right|/tmp;mkdir|right|e2e-gp;select|right|e2e-gp;props|right;select|right|e2e-gp;props|right;select|right|e2e-gp;delete|right"
-  chk "Properties dialog: change the group (numeric id)" "ghas '^\\[mkdir\\] ok' && ! ghas 'could not be changed'"
+  gui $AC WINSCP_DIALOG_SET="properties.group=1000" $PA WINSCP_UITEST="nav|right|/tmp;mkdir|right|e2e-gp;select|right|e2e-gp;props|right;columns|right;select|right|e2e-gp;props|right;select|right|e2e-gp;delete|right"
+  chk "Properties dialog: change the group (numeric id)" "ghas '^\\[mkdir\\] ok' && ghas '^  e2e-gp | .* | winscp | users\$' && ! ghas 'could not be changed'"
+  gui $AC WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="nav|right|/opt/e2e-grp;select|right|a.txt;props|right"; cp "$SH/properties.png" "$SH/properties-owner-group.png" 2>/dev/null
+  chk "Properties dialog: owner and group are drop-down lists of the known ones, shown as \"name [id]\"" \
+      "ghas '^\[field\] properties.owner=<winscp \[[0-9]*\]> items=<.*winscp \[[0-9]*\].*>\$' && ghas '^\[field\] properties.group=<users \[1000\]> items=<.*>\$' && ghas 'properties.group=.*items=<.*root \[0\].*>' && ghas 'properties.group=.*items=<.*users \[1000\].*>'"
+  gui $AC WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="nav|right|/opt/e2e-grp;select|right|a.txt, b.txt;props|right"
+  chk "Properties of files of different groups: the group is left empty, the shared owner is shown" \
+      "ghas '^\[field\] properties.group=<> ' && ghas '^\[field\] properties.owner=<winscp \['"
+  gui $AC WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="nav|left|$PL;select|left|a.txt;props|left"
+  chk "Properties of a local file: owner and group are shown, not editable" "ghas '^\[field\] properties.ownerView=<..*>' && ghas '^\[field\] properties.groupView=<..*>' && ! ghas 'properties.owner='"
+  gui $AC WINSCP_DIALOG_SET="properties.group=users [1000]" $PA WINSCP_UITEST="nav|right|/tmp;mkdir|right|e2e-gn;select|right|e2e-gn;props|right;columns|right;select|right|e2e-gn;delete|right"
+  chk "Properties dialog: choosing \"users [1000]\" changes the group" "ghas '^  e2e-gn | .* | winscp | users\$' && ! ghas 'could not be changed'"
+  gui $AC WINSCP_DIALOG_SET="properties.group=" $PA WINSCP_UITEST="nav|right|/tmp;mkdir|right|e2e-ge;select|right|e2e-ge;props|right;select|right|e2e-ge;delete|right"
+  chk "Properties dialog: an emptied group field leaves the group as it is" "! ghas 'could not be changed' && ! ghas '\[dialog\] Properties'"
+  # as root (port 2225), through the dialog: the owner, and the group of two files of different owners
+  RO="port=2225 user=root pass=rootpw789"; RAC="WINSCP_AUTOCONNECT=127.0.0.1:2225:root:rootpw789:sftp"
+  tmo 60 "$C" $RO -- "ls|/tmp" "rm|e2e-rgui" > /dev/null 2>&1
+  tmo 60 "$C" $RO -- "ls|/tmp" "mkdir|e2e-rgui" "put|$PL/a.txt|/tmp/e2e-rgui" "put|$PL/b.txt|/tmp/e2e-rgui" "ls|/tmp/e2e-rgui" "props|b.txt|owner=65534" > /dev/null 2>&1
+  gui $RAC WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SET="properties.owner=nobody [65534]" $PA WINSCP_UITEST="nav|right|/tmp/e2e-rgui;select|right|a.txt;props|right;columns|right"
+  chk "Properties dialog as root: change the owner (\"nobody [65534]\" from the list)" \
+      "ghas '^\[field\] properties.owner=<nobody \[65534\]> items=<.*nobody \[65534\].*>' && ghas 'properties.owner=.*items=<.*root \[0\].*>' && ghas '^  a.txt | .* | nobody | root\$' && ! ghas 'could not be changed'"
+  tmo 60 "$C" $RO -- "ls|/tmp/e2e-rgui" "props|a.txt|owner=0" > /dev/null 2>&1
+  gui $RAC WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SET="properties.group=users [1000]" $PA WINSCP_UITEST="nav|right|/tmp/e2e-rgui;select|right|a.txt, b.txt;props|right;columns|right"
+  chk "Properties dialog as root: two files of different owners, group changed - the owner field is empty and each keeps its owner" \
+      "ghas '^\[field\] properties.owner=<> ' && ghas '^  a.txt | .* | root | users\$' && ghas '^  b.txt | .* | nobody | users\$' && ! ghas 'could not be changed'"
+  gui $RAC WINSCP_DIALOG_SET="properties.owner=4294967296" $PA WINSCP_UITEST="nav|right|/tmp/e2e-rgui;select|right|b.txt;props|right;columns|right"
+  chk "Properties dialog as root: 4294967296 is refused (it is not uid 0)" "ghas 'by UID only' && ghas '^  b.txt | .* | nobody | users\$'"
+  tmo 60 "$C" $RO -- "ls|/tmp" "rm|e2e-rgui" > /dev/null 2>&1
   gui $AC WINSCP_DIALOG_SET="properties.group=e2e-nogroup" $PA WINSCP_UITEST="nav|right|/tmp;mkdir|right|e2e-gq;select|right|e2e-gq;props|right;select|right|e2e-gq;delete|right"
-  chk "Properties dialog: a group name the SFTP session cannot translate is refused with an explanation" "ghas 'by numeric id only'"
+  chk "Properties dialog: a group name the SFTP session cannot translate is refused with an explanation" "ghas 'by UID only'"
   gui $AC WINSCP_DIALOG_SET="properties.owner=root" $PA WINSCP_UITEST="nav|right|/tmp;mkdir|right|e2e-ow;select|right|e2e-ow;props|right;select|right|e2e-ow;delete|right;print|right"
   chk "Properties dialog: a refused owner change is reported" "ghas 'could not be changed' && ! ghas 'e2e-ow/'"
   gui WINSCP_DIALOG_SET="properties.octal=600" $PA WINSCP_UITEST="nav|left|$PL;select|left|b.txt;props|left"

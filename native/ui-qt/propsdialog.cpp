@@ -3,6 +3,8 @@
 //---------------------------------------------------------------------------
 #include "propsdialog.h"
 
+#include <QCompleter>
+#include <QComboBox>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -93,12 +95,32 @@ PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & rq)
 
   // --- owner / group ---
   auto * og = new QFormLayout;
-  auto * ownerEdit = new QLineEdit(rq.owner); ownerEdit->setObjectName("owner"); ownerEdit->setEnabled(rq.canChangeOwner);
-  auto * groupEdit = new QLineEdit(rq.group); groupEdit->setObjectName("group"); groupEdit->setEnabled(rq.canChangeGroup);
-  ownerEdit->setToolTip("A user name, or a numeric user id"); groupEdit->setToolTip("A group name, or a numeric group id");
-  og->addRow("&Owner:", ownerEdit);
-  og->addRow("&Group:", groupEdit);
-  if (rq.remote || !rq.owner.isEmpty()) lay->addLayout(og); else { ownerEdit->hide(); groupEdit->hide(); }
+  // As in WinSCP: a drop-down list of the known users / groups that can also be typed into, when the
+  // server lets them be changed; otherwise the value alone, read-only, and nothing when there is none.
+  QComboBox * ownerBox = nullptr; QComboBox * groupBox = nullptr;
+  auto tokenRow = [&](const QString & label, const QString & objName, const QString & value, const QStringList & known,
+                      bool canChange, QComboBox *& box, const QString & tip) {
+    if (canChange)
+    {
+      box = new QComboBox; box->setObjectName(objName); box->setEditable(true);
+      box->setInsertPolicy(QComboBox::NoInsert);
+      // account names are case sensitive: completing "Staff" to "staff" would name another group
+      if (box->completer() != nullptr) box->completer()->setCaseSensitivity(Qt::CaseSensitive);
+      box->addItems(known);
+      box->setCurrentText(value);
+      box->setToolTip(tip);
+      og->addRow(label, box);
+    }
+    else if (!value.isEmpty())
+    {
+      auto * view = new QLineEdit(value); view->setObjectName(objName + "View"); view->setReadOnly(true); view->setFrame(false);
+      { QPalette pal = view->palette(); pal.setColor(QPalette::Base, Qt::transparent); view->setPalette(pal); }
+      og->addRow(label, view);
+    }
+  };
+  tokenRow("&Owner:", "owner", rq.owner, rq.owners, rq.canChangeOwner, ownerBox, "A user from the list, a user name, or a numeric user id");
+  tokenRow("&Group:", "group", rq.group, rq.groups, rq.canChangeGroup, groupBox, "A group from the list, a group name, or a numeric group id");
+  if (og->rowCount() > 0) lay->addLayout(og); else delete og;
 
   // --- permissions grid (Owner/Group/Others x R/W/X) + octal, kept in sync ---
   auto * grp = new QGroupBox("Permissions");
@@ -170,9 +192,6 @@ PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & rq)
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
     if (!panellogic::validOctal(s8(octEdit->text())))
     { appMessage(&d, "Properties", "The permissions must be three or four octal digits, for example 644 or 0755."); octEdit->setFocus(); return; }
-    if ((ownerEdit->isEnabled() && ownerEdit->text().trimmed().isEmpty() && !rq.owner.isEmpty()) ||
-        (groupEdit->isEnabled() && groupEdit->text().trimmed().isEmpty() && !rq.group.isEmpty()))
-    { appMessage(&d, "Properties", "The owner and the group cannot be empty."); return; }
     d.accept();
   });
 
@@ -185,9 +204,11 @@ PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & rq)
   // untouched grid must not be applied to everything. They are sent when edited or when asked for
   // recursively with "add X".
   res.rightsChanged = rq.canChangeRights && (res.octal != initialOctal || (res.recursive && res.addXToDirs));
-  res.owner = ownerEdit->text().trimmed(); res.group = groupEdit->text().trimmed();
-  res.ownerChanged = rq.canChangeOwner && !res.owner.isEmpty() && res.owner != rq.owner;
-  res.groupChanged = rq.canChangeGroup && !res.group.isEmpty() && res.group != rq.group;
+  // An empty field means "leave it as it is" (WinSCP: the token is not set), and so does the text shown.
+  res.owner = (ownerBox != nullptr) ? ownerBox->currentText().trimmed() : QString();
+  res.group = (groupBox != nullptr) ? groupBox->currentText().trimmed() : QString();
+  res.ownerChanged = !res.owner.isEmpty() && res.owner != rq.owner;
+  res.groupChanged = !res.group.isEmpty() && res.group != rq.group;
   // "recursively" with nothing edited re-applies what is shown, to the whole tree (WinSCP does the same)
   // - for one entry only: with several, the grid shows just the first one's permissions
   if (res.recursive && !res.anything() && rq.canChangeRights && single) res.rightsChanged = true;

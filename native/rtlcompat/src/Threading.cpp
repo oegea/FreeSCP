@@ -88,6 +88,14 @@ struct RoutineThreadObject : WaitObject
   std::mutex M;
   std::condition_variable CV;
   bool Done = false;
+  // CREATE_SUSPENDED: the routine does not start before ResumeThread. CFileZillaApi::Init fills in
+  // the thread object between the two; a thread that ran at once could read it half filled in
+  // (a control socket without its TFileZillaIntern: a crash at the first timer tick) and report
+  // "started" before the creator began to wait for that (which then waited for ever).
+  bool Resumed = true;
+  std::condition_variable StartCV;
+  void WaitResumed() { std::unique_lock<std::mutex> l(M); StartCV.wait(l, [&]{ return Resumed; }); }
+  bool Resume() { bool was; { std::lock_guard<std::mutex> l(M); was = !Resumed; Resumed = true; } StartCV.notify_all(); return was; }
   void SetDone() { { std::lock_guard<std::mutex> l(M); Done = true; } CV.notify_all(); }
   bool Wait(DWORD ms) override
   {
@@ -148,8 +156,10 @@ DWORD __fastcall ResumeThread(HANDLE Thread)
 {
   WaitObjectPtr sp = Lookup(Thread);
   auto * t = dynamic_cast<ThreadObject *>(sp.get());
-  if (t == nullptr) return (DWORD)-1;
-  return t->Resume() ? 1 : 0;
+  if (t != nullptr) return t->Resume() ? 1 : 0;
+  auto * rt = dynamic_cast<RoutineThreadObject *>(sp.get());
+  if (rt == nullptr) return (DWORD)-1;
+  return rt->Resume() ? 1 : 0;
 }
 DWORD __fastcall SuspendThread(HANDLE)        { return 0; }  // not supported post-start
 BOOL  __fastcall SetThreadPriority(HANDLE, int) { return TRUE; }
@@ -186,11 +196,12 @@ BOOL __fastcall CloseHandle(HANDLE h)
   return TRUE;
 }
 
-HANDLE __fastcall StartRoutineThread(unsigned long (* Routine)(void *), void * Parameter)
+HANDLE __fastcall StartRoutineThread(unsigned long (* Routine)(void *), void * Parameter, bool Suspended)
 {
   auto obj = std::make_shared<RoutineThreadObject>();
+  obj->Resumed = !Suspended;
   int id = Register(WaitObjectPtr(obj));
-  std::thread([obj, Routine, Parameter]{ if (Routine) Routine(Parameter); obj->SetDone(); }).detach();
+  std::thread([obj, Routine, Parameter]{ obj->WaitResumed(); if (Routine) Routine(Parameter); obj->SetDone(); }).detach();
   return AsHandle(id);
 }
 

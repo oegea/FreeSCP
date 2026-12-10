@@ -1396,3 +1396,83 @@ Same pipeline as 0.4.1 (workflows started by hand on `main`, then the tag).
   in the container. The x86-64 AppImage ran natively in CI only (see 0.4.1).
 - Website (`gh-pages`): version strings. Issue #1 answered with the release.
 
+## Properties: owner and group as in WinSCP (2026-12-10, version 0.5.1 - not released yet)
+The Properties dialog now follows `source/forms/Properties.cpp` (`LoadRemoteToken`,
+`StoreRemoteToken`) and `CustomScpExplorer.cpp` (how the lists are collected):
+- Owner and Group are editable drop-down lists of the users / groups the session knows (the server's
+  lists, the first 100 entries of the directory, the selected files). Read-only text when the server
+  cannot change them, nothing when there is no value. Local files: read-only.
+- A session that changes ownership by id only (`fcGroupOwnerChangingByID`: SFTP before version 4)
+  shows `name [id]` (`[id]` without a name) and takes `name [id]`, `[id]`, a known name or a number.
+  SCP shows and takes plain names.
+- Several files: the value they share, else empty. An empty field = leave as it is.
+- WinSCP's messages for an unknown name ("Current session allows changing ownership by UID only...")
+  and for a bracket without a number ("Enter valid owner / group name.").
+- Bridge: `engine::remoteOwnership()`, `TokenOf()` rewritten; test CLI `owninfo|<name>...`;
+  `WINSCP_DIALOG_DUMP=1` prints a dialog's named fields.
+
+Deliberate differences from upstream (safer): a name known without an id is refused instead of going
+out as id 0; a typed name is resolved against the whole listing, not the first 100 entries; ids are
+parsed with a range check (the `TryStrToInt` shim wraps: 4294967296 would have been uid 0).
+An id above 2^31 reads negative (`[-2]`), as upstream, and is taken back that way.
+
+Also fixed (in 0.5.0 as released): an agent socket setting too long for a socket address was
+dropped silently and `$SSH_AUTH_SOCK` used instead; now the setting simply names no usable agent.
+
+Found by an independent read-only review of the diff and of `uxagent.c` (no memory-safety or fd
+defects in the agent client): the wrap to uid 0, the id-less name, blanks-only input, unusable
+negative ids, per-file name resolution, and a GUI check that had become vacuous (a numeric preset
+on an editable combo box was taken as an index).
+
+Test environment: the sshd container runs a second sshd for `root` / `rootpw789` on port 2225
+(`servers.sh`, forwarded by `linux-docker.sh`), so changing the OWNER is tested for real: by
+`name [id]`, `[id]`, id; owner + group at once; recursively; two files of different owners keeping
+theirs; through the dialog. `e2e-features.sh`: 549 checks.
+
+### Three crashes found while testing this (all older than the change; all in 0.5.0)
+A run of the `ops` section on a loaded machine (load average 14) failed two different FTP checks
+with `Segmentation fault`. The macOS crash reports and a stress loop (`ftpstress`: N sessions, P at
+a time) gave three separate defects:
+1. **FTP worker thread started before it was set up.** `CreateThread(..., CREATE_SUSPENDED)` of
+   the FileZilla shim ignored the flag. `CFileZillaApi::Init` fills in the thread object between
+   create and resume; a thread that won the race built its control socket with no
+   `TFileZillaIntern` (null dereference at the first 1 s timer tick, in
+   `CFtpControlSocket::OnTimer`), and the creator could wait for ever for `m_Started`.
+   Fix: `StartRoutineThread(..., Suspended)` + `ResumeThread` for it (`Threading.cpp`, `winmsg.cpp`).
+2. **Crash on exit.** The FTP select thread was detached and still running while the globals it
+   uses were destroyed. Fix: it is stopped and joined by an object destroyed before them.
+3. **`std::terminate` when a `__finally` block throws.** `TFinallyGuard`'s destructor was
+   implicitly `noexcept`. `TTerminal::DoStartup` ends its transaction in `__finally`, which reads
+   the directory; a server closing the connection right then ("too many connections") aborted the
+   program with "uncaught exception of type ESshFatal". Fix: `noexcept(false)`; reached normally,
+   the exception leaves (Borland semantics); reached by another exception, the block's own is
+   dropped (Borland would replace the first one; C++ cannot). Affects every `__finally` of the engine.
+
+Stress, before: 2 segfaults in 400 FTP sessions (16 at a time); 8 aborts in ~900 refused logins.
+After: 1800 FTP sessions (up to 48 at a time, the server's limit hit on purpose), no crash - the
+failures are the server's refusals, reported as errors. SFTP 300: no crash (a few dropped by sshd's
+MaxStartups).
+
+The table below is the run made after these fixes.
+
+| Platform | unit | `e2e-ssh.sh` | `e2e-features.sh` |
+|---|---|---|---|
+| macOS arm64 | 4/4 | ALL OK | 549/549 |
+| macOS x86-64 (Rosetta, universal build) | - | ALL OK | 549/549 |
+| Linux arm64 (Docker) | 4/4 | - | 547 + 2 skipped (no `docker exec`) |
+| Linux amd64 (Docker, emulated) | 4/4 | - | 545 + 2 failed + 2 skipped |
+
+Also: FTPS stress 300/300, `ftpstress` as above.
+
+Linux amd64 ran while the host's load average was 60-70 (QEMU emulation next to other
+containers). Its failures are timing checks: "an idle tunnelled session does not spin the CPU"
+(333 cs against 150; 171 in the run before the crash fixes; the known emulation case) and one
+"keep remote directory up to date" check, whose file change is made 4 s after the app is launched -
+before the slow app had started to watch. `panels tunnel` again, twice, at load 8-17: the CPU check
+failed both times (306, 177 cs); the keep checks all passed once, and another keep check
+("without 'Update subdirectories'...") failed once. The same build measured on macOS: 15 cs
+natively, 23 cs under Rosetta - the 0.5.0 figures (14 / 23), so the CPU use has not changed.
+The native x86-64 CI runner is the verdict for that platform; not run yet.
+Not tested: side by side with WinSCP on Windows; an SFTP server of version 4+ (names sent as
+names); opening the drop-down with the mouse (the checks fill and read the field); GitHub CI, the
+signed bundle and the AppImages for this tree (nothing is pushed).

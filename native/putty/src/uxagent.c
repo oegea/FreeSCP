@@ -41,14 +41,18 @@ AuthAgentImplementation auth_agent_implementation = AAI_PAGEANT;
 
 /* The socket to use instead of $SSH_AUTH_SOCK (a setting of the application); empty = none. */
 static pthread_mutex_t agent_mutex = PTHREAD_MUTEX_INITIALIZER;
-static char agent_socket_override[sizeof(((struct sockaddr_un *)0)->sun_path)];
+static char agent_socket_override[4096];
 
 void winscp_agent_set_socket(const char *path)
 {
     pthread_mutex_lock(&agent_mutex);
     agent_socket_override[0] = '\0';
-    if (path != NULL && strlen(path) < sizeof(agent_socket_override))
-        strcpy(agent_socket_override, path);
+    if (path != NULL) {
+        /* A path too long for a socket address is kept (cut): the setting then names no usable
+         * socket, and the environment's agent - a different one - is not used in its place. */
+        strncpy(agent_socket_override, path, sizeof(agent_socket_override) - 1);
+        agent_socket_override[sizeof(agent_socket_override) - 1] = '\0';
+    }
     pthread_mutex_unlock(&agent_mutex);
 }
 

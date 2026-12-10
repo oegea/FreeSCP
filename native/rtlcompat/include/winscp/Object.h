@@ -5,6 +5,7 @@
 #ifndef WINSCP_RTLCOMPAT_OBJECT_H
 #define WINSCP_RTLCOMPAT_OBJECT_H
 
+#include <exception>
 #include "winscp/rtldefs.h"
 #include "winscp/UnicodeString.h"
 #include <functional>
@@ -66,9 +67,21 @@ namespace winscp {
   template <class F> struct TFinallyGuard
   {
     F f; bool armed = true;
+    int inFlight = std::uncaught_exceptions();
     explicit TFinallyGuard(F fn) : f(fn) {}
-    TFinallyGuard(TFinallyGuard && o) : f(o.f), armed(o.armed) { o.armed = false; }
-    ~TFinallyGuard() { if (armed) f(); }
+    TFinallyGuard(TFinallyGuard && o) : f(o.f), armed(o.armed), inFlight(o.inFlight) { o.armed = false; }
+    // A __finally block may throw (TTerminal::DoStartup ends its transaction there, which reads the
+    // directory: a server that closes the connection at that moment makes it throw). A destructor
+    // is noexcept unless said otherwise, so that used to end the program (std::terminate).
+    // - block reached normally: the exception leaves, as with Borland's __finally;
+    // - block reached by an exception: Borland lets the new one replace it; C++ cannot, so the
+    //   original one goes on and the block's own is dropped.
+    ~TFinallyGuard() noexcept(false)
+    {
+      if (!armed) return;
+      if (std::uncaught_exceptions() > inFlight) { try { f(); } catch (...) {} }
+      else f();
+    }
   };
   template <class F> TFinallyGuard<F> MakeFinally(F f) { return TFinallyGuard<F>(f); }
 

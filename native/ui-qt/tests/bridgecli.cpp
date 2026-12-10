@@ -248,6 +248,14 @@ int main(int argc, char ** argv)
           std::printf("  L %c %s %s:%s %s%s%s\n", e.isLink ? 'l' : e.isDir ? 'd' : '-', e.rights.c_str(), e.ownerName.c_str(), e.groupName.c_str(),
                       e.name.c_str(), e.isLink ? " -> " : "", e.linkTarget.c_str());
     }
+    else if (cmd == "owninfo")   // owninfo|<name>[|<name>...] : owner / group as the Properties dialog shows them
+    {
+      engine::listRemoteDir(std::string());
+      const engine::OwnershipInfo o = engine::remoteOwnership(std::vector<std::string>(a.begin() + 1, a.end()));
+      auto join = [](const std::vector<std::string> & v) { std::string r; for (const std::string & x : v) r += (r.empty() ? "" : "|") + x; return r; };
+      std::printf("OWNINFO byid=%d owner=<%s> group=<%s> owners=<%s> groups=<%s>\n", o.byId ? 1 : 0, o.owner.c_str(), o.group.c_str(),
+                  join(o.owners).c_str(), join(o.groups).c_str());
+    }
     else if (cmd == "props")   // props|<name>|rights=644|owner=x|group=y|recursive|addx  (entry of the current directory)
     {
       engine::listRemoteDir(std::string());

@@ -182,14 +182,26 @@ void ensureSelectThread()
     if (g_wake[0] < 0) { if (::pipe(g_wake) == 0) { ::fcntl(g_wake[0], F_SETFL, O_NONBLOCK); ::fcntl(g_wake[1], F_SETFL, O_NONBLOCK); } }
     g_selRun = true;
     g_selThread = std::thread(selectLoop);
-    g_selThread.detach();
   });
 }
+
+// The select thread uses the globals above. It used to be detached: when the process ended it was
+// still running while their destructors ran (a crash on exit, now and then). It is stopped and
+// joined first instead - this object is defined after them, so it is destroyed before them.
+struct SelectThreadStopper
+{
+  ~SelectThreadStopper()
+  {
+    g_selRun = false;
+    wakeSelect();
+    if (g_selThread.joinable()) g_selThread.join();
+  }
+} g_selectThreadStopper;
 
 } // namespace
 
 //=== threading + sync emulation ============================================
-HANDLE StartRoutineThread(unsigned long (* Routine)(void *), void * Parameter);   // rtlcompat (WinThreads.h)
+HANDLE StartRoutineThread(unsigned long (* Routine)(void *), void * Parameter, bool Suspended);   // rtlcompat (WinThreads.h)
 
 namespace {
 struct ThreadStart { LPTHREAD_START_ROUTINE fn; void * param; DWORD tid; };
@@ -208,15 +220,15 @@ unsigned long threadTrampoline(void * p)
 }
 }
 
-HANDLE CreateThread(void *, size_t, LPTHREAD_START_ROUTINE fn, void * param, DWORD, DWORD * tid)
+HANDLE CreateThread(void *, size_t, LPTHREAD_START_ROUTINE fn, void * param, DWORD flags, DWORD * tid)
 {
   DWORD id = g_nextTid++;
   if (tid) *tid = id;
   // The handle must be WAITABLE: CFileZillaApi::Destroy does Quit() + WaitForSingleObject(thread,
   // 10000) before TFileZillaIntern and the tools object are deleted. With a handle rtlcompat did
   // not know, that wait returned at once and the still-running thread touched freed memory
-  // (crash when an FTP session was closed). CREATE_SUSPENDED is ignored; ResumeThread is a no-op.
-  return StartRoutineThread(threadTrampoline, new ThreadStart{ fn, param, id });
+  // (crash when an FTP session was closed). CREATE_SUSPENDED is honoured (see RoutineThreadObject).
+  return StartRoutineThread(threadTrampoline, new ThreadStart{ fn, param, id }, (flags & CREATE_SUSPENDED) != 0);
 }
 // ResumeThread / SetThreadPriority / WaitForSingleObject / CloseHandle are provided by rtlcompat
 // (WinThreads/SysExtra).

@@ -48,7 +48,7 @@ case "$CMD" in
     "${RUN[@]}" -v "$DATA:$DATA" -e "E2E_SECTIONS=$*" -e "E2E_DATA_DIR=$DATA" "$IMG" su dev -c '
       set -u
       H=host.docker.internal
-      for p in 2223 2224 21 2121 2990 8087 9101 $(seq 21000 21010) $(seq 21100 21110) $(seq 21200 21210); do
+      for p in 2223 2224 2225 21 2121 2990 8087 9101 $(seq 21000 21010) $(seq 21100 21110) $(seq 21200 21210); do
         socat "TCP-LISTEN:$p,fork,reuseaddr" "TCP:$H:$p" >/dev/null 2>&1 &
       done
       R=/tmp/e2e-run; mkdir -p "$R"; S=native/scripts/e2e

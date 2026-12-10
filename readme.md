@@ -76,6 +76,10 @@ auto-converted) · host-key verification · drag &amp; drop (incl. from Finder) 
 built-in editor · directory **tree** · **session tabs** · synchronized browsing · bookmarks ·
 overwrite confirmation · recursive chmod · file masks · Open Terminal.
 
+New in **0.5.1** — Properties handles **owner and group as WinSCP does**: drop-down lists of the known
+users and groups, shown as `name [id]` where the server changes ownership by id (SFTP), and typed the
+same way.
+
 New in **0.5** — **ssh-agent**: SFTP and SCP sites (and SSH tunnels) log in with the keys of the agent
 you already run — ssh-agent, KeePassXC, 1Password, Secretive, gpg-agent, hardware keys — through
 `SSH_AUTH_SOCK`. No key file on disk needed. A per-site switch, a setting for the socket path, and a

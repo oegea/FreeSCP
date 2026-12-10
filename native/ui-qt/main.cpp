@@ -981,7 +981,12 @@ int main(int argc, char ** argv)
       rq.canChangeGroup = engine::remoteCapable(C::ChangeGroup);
       if (e != nullptr)
       {
-        rq.owner = u8(e->ownerName); rq.group = u8(e->groupName);
+        // owner / group as WinSCP shows them: the value the selection shares, and the known ones to choose from
+        std::vector<std::string> names; for (const QString & n : sel) names.push_back(s8(n));
+        const engine::OwnershipInfo own = engine::remoteOwnership(names);
+        rq.owner = u8(own.owner); rq.group = u8(own.group);
+        for (const std::string & x : own.owners) rq.owners << u8(x);
+        for (const std::string & x : own.groups) rq.groups << u8(x);
         rq.rights = panellogic::octalFromRights(e->rights);
         if (rq.rights < 0) { const std::string oct = engine::remoteFileOctal(e->name); if (!oct.empty()) rq.rights = QString(u8(oct)).toInt(nullptr, 8); }
       }

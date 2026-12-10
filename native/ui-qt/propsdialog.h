@@ -22,7 +22,9 @@ struct PropsRequest
   QString sizeText;             // "1.2 KiB", or "3 files" style text
   QString linkTarget;           // single symbolic link: what it points to
   QString modified;
-  QString owner, group;         // of the first entry; empty when unknown
+  QString owner, group;         // as shown: what the entries share ("name [id]" where the session changes
+                                // ownership by id); empty when unknown or when they differ
+  QStringList owners, groups;   // remote: the users / groups the session knows, for the drop-down lists
   int rights = -1;              // of the first entry (octal value), -1 when unknown
   bool canChangeRights = true, canChangeOwner = false, canChangeGroup = false;
 };

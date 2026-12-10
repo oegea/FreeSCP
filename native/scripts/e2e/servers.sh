@@ -6,6 +6,7 @@
 #
 # Docker containers (data bind-mounted under <data-dir>, so the Docker VM disk is not used):
 #   freescp-e2e-sshd    OpenSSH, user winscp/winscp123, port 2223 (TCP forwarding OFF)
+#                       and a second sshd in it for root/rootpw789 on port 2225 (changing owners needs root)
 #   freescp-e2e-jump    OpenSSH, user jumper/jump456,   port 2224 (TCP forwarding ON: the jump host)
 #   freescp-e2e-ftp     vsftpd,  user winscp/winscp123, port 21  (passive 21000-21010)
 #   freescp-e2e-ftps    vsftpd,  explicit TLS, port 2121 (passive 21100-21110)
@@ -61,7 +62,7 @@ docker network create freescp-e2e >/dev/null 2>&1
 for c in $NAMES; do docker rm -f "$c" >/dev/null 2>&1; done
 U="$(id -u)"; G="$(id -g)"
 docker run -d --name freescp-e2e-sshd --network freescp-e2e -e PASSWORD_ACCESS=true -e USER_NAME=winscp -e USER_PASSWORD=winscp123 \
-  -e PUID=$U -e PGID=$G -p 2223:2222 -v "$D/sshhome:/config" linuxserver/openssh-server >/dev/null
+  -e PUID=$U -e PGID=$G -p 2223:2222 -p 2225:2225 -v "$D/sshhome:/config" linuxserver/openssh-server >/dev/null
 docker run -d --name freescp-e2e-jump --network freescp-e2e -e PASSWORD_ACCESS=true -e USER_NAME=jumper -e USER_PASSWORD=jump456 \
   -e PUID=$U -e PGID=$G -p 2224:2222 -v "$D/jumphome:/config" linuxserver/openssh-server >/dev/null
 docker run -d --name freescp-e2e-ftp --network freescp-e2e -e 'USERS=winscp|winscp123|/home/winscp' -e ADDRESS=127.0.0.1 \
@@ -138,6 +139,11 @@ export E2E_LAN_IP="$LAN"
 export E2E_HAVE_KBDINT=$KBD
 EOF
 sleep 6
+# A login that may change owners: a second sshd in the same container, for root, on port 2225.
+docker exec freescp-e2e-sshd sh -c 'echo "root:rootpw789" | chpasswd' >/dev/null 2>&1
+docker exec -d freescp-e2e-sshd /usr/sbin/sshd.pam -D -e -p 2225 -f /config/sshd/sshd_config -h /config/ssh_host_keys/ssh_host_ed25519_key \
+  -o PermitRootLogin=yes -o PasswordAuthentication=yes -o AllowUsers=root -o PidFile=/tmp/sshd-root.pid >/dev/null 2>&1
+
 # A read-only fixture for the Group column, in the sshd container's own file system (a bind mount
 # shows every file as owned by whoever looks): /opt/e2e-grp, a.txt and c.txt group "users", b.txt group "root".
 for i in $(seq 1 30); do

@@ -18,6 +18,7 @@
 #include "TextsCore.h"        // TUNNEL_INSTRUCTION2 (recognizing prompts asked by the tunnel)
 #include "Cryptography.h"     // AES256EncyptWithMAC & co. (master password)
 #include <algorithm>
+#include <climits>
 #include <cstdio>
 #include <ctime>
 #include <csignal>
@@ -1169,43 +1170,102 @@ bool AllDigits(const std::string & s)
   for (char c : s) if (c < '0' || c > '9') return false;
   return true;
 }
-// An owner / group as typed: a numeric id, or a name. SFTP before version 4 can only send ids, so a
-// name is looked up among what the session knows (the server's user/group lists when it gives
-// them, and the owners/groups of the files of the current directory).
-TRemoteToken TokenOf(const std::string & s, bool group)
+// Owner / group the way WinSCP's Properties dialog handles them (source/forms/Properties.cpp,
+// TPropertiesDialog::LoadRemoteToken / StoreRemoteToken; the lists as in
+// TCustomScpExplorerForm::SetProperties).
+//
+// A session that changes ownership by numeric id only (SFTP before version 4) shows a token as
+// "name [id]" ("[id]" without a name) and accepts that form, a name it knows, or a number. Other
+// sessions (SCP runs chown / chgrp) show and take the name as it is.
+bool OwnershipById() { return g_terminal->IsCapable[fcGroupOwnerChangingByID]; }
+
+UnicodeString ShowToken(const TRemoteToken & Token, bool byId)
 {
-  TRemoteToken t;
-  if (AllDigits(s) && s.size() <= 9) { t.ID = static_cast<unsigned int>(std::strtoul(s.c_str(), nullptr, 10)); return t; }
-  const UnicodeString name = FromU8(s);
-  t.Name = name;
-  try
+  if (byId && Token.IDValid)
   {
-    const TRemoteTokenList * known = group ? g_terminal->Groups : g_terminal->Users;
-    const TRemoteToken * found = (known != nullptr) ? known->Find(name) : nullptr;
-    if ((found == nullptr) && (g_terminal->Membership != nullptr) && group) found = g_terminal->Membership->Find(name);
-    if (found != nullptr && found->IDValid) return *found;
+    return Token.NameValid ? Token.Name + UnicodeString(L" [") + IntToStr(int(Token.ID)) + UnicodeString(L"]")
+                           : UnicodeString(L"[") + IntToStr(int(Token.ID)) + UnicodeString(L"]");
   }
-  catch (...) {}
+  return Token.Name;   // be it valid or not
+}
+
+// The users / groups to offer: what the server listed, plus those of the first 100 files of the
+// current directory (`limit`), plus those of the files in question.
+void KnownTokens(bool group, const std::vector<TRemoteFile *> & files, TRemoteTokenList & list, int limit = 100)
+{
+  const TRemoteTokenList * known = group ? g_terminal->Groups : g_terminal->Users;
+  if (known != nullptr) for (int i = 0; i < known->Count(); i++) list.AddUnique(*known->Token(i));
   TRemoteFileList * Files = g_terminal->Files;
   if (Files != nullptr)
-    for (int i = 0; i < Files->Count; i++)
-    {
-      const TRemoteToken & c = group ? Files->Files[i]->Group : Files->Files[i]->Owner;
-      if (c.IDValid && c.Name == name) return c;
-    }
-  return t;
-}
-// Does this session's protocol need numeric ids for owner/group (SFTP version 3 and older)?
-bool NeedsNumericIds()
-{
-  if (AS().params.o.protocol != engine::Protocol::Sftp) return false;
-  try
   {
-    const UnicodeString p = g_terminal->GetFileSystemInfo().ProtocolName;   // "SFTP-3"
-    const int dash = p.LastDelimiter(UnicodeString(L"-"));
-    return (dash > 0) && (StrToIntDef(p.SubString(dash + 1, p.Length() - dash), 3) < 4);
+    const int count = std::min(Files->Count, limit);
+    for (int i = 0; i < count; i++) list.AddUnique(group ? Files->Files[i]->Group : Files->Files[i]->Owner);
   }
-  catch (...) { return true; }
+  for (TRemoteFile * f : files) list.AddUnique(group ? f->Group : f->Owner);
+}
+
+// A user / group id as typed: ASCII digits only, within what an id can be. WinSCP shows an id above
+// 2^31 as a negative number ("nobody [-2]" on macOS) and takes it back that way; so does this.
+// (Not TryStrToInt: a number beyond 32 bits must not wrap round to another id - 4294967296 is not root.)
+bool ParseId(const UnicodeString & Text, unsigned int & ID)
+{
+  const int len = Text.Length();
+  const bool negative = (len > 0) && (Text[1] == L'-');
+  const int first = negative ? 2 : 1;
+  if ((len < first) || (len - first + 1 > 10)) return false;
+  unsigned long long v = 0;
+  for (int i = first; i <= len; i++)
+  {
+    const wchar_t c = Text[i];
+    if ((c < L'0') || (c > L'9')) return false;
+    v = v * 10 + static_cast<unsigned int>(c - L'0');
+  }
+  if (negative) { if ((v == 0) || (v > 2147483648ULL)) return false; ID = static_cast<unsigned int>(-static_cast<long long>(v)); }
+  else { if (v > 4294967295ULL) return false; ID = static_cast<unsigned int>(v); }
+  return true;
+}
+
+// What was typed -> the token to send. Throws with WinSCP's messages.
+TRemoteToken TokenOf(const std::string & s, bool group, TRemoteFile * file)
+{
+  TRemoteToken Result;
+  UnicodeString Text = FromU8(s).Trim();
+  if (Text.IsEmpty()) return Result;
+  if (!OwnershipById()) { Result.Name = Text; return Result; }
+
+  // Resolved against everything the session knows - the whole listing, not only what the dialog's
+  // list shows - so that the same text means the same account for every file of a selection.
+  TRemoteTokenList List;
+  std::vector<TRemoteFile *> files; if (file != nullptr) files.push_back(file);
+  KnownTokens(group, files, List, INT_MAX);
+  auto unknown = [&]() {   // PROPERTIES_UNKNOWN_TOKEN
+    throw Exception(UnicodeString(L"Current session allows changing ownership by UID only. It was not possible to resolve UID from account name \"") +
+                    Text + UnicodeString(L"\". Specify UID explicitly instead."));
+  };
+  auto byId = [&](unsigned int ID, const UnicodeString & Name) {
+    const TRemoteToken * Token = List.Find(ID);
+    if (Token == nullptr) { Result.ID = ID; Result.Name = Name; }
+    else Result = *Token;
+  };
+  const int IDStart = Text.LastDelimiter(UnicodeString(L"["));
+  unsigned int ID;
+  if ((IDStart > 0) && (Text[Text.Length()] == L']'))
+  {
+    if (!ParseId(Text.SubString(IDStart + 1, Text.Length() - IDStart - 1), ID))
+      throw Exception(UnicodeString(group ? L"Enter valid group name." : L"Enter valid owner name."));   // PROPERTIES_INVALID_GROUP / _OWNER
+    byId(ID, Text.SubString(1, IDStart - 1).Trim());
+  }
+  else
+  {
+    const TRemoteToken * Token = List.Find(Text);
+    if (Token != nullptr) Result = *Token;
+    else if (ParseId(Text, ID)) byId(ID, Text);
+    else unknown();
+  }
+  // A name the session knows without an id (a server that lists names only): the engine would send
+  // id 0 - root / wheel - for it. WinSCP has no such check; refusing is the only safe answer.
+  if (!Result.IDValid) unknown();
+  return Result;
 }
 // Common tail of the operations below: the engine reports most failures through the error query /
 // extended-exception events (captured in g_lastTransferError) instead of throwing.
@@ -1216,6 +1276,39 @@ bool FinishOp(std::string * error)
 }
 std::string OpError(Exception & E) { return g_lastTransferError.empty() ? ExceptionToU8(E) : g_lastTransferError; }
 } // namespace
+
+OwnershipInfo remoteOwnership(const std::vector<std::string> & names)
+{
+  ENGINE_LOCK;
+  OwnershipInfo r;
+  if (!remoteConnected()) return r;
+  try
+  {
+    r.byId = OwnershipById();
+    std::vector<TRemoteFile *> files;
+    for (const std::string & n : names) { TRemoteFile * f = FindInListing(FromU8(n)); if (f != nullptr) files.push_back(f); }
+    // the value shown: the one all the files share (TRemoteProperties::CommonProperties), else nothing
+    for (int group = 0; group < 2; group++)
+    {
+      bool common = !files.empty();
+      for (size_t i = 1; common && i < files.size(); i++)
+        common = (group ? files[i]->Group : files[i]->Owner) == (group ? files[0]->Group : files[0]->Owner);
+      if (common) (group ? r.group : r.owner) = ToU8(ShowToken(group ? files[0]->Group : files[0]->Owner, r.byId));
+      if (g_terminal->IsCapable[group ? fcGroupChanging : fcOwnerChanging])
+      {
+        TRemoteTokenList list;
+        KnownTokens(group != 0, files, list);
+        for (int i = 0; i < list.Count(); i++)
+        {
+          const std::string shown = ToU8(ShowToken(*list.Token(i), r.byId));
+          if (!shown.empty()) (group ? r.groups : r.owners).push_back(shown);
+        }
+      }
+    }
+  }
+  catch (...) {}
+  return r;
+}
 
 bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, std::string * error)
 {
@@ -1238,17 +1331,11 @@ bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, st
     TRemoteProperties props;
     TValidProperties valid;
     if (p.setRights) { valid << vpRights; props.Rights.Octal = FromU8(p.octal); props.AddXToDirectories = p.addXToDirs; }
-    if (p.setOwner) { valid << vpOwner; props.Owner = TokenOf(p.owner, false); }
-    if (p.setGroup) { valid << vpGroup; props.Group = TokenOf(p.group, true); }
+    if (p.setOwner) { valid << vpOwner; props.Owner = TokenOf(p.owner, false, rf); }
+    if (p.setGroup) { valid << vpGroup; props.Group = TokenOf(p.group, true, rf); }
+    // blanks only: nothing to send (an unset token would go out as id 0 or as an empty name)
+    if ((p.setOwner && !props.Owner.IsSet) || (p.setGroup && !props.Group.IsSet)) { if (error) *error = "Owner and group cannot be empty."; return false; }
     if (valid.Empty()) return true;
-    // Without this check a name the session cannot translate went out as id 0 (root / wheel).
-    if (NeedsNumericIds() && ((p.setOwner && !props.Owner.IDValid) || (p.setGroup && !props.Group.IDValid)))
-    {
-      const std::string & what = (p.setOwner && !props.Owner.IDValid) ? p.owner : p.group;
-      if (error) *error = "This server (SFTP version 3) changes owner and group by numeric id only, and the id of \"" + what +
-                          "\" is not known. Enter the numeric id instead.";
-      return false;
-    }
     props.Valid = valid;
     props.Recursive = p.recursive;
     g_lastTransferError.clear();
