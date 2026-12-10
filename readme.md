@@ -76,6 +76,9 @@ auto-converted) · host-key verification · drag &amp; drop (incl. from Finder) 
 built-in editor · directory **tree** · **session tabs** · synchronized browsing · bookmarks ·
 overwrite confirmation · recursive chmod · file masks · Open Terminal.
 
+New in **0.4.1** — a **Group** column in the remote panel (next to Owner, sortable), and a wider
+default window so every column fits without scrolling.
+
 New in **0.4** — the window is laid out like WinSCP's Commander (per-panel toolbars, path caption,
 WinSCP's columns and status lines, menus in WinSCP's order, own icon set), plus:
 

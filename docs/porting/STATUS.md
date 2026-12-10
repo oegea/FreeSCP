@@ -2,7 +2,9 @@
 
 Update this whenever a target starts/stops building. Verify by actually building.
 
-_Last updated: 2026-11-25 — **v0.4.0** released: engine at WinSCP stable `b56534410` (6.7.1 + issues 2487, 2489, 2492); UI fidelity round - WinSCP-style panels, Properties with owner/group, links, duplicate / move to, filter, reconnect, keep remote directory up to date, editor, master password (see the last sections).
+_Last updated: 2026-12-10 — **v0.4.1**: Group column in the remote panel, wider default window (see the last section)._
+
+_Previous header:_ Last updated: 2026-11-25 — **v0.4.0** released: engine at WinSCP stable `b56534410` (6.7.1 + issues 2487, 2489, 2492); UI fidelity round - WinSCP-style panels, Properties with owner/group, links, duplicate / move to, filter, reconnect, keep remote directory up to date, editor, master password (see the last sections).
 
 _Previous header:_ Last updated: 2026-11-16 — **v0.3.0**: feature round on top of 6.7.1 + a pre-release bug hunt (see the last two sections): SSH tunnel, proxies, 2FA prompts, FTPS, Transfer Settings + resume, Find Files, directory sizes, Compare Directories, side-by-side file comparison — and the platform-layer bugs that end-to-end testing of those exposed (time zones / file timestamps, FindFirst, port forwarding, socket event loop). See "Feature round" at the end. **Verified on macOS arm64 only; the Linux build has not been rebuilt with these changes.**_
 
@@ -576,7 +578,7 @@ The Qt GUI now mirrors WinSCP's Commander interface so the working protocols can
 eye/hand: an iconic **Login dialog** on startup (sites tree + "Session" group: File protocol combo
 [SFTP/SCP/FTP/WebDAV/Amazon S3], Host name + Port number, User name, Password, Tools/Manage +
 Login/Close); the **dual-pane Commander** with per-panel title bars (Local / user@host — PROTOCOL),
-address bars (path + Up/Refresh), the **Name | Size | Changed | Rights | Owner** columns (Name
+address bars (path + Up/Refresh), the **Name | Size | Changed | Rights | Owner | Group** columns (Group added 2026-12-10, as WinSCP's uvGroup; the default window is 1280x760, bounded to the screen, so the six remote columns fit) (Name
 stretches, others fixed; Rights/Owner populated for remote via DirEntry.rights/owner from
 TRemoteFile RightsStr/Owner.DisplayText), per-panel status ("N directories, M files" / "K selected"),
 and the classic bottom **function-key bar** (F2 Rename / F5 Copy / F6 Move / F7 Create Directory /
@@ -1247,3 +1249,43 @@ universal bundle (official Qt 6.8.3, macos-15) signed + notarized with `release-
 - The first CI run on `main` failed one old check ("s3: download keeps the modification time") at a
   second boundary: the reference is MinIO's file on disk. The check now allows one second there.
 - Website (`gh-pages`): version strings and a screenshot of the new interface.
+
+## Group column, default window (2026-12-10, 0.4.1)
+
+A user asked for the group of files and folders. Upstream has it (`uvGroup` in
+`source/components/UnixDirView.cpp`); the bridge already delivered `DirEntry::groupName` and only the
+Properties dialog used it.
+
+- **Remote panel: Name, Size, Changed, Rights, Owner, Group.** Group is sortable; Owner now sorts by
+  the owner alone (it compared the combined `owner/group` text). S3 and WebDAV have no group: the
+  column is empty there, as in WinSCP. The local panel is unchanged.
+- **Default window 1280x760** (was 1100x720), bounded to the screen it opens on; a saved geometry
+  wins. At 1100 the Owner column was already cut and Group would have needed horizontal scrolling.
+- **Changed column sized from the font**: with a fixed 132 px the remote panel cut timestamps on
+  Linux ("10 Dec 2026 10:5..."). Name / Owner / Group defaults trimmed (180 / 66 / 60) so the six
+  columns also fit on a 1280 px wide screen.
+- Not done: show / hide columns (WinSCP has it); owner / group in the local panel.
+
+### Tests
+- `e2e-features.sh` **panels**: the Group cell of the SFTP row, sorting by Group both ways, and "on a
+  first start every column of both panels fits" (`fit|<side>` scripted command). 468 checks now.
+- The Group checks read `/opt/e2e-grp` in the sshd container, which `servers.sh up` creates (files of
+  two groups). It is in the container's own file system on purpose: a bind mount from macOS shows
+  every file as owned by whoever looks, so a `chgrp` there is invisible over SFTP. No `docker exec`
+  from the test, so it also runs from the Linux test container.
+
+### Verified end to end (2026-12-10, before the release)
+
+| Platform | Unit | e2e-ssh | e2e-features |
+|---|---|---|---|
+| macOS arm64 (dev build, Homebrew Qt) | 4/4 | ALL OK | **468 / 468** (see below) |
+| macOS x86-64 under Rosetta (universal build, official Qt 6.9.3) | 4/4 | ALL OK | **468 / 468** |
+| Linux arm64 (Docker, Ubuntu 22.04) | 4/4 | not run | **466 passed, 2 skipped**; panels + gui again on the final widths |
+| Linux amd64 (Docker under emulation) | 4/4 | not run | **466 passed, 2 skipped** |
+
+macOS arm64: 468/468 before the Changed-width change; the run on the final code had one failure,
+"WebDAV through the tunnel: 8 MB round trip" (`Error transferring file`), while two other builds were
+running on the machine (load average ~25). The tunnel section passed 6 times in a row afterwards and
+the check passed in every other run of the day; not reproduced, cause unknown.
+Screens checked under Xvfb on Linux arm64 at 1440 and 1280 px wide: no horizontal scrolling, whole
+timestamps. The two Linux skips are the old ones (`docker exec` from inside the test container).
