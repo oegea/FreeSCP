@@ -1383,3 +1383,16 @@ Also by hand, against **gpg-agent 2.5.22** (an independent implementation of the
 by its `.pub`, the tunnel, and the socket setting without `SSH_AUTH_SOCK` - all logged in. KeePassXC
 needs no test of its own: it is not an agent, it loads keys into the system's OpenSSH agent.
 
+### Release v0.5.0 (2026-12-10)
+Same pipeline as 0.4.1 (workflows started by hand on `main`, then the tag).
+- Committed tree, macOS arm64: unit 4/4, `e2e-ssh.sh` ALL OK, `e2e-features.sh` **522/522**.
+- CI on `main` and again on the tag (native runners): Linux x86-64 unit 4/4, `e2e-ssh.sh` ALL OK,
+  `e2e-features.sh` **522/522**, AppImage smoke test; aarch64 unit + `e2e-ssh.sh` + AppImage smoke.
+- macOS: the CI bundle signed + notarized with `release-macos.sh 0.5.0`. Signed app: `e2e-ssh.sh`
+  ALL OK natively and under Rosetta, and on both architectures a login with a key held only by a
+  private `ssh-agent` (and no login without the agent). The zip downloaded back from GitHub: 0.5.0,
+  `spctl` accepted, ticket stapled.
+- The published aarch64 AppImage, run under Xvfb in Docker: login through an `ssh-agent` started
+  in the container. The x86-64 AppImage ran natively in CI only (see 0.4.1).
+- Website (`gh-pages`): version strings. Issue #1 answered with the release.
+
