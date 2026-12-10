@@ -561,3 +561,32 @@ After a feature round: an independent review, then a regression check per findin
 **n. "Yes" is not always progress.** The bridge answers recoverable error queries with Yes. If the
 recovery fails the engine asks again - the answer must change (`RecoverWithYes`), or one read-only
 file hangs the application.
+
+## 22. Group column and ssh-agent (2026-12-10): test-environment traps
+
+**a. A bind mount from macOS shows every file as owned by whoever looks.** Docker Desktop's file
+sharing reports the accessing user as owner and group: `chgrp` in the container "works" (root sees
+root) and the SFTP user still sees its own group. A test that needs real ownership uses the
+container's own file system (`/opt/e2e-grp`, created by `servers.sh`).
+
+**b. OpenSSH 9.8+ punishes failed logins.** After a few, sshd drops the source's connections for a
+while (`PerSourcePenalties`; "penalty: failed authentication" in its log). On our side that is
+"Server unexpectedly closed network connection" on logins that are perfectly valid - and it looks
+exactly like an engine bug that appears "after test N". Check the server's log first. The test
+servers run with `PerSourcePenalties no`.
+
+**c. The developer's ssh-agent is part of the environment.** With `TryAgent` on (the default, as in
+WinSCP) and a working agent client, every login offers the agent's keys first. The suites
+`unset SSH_AUTH_SOCK`; a test that wants an agent starts its own on a private socket.
+
+**d. `agent_query()` may answer on the spot.** Its contract (see `ssh2_userauth_agent_query`) is
+"return a pending query and call back, or return NULL with the reply". The second form needs no
+event-loop integration, which this port does not have for anything but sockets (`uxhandlewait.c`).
+
+**e. The default window size is a test input.** Under the offscreen platform `restoreGeometry`
+shrinks a saved 1280 px window (the offscreen screen is 800 px); a check about the default layout
+must start from deleted settings.
+
+**f. Widths in pixels are per platform.** "10 Dec 2026 10:53:24" (Linux) needs more room than
+"10/12/2026 10:53:24" (macOS) - a column that fits on the Mac is cut on Linux. Measure text with
+the font; and look at a Linux screenshot with remote data, not only local panels.

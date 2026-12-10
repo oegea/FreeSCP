@@ -76,6 +76,11 @@ auto-converted) · host-key verification · drag &amp; drop (incl. from Finder) 
 built-in editor · directory **tree** · **session tabs** · synchronized browsing · bookmarks ·
 overwrite confirmation · recursive chmod · file masks · Open Terminal.
 
+New in **0.5** — **ssh-agent**: SFTP and SCP sites (and SSH tunnels) log in with the keys of the agent
+you already run — ssh-agent, KeePassXC, 1Password, Secretive, gpg-agent, hardware keys — through
+`SSH_AUTH_SOCK`. No key file on disk needed. A per-site switch, a setting for the socket path, and a
+`.pub` file as the site's key to pick one key when the agent holds many.
+
 New in **0.4.1** — a **Group** column in the remote panel (next to Owner, sortable), and a wider
 default window so every column fits without scrolling.
 

@@ -44,7 +44,8 @@ that keeps the file's encoding / byte-order mark / line endings, with find & rep
 - ⬜ **Time zone offset / DST mode** per site (SCP shows the server's clock; FTP servers without MLSD
   need it for files across a DST change).
 - 🟡 Proxy: SOCKS4/5 + HTTP done; Telnet / local-command proxies and "proxy localhost too" not exposed.
-- ⬜ **ssh-agent** (Unix `SSH_AUTH_SOCK` client; 6.7 added an agent-implementation switch upstream), multiple keys.
+- 🟡 **ssh-agent**: done (keys of the running agent through `SSH_AUTH_SOCK`, per-site switch, socket setting,
+  a `.pub` file picks one key). Not there: agent forwarding, choosing among the agent's keys in a list.
 - ⬜ GSSAPI/Kerberos (engine has it stubbed: NO_GSSAPI).
 - ⬜ S3: region/endpoint/session-token/path-style UI; ACLs.
 - 🟡 **Master password**: done, opt-in (Preferences > Security). Without it site, tunnel and proxy

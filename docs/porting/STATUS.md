@@ -2,7 +2,7 @@
 
 Update this whenever a target starts/stops building. Verify by actually building.
 
-_Last updated: 2026-12-10 — **v0.4.1**: Group column in the remote panel, wider default window (see the last section)._
+_Last updated: 2026-12-10 — **v0.5.0**: ssh-agent (`SSH_AUTH_SOCK`) for SFTP / SCP / tunnels; 0.4.1 the same day: Group column, wider default window (see the last sections)._
 
 _Previous header:_ Last updated: 2026-11-25 — **v0.4.0** released: engine at WinSCP stable `b56534410` (6.7.1 + issues 2487, 2489, 2492); UI fidelity round - WinSCP-style panels, Properties with owner/group, links, duplicate / move to, filter, reconnect, keep remote directory up to date, editor, master password (see the last sections).
 
@@ -1306,4 +1306,80 @@ Same pipeline as 0.2.0-0.4.0. The workflows do not run on `main`: started by han
   be started in Docker's emulation on Apple Silicon (`Exec format error` on its static-pie runtime);
   it ran natively in CI only.
 - Website (`gh-pages`): version strings. The screenshot is still the 0.4.0 one (no Group column).
+
+## ssh-agent (2026-12-10, released as 0.5.0)
+
+GitHub issue #1: log in with the keys of a running agent (`SSH_AUTH_SOCK`) - KeePassXC, 1Password,
+Secretive, gpg-agent, hardware keys - instead of a private key file on disk.
+
+The engine was ready (`TSessionData::TryAgent`, on by default; PuTTY's `userauth2-client.c` asks
+the agent first); the port had stubs (`agent_exists()` = false) because WinSCP's PuTTY fork only
+ships the Windows client (Pageant / named pipe).
+
+- **`native/putty/src/uxagent.c`**: the agent protocol over the Unix socket. `agent_query()` answers
+  synchronously (returns NULL with the reply - allowed by its contract): connect is a blocking call
+  on this port and there is no handle-wait list to hang an asynchronous reader on. Bounded waits:
+  5 s to connect, 15 s for a reply, 180 s for a signature (the agent may be asking its user: Touch
+  ID, a hardware key). `agent_exists()` wants a socket file at the path, so a stale variable is not
+  announced as an agent. Never starts an agent. `agent_connect()` (agent forwarding) is an error
+  socket: not offered, `AgentFwd` is forced off in the bridge.
+- **Bridge**: `ConnectOptions::useAgent` (default on) -> `TryAgent` (the tunnel's session inherits
+  it); `engine::setAgentSocket()` / `agentSocket()` / `agentAvailable()`. "Too many authentication
+  failures" with an agent gets a sentence saying what to do.
+- **UI**: Advanced Site Settings > **Authentication** ("Attempt authentication using the SSH agent",
+  with the socket in effect; saved per site as `useAgent`); Preferences > Security > **SSH agent**
+  socket (`ssh/agentSocket`, empty = `SSH_AUTH_SOCK`, `~/` allowed).
+- **Picking one key**: a public key file (`.pub`) as the site's private key - PuTTY then requests
+  only that key from the agent. No engine change needed.
+- macOS: launchd gives `SSH_AUTH_SOCK` to applications started from Finder / the Dock (checked with
+  `launchctl getenv`). Linux desktops may not: hence the socket setting.
+
+Behaviour change to know: every SSH site now offers the agent's keys first, as `ssh` and WinSCP do.
+With more keys in the agent than the server's `MaxAuthTries`, a password site can fail with "Too
+many authentication failures" where it logged in before (switch the agent off for the site, or name
+the key).
+Limits: the window does not repaint while the agent waits for its user (connect blocks the UI
+thread, as it always did); no agent forwarding; no list of the agent's keys to choose from.
+
+### Tests
+- `e2e-features.sh` section **agent** (54 checks, real `ssh-agent` processes on private sockets):
+  key only in the agent over SFTP / SCP / parallel connections / tunnel (also a WebDAV site's jump
+  host), RSA (rsa-sha2), the per-site switch, the socket setting (wins over the variable, `~/`),
+  8 keys with the right one last (fails, with the hint) and the `.pub` that fixes it, keys removed
+  from the agent, `ssh-add -c` with an askpass that approves after 3 s or refuses, and agents that
+  are gone / a file / a directory / dead / mute (15 s) / garbage / truncated / failing / not agents
+  (`e2e/fakeagent.py`) - each ends in the password login or a clean failure. The app offscreen:
+  connects with the agent, the Authentication page, saving the switch with a site, the socket in
+  Preferences and across a restart.
+- The suites now `unset SSH_AUTH_SOCK`: the developer's agent would otherwise be offered before
+  every password (and a key that asks for confirmation would stop the run).
+- `servers.sh`: `PerSourcePenalties no` on both sshd containers. OpenSSH 9.8+ refuses a source for a
+  while after a few failed logins ("drop connection ... penalty: failed authentication" in the
+  server log, "Server unexpectedly closed network connection" on our side); the suite fails logins
+  on purpose, many in a row.
+
+### Verified end to end (2026-12-10, working tree, not committed)
+`e2e-features.sh` has 16 sections now (520 checks before the last two were added, 522 with them).
+
+| Platform | Unit | e2e-ssh | e2e-features |
+|---|---|---|---|
+| macOS arm64 (dev build, Homebrew Qt) | 4/4 | ALL OK | **520 / 520** |
+| macOS x86-64 under Rosetta (universal build, official Qt 6.9.3) | not rerun | ALL OK | **520 / 520** |
+| Linux arm64 (Docker, Ubuntu 22.04) | 4/4 | not run | **518 passed, 2 skipped** |
+| Linux amd64 (Docker under emulation) | 4/4 | not run | **517 passed, 1 failed, 2 skipped** |
+
+After those runs the agent switch was also enabled for non-SSH sites with a tunnel (two more
+checks); sections agent + gui + tunnel + auth were run again everywhere: 117 / 117 on macOS arm64,
+under Rosetta and on Linux arm64; 116 / 117 on Linux amd64.
+The amd64 failure, both times: "an idle tunnelled session does not spin the CPU" at 155 and 154 cs
+against a limit of 150 (macOS 14, Rosetta 23, Linux arm64 29). It is the CPU time of two SSH
+handshakes under emulation, the case already noted for 0.4.0; it passed in the amd64 run made for
+0.4.1 earlier the same day. No agent is involved in that check.
+Not run: GitHub CI, the signed bundle, the AppImages (nothing is pushed), and no real third-party
+agent (KeePassXC, 1Password, Secretive, a hardware key) - only OpenSSH's `ssh-agent`.
+
+Also by hand, against **gpg-agent 2.5.22** (an independent implementation of the agent protocol;
+`--enable-ssh-support` in a throwaway home, keys added with `ssh-add`): SFTP, SCP, an RSA key picked
+by its `.pub`, the tunnel, and the socket setting without `SSH_AUTH_SOCK` - all logged in. KeePassXC
+needs no test of its own: it is not an agent, it loads keys into the system's OpenSSH agent.
 
