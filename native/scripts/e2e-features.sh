@@ -3,6 +3,9 @@
 #
 #   conn     listing errors, key files, UTF-8 file names                    (all protocols)
 #   auth     keyboard-interactive / 2FA prompts, password prompts
+#   agent    ssh-agent (SSH_AUTH_SOCK): keys held only by the agent, SFTP / SCP / tunnel / parallel
+#            connections, the per-site switch, the socket setting, many keys and a .pub file to pick
+#            one, keys that ask for confirmation, agents that are gone, mute or not agents at all
 #   tunnel   SSH tunnel (jump host): SFTP, SCP, WebDAV, S3; parallel connections; failure paths
 #   proxy    SOCKS4 / SOCKS5 / HTTP proxies, with and without authentication (all protocols)
 #   ftps     FTP over TLS, explicit and implicit; active mode
@@ -36,7 +39,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth tunnel proxy ftps xfer resume find sync gui ops panels editor security review}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security review}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -51,6 +54,9 @@ if [ -n "${E2E_RUN:-}" ]; then
   chmod +x "$W/bin/cli" "$W/bin/app"; C="$W/bin/cli"; APP="$W/bin/app"
 fi
 OUT="$W/last.out"; LOG=/tmp/winscp-session.log
+# The developer's own ssh-agent must not take part: with its keys every "wrong password" case would
+# first try them (and a key that asks for confirmation would stop the run). Section agent sets its own.
+unset SSH_AUTH_SOCK SSH_AGENT_PID
 export WINSCP_INI="$W/engine.ini"    # private host-key / certificate cache for the bridge CLI and the app
 IP="${E2E_LAN_IP:-}"; K="$DATA/keys"
 
@@ -129,6 +135,132 @@ if want auth; then
     run port=2231 user=twofa pass=pw-secret -- ls
     chk "2FA with nobody to ask: fails, does not loop" "[ $RC -eq 1 ]"
   else skip "2FA servers not available (asyncssh)"; fi
+fi
+
+#==============================================================================================
+if want agent; then
+  echo "== agent: keys held by a running ssh-agent (SSH_AUTH_SOCK)"
+  AD="$W/agent"; rm -rf "$AD"; mkdir -p "$AD"; chmod 700 "$AD"
+  cp "$K/k_agent" "$K/k_agent_rsa" "$K/k_plain" "$DATA"/agentkeys/decoy? "$AD/"; chmod 600 "$AD"/*      # ssh-add wants private modes
+  AGPIDS=""
+  # agent_start <socket> [VAR=value ...] : an ssh-agent of our own on that socket
+  agent_start() { local sock="$1"; shift; rm -f "$sock"; AGPID="$(env "$@" ssh-agent -a "$sock" -s | sed -n 's/^SSH_AGENT_PID=\([0-9]*\).*/\1/p')"; AGPIDS="$AGPIDS $AGPID"; }
+  agent_stop_all() { for p in $AGPIDS; do kill "$p" 2>/dev/null; done; AGPIDS=""; [ -n "${FAKEPID:-}" ] && kill "$FAKEPID" 2>/dev/null; FAKEPID=""; }
+  trap agent_stop_all EXIT
+  add() { SSH_AUTH_SOCK="$1" ssh-add "${@:2}" >/dev/null 2>&1; }
+  A="$AD/a.sock"; agent_start "$A"; add "$A" "$AD/k_agent"
+  NP="port=2223 user=winscp"                                    # no password, no key file
+
+  export SSH_AUTH_SOCK="$A"
+  run $NP -- ls;                 chk "SFTP: a key held only by the agent logs in (no password, no key file, no prompt)" "[ $RC -eq 0 ] && has '^CONNECTED' && ! has PROMPT"
+  run $NP proto=scp -- ls;       chk "SCP: the same" "[ $RC -eq 0 ] && has '^CONNECTED'"
+  echo agent-up > "$W/ag.txt"; freshdl
+  run $NP -- "put|$W/ag.txt|/config" "get|/config/ag.txt|$W/dl" "rm|ag.txt" ls parallel
+  chk "a round trip, and the parallel connections authenticate through the agent too" "[ $RC -eq 0 ] && cmp -s $W/ag.txt $W/dl/ag.txt && has 'PARALLEL supported=1'"
+  run $NP agent=0 -- ls;         chk "\"use the agent\" switched off for the site: its keys are not used" "[ $RC -eq 1 ] && has 'CONNECT FAILED'"
+  run $NP agent=0 pass=winscp123 -- ls;   chk "switched off, with the password: logs in" "[ $RC -eq 0 ]"
+  run $NP pass=nope -- ls;       chk "the agent's key wins over a wrong stored password" "[ $RC -eq 0 ] && ! has PROMPT"
+  run $NP "key=$K/k_enc" pass=keypass -- ls;   chk "agent and a key file together: logs in" "[ $RC -eq 0 ]"
+
+  # an RSA key: the signature has to be asked for with the SHA-2 flags the server negotiated
+  R="$AD/r.sock"; agent_start "$R"; add "$R" "$AD/k_agent_rsa"
+  SSH_AUTH_SOCK="$R" run $NP -- ls;   chk "an RSA key in the agent (rsa-sha2 signature)" "[ $RC -eq 0 ]"
+
+  echo "== agent: which socket"
+  unset SSH_AUTH_SOCK
+  run $NP -- ls;                 chk "no SSH_AUTH_SOCK and no setting: no agent, so no login without a password" "[ $RC -eq 1 ]"
+  run $NP "agentsock=$A" -- ls;  chk "the socket setting is used when SSH_AUTH_SOCK is not set" "[ $RC -eq 0 ]"
+  SSH_AUTH_SOCK="$AD/nothing.sock" run $NP "agentsock=$A" -- ls;   chk "the socket setting wins over SSH_AUTH_SOCK" "[ $RC -eq 0 ]"
+  mkdir -p "$W/aghome"; ln -sf "$A" "$W/aghome/agent.sock"
+  HOME="$W/aghome" run $NP "agentsock=~/agent.sock" -- ls;   chk "the setting may start with ~/ (and be a link to the socket)" "[ $RC -eq 0 ]"
+
+  echo "== agent: the agent is gone, mute, or not an agent - the login goes on with the password"
+  SSH_AUTH_SOCK="$AD/nothing.sock" run $SSH -- ls;   chk "SSH_AUTH_SOCK names a socket that does not exist" "[ $RC -eq 0 ]"
+  echo x > "$AD/plainfile"; SSH_AUTH_SOCK="$AD/plainfile" run $SSH -- ls;   chk "it names a regular file" "[ $RC -eq 0 ]"
+  SSH_AUTH_SOCK="$AD" run $SSH -- ls;   chk "it names a directory" "[ $RC -eq 0 ]"
+  LONG="$AD/$(printf 'x%.0s' $(seq 1 200)).sock"; SSH_AUTH_SOCK="$LONG" run $SSH -- ls;   chk "it is longer than a socket address can be" "[ $RC -eq 0 ]"
+  S2="$AD/dead.sock"; agent_start "$S2"; kill "$AGPID"; sleep 0.5
+  python3 -c "import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])" "$S2.left" 2>/dev/null     # a socket file nobody listens on
+  SSH_AUTH_SOCK="$S2.left" run $SSH -- ls;   chk "the socket file is there but nobody listens (the agent died)" "[ $RC -eq 0 ]"
+  for mode in close garbage short failure http; do
+    F="$AD/f-$mode.sock"; python3 "$(dirname "$0")/e2e/fakeagent.py" "$F" $mode > "$AD/fake.out" 2>&1 & FAKEPID=$!
+    for i in 1 2 3 4 5 6 7 8 9 10; do [ -S "$F" ] && break; sleep 0.3; done
+    SSH_AUTH_SOCK="$F" run $SSH -- ls;   chk "something on the socket that is not a working agent ($mode)" "[ $RC -eq 0 ] && has '^CONNECTED'"
+    SSH_AUTH_SOCK="$F" run $NP -- ls;    chk "the same without a password: a clean failure" "[ $RC -eq 1 ] && has 'CONNECT FAILED'"
+    kill $FAKEPID 2>/dev/null; wait $FAKEPID 2>/dev/null; FAKEPID=""
+  done
+  F="$AD/f-mute.sock"; python3 "$(dirname "$0")/e2e/fakeagent.py" "$F" mute > "$AD/fake.out" 2>&1 & FAKEPID=$!
+  for i in 1 2 3 4 5 6 7 8 9 10; do [ -S "$F" ] && break; sleep 0.3; done
+  T0=$(date +%s); SSH_AUTH_SOCK="$F" run $SSH -- ls; T1=$(date +%s)
+  chk "an agent that never answers: given up after a bounded wait ($((T1-T0)) s), then the password" "[ $RC -eq 0 ] && [ $((T1-T0)) -ge 10 ] && [ $((T1-T0)) -le 40 ]"
+  kill $FAKEPID 2>/dev/null; wait $FAKEPID 2>/dev/null; FAKEPID=""
+
+  echo "== agent: many keys, and choosing one"
+  M="$AD/m.sock"; agent_start "$M"
+  for i in 1 2 3 4 5 6 7; do add "$M" "$AD/decoy$i"; done; add "$M" "$AD/k_agent"
+  export SSH_AUTH_SOCK="$M"
+  run $NP -- ls;   chk "8 keys in the agent, the right one last: the server gives up, and the message says what to do" "[ $RC -eq 1 ] && has 'Too many authentication failures' && has 'public key file (.pub)'"
+  run $NP "key=$K/k_agent.pub" -- ls;   chk "a public key file (.pub) as the site's key: only that key is requested from the agent" "[ $RC -eq 0 ] && ! has PROMPT"
+  run $NP "key=$K/k_agent.pub" proto=scp -- ls;   chk "the same over SCP" "[ $RC -eq 0 ]"
+  run $NP "key=$DATA/agentkeys/decoy1.pub" -- ls;   chk "a .pub the server does not accept: a clean failure" "[ $RC -eq 1 ] && has 'CONNECT FAILED'"
+  run $NP "key=$K/k_plain.pub" -- ls;   chk "a .pub whose key the agent does not hold: a clean failure" "[ $RC -eq 1 ] && has 'CONNECT FAILED'"
+  run $NP "key=$K/k_plain" -- ls;   chk "a private key file that is not in the agent is still used from the file" "[ $RC -eq 0 ]"
+  SSH_AUTH_SOCK="$M" ssh-add -D >/dev/null 2>&1
+  run $NP -- ls;   chk "the keys were removed from the agent (password manager locked): no login" "[ $RC -eq 1 ]"
+  run $SSH -- ls;  chk "an agent without keys, and a password: logs in" "[ $RC -eq 0 ]"
+
+  echo "== agent: keys that ask for confirmation"
+  printf '#!/bin/sh\nsleep 3\nexit 0\n' > "$AD/askyes"; printf '#!/bin/sh\nexit 1\n' > "$AD/askno"; chmod +x "$AD/askyes" "$AD/askno"
+  Y="$AD/y.sock"; agent_start "$Y" SSH_ASKPASS="$AD/askyes" SSH_ASKPASS_REQUIRE=force DISPLAY=:0
+  if SSH_AUTH_SOCK="$Y" ssh-add -c "$AD/k_agent" >/dev/null 2>&1; then
+    T0=$(date +%s); SSH_AUTH_SOCK="$Y" run $NP -- ls; T1=$(date +%s)
+    chk "the agent asks its user before signing (3 s): the login waits for the answer ($((T1-T0)) s)" "[ $RC -eq 0 ] && [ $((T1-T0)) -ge 3 ]"
+    N="$AD/n.sock"; agent_start "$N" SSH_ASKPASS="$AD/askno" SSH_ASKPASS_REQUIRE=force DISPLAY=:0
+    SSH_AUTH_SOCK="$N" ssh-add -c "$AD/k_agent" >/dev/null 2>&1
+    SSH_AUTH_SOCK="$N" run $NP -- ls;    chk "the user refuses: no login, a clean failure" "[ $RC -eq 1 ] && has 'CONNECT FAILED'"
+    SSH_AUTH_SOCK="$N" run $SSH -- ls;   chk "the user refuses, and there is a password: logs in with it" "[ $RC -eq 0 ]"
+  else skip "this ssh-add cannot add a key with confirmation"; fi
+
+  echo "== agent: SSH tunnel"
+  export SSH_AUTH_SOCK="$A"
+  T="host=freescp-e2e-sshd port=2222 user=winscp"
+  run $T "tunnel=127.0.0.1:2224:jumper:" -- ls;   chk "jump host and target both by the agent's key" "[ $RC -eq 0 ] && ! has PROMPT"
+  run $T pass=winscp123 agent=0 "tunnel=127.0.0.1:2224:jumper:" -- ls;   chk "switched off: the jump host does not get the agent's key either" "[ $RC -eq 1 ]"
+  run $T agent=0 pass=winscp123 "tunnel=127.0.0.1:2224:jumper:jump456" -- ls;   chk "switched off, both passwords: logs in" "[ $RC -eq 0 ]"
+
+  DV="host=freescp-e2e-dav port=80 user=winscp pass=winscp123 proto=dav"
+  run $DV "tunnel=127.0.0.1:2224:jumper:" -- ls;           chk "WebDAV through a tunnel whose jump host takes the agent's key" "[ $RC -eq 0 ]"
+  run $DV agent=0 "tunnel=127.0.0.1:2224:jumper:" -- ls;   chk "the same with the agent switched off for the site: no tunnel" "[ $RC -eq 1 ]"
+
+  echo "== agent: the app (offscreen)"
+  SH="$W/shots"; GO="$W/gui.out"; mkdir -p "$SH"
+  export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  defaults delete com.winscp-native-port-test.WinSCP >/dev/null 2>&1; rm -rf "$HOME/.config/WinSCP-native-port-test" 2>/dev/null
+  gui WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp::sftp WINSCP_UITEST="agentinfo;mainstatus;nav|right|/opt/e2e-grp;print|right"
+  chk "the app connects with the agent's key (no password stored)" "[ $RC -eq 0 ] && ghas \"^\\[agent\\] socket=<$A> available=1\" && ghas \"protocol='SFTP-\" && ghas 'b.txt'"
+  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_ADVANCED_TAB=3 WINSCP_UITEST="login"
+  chk "Advanced Site Settings: the Authentication page renders" "[ $RC -eq 0 ] && [ -s $SH/advanced.png ]"; cp "$SH/advanced.png" "$SH/advanced-authentication.png" 2>/dev/null
+  gui WINSCP_UITEST="savesite|e2e-ag|127.0.0.1:2223:winscp:;siteinfo|e2e-ag"
+  chk "a new site uses the agent" "ghas 'site\\] e2e-ag ok=1 .* agent=1\$'"
+  gui WINSCP_LOGIN_SELECT_SITE=e2e-ag WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_DIALOG_SET="advanced.useAgent=0" WINSCP_DIALOG_ACCEPT=advanced WINSCP_LOGIN_SAVE_AS=e2e-noag WINSCP_UITEST="login;siteinfo|e2e-noag;siteinfo|e2e-ag"
+  chk "unticking it in Advanced Site Settings is saved with the site (and only that site)" "ghas 'site\\] e2e-noag ok=1 .* agent=0\$' && ghas 'site\\] e2e-ag ok=1 .* agent=1\$'"
+  gui WINSCP_UITEST="connectsite|e2e-ag;mainstatus"
+  chk "the saved site connects through the agent" "ghas \"protocol='SFTP-\""
+  gui WINSCP_UITEST="connectsite|e2e-noag;mainstatus"
+  chk "the site with the agent switched off does not" "ghas \"^\\[mainstatus\\] protocol=''\""
+  unset SSH_AUTH_SOCK
+  gui WINSCP_UITEST="agentinfo;connectsite|e2e-ag;mainstatus"
+  chk "without SSH_AUTH_SOCK the app has no agent" "ghas '^\\[agent\\] socket=<> available=0' && ghas \"^\\[mainstatus\\] protocol=''\""
+  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_PREFS_TAB=3 WINSCP_DIALOG_SET="preferences.agentSocket=$A" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs;agentinfo"
+  chk "Preferences > Security: the agent socket can be entered, and applies at once" "[ $RC -eq 0 ] && [ -s $SH/preferences.png ] && ghas \"^\\[agent\\] socket=<$A> available=1\""; cp "$SH/preferences.png" "$SH/preferences-security.png" 2>/dev/null
+  gui WINSCP_UITEST="agentinfo;connectsite|e2e-ag;mainstatus"
+  chk "the setting is kept for the next start, and the site connects through that agent" "ghas \"^\\[agent\\] socket=<$A> available=1\" && ghas \"protocol='SFTP-\""
+  gui WINSCP_PREFS_TAB=3 WINSCP_DIALOG_SET="preferences.agentSocket=" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs;agentinfo"
+  chk "emptying the setting goes back to SSH_AUTH_SOCK" "ghas '^\\[agent\\] socket=<> available=0'"
+  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+  agent_stop_all; trap - EXIT
 fi
 
 #==============================================================================================

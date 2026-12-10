@@ -45,6 +45,12 @@ chmod -R 777 "$D/davdata" "$D/ftphome" "$D/ftpshome" "$D/ftpsihome" 2>/dev/null
 [ -f "$D/keys/k_plain" ]   || ssh-keygen -q -t ed25519 -N "" -f "$D/keys/k_plain" -C e2e-plain
 [ -f "$D/keys/k_enc" ]     || ssh-keygen -q -t ed25519 -N "keypass" -f "$D/keys/k_enc" -C e2e-enc
 [ -f "$D/keys/k_rsa_pem" ] || ssh-keygen -q -t rsa -b 2048 -m PEM -N "" -f "$D/keys/k_rsa_pem" -C e2e-rsa
+# keys that the "agent" section loads into an ssh-agent: two the servers accept (authorized below with
+# the others), and decoys they do not (in their own directory, so they are not authorized)
+[ -f "$D/keys/k_agent" ]     || ssh-keygen -q -t ed25519 -N "" -f "$D/keys/k_agent" -C e2e-agent
+[ -f "$D/keys/k_agent_rsa" ] || ssh-keygen -q -t rsa -b 3072 -N "" -f "$D/keys/k_agent_rsa" -C e2e-agent-rsa
+mkdir -p "$D/agentkeys"
+for i in 1 2 3 4 5 6 7; do [ -f "$D/agentkeys/decoy$i" ] || ssh-keygen -q -t ed25519 -N "" -f "$D/agentkeys/decoy$i" -C "e2e-decoy$i"; done
 [ -f "$D/tls/cert.pem" ]   || openssl req -x509 -newkey rsa:2048 -nodes -keyout "$D/tls/key.pem" -out "$D/tls/cert.pem" -days 365 -subj "/CN=localhost" 2>/dev/null
 for h in sshhome jumphome; do
   mkdir -p "$D/$h/.ssh"; cat "$D"/keys/*.pub > "$D/$h/.ssh/authorized_keys"
@@ -88,6 +94,16 @@ if docker exec freescp-e2e-jump grep -q '^AllowTcpForwarding no' /config/sshd/ss
   docker exec freescp-e2e-jump sed -i 's/^AllowTcpForwarding no/AllowTcpForwarding yes/' /config/sshd/sshd_config
   docker restart freescp-e2e-jump >/dev/null
 fi
+
+# OpenSSH 9.8+ refuses a client for a while after a few failed logins ("penalty: failed
+# authentication"); the suite fails logins on purpose, many in a row. Off, where sshd knows the option.
+for c in freescp-e2e-sshd freescp-e2e-jump; do
+  for i in $(seq 1 30); do docker exec $c test -f /config/sshd/sshd_config 2>/dev/null && break; sleep 1; done
+  docker exec $c sh -c 'f=/config/sshd/sshd_config; grep -q "^PerSourcePenalties" $f && exit 0
+    cp $f $f.bak && echo "PerSourcePenalties no" >> $f
+    if /usr/sbin/sshd.pam -t -f $f -h /config/ssh_host_keys/ssh_host_ed25519_key >/dev/null 2>&1; then rm -f $f.bak; exit 3; else mv $f.bak $f; fi' >/dev/null 2>&1
+  [ $? -eq 3 ] && docker restart $c >/dev/null
+done
 
 # WebDAV root: the tests create directories in it from the host (a Linux host honours the owner)
 for i in $(seq 1 20); do docker exec freescp-e2e-dav test -d /var/lib/dav/data 2>/dev/null && break; sleep 1; done

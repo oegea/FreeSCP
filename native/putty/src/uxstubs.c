@@ -1,6 +1,6 @@
 /*
  * uxstubs.c — small platform stubs/shims for the WinSCP PuTTY fork on Unix/macOS:
- * case-insensitive str fns, minimal charset (UTF-8), no SSH-agent, no special proxy.
+ * case-insensitive str fns, minimal charset (UTF-8), no special proxy. (The SSH agent client is uxagent.c.)
  */
 #include <strings.h>
 #include <stdlib.h>
@@ -41,15 +41,6 @@ bool BinarySink_put_wc_to_mb(BinarySink *bs, int codepage, const wchar_t *wcstr,
     return true;
 }
 
-/* SSH agent — not supported on the native port (yet). */
-agent_pending_query *agent_query(strbuf *in, void **out, int *outlen,
-                                 void (*callback)(void *, void *, int), void *cctx,
-                                 struct callback_set *cs)
-{ (void)in; (void)callback; (void)cctx; (void)cs; if (out) *out = NULL; if (outlen) *outlen = 0; return NULL; }
-void agent_cancel_query(agent_pending_query *q) { (void)q; }
-bool agent_exists(void) { return false; }
-Socket *agent_connect(Plug *plug) { (void)plug; return NULL; }
-
 /* No platform-specific proxy/subprocess: fall through to a normal direct connection. */
 Socket *platform_new_connection(SockAddr *addr, const char *hostname, int port,
                                 bool privport, bool oobinline, bool nodelay, bool keepalive,
@@ -73,8 +64,3 @@ void wingss_cleanup(void) {}
 
 /* retrieve_host_key lives in uxstore.c (shares the in-memory host-key cache with store_host_key). */
 const char *in_memory_key_data(const Filename *fn) { (void)fn; return 0; }
-
-/* Which SSH agent protocol endpoint to talk to (windows/agent-client.c; Pageant vs the Windows
- * OpenSSH named pipe). TConfiguration reads/writes it; the Unix agent client is still a stub. */
-#include "puttyexp.h"
-AuthAgentImplementation auth_agent_implementation = AAI_PAGEANT;

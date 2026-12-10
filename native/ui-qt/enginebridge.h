@@ -94,6 +94,8 @@ struct ConnectOptions
                                   // (SCP on a server whose shell locale is not UTF-8, or an FTP server
                                   // that does not announce UTF8, needs "on" for non-ASCII names.)
   std::string keyFile;            // SSH private key; `password` is then its passphrase
+                                  // A public key file (.pub) selects that key among the agent's.
+  bool useAgent = true;           // SSH: try the keys of the running ssh-agent first (also for the tunnel)
   // SSH tunnel (jump host): the session is opened through a local port forwarded by this SSH server.
   bool tunnel = false;
   std::string tunnelHost; int tunnelPort = 22;
@@ -119,6 +121,13 @@ struct PromptRequest
 // return true, or return false to cancel the login. If no callback is set, every field is answered
 // with the session password (headless tools).
 void setPromptCallback(const std::function<bool(const PromptRequest &, std::vector<std::string> & answers)> & cb);
+
+// The SSH agent socket to use instead of $SSH_AUTH_SOCK ("" = the environment's). A desktop may
+// not pass the variable to applications started from its menu. "~/" is the home directory.
+void setAgentSocket(const std::string & path);
+// The agent socket in effect ("" = none), and whether something is there to talk to.
+std::string agentSocket();
+bool agentAvailable();
 
 // Open a remote session (blocking) and make it the active one (a new tab).
 ConnectResult connect(const ConnectOptions & options);

@@ -171,11 +171,32 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
   syncTunnel();
   tabs->addTab(tnTab, "Tunnel");
 
+  //--- Authentication (SSH) ---
+  auto * auTab = new QWidget; auto * auLay = new QVBoxLayout(auTab);
+  auto * cbAgent = new QCheckBox("Attempt authentication using the SSH &agent"); cbAgent->setObjectName("useAgent");
+  cbAgent->setChecked(o.useAgent);
+  // also for the other protocols when they go through an SSH tunnel: the jump host is an SSH login
+  cbAgent->setEnabled(isSsh(o.protocol) || tnOn->isChecked());
+  QObject::connect(tnOn, &QCheckBox::toggled, &d, [=](bool on) { cbAgent->setEnabled(isSsh(o.protocol) || on); });
+  const QString agSock = u8(engine::agentSocket());
+  auto * auState = new QLabel(engine::agentAvailable() ? "An agent is running: " + agSock
+    : agSock.isEmpty() ? QString("No agent found: the SSH_AUTH_SOCK environment variable is not set. "
+                                 "You can enter the agent's socket in Preferences > Security.")
+    : "No agent found at " + agSock + ". You can enter the agent's socket in Preferences > Security.");
+  auState->setObjectName("agentState"); auState->setWordWrap(true);
+  auto * auHint = new QLabel("For SFTP and SCP sites, and for the SSH tunnel of any site. The keys held by the agent are "
+                             "tried before the private key file and the password. If the agent holds many keys and the server gives up "
+                             "(\"Too many authentication failures\"), enter the public key file (.pub) of the key "
+                             "to use as the site's private key: only that key is then requested from the agent.");
+  auHint->setWordWrap(true); auHint->setStyleSheet("color: gray;");
+  auLay->addWidget(cbAgent); auLay->addWidget(auState); auLay->addSpacing(8); auLay->addWidget(auHint); auLay->addStretch(1);
+  tabs->addTab(auTab, "Authentication");
+
   // open on the page that has something set
   tabs->setCurrentIndex(o.tunnel ? 2 : (o.proxyMethod != 0 ? 1 : 0));
   {
     bool okIdx = false; int forced = qEnvironmentVariable("WINSCP_ADVANCED_TAB").toInt(&okIdx);   // dev: render a given page
-    if (okIdx) tabs->setCurrentIndex(qBound(0, forced, 2));
+    if (okIdx) tabs->setCurrentIndex(qBound(0, forced, tabs->count() - 1));
   }
 
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -204,6 +225,7 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
   o.tunnelUser = s8(tnUser->text());
   o.tunnelPassword = s8(tnPass->text());
   o.tunnelKeyFile = s8(tnKey->text().trimmed());
+  o.useAgent = cbAgent->isChecked();
   return true;
 }
 
@@ -235,6 +257,7 @@ QString routeSummary(const engine::ConnectOptions & o)
   if (o.utf8Names == 1) parts << "UTF-8 names";
   else if (o.utf8Names == 2) parts << "non-UTF-8 names";
   if (o.serverCrLf && (o.protocol == engine::Protocol::Sftp || o.protocol == engine::Protocol::Scp)) parts << "CR/LF server";
+  if (!o.useAgent && (o.protocol == engine::Protocol::Sftp || o.protocol == engine::Protocol::Scp)) parts << "no SSH agent";
   return parts.join(" \xC2\xB7 ");
 }
 
@@ -264,6 +287,7 @@ bool loadSite(const QString & name, engine::ConnectOptions & o)
   QWidget * top = QApplication::activeWindow();
   o.password = s8(secrets::fromStored(s.value("pass").toString(), top, nullptr));
   o.keyFile = s8(s.value("keyFile").toString());
+  o.useAgent = s.value("useAgent", true).toBool();
   // Sites saved before 0.3 have no "tls" key (the Encryption choice was not stored): an HTTP-based
   // site on port 443 was necessarily meant as HTTPS.
   o.tls = s.contains("tls") ? s.value("tls").toBool()
@@ -318,6 +342,7 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
   s.setValue("user", u8(o.user));
   s.setValue("pass", pass);                  // as typed, or encrypted when a master password is set (secrets.h)
   s.setValue("keyFile", u8(o.keyFile));
+  s.setValue("useAgent", o.useAgent);
   s.setValue("tls", o.tls);
   s.setValue("ftpExplicitTls", o.ftpExplicitTls);
   s.setValue("ftpPassive", o.ftpPassive);

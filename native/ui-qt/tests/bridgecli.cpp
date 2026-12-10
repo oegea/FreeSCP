@@ -66,6 +66,8 @@ int main(int argc, char ** argv)
   if (opt.count("passive")) o.ftpPassive = (opt["passive"] != "0");
   if (opt.count("crlf")) o.serverCrLf = (opt["crlf"] != "0");
   if (opt.count("utf8")) o.utf8Names = (opt["utf8"] == "on") ? 1 : (opt["utf8"] == "off") ? 2 : 0;
+  if (opt.count("agent")) o.useAgent = (opt["agent"] != "0");          // agent=0: do not use the ssh-agent
+  if (opt.count("agentsock")) engine::setAgentSocket(opt["agentsock"]);   // instead of $SSH_AUTH_SOCK
   if (opt.count("tunnel"))
   {
     auto t = split(opt["tunnel"], ':');

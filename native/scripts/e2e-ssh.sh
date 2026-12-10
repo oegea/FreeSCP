@@ -18,6 +18,8 @@ else APP="$BUILD/ui-qt/winscp-qt"; fi
 H="${E2E_HARNESS:-$H}"; APP="${E2E_APP:-$APP}"
 RUN=(); [ -n "${E2E_RUN:-}" ] && read -r -a RUN <<< "$E2E_RUN"
 QPA="${E2E_QPA:-offscreen}"; QPAENV=(); [ "$QPA" != native ] && QPAENV=("QT_QPA_PLATFORM=$QPA")
+# the developer's own ssh-agent must not take part (its keys would be tried before every password)
+unset SSH_AUTH_SOCK SSH_AGENT_PID
 
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 BIG="$WORK/big ñ file 测试.bin"

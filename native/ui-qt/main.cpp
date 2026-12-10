@@ -136,7 +136,8 @@ int main(int argc, char ** argv)
     gParallelMax = s.value("prefs/parallelMax", 2).toInt();
     gAltColors = s.value("prefs/altColors", true).toBool();
     gCompareByTime = s.value("prefs/compareByTime", true).toBool();
-    gCompareBySize = s.value("prefs/compareBySize", false).toBool(); }
+    gCompareBySize = s.value("prefs/compareBySize", false).toBool();
+    engine::setAgentSocket(s8(s.value("ssh/agentSocket").toString())); }   // "" = $SSH_AUTH_SOCK
   engine::setTransferSettings(loadTransferSettings());   // text/binary, timestamps, masks, resume, speed limit
 
   QMainWindow window;
@@ -1533,7 +1534,7 @@ int main(int argc, char ** argv)
     QSettings().setValue("prefs/showHidden", on); });
 
   auto showPreferences = [&]{
-    QDialog d(&window); d.setWindowTitle("Preferences"); d.resize(520, 360);
+    QDialog d(&window); d.setWindowTitle("Preferences"); d.resize(540, 420);
     auto * outer = new QVBoxLayout(&d);
     auto * tabs = new QTabWidget; outer->addWidget(tabs, 1);
 
@@ -1592,7 +1593,24 @@ int main(int argc, char ** argv)
     refreshSec();
     QObject::connect(secBtn, &QPushButton::clicked, &d, [&d, refreshSec] { secrets::showMasterPasswordDialog(&d); refreshSec(); });
     auto * secBtnRow = new QHBoxLayout; secBtnRow->addWidget(secBtn); secBtnRow->addStretch(1);
-    secLay->addWidget(secState); secLay->addLayout(secBtnRow); secLay->addSpacing(8); secLay->addWidget(secHint); secLay->addStretch(1);
+    secLay->addWidget(secState); secLay->addLayout(secBtnRow); secLay->addSpacing(8); secLay->addWidget(secHint);
+    // SSH agent: which socket. Empty = the environment's SSH_AUTH_SOCK, which is right almost always.
+    auto * agBox = new QGroupBox("SSH agent");
+    auto * agLay = new QVBoxLayout(agBox);
+    auto * agRow = new QHBoxLayout;
+    auto * agEdit = new QLineEdit(QSettings().value("ssh/agentSocket").toString()); agEdit->setObjectName("agentSocket");
+    const QString envSock = qEnvironmentVariable("SSH_AUTH_SOCK");
+    agEdit->setPlaceholderText(envSock.isEmpty() ? "SSH_AUTH_SOCK is not set" : envSock);
+    agEdit->setClearButtonEnabled(true);
+    auto * agLabel = new QLabel("Agent &socket:"); agLabel->setBuddy(agEdit);
+    agRow->addWidget(agLabel); agRow->addWidget(agEdit, 1);
+    auto * agHint = new QLabel("FreeSCP uses the keys of the SSH agent you already run (ssh-agent, KeePassXC, 1Password, "
+                               "Secretive, gpg-agent\xE2\x80\xA6) and never starts one. Leave this empty to use the "
+                               "SSH_AUTH_SOCK environment variable; enter the socket's path if your agent uses another "
+                               "one, or if applications started from the desktop do not get the variable.");
+    agHint->setWordWrap(true); agHint->setStyleSheet("color: gray;");
+    agLay->addLayout(agRow); agLay->addWidget(agHint);
+    secLay->addSpacing(10); secLay->addWidget(agBox); secLay->addStretch(1);
     tabs->addTab(secTab, "Security");
     { bool okIdx = false; const int forced = qEnvironmentVariable("WINSCP_PREFS_TAB").toInt(&okIdx);   // dev: render a given page
       if (okIdx && forced >= 0 && forced < tabs->count()) tabs->setCurrentIndex(forced); }
@@ -1608,6 +1626,8 @@ int main(int argc, char ** argv)
     updates::setEnabled(cbUpd->isChecked());
     actHidden->setChecked(gShowHidden);
     QSettings s;
+    s.setValue("ssh/agentSocket", agEdit->text().trimmed());
+    engine::setAgentSocket(s8(agEdit->text().trimmed()));
     s.setValue("prefs/showHidden", gShowHidden); s.setValue("prefs/confirmDelete", gConfirmDelete);
     s.setValue("prefs/confirmOverwrite", gConfirmOverwrite); s.setValue("prefs/parallelMax", gParallelMax);
     s.setValue("prefs/altColors", gAltColors);
@@ -2195,9 +2215,12 @@ int main(int argc, char ** argv)
   };
   uiCmd["siteinfo"] = [&](const QStringList & a) {    // siteinfo|<name> : what loading the site gives (test data only)
     engine::ConnectOptions o; const bool ok = loadSite(a.value(0), o);
-    fprintf(stdout, "[site] %s ok=%d user=%s pass=<%s> proxypass=<%s> tunnelpass=<%s>\n", a.value(0).toUtf8().constData(), ok ? 1 : 0,
-            o.user.c_str(), o.password.c_str(), o.proxyPassword.c_str(), o.tunnelPassword.c_str());
+    fprintf(stdout, "[site] %s ok=%d user=%s pass=<%s> proxypass=<%s> tunnelpass=<%s> agent=%d\n", a.value(0).toUtf8().constData(), ok ? 1 : 0,
+            o.user.c_str(), o.password.c_str(), o.proxyPassword.c_str(), o.tunnelPassword.c_str(), o.useAgent ? 1 : 0);
     fflush(stdout);
+  };
+  uiCmd["agentinfo"] = [&](const QStringList &) {     // agentinfo : the SSH agent socket in effect
+    fprintf(stdout, "[agent] socket=<%s> available=%d\n", engine::agentSocket().c_str(), engine::agentAvailable() ? 1 : 0); fflush(stdout);
   };
   uiCmd["connectsite"] = [&](const QStringList & a) { // connectsite|<name> : as Tabs > Sites
     engine::ConnectOptions o; if (loadSite(a.value(0), o)) connectWith(o);

@@ -30,6 +30,12 @@
 #include <thread>
 #include <unistd.h>
 #include <sys/stat.h>
+extern "C" {
+// native/putty/src/uxagent.c
+void winscp_agent_set_socket(const char * path);
+char * winscp_agent_socket(void);       // malloc'ed, or NULL
+bool agent_exists(void);
+}
 
 void __fastcall PuttyInitialize();   // one-time PuTTY init (sk_init + appname)
 void __fastcall NeonInitialize();    // ne_sock_init (WebDAV/HTTP)
@@ -248,6 +254,8 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
     default:               d->FSProtocol = fsSFTPonly; break;
   }
   const bool ssh = (o.protocol == Protocol::Sftp || o.protocol == Protocol::Scp);
+  d->TryAgent = o.useAgent;     // the tunnel's session takes it from here (TSessionData::CreateTunnelData)
+  d->AgentFwd = false;          // no stream connection to the agent on this port (uxagent.c)
   if (ssh && !o.keyFile.empty())   // public-key auth: the password field is the key passphrase
   {
     UnicodeString passphrase = FromU8(o.password);
@@ -360,6 +368,28 @@ std::string homeDir()
   UnicodeString h = GetEnvironmentVariable(UnicodeString(L"HOME"));
   return ToU8(h.IsEmpty() ? UnicodeString(L"/") : h);
 }
+
+//--- SSH agent (native/putty/src/uxagent.c) ---
+void setAgentSocket(const std::string & path)
+{
+  std::string p = path;
+  while (!p.empty() && (p.back() == ' ' || p.back() == '\t')) p.pop_back();
+  while (!p.empty() && (p.front() == ' ' || p.front() == '\t')) p.erase(0, 1);
+  if (p == "~") p = homeDir();
+  else if (p.compare(0, 2, "~/") == 0) p = homeDir() + p.substr(1);
+  winscp_agent_set_socket(p.c_str());
+  LogLine("ssh-agent socket setting: " + (p.empty() ? std::string("(SSH_AUTH_SOCK)") : p));
+}
+
+std::string agentSocket()
+{
+  char * p = winscp_agent_socket();
+  std::string r = (p != nullptr) ? p : "";
+  free(p);
+  return r;
+}
+
+bool agentAvailable() { return agent_exists(); }
 
 std::string parentDir(const std::string & utf8Path)
 {
@@ -477,7 +507,7 @@ std::vector<DirEntry> listLocalDir(const std::string & utf8Path)
 ConnectResult connect(const ConnectOptions & o)
 {
   LogLine("connect(" + o.user + "@" + o.host + ":" + std::to_string(o.port) + " proto=" + std::to_string((int)o.protocol) +
-          " key=" + (o.keyFile.empty() ? "no" : "yes") + (o.tunnel ? " tunnel=" + o.tunnelUser + "@" + o.tunnelHost + ":" + std::to_string(o.tunnelPort) : std::string()) +
+          " key=" + (o.keyFile.empty() ? "no" : "yes") + " agent=" + (!o.useAgent ? "off" : agent_exists() ? "yes" : "none") + (o.tunnel ? " tunnel=" + o.tunnelUser + "@" + o.tunnelHost + ":" + std::to_string(o.tunnelPort) : std::string()) +
           (o.proxyMethod ? " proxy=" + std::to_string(o.proxyMethod) + ":" + o.proxyHost + ":" + std::to_string(o.proxyPort) : std::string()) + ") ...");
   ENGINE_LOCK;
   ConnectResult r;
@@ -607,6 +637,11 @@ ConnectResult connect(const ConnectOptions & o)
   {
     g_connecting = false;
     r.error = ExceptionToU8(E);
+    // The usual cause with an agent: it holds more keys than the server lets a client try.
+    if (o.useAgent && agent_exists() && (r.error.find("Too many authentication failures") != std::string::npos))
+      r.error += "\n\nThe SSH agent offered several keys and the server gave up before the right one. Enter the public "
+                 "key file (.pub) of the key to use as the site's private key, or turn off the SSH agent for this site "
+                 "(Advanced > Authentication).";
     if (g_active >= 0 && g_active < (int)g_sess.size()) RemoveTempKeys(g_sess[g_active]->tempKeys);
     DropActiveSession();   // remove the failed tab
     LogLine("  connect: FAILED: " + r.error);
