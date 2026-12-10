@@ -122,5 +122,12 @@ export E2E_LAN_IP="$LAN"
 export E2E_HAVE_KBDINT=$KBD
 EOF
 sleep 6
+# A read-only fixture for the Group column, in the sshd container's own file system (a bind mount
+# shows every file as owned by whoever looks): /opt/e2e-grp, a.txt and c.txt group "users", b.txt group "root".
+for i in $(seq 1 30); do
+  docker exec freescp-e2e-sshd sh -c 'id winscp >/dev/null 2>&1 && rm -rf /opt/e2e-grp && mkdir -p /opt/e2e-grp && cd /opt/e2e-grp &&
+    for f in a b c; do echo $f > $f.txt; done && chown -R winscp:users . && chgrp root b.txt && chmod 755 . && chmod 644 *.txt' 2>/dev/null && break
+  sleep 1
+done
 docker ps --format '{{.Names}}  {{.Status}}' | grep freescp-e2e
 echo "data: $D   lan ip: ${LAN:-none}   2FA servers: $([ $KBD = 1 ] && echo yes || echo 'no (asyncssh not available)')"

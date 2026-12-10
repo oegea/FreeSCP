@@ -8,6 +8,8 @@
 //---------------------------------------------------------------------------
 #include <cstdlib>
 #include <cstdio>
+#include <QScreen>
+#include <QGuiApplication>
 #include <QApplication>
 #include <QMainWindow>
 #include <QSplitter>
@@ -141,7 +143,13 @@ int main(int argc, char ** argv)
   // Scripted-UI commands (WINSCP_UITEST); each feature registers the ones that exercise it.
   std::map<QString, std::function<void(const QStringList &)>> uiCmd;
   window.setWindowTitle("FreeSCP");
-  window.resize(1100, 720);
+  // Wide enough for the six columns of a remote panel (Name ... Owner, Group) without a horizontal
+  // scroll bar; never larger than the screen it opens on. A saved geometry wins.
+  { QSize sz(1280, 760);
+    const QScreen * scr = QGuiApplication::primaryScreen();
+    if ((scr != nullptr) && (QGuiApplication::platformName() != "offscreen"))
+      sz = sz.boundedTo(scr->availableGeometry().size() - QSize(40, 60));
+    window.resize(sz); }
   { QSettings s;
     if (s.contains("win/geometry")) window.restoreGeometry(s.value("win/geometry").toByteArray()); }
 
@@ -2044,6 +2052,12 @@ int main(int argc, char ** argv)
   uiCmd["columns"] = [&](const QStringList & a) {     // columns|left : captions + every cell as shown
     fprintf(stdout, "[columns %s]\n", a.value(0).toUtf8().constData());
     for (const QString & line : side(a.value(0))->dumpColumns()) fprintf(stdout, "  %s\n", line.toUtf8().constData());
+    fflush(stdout);
+  };
+  uiCmd["fit"] = [&](const QStringList & a) {         // fit|left : do the columns fit in the panel (no horizontal scrolling)?
+    FilePanel * pn = side(a.value(0));
+    fprintf(stdout, "[fit %s] window=%d columns=%d viewport=%d overflow=%d\n", a.value(0).toUtf8().constData(),
+            window.width(), pn->columnsWidth(), pn->viewportWidth(), pn->horizontalOverflow());
     fflush(stdout);
   };
   uiCmd["status"] = [&](const QStringList & a) {      // status|left : the panel's status line

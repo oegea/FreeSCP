@@ -4,7 +4,7 @@
 //   [ directory v ] [open] [filter] | [back] [forward] | [parent] [root] [home] [refresh] | [find] [tree]
 //   [ Upload v ] [Edit] [X] [Properties] [New v] | [+] [-] [all]
 //   /full/path/of/the/directory                      <- caption, highlighted in the active panel
-//   Name | Size | Type | Changed                     (local)    Name | Size | Changed | Rights | Owner   (remote)
+//   Name | Size | Type | Changed                     (local)    Name | Size | Changed | Rights | Owner | Group   (remote)
 //   ...
 //   0 B of 12.3 KiB in 0 of 7                                   3 hidden
 //
@@ -14,6 +14,7 @@
 #define WINSCP_UIQT_FILEPANEL_H
 
 #include <QApplication>
+#include <QScrollBar>
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
@@ -89,6 +90,17 @@ inline QString formatPanelTime(std::int64_t engineSecs, bool hasSeconds)
   return QLocale::system().toString(dt.date(), datePattern) + " " + QLocale::system().toString(dt.time(), hasSeconds ? timeLong : timeShort);
 }
 
+// The width the Changed column needs to show a whole timestamp (with seconds) in the application's
+// font and the system's date format: "10 Dec 2026 10:53:24" is wider than "10/12/2026 10:53:24".
+inline int panelTimeWidth()
+{
+  const QString datePattern = u8(panellogic::fourDigitYear(s8(QLocale::system().dateFormat(QLocale::ShortFormat))));
+  const QString timeLong = u8(panellogic::withSeconds(s8(QLocale::system().timeFormat(QLocale::ShortFormat))));
+  const QDateTime dt(QDate(2028, 9, 28), QTime(20, 58, 58));
+  const QString sample = QLocale::system().toString(dt.date(), datePattern) + " " + QLocale::system().toString(dt.time(), timeLong);
+  return QFontMetrics(QApplication::font()).horizontalAdvance(sample) + 16;     // + the cell's margins
+}
+
 // The caption above the list: shows the path; a click turns it into an edit box.
 class PathCaption : public QStackedWidget
 {
@@ -141,7 +153,7 @@ private:
 class FilePanel : public QWidget
 {
 public:
-  enum Column { ColName, ColSize, ColType, ColChanged, ColRights, ColOwner };
+  enum Column { ColName, ColSize, ColType, ColChanged, ColRights, ColOwner, ColGroup };
 
   std::function<void()> onActivated;
   std::function<void()> onStatusChanged;
@@ -541,7 +553,8 @@ public:
                         c = (sa < sb) ? -1 : (sa > sb) ? 1 : 0; break; }
         case ColChanged: c = (a.mtimeSecs < b.mtimeSecs) ? -1 : (a.mtimeSecs > b.mtimeSecs) ? 1 : 0; break;
         case ColRights: c = QString::compare(u8(a.rights), u8(b.rights)); break;
-        case ColOwner: c = QString::compare(u8(a.owner), u8(b.owner)); break;
+        case ColOwner: c = QString::compare(ownerOf(a), ownerOf(b)); break;
+        case ColGroup: c = QString::compare(u8(a.groupName), u8(b.groupName)); break;
         case ColType: c = QString::compare(typeOf(a), typeOf(b), Qt::CaseInsensitive); break;
         default: break;
       }
@@ -581,7 +594,8 @@ public:
           case ColType: it = new QStandardItem(typeOf(e)); break;
           case ColChanged: it = new QStandardItem(e.isParent ? QString() : formatPanelTime(e.mtimeSecs, e.mtimeHasSeconds)); break;
           case ColRights: it = new QStandardItem(u8(e.rights)); break;
-          case ColOwner: it = new QStandardItem(u8(e.ownerName.empty() ? e.owner : e.ownerName)); break;
+          case ColOwner: it = new QStandardItem(ownerOf(e)); break;
+          case ColGroup: it = new QStandardItem(u8(e.groupName)); break;
         }
         row << it;
       }
@@ -684,6 +698,10 @@ public:
     }
     return out;
   }
+  // Do the columns fit in the panel? (the last one stretches, so it counts with its default width)
+  int columnsWidth() const { int w = 0; for (int i = 0; i < (int)FColumns.size(); ++i) w += (i + 1 < (int)FColumns.size()) ? FView->columnWidth(i) : defaultWidth(FColumns[i]); return w; }
+  int viewportWidth() const { return FView->viewport()->width(); }
+  int horizontalOverflow() const { return FView->horizontalScrollBar()->maximum(); }
   // Column captions and every cell as shown (for scripted UI checks of the layout).
   QStringList dumpColumns() const {
     QStringList out;
@@ -847,23 +865,26 @@ private:
     else { QString nm = u8(e.name); const QString before = FPath; navigate(u8(engine::joinPath(s8(FPath), e.name))); if (FPath != before && onEnterDir) onEnterDir(nm); }
   }
 
+  // The Owner column: the owner alone (the group has its own column, as in WinSCP's uvOwner / uvGroup).
+  static QString ownerOf(const engine::DirEntry & e) { return u8(e.ownerName.empty() ? e.owner : e.ownerName); }
+
   static QString columnTitle(Column c)
   {
     switch (c) { case ColName: return "Name"; case ColSize: return "Size"; case ColType: return "Type";
-                 case ColChanged: return "Changed"; case ColRights: return "Rights"; case ColOwner: return "Owner"; }
+                 case ColChanged: return "Changed"; case ColRights: return "Rights"; case ColOwner: return "Owner"; case ColGroup: return "Group"; }
     return QString();
   }
   static int defaultWidth(Column c)
   {
-    switch (c) { case ColName: return 190; case ColSize: return 72; case ColType: return 118;
-                 case ColChanged: return 132; case ColRights: return 80; case ColOwner: return 70; }
+    switch (c) { case ColName: return 180; case ColSize: return 72; case ColType: return 118;
+                 case ColChanged: return qMax(132, panelTimeWidth()); case ColRights: return 80; case ColOwner: return 66; case ColGroup: return 60; }
     return 80;
   }
-  // WinSCP's default columns: local = Name, Size, Type, Changed; remote = Name, Size, Changed, Rights, Owner.
+  // WinSCP's default columns: local = Name, Size, Type, Changed; remote = Name, Size, Changed, Rights, Owner, Group.
   void configureColumns()
   {
     FConfiguring = true;
-    FColumns = FRemote ? std::vector<Column>{ ColName, ColSize, ColChanged, ColRights, ColOwner }
+    FColumns = FRemote ? std::vector<Column>{ ColName, ColSize, ColChanged, ColRights, ColOwner, ColGroup }
                        : std::vector<Column>{ ColName, ColSize, ColType, ColChanged };
     FModel->removeRows(0, FModel->rowCount());
     FModel->setColumnCount((int)FColumns.size());

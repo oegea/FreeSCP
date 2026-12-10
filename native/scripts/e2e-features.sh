@@ -688,13 +688,20 @@ if want panels; then
   N="nav|left|$PL;nav|right|$RP"
 
   gui $AC WINSCP_UITEST="$N;columns|left;columns|right;status|left;status|right;mainstatus"
-  chk "columns: local = Name, Size, Type, Changed; remote = Name, Size, Changed, Rights, Owner" \
-      "[ $RC -eq 0 ] && ghas '^  Name | Size | Type | Changed\$' && ghas '^  Name | Size | Changed | Rights | Owner\$'"
+  chk "columns: local = Name, Size, Type, Changed; remote = Name, Size, Changed, Rights, Owner, Group" \
+      "[ $RC -eq 0 ] && ghas '^  Name | Size | Type | Changed\$' && ghas '^  Name | Size | Changed | Rights | Owner | Group\$'"
   chk "Type column: parent row, folders, links, files" \
       "ghas '^  \\.\\. |  | Parent directory | \$' && ghas '^  dirA |  | File folder | ' && ghas '^  lnk | .* | Symbolic link | ' && ghas '^  big.bin | .* | [A-Za-z].* | '"
-  chk "remote rows show size, rights and owner; the link is a link" "ghas '^  r1.txt | 3 B | .* | rw-r--r-- | winscp\$' && [ -n \"\$(cell right rl 3)\" ]"
+  chk "remote rows show size, rights, owner and group; the link is a link" "ghas '^  r1.txt | 3 B | .* | rw-r--r-- | winscp | [A-Za-z0-9_-][A-Za-z0-9_-]*\$' && [ -n \"\$(cell right rl 3)\" ]"
   chk "status lines: '<selected> of <total> in <n> of <count>'" "ghas '^\\[status left\\] 0 B of .* in 0 of 9 || \$' && ghas '^\\[status right\\] 0 B of .* in 0 of 4 || \$'"
   chk "main status bar: protocol, lock, session time" "ghas \"^\\[mainstatus\\] protocol='SFTP-[0-9]*' encrypted=1 time='0:00:0[0-9]'\""
+
+  # a first start (no saved geometry): the default window
+  defaults delete com.winscp-native-port-test.WinSCP >/dev/null 2>&1; rm -rf "$HOME/.config/WinSCP-native-port-test" 2>/dev/null
+  gui $AC WINSCP_UITEST="$N;wait|200;fit|left;fit|right"
+  FR="$(grep -a '^\[fit right\]' "$GO")"
+  chk "default window: every column of both panels fits, no horizontal scrolling ($FR)" \
+      "ghas '^\[fit left\] .* overflow=0\$' && ghas '^\[fit right\] .* overflow=0\$' && [ \"\$(echo \"\$FR\" | sed 's/.*columns=\([0-9]*\) viewport=\([0-9]*\).*/\1 \2/' | awk '{print (\$1 <= \$2)}')\" = 1 ]"
 
   gui $AC WINSCP_UITEST="$N;select|left|a.txt;xfer|left;waitidle;columns|left;columns|right"
   LT="$(cell left a.txt 4)"; RT="$(cell right a.txt 3)"
@@ -705,11 +712,11 @@ if want panels; then
   chk "after the session is closed the right panel is a local panel again and the status bar is empty" \
       "ghas \"^\\[mainstatus\\] protocol='' encrypted=0 time=''\" && ghas '^  Name | Size | Type | Changed\$' && ! ghas 'Rights'"
   gui WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp WINSCP_UITEST="mainstatus;columns|right"
-  chk "ftp session: status bar says FTP, not encrypted; remote columns" "ghas \"protocol='FTP' encrypted=0\" && ghas '^  Name | Size | Changed | Rights | Owner\$'"
+  chk "ftp session: status bar says FTP, not encrypted; remote columns" "ghas \"protocol='FTP' encrypted=0\" && ghas '^  Name | Size | Changed | Rights | Owner | Group\$'"
   gui WINSCP_AUTOCONNECT=127.0.0.1:2121:winscp:winscp123:ftp WINSCP_AC_TLS=explicit WINSCP_UITEST="mainstatus"
   chk "ftps session: status bar shows it as encrypted" "ghas \"protocol='FTP' encrypted=1\""
   gui WINSCP_AUTOCONNECT=127.0.0.1:8087:winscp:winscp123:dav WINSCP_UITEST="mainstatus;columns|right;status|right"
-  chk "webdav session: status bar, columns and status line" "ghas \"protocol='WebDAV' encrypted=0\" && ghas '^  Name | Size | Changed | Rights | Owner\$' && ghas '^\\[status right\\] 0 B of '"
+  chk "webdav session: status bar, columns and status line" "ghas \"protocol='WebDAV' encrypted=0\" && ghas '^  Name | Size | Changed | Rights | Owner | Group\$' && ghas '^\\[status right\\] 0 B of '"
   gui WINSCP_AUTOCONNECT=127.0.0.1:9101:minioadmin:minioadmin123:s3 WINSCP_UITEST="nav|right|/testbucket;mkdir|right|e2e-gdel;print|right;select|right|e2e-gdel;delete|right;print|right;mainstatus"
   chk "s3 session: a directory created in the panel can be deleted from it" "ghas \"protocol='S3'\" && [ \$(gcount '^    e2e-gdel/ \\|^  \\* e2e-gdel/ ') = 1 ]"
 
@@ -751,6 +758,15 @@ if want panels; then
       "echo \"\$S1\" | grep -q '^dir.txt/,dirA/,.*,big.bin,\$' && echo \"\$S2\" | grep -q '^dirA/,dir.txt/,big.bin,'"
   gui WINSCP_UITEST="nav|left|$PL;sort|left|3;print|left"
   chk "sort by the Changed column (the oldest file first)" "[ \"\$(names left | cut -d, -f3)\" = a.txt ]"
+  # Group column: the fixture servers.sh creates in the sshd container (a.txt, c.txt: group users; b.txt: group root)
+  gui $AC WINSCP_UITEST="nav|right|/opt/e2e-grp;columns|right;sort|right|5;print|right"
+  G1="$(names right)"; GB="$(cell right b.txt 6)"; GA="$(cell right a.txt 6)"
+  gui $AC WINSCP_UITEST="nav|right|/opt/e2e-grp;sort|right|5;sort|right|5;print|right"
+  G2="$(names right)"
+  if echo "$G1" | grep -q 'a.txt'; then
+    chk "Group column: each file shows its own group ($GA / $GB), and the panel sorts by it both ways ($G1 $G2)" \
+        "[ \"\$GA\" = users ] && [ \"\$GB\" = root ] && [ \"\$G1\" = 'b.txt,a.txt,c.txt,' ] && [ \"\$G2\" = 'c.txt,a.txt,b.txt,' ]"
+  else skip "the Group column fixture /opt/e2e-grp is not on the SSH server (servers.sh up creates it)"; fi
 
   echo "== panels: navigation, recent directories, bookmarks"
   gui WINSCP_UITEST="nav|left|$PL;nav|left|$PL/dirA;up|left;back|left;print|left;recent|left;forward|left;print|left"
