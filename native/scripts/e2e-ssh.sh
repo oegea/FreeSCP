@@ -68,9 +68,13 @@ check "unwritable INI does not abort the connection" $r
 
 echo "== Qt GUI ($QPA)"
 rm -rf /tmp/dlq
-env ${QPAENV[@]+"${QPAENV[@]}"} WINSCP_NO_AUTOLOGIN=1 WINSCP_SHOT="${E2E_SHOT:-$WORK/gui.png}" \
+# The app is told to wait for the queue ("waitidle"). It used to be given 3 s (WINSCP_AUTOXFER with
+# WINSCP_SHOT) and was closed in the middle of the 20 MB file whenever the machine was busy.
+mkdir -p /tmp/dlq
+env ${QPAENV[@]+"${QPAENV[@]}"} WINSCP_NO_AUTOLOGIN=1 \
   "WINSCP_AUTOCONNECT=$HOST:$PORT:$USER_:$PASS:sftp" \
-  "WINSCP_AUTOXFER=xfer-up.txt,$(basename "$BIG"),tree" ${RUN[@]+"${RUN[@]}"} "$APP" > "$WORK/gui.txt" 2>&1; RC=$?
+  "WINSCP_UITEST=nav|left|/tmp/dlq;select|right|xfer-up.txt, $(basename "$BIG"), tree;xfer|right;waitidle;shot|${E2E_SHOT:-$WORK/gui.png}" \
+  ${RUN[@]+"${RUN[@]}"} "$APP" > "$WORK/gui.txt" 2>&1; RC=$?
 { [ $RC -eq 0 ] && cmp -s "$BIG" "/tmp/dlq/$(basename "$BIG")" && diff -r "$WORK/tree" /tmp/dlq/tree > /dev/null 2>&1; } && r=ok || { r=no; tail -12 "$WORK/gui.txt"; }
 check "connect + 3-item queued download over parallel connections, exit 0 (got $RC)" $r
 

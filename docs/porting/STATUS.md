@@ -1396,7 +1396,7 @@ Same pipeline as 0.4.1 (workflows started by hand on `main`, then the tag).
   in the container. The x86-64 AppImage ran natively in CI only (see 0.4.1).
 - Website (`gh-pages`): version strings. Issue #1 answered with the release.
 
-## Properties: owner and group as in WinSCP (2026-12-10, version 0.5.1 - not released yet)
+## Properties: owner and group as in WinSCP; three FTP crashes (2026-12-10, released as 0.5.1)
 The Properties dialog now follows `source/forms/Properties.cpp` (`LoadRemoteToken`,
 `StoreRemoteToken`) and `CustomScpExplorer.cpp` (how the lists are collected):
 - Owner and Group are editable drop-down lists of the users / groups the session knows (the server's
@@ -1472,7 +1472,23 @@ before the slow app had started to watch. `panels tunnel` again, twice, at load 
 failed both times (306, 177 cs); the keep checks all passed once, and another keep check
 ("without 'Update subdirectories'...") failed once. The same build measured on macOS: 15 cs
 natively, 23 cs under Rosetta - the 0.5.0 figures (14 / 23), so the CPU use has not changed.
-The native x86-64 CI runner is the verdict for that platform; not run yet.
+The native x86-64 CI runner is the verdict for that platform: **549/549** there (see the release).
 Not tested: side by side with WinSCP on Windows; an SFTP server of version 4+ (names sent as
-names); opening the drop-down with the mouse (the checks fill and read the field); GitHub CI, the
-signed bundle and the AppImages for this tree (nothing is pushed).
+names); opening the drop-down with the mouse (the checks fill and read the field).
+
+### Release v0.5.1 (2026-12-10)
+Same pipeline as 0.5.0.
+- CI on `main` and again on the tag (native runners): Linux x86-64 unit 4/4, `e2e-ssh.sh` ALL OK,
+  `e2e-features.sh` **549/549** (so the amd64 failures under emulation were the emulation);
+  aarch64 and the macOS universal build: success.
+- macOS: CI bundle signed + notarized with `release-macos.sh 0.5.1`. Signed app: `e2e-ssh.sh`
+  ALL OK 3/3 natively and 3/3 under Rosetta; a group change through Properties as root on both.
+  The zip downloaded back from GitHub: 0.5.1, `spctl` accepted, ticket stapled.
+- The published aarch64 AppImage (extracted, offscreen, Docker): group change through Properties
+  as root. FTP was not exercised from that container. x86-64 AppImage: native CI only.
+- Website (`gh-pages`): version strings.
+
+`e2e-ssh.sh`, found during this release: its GUI check gave the app a fixed 3 s
+(`WINSCP_AUTOXFER` + `WINSCP_SHOT`) and failed 4 times in 6 on a busy machine, the app being closed
+in the middle of the 20 MB file (a `.filepart` left behind). It now drives the same transfer with
+`WINSCP_UITEST` and `waitidle`. With the queue waited for, the signed app was right 12 times in 12.
