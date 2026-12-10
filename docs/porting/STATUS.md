@@ -1289,3 +1289,21 @@ running on the machine (load average ~25). The tunnel section passed 6 times in 
 the check passed in every other run of the day; not reproduced, cause unknown.
 Screens checked under Xvfb on Linux arm64 at 1440 and 1280 px wide: no horizontal scrolling, whole
 timestamps. The two Linux skips are the old ones (`docker exec` from inside the test container).
+
+### Release v0.4.1 (2026-12-10)
+Same pipeline as 0.2.0-0.4.0. The workflows do not run on `main`: started by hand
+(`gh workflow run`) before tagging.
+- CI on `main` (native runners): macOS universal bundle built; Linux x86-64 unit 4/4, `e2e-ssh.sh`
+  ALL OK, `e2e-features.sh` **468/468**, AppImage smoke test; aarch64 unit + `e2e-ssh.sh` + AppImage
+  smoke. The tag build repeated all of it (468/468) and attached both AppImages.
+- macOS: the CI bundle (official Qt 6.8.3, macos-15) signed + notarized with `release-macos.sh 0.4.1`.
+  Signed app: `e2e-ssh.sh` ALL OK natively and under Rosetta (`E2E_QPA=native`), and a scripted
+  native run on both architectures of the remote panel (six columns, the group of each file, sort by
+  Group, nothing to scroll). The zip downloaded back from GitHub: 0.4.1, `spctl` accepted, ticket
+  stapled.
+- The published aarch64 AppImage, downloaded and run under Xvfb in Docker against the SFTP test
+  server: Group column shown, whole timestamps, no horizontal scrolling. The x86-64 AppImage cannot
+  be started in Docker's emulation on Apple Silicon (`Exec format error` on its static-pie runtime);
+  it ran natively in CI only.
+- Website (`gh-pages`): version strings. The screenshot is still the 0.4.0 one (no Group column).
+
