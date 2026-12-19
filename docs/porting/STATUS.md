@@ -2,7 +2,7 @@
 
 Update this whenever a target starts/stops building. Verify by actually building.
 
-_Last updated: 2026-12-10 — **v0.5.0**: ssh-agent (`SSH_AUTH_SOCK`) for SFTP / SCP / tunnels; 0.4.1 the same day: Group column, wider default window (see the last sections)._
+_Last updated: 2026-12-19 — **v0.5.2**: Open Terminal logs in with the session's key (.ppk converted), jump host key, one Terminal window on macOS; a site keeps its remote / local directories (GitHub issue #2; see the last section)._
 
 _Previous header:_ Last updated: 2026-11-25 — **v0.4.0** released: engine at WinSCP stable `b56534410` (6.7.1 + issues 2487, 2489, 2492); UI fidelity round - WinSCP-style panels, Properties with owner/group, links, duplicate / move to, filter, reconnect, keep remote directory up to date, editor, master password (see the last sections).
 
@@ -1493,7 +1493,7 @@ Same pipeline as 0.5.0.
 in the middle of the 20 MB file (a `.filepart` left behind). It now drives the same transfer with
 `WINSCP_UITEST` and `waitidle`. With the queue waited for, the signed app was right 12 times in 12.
 
-## Open Terminal logs in like the session; a site's directories (2026-12-18, GitHub issue #2, unreleased)
+## Open Terminal logs in like the session; a site's directories (2026-12-18, GitHub issue #2, released as 0.5.2)
 Reported: with a site that logs in by private key, Commands > Open Terminal asked for a password,
 and Terminal opened two windows.
 - **Open Terminal** now passes the session's key to `ssh` (`-i <key> -o IdentitiesOnly=yes`). OpenSSH
@@ -1539,3 +1539,16 @@ and Terminal opened two windows.
   through a jump host with its own key; no key or script left.
   Not verified automatically: the single Terminal window (needs Terminal.app on screen) and the
   passphrase dialog of Open Terminal.
+
+### Release v0.5.2 (2026-12-19)
+Same pipeline as 0.5.1 (workflows started by hand on `main`, then the tag).
+- CI on `main` and again on the tag (native runners): Linux x86-64 unit 4/4, `e2e-ssh.sh` ALL OK,
+  `e2e-features.sh` **567/567** (section `terminal` included); aarch64 unit + `e2e-ssh.sh` + AppImage;
+  the macOS universal build: success.
+- macOS: CI bundle (0.5.2, x86_64 + arm64) signed + notarized with `release-macos.sh 0.5.2`
+  (notary: Accepted; stapled). Signed app: `e2e-ssh.sh` ALL OK natively and under Rosetta
+  (`E2E_QPA=native`). The zip downloaded back from GitHub: identical to the signed one, 0.5.2,
+  `spctl` accepted (Notarized Developer ID), ticket validated, `codesign --verify --deep --strict` OK.
+- Website (`gh-pages`): version strings.
+- Not done for this release: the published AppImages run outside CI; Open Terminal on screen with
+  the signed app (single window, passphrase dialog).
