@@ -53,6 +53,8 @@ static engine::DirEntry D(const char * name) { engine::DirEntry e; e.name = name
 static std::string J(const std::vector<std::string> & v) { std::string s; for (auto & x : v) s += x + ","; return s; }
 
 #include "versioncmp.h"
+#include "../launcherenv.h"
+#include "../externaleditor.h"
 static int versionTests()
 {
   int bad = 0;
@@ -360,6 +362,55 @@ int main()
   testEditorLogic();
   testTerminalLogic();
   if (versionTests() != 0) return 1;
+  //--- externaleditor: WinSCP's editor list ---
+  {
+    using namespace exteditor;
+    assert(maskMatches("*.*", "README") && maskMatches("*.*", "a.txt"));
+    assert(maskMatches("*.txt; *.HTML", "index.html") && !maskMatches("*.txt;*.html", "a.php"));
+    assert(maskMatches("Makefile, *.c", "makefile") && maskMatches("a?c", "abc") && !maskMatches("a?c", "ac"));
+    assert(!maskMatches("", "a.txt") && !maskMatches(" ; ", "a.txt"));
+    std::vector<Editor> list(2);
+    list[0].kind = External; list[0].command = "bbedit"; list[0].mask = "*.php;*.html";
+    list[1].kind = Internal; list[1].mask = "*.*";
+    assert(forFile(list, "x.php") == &list[0] && forFile(list, "notes.txt") == &list[1]);
+    list[1].mask = "*.txt"; assert(forFile(list, "img.png") == nullptr);
+    assert(splitCommand("  \"/Applications/My Editor.app\"  -n  !.! ") == std::vector<std::string>({ "/Applications/My Editor.app", "-n", "!.!" }));
+    assert(splitCommand("\"a \\\" b\"") == std::vector<std::string>({ "a \" b" }));
+    assert(splitCommand("x \"\"") == std::vector<std::string>({ "x", "" }));
+    std::string prog; std::vector<std::string> args;
+    // file appended when the command has no !.!
+    assert(commandFor("wine \"C:\\Program Files\\Notepad++\\notepad++.exe\"", "/tmp/a b.txt", false, prog, args));
+    assert(prog == "wine" && args == std::vector<std::string>({ "C:\\Program Files\\Notepad++\\notepad++.exe", "/tmp/a b.txt" }));
+    // !.! replaced, also inside a word
+    assert(commandFor("code --goto !.!:1", "/tmp/x.c", false, prog, args) && prog == "code" && args == std::vector<std::string>({ "--goto", "/tmp/x.c:1" }));
+    // a macOS application bundle: open -a, in the running application
+    assert(commandFor(quoteIfNeeded("/Applications/BBEdit.app/"), "/tmp/f.php", true, prog, args));
+    assert(prog == "open" && args == std::vector<std::string>({ "-a", "/Applications/BBEdit.app", "/tmp/f.php" }));
+    assert(commandFor("/opt/My.app", "/tmp/f", false, prog, args) && prog == "/opt/My.app");   // not on Linux
+    std::string err; assert(!commandFor("   ", "/tmp/f", true, prog, args, &err) && !err.empty());
+    assert(quoteIfNeeded("/a b/\"c\"") == "\"/a b/\\\"c\\\"\"" && quoteIfNeeded("/usr/bin/vi") == "/usr/bin/vi");
+    assert(splitCommand(quoteIfNeeded("/a b/\"c\"")) == std::vector<std::string>({ "/a b/\"c\"" }));
+    assert(describe(Editor()) == "Internal editor");
+  }
+
+  //--- launcherenv: the AppImage's saved variables come back (and only those) ---
+  {
+    setenv("LD_LIBRARY_PATH", "/bundle/usr/lib:/opt/my lib", 1);
+    setenv("FREESCP_SAVED_LD_LIBRARY_PATH", "1:/opt/my lib", 1);
+    setenv("QT_PLUGIN_PATH", "/bundle/usr/plugins", 1);
+    setenv("FREESCP_SAVED_QT_PLUGIN_PATH", "0:", 1);
+    unsetenv("QT_QPA_PLATFORM_PLUGIN_PATH"); unsetenv("FREESCP_SAVED_QT_QPA_PLATFORM_PLUGIN_PATH");
+    assert(launcherenv::restore() == 2);
+    assert(std::string(getenv("LD_LIBRARY_PATH")) == "/opt/my lib");
+    assert(getenv("QT_PLUGIN_PATH") == nullptr);
+    assert(getenv("FREESCP_SAVED_LD_LIBRARY_PATH") == nullptr && getenv("FREESCP_SAVED_QT_PLUGIN_PATH") == nullptr);
+    setenv("LD_LIBRARY_PATH", "/mine", 1);
+    assert(launcherenv::restore() == 0);                  // not an AppImage: nothing changes
+    assert(std::string(getenv("LD_LIBRARY_PATH")) == "/mine");
+    setenv("FREESCP_SAVED_LD_LIBRARY_PATH", "1:", 1);     // was set, empty
+    assert(launcherenv::restore() == 1 && std::string(getenv("LD_LIBRARY_PATH")).empty());
+    unsetenv("LD_LIBRARY_PATH");
+  }
   //--- splitLines ---
   {
     bool crlf = true;

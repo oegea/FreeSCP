@@ -91,10 +91,18 @@ Terminal=false
 X-AppImage-Payload-License=GPL-3.0
 EOF
 
+# The variables pointed into the bundle are saved first (FREESCP_SAVED_<name> = "1:<value>", or "0:"
+# when unset): FreeSCP puts them back once it has started (native/ui-qt/launcherenv.h), so the
+# programs it opens - a terminal, an editor, the browser - load their own libraries and Qt, not
+# the bundle's. No empty LD_LIBRARY_PATH entry when it was unset: that would mean "the current
+# directory" to the dynamic loader.
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
-export LD_LIBRARY_PATH="$HERE/usr/lib:${LD_LIBRARY_PATH}"
+for v in LD_LIBRARY_PATH QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH; do
+  if eval "[ -n \"\${$v+set}\" ]"; then eval "export FREESCP_SAVED_$v=\"1:\$$v\""; else export "FREESCP_SAVED_$v=0:"; fi
+done
+export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export QT_PLUGIN_PATH="$HERE/usr/plugins"
 export QT_QPA_PLATFORM_PLUGIN_PATH="$HERE/usr/plugins/platforms"
 exec "$HERE/usr/bin/winscp-qt" "$@"

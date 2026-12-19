@@ -28,7 +28,10 @@ TOptions * __fastcall GetGlobalOptions() { return nullptr; }
 //--- Interface.h: GUI hooks — no-ops headless ---
 void * __fastcall BusyStart() { return nullptr; }
 void __fastcall BusyEnd(void *) {}
-bool __fastcall ProcessGUI(bool) { return false; }
+// The engine calls ProcessGUI() about every 100 ms while it waits (for the network, mostly). A GUI
+// sets FreeSCPGuiPump (engine::setGuiPump) to keep its windows alive meanwhile; headless, unset.
+void (*FreeSCPGuiPump)() = nullptr;
+bool __fastcall ProcessGUI(bool) { if (FreeSCPGuiPump != nullptr) FreeSCPGuiPump(); return false; }
 void SystemRequired() {}
 void __fastcall CopyToClipboard(UnicodeString) {}
 bool __fastcall TextFromClipboard(UnicodeString &, bool) { return false; }

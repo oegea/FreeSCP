@@ -2,7 +2,9 @@
 
 Update this whenever a target starts/stops building. Verify by actually building.
 
-_Last updated: 2026-12-19 — **v0.5.2**: Open Terminal logs in with the session's key (.ppk converted), jump host key, one Terminal window on macOS; a site keeps its remote / local directories (GitHub issue #2; see the last section)._
+_Last updated: 2026-12-19 — **v0.6.0**: SSH host keys verified and remembered as in WinSCP (security fix: unknown keys were accepted), parallel connections / reconnects pinned to the verified key; Connecting window with Cancel and an interface that keeps painting while the engine waits; WinSCP's automatic reconnect (Preferences > Endurance), server response timeout and keepalives per site; Preferences > Editors (external editors for F4) (see the last section)._
+
+_Previous header:_ Last updated: 2026-12-19 — **v0.5.2**: Open Terminal logs in with the session's key (.ppk converted), jump host key, one Terminal window on macOS; a site keeps its remote / local directories (GitHub issue #2; see the last section)._
 
 _Previous header:_ Last updated: 2026-11-25 — **v0.4.0** released: engine at WinSCP stable `b56534410` (6.7.1 + issues 2487, 2489, 2492); UI fidelity round - WinSCP-style panels, Properties with owner/group, links, duplicate / move to, filter, reconnect, keep remote directory up to date, editor, master password (see the last sections).
 
@@ -1552,3 +1554,46 @@ Same pipeline as 0.5.1 (workflows started by hand on `main`, then the tag).
 - Website (`gh-pages`): version strings.
 - Not done for this release: the published AppImages run outside CI; Open Terminal on screen with
   the signed app (single window, passphrase dialog).
+
+## 0.6.0 — host keys, Connecting window, automatic reconnect, external editors (2026-12-19)
+**The server's host key was never verified** before this version (security fix), implemented
+following WinSCP's own code.
+- **Host keys** (`native/core/UnixHostKeys.cpp`): `retrieve_host_key` / `store_host_key` on the
+  engine's storage (`[SshHostKeys]`, PuTTY's value names - the INI lines WinSCP writes). The old
+  in-memory table in `uxstore.c` returned "found" / "not found" the wrong way round and the bridge
+  only asked about *changed* keys, so unknown keys were accepted silently. Now: unknown key ->
+  WinSCP's question (Accept / Connect Once / Cancel); another key -> "Potential security breach"
+  (Update / Add / Connect Once / Cancel, Cancel by default); nobody to ask -> refused. FTPS
+  certificates: Yes / No (once) / Cancel. Parallel transfer connections and reconnects use the
+  fingerprint the session verified (`FillSessionDataForCode` -> `SessionData->HostKey`) and never ask.
+- **Engine questions** (`engine::ServerQuery`, `askQuery` in `uicommon.h`): the engine's buttons
+  with its aliases, timed questions with a countdown on the default button, questions answered by
+  the engine's timer (data arrives again). On a worker thread a timed question is answered as an
+  untouched WinSCP dialog would (timeout answer), reconnecting for at most "Keep reconnecting for"
+  (2 min when unlimited, unattended).
+- **Connecting window** (`connectwindow.h`): the engine's steps, elapsed time, Cancel (aborts the
+  connection from the GUI pump, as WinSCP's `CheckCancel`). **GUI pump**: `::ProcessGUI()` serves
+  Qt events while the engine waits on the UI thread; engine calls from inside it are logged as
+  `REENTRANT` (tests check none) and the UI defers work with `afterEngine`.
+- **Automatic reconnect**: WinSCP's error with "Reconnect" pressed after a countdown, repeated while
+  within "Keep reconnecting for"; `engine::idle()` (`TTerminal::Idle`: keepalives, noticing a closed
+  connection) from a 1 s timer; a lost background tab gets a warning icon and reconnects when
+  opened. Preferences > **Endurance** (during transfer 5 s, while idle 9 s, stalls 60 s, keep
+  reconnecting for Unlimited); Advanced Site Settings > Connection: **server response timeout**
+  (15 s) and **keepalives** (SSH off / null packets / dummy commands; FTP off / dummy / + listing).
+  Max parallel transfers 1-9 as in WinSCP.
+- **Preferences > Editors** (`externaleditor.h`, a user's request): WinSCP's editor list - internal
+  editor, external editor (command line; `!.!` is the file, appended when missing; a macOS `.app`
+  is started with `open -a`), associated application - each with a file mask; F4 opens a file in
+  the first editor whose mask matches. A remote file goes to a watched temporary copy that is
+  uploaded on every save (as F3 already did). Add / Edit Editor dialog with WinSCP's labels.
+- Linux: `<algorithm>` in `WcsCompat.h` (GCC 15); the AppImage's AppRun no longer adds an empty
+  `LD_LIBRARY_PATH` entry and saves the original variables, which the app restores at start
+  (`launcherenv.h`) so a terminal / editor / browser it opens does not load the bundle's libraries.
+- Fixed on the way: labels showing a literal "&" (UTF-8 encoding, Keep up to date, free space path);
+  "Connecting..." left in the status bar; the "**...**" markup in error texts.
+- Tests: `e2e/switchfwd.py` (a forwarder whose server the test switches, drops or hangs). New
+  `e2e-features.sh` sections `hostkey` (22 checks), `endurance` (16) and `editors` (9), `panels`
+  reconnect checks updated; `logic_test.cpp` checks `launcherenv` and the editor list (masks,
+  command splitting, `!.!`, `.app`). bridge CLI: `noquery=1`, `timeout=`, `ping=`;
+  app UI-test commands `endurance`, `pumpcount`, `tabs` reports lost tabs.

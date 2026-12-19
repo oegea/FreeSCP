@@ -27,6 +27,17 @@
 #            computation), saved sites encrypted / decrypted, set / change / remove, the refusals
 #   terminal Open Terminal logs in like the session (key file, .ppk converted, jump host with its
 #            own key) and a site's remote / local directories (Advanced > Directories)
+#   hostkey  the server's identity: an unknown host key is asked about (Accept / Connect Once /
+#            Cancel) and remembered as WinSCP does; another server behind the same address gets the
+#            security breach warning (Update / Add / Connect Once / Cancel); parallel connections
+#            and reconnects are pinned to the verified key; FTPS certificates; the app's dialogs
+#   endurance Connection page (server response timeout, keepalives), Preferences > Endurance, the
+#            Connecting window with Cancel, the interface served while the engine waits, sessions
+#            that break while idle / stall / break during a transfer reconnect by themselves
+#            (hostkey and endurance use e2e/switchfwd.py to change the server or cut the network)
+#   editors  Preferences > Editors: Add Editor, F4 in an external editor (a path with a blank, !.!), the
+#            remote copy uploaded again when the editor saves, masks, the associated application,
+#            an editor that cannot be started, the page rendered
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -41,7 +52,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security terminal review}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security terminal review hostkey endurance editors}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -258,11 +269,11 @@ if want agent; then
   unset SSH_AUTH_SOCK
   gui WINSCP_UITEST="agentinfo;connectsite|e2e-ag;mainstatus"
   chk "without SSH_AUTH_SOCK the app has no agent" "ghas '^\\[agent\\] socket=<> available=0' && ghas \"^\\[mainstatus\\] protocol=''\""
-  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_PREFS_TAB=3 WINSCP_DIALOG_SET="preferences.agentSocket=$A" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs;agentinfo"
+  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_PREFS_TAB=5 WINSCP_DIALOG_SET="preferences.agentSocket=$A" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs;agentinfo"
   chk "Preferences > Security: the agent socket can be entered, and applies at once" "[ $RC -eq 0 ] && [ -s $SH/preferences.png ] && ghas \"^\\[agent\\] socket=<$A> available=1\""; cp "$SH/preferences.png" "$SH/preferences-security.png" 2>/dev/null
   gui WINSCP_UITEST="agentinfo;connectsite|e2e-ag;mainstatus"
   chk "the setting is kept for the next start, and the site connects through that agent" "ghas \"^\\[agent\\] socket=<$A> available=1\" && ghas \"protocol='SFTP-\""
-  gui WINSCP_PREFS_TAB=3 WINSCP_DIALOG_SET="preferences.agentSocket=" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs;agentinfo"
+  gui WINSCP_PREFS_TAB=5 WINSCP_DIALOG_SET="preferences.agentSocket=" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs;agentinfo"
   chk "emptying the setting goes back to SSH_AUTH_SOCK" "ghas '^\\[agent\\] socket=<> available=0'"
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
   agent_stop_all; trap - EXIT
@@ -1057,21 +1068,21 @@ if want panels; then
   chk "Move To: two local files into a subdirectory" "[ -f $PL/dirA/c.md ] && [ -f $PL/dirA/old.bak ] && [ ! -e $PL/c.md ] && ! ghas '  old.bak |'"
 
   echo "== panels: reconnect"
-  gui $AC WINSCP_UITEST="$N;dropsession;nav|right|$RP/sub;wait|600;print|right;mainstatus;tabs"
-  chk "a lost session is offered to be reconnected; the tab and the directory come back" \
-      "ghas 'Connection lost' && ghas '^\\[panel right\\] $RP\$' && ghas '  r1.txt\\|  rl ' && ghas \"protocol='SFTP-\" && ghas 'tabs\\] count=1 current=0 engine-active=0'"
+  gui $AC WINSCP_UITEST="endurance|5000|200|60000|0;$N;dropsession;nav|right|$RP/sub;wait|600;print|right;mainstatus;tabs"
+  chk "a lost session gets WinSCP's Reconnect (pressed by itself); the tab and the directory come back" \
+      "ghas 'connection to the server was lost. \\[Reconnect|OK\\] -> Reconnect' && ghas '^\\[panel right\\] $RP\$' && ghas '  r1.txt\\|  rl ' && ghas \"protocol='SFTP-\" && ghas 'tabs\\] count=1 current=0 engine-active=0'"
   rm -rf /tmp/dlq
-  gui $AC WINSCP_UITEST="$N;nav|left|$PL/dirA;dropsession;select|right|rl;xfer|right;waitidle;wait|600;select|right|rl;xfer|right;waitidle;print|left"
-  chk "a transfer that fails because the session is gone offers the reconnect; the next transfer works" "ghas 'Connection lost' && [ \"\$(cat $PL/dirA/rl 2>/dev/null)\" = r1 ]"
-  gui $AC WINSCP_UITEST="connect|127.0.0.1:2224:jumper:jump456:sftp;tabs;dropsession;nav|right|/config/logs;wait|600;tabs;tab|0;print|right"
+  gui $AC WINSCP_UITEST="endurance|5000|200|60000|0;$N;nav|left|$PL/dirA;dropsession;select|right|rl;xfer|right;waitidle;wait|600;select|right|rl;xfer|right;waitidle;print|left"
+  chk "a transfer that fails because the session is gone offers the reconnect; the next transfer works" "ghas 'connection to the server was lost. \\[Reconnect|OK\\] -> Reconnect' && [ \"\$(cat $PL/dirA/rl 2>/dev/null)\" = r1 ]"
+  gui $AC WINSCP_UITEST="endurance|5000|200|60000|0;connect|127.0.0.1:2224:jumper:jump456:sftp;tabs;dropsession;nav|right|/config/logs;wait|600;tabs;tab|0;print|right"
   chk "reconnecting the second tab leaves the first one alone" \
-      "ghas 'Connection lost' && [ \$(gcount 'tabs\\] count=2 current=1 engine-active=1') = 2 ] && ghas '^\\[panel right\\] /config\$'"
+      "ghas 'connection to the server was lost. \\[Reconnect|OK\\] -> Reconnect' && [ \$(gcount 'tabs\\] count=2 current=1 engine-active=1') = 2 ] && ghas '^\\[panel right\\] /config\$'"
   if docker exec freescp-e2e-jump true >/dev/null 2>&1; then
     ( sleep 4; docker exec freescp-e2e-jump sh -c 'pkill -f "sshd.*jumper"; pkill -f sshd-session; pkill -f sftp-server' >/dev/null 2>&1 ) &
-    gui WINSCP_AUTOCONNECT=127.0.0.1:2224:jumper:jump456:sftp WINSCP_UITEST="print|right;wait|7000;nav|right|/config/logs;wait|1500;nav|right|/config/logs;print|right;mainstatus"
+    gui WINSCP_AUTOCONNECT=127.0.0.1:2224:jumper:jump456:sftp WINSCP_UITEST="endurance|5000|200|60000|0;print|right;wait|7000;nav|right|/config/logs;wait|1500;nav|right|/config/logs;print|right;mainstatus"
     wait
     chk "the server drops the connection for real: noticed at the next action, reconnected" \
-        "ghas 'Connection lost' && ghas '^\\[panel right\\] /config/logs\$' && ghas \"protocol='SFTP-\""
+        "ghas 'connection to the server was lost. \\[Reconnect|OK\\] -> Reconnect' && ghas '^\\[panel right\\] /config/logs\$' && ghas \"protocol='SFTP-\""
   else skip "connection dropped by the server (docker exec not available)"; fi
 
   echo "== panels: keep remote directory up to date"
@@ -1288,7 +1299,7 @@ PY
   chk "a password that itself starts with 'enc:' or 'plain:' is kept as it is" "ghas 'e2e-sec5 ok=1 user=u pass=<enc:abcd>' && ghas 'e2e-sec6 ok=1 user=u pass=<plain:x>'"
   gui WINSCP_UITEST="master|set|M-9;siteinfo|e2e-sec5;siteinfo|e2e-sec6;master|remove|M-9;siteinfo|e2e-sec5;siteinfo|e2e-sec6"
   chk "...also through setting and removing a master password" "[ \$(grep -ac 'pass=<enc:abcd>' $GO) = 2 ] && [ \$(grep -ac 'pass=<plain:x>' $GO) = 2 ]"
-  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_PREFS_TAB=3 WINSCP_UITEST="prefs"
+  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_PREFS_TAB=5 WINSCP_UITEST="prefs"
   chk "Preferences > Security renders" "[ -s $SH/preferences.png ]"
   sclean
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
@@ -1447,6 +1458,233 @@ if want review; then
   chk "a change in a local directory missing on the server uploads that directory; remote files elsewhere are not deleted" \
       "[ -f $HK/pre/deep/p.txt ] && grep -q p2 $HK/pre/deep/p.txt && [ -f $HK/sub/remote-only.txt ] && [ -f $HK/remote-top.txt ] && ! ghas 'Delete remote'"
   rm -rf "$HK" "$HR"
+  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+# A forwarder (e2e/switchfwd.py) on 127.0.0.1:$FWP whose server the test changes while it runs:
+# the sshd (2223) or the jump host (2224, another host key: the man in the middle), "drop" (the
+# connection breaks) or "hang" (a dead network: no data either way).
+FWP=2299; FWC="$W/fwd.ctl"; FWPID=""
+fwd()      { echo "$1" > "$FWC"; }
+fwdstart() {
+  [ -n "$FWPID" ] && return 0
+  command -v python3 >/dev/null 2>&1 || return 1
+  fwd 127.0.0.1:2223
+  python3 "$(dirname "$0")/e2e/switchfwd.py" $FWP "$FWC" > "$W/fwd.out" 2>&1 & FWPID=$!
+  for _ in 1 2 3 4 5 6 7 8 9 10; do nc -z 127.0.0.1 $FWP 2>/dev/null && return 0; sleep 0.3; done
+  sleep 1; return 0
+}
+fwdstop()  { [ -n "$FWPID" ] && kill $FWPID 2>/dev/null; wait $FWPID 2>/dev/null; FWPID=""; }
+trap fwdstop EXIT
+NLOG=/tmp/winscp-native.log
+noreentry() { ! grep -q "REENTRANT" "$NLOG" 2>/dev/null; }
+
+if want hostkey; then
+  echo "== hostkey: the server's identity is checked, remembered and pinned"
+  if fwdstart; then
+    FW="port=$FWP user=winscp pass=winscp123"; : > "$NLOG"
+    hk() { export WINSCP_INI="$W/hk-$1.ini"; }            # a host key cache of its own per case
+    stored() { cat "$WINSCP_INI" 2>/dev/null | grep -c "@$FWP:127.0.0.1="; true; }
+    hk none; rm -f "$WINSCP_INI"
+    run $FW noquery=1 -- ls
+    chk "no one to ask (headless): an unknown server is refused" "[ $RC -ne 0 ] && has \"Host key wasn't verified\" && [ \"\$(stored)\" = 0 ]"
+    hk cancel; rm -f "$WINSCP_INI"
+    WINSCP_QUERY_ANSWER=Cancel run $FW -- ls
+    chk "unknown server, Cancel: not connected, nothing remembered" "[ $RC -ne 0 ] && has 'CONFIRM Continue connecting to an unknown server' && has '\\[Accept|Connect Once|Cancel\\]' && [ \"\$(stored)\" = 0 ]"
+    hk once; rm -f "$WINSCP_INI"
+    WINSCP_QUERY_ANSWER="Connect Once" run $FW -- ls
+    chk "Connect Once: connected, nothing remembered" "[ $RC -eq 0 ] && has '-> Connect Once' && [ \"\$(stored)\" = 0 ]"
+    WINSCP_QUERY_ANSWER="Connect Once" run $FW -- ls
+    chk "... so the next connection asks again" "[ $RC -eq 0 ] && has CONFIRM"
+    hk accept; rm -f "$WINSCP_INI"
+    run $FW -- ls
+    chk "Accept (the default): connected, the key is remembered as WinSCP stores it" "[ $RC -eq 0 ] && has '-> Accept' && grep -q '^ssh-ed25519@$FWP:127.0.0.1=0x' $WINSCP_INI"
+    run $FW -- ls
+    chk "a remembered server is not asked about again" "[ $RC -eq 0 ] && ! has CONFIRM"
+    fwd 127.0.0.1:2224; K0="$(grep "@$FWP:" $WINSCP_INI)"
+    run $FW -- ls
+    chk "another server behind the same address: the security breach warning, refused by default" \
+        "[ $RC -ne 0 ] && has 'CONFIRM CHANGED' && has '\\[Update|Add|Connect Once|Cancel\\] -> Cancel' && [ \"\$(grep '@$FWP:' $WINSCP_INI)\" = \"$K0\" ]"
+    WINSCP_QUERY_ANSWER="Connect Once" run $FW user=jumper pass=jump456 -- ls
+    chk "... Connect Once connects without forgetting the first key" "[ $RC -eq 0 ] && [ \"\$(grep '@$FWP:' $WINSCP_INI)\" = \"$K0\" ]"
+    WINSCP_QUERY_ANSWER=Add run $FW user=jumper pass=jump456 -- ls
+    fwd 127.0.0.1:2223; run $FW -- ls; R1=$RC; fwd 127.0.0.1:2224; run $FW user=jumper pass=jump456 -- ls; R2=$RC
+    chk "... Add: both keys are accepted from then on" "[ $R1 -eq 0 ] && [ $R2 -eq 0 ] && ! has CONFIRM && grep '@$FWP:' $WINSCP_INI | grep -q ';'"
+    hk update; rm -f "$WINSCP_INI"; fwd 127.0.0.1:2223
+    run $FW -- ls; fwd 127.0.0.1:2224; K0="$(grep "@$FWP:" $WINSCP_INI)"
+    WINSCP_QUERY_ANSWER=Update run $FW user=jumper pass=jump456 -- ls; R1=$RC
+    run $FW user=jumper pass=jump456 -- ls; R2=$RC; H2=$(grep -c CONFIRM $OUT)
+    fwd 127.0.0.1:2223; run $FW -- ls
+    chk "... Update: the new key replaces the old one" "[ $R1 -eq 0 ] && [ $R2 -eq 0 ] && [ $H2 = 0 ] && has 'CONFIRM CHANGED' && ! grep '@$FWP:' $WINSCP_INI | grep -q ';' && [ \"\$(grep '@$FWP:' $WINSCP_INI)\" != \"$K0\" ]"
+
+    echo "== hostkey: parallel connections and reconnects use the key the session verified"
+    hk par1; rm -f "$WINSCP_INI"; echo par > "$W/par.txt"
+    WINSCP_QUERY_ANSWER="Connect Once" run $FW -- "parallel|$W/par.txt|/config"
+    chk "Connect Once, then a parallel transfer connection: no new question, transfer done" "[ $RC -eq 0 ] && [ \"\$(grep -c CONFIRM $OUT)\" = 1 ] && has 'OK   parallel'"
+    hk par2; rm -f "$WINSCP_INI"
+    ( sleep 4; fwd 127.0.0.1:2224 ) & BG=$!
+    run $FW -- ls "sleep|6" "parallel|$W/par.txt|/config"; wait $BG; fwd 127.0.0.1:2223
+    chk "Accept, then the server changes before a parallel connection: refused" "has 'FAIL parallel' && has 'does not match'"
+    hk par3; rm -f "$WINSCP_INI"
+    ( sleep 4; fwd 127.0.0.1:2224 ) & BG=$!
+    WINSCP_QUERY_ANSWER="Connect Once" run $FW -- ls "sleep|6" "parallel|$W/par.txt|/config"; wait $BG; fwd 127.0.0.1:2223
+    chk "Connect Once, then the server changes before a parallel connection: refused" "has 'FAIL parallel' && has 'does not match'"
+    hk rec; rm -f "$WINSCP_INI"
+    ( sleep 4; fwd 127.0.0.1:2224 ) & BG=$!
+    WINSCP_QUERY_ANSWER="Connect Once" run $FW -- ls "sleep|6" drop reconnect ls; wait $BG; fwd 127.0.0.1:2223
+    chk "Connect Once, then the server changes before a reconnect: refused" "[ $RC -ne 0 ] && has 'does not match'"
+    rm -f "$DATA/sshhome/par.txt"
+
+    echo "== hostkey: FTPS certificates"
+    hk cert; rm -f "$WINSCP_INI"; FS="port=2121 user=winscp pass=winscp123 proto=ftp tls=1"
+    WINSCP_QUERY_ANSWER=Cancel run $FS -- ls; chk "certificate, Cancel: not connected" "[ $RC -ne 0 ] && has CONFIRM && ! grep -q FtpsCertificates $WINSCP_INI 2>/dev/null"
+    WINSCP_QUERY_ANSWER=No run $FS -- ls;     chk "certificate, No: connected once, not remembered" "[ $RC -eq 0 ] && ! grep -qA1 FtpsCertificates $WINSCP_INI 2>/dev/null"
+    WINSCP_QUERY_ANSWER=Yes run $FS -- ls;    chk "certificate, Yes: remembered" "[ $RC -eq 0 ] && grep -A1 FtpsCertificates $WINSCP_INI | grep -q '='"
+    run $FS -- ls;                            chk "a remembered certificate is not asked about again" "[ $RC -eq 0 ] && ! has CONFIRM"
+
+    echo "== hostkey: the app's dialogs (offscreen)"
+    GO="$W/gui.out"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+    gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+    ghas() { grep -aq -- "$1" "$GO"; }
+    hk gui; rm -f "$WINSCP_INI"; mkdir -p "$W/shots/hk"
+    gui WINSCP_DIALOG_SHOTS="$W/shots/hk" WINSCP_AUTOCONNECT=127.0.0.1:$FWP:winscp:winscp123:sftp WINSCP_UITEST="print|right"
+    chk "app: an unknown server asks (Accept / Connect Once / Cancel), Accept remembers it" \
+        "ghas '\\[query\\] Continue connecting to an unknown server' && ghas '\\[Accept|Connect Once|Cancel\\] -> Accept' && [ \"\$(stored)\" = 1 ] && [ -s $W/shots/hk/query.png ]"
+    gui WINSCP_AUTOCONNECT=127.0.0.1:$FWP:winscp:winscp123:sftp WINSCP_UITEST="print|right"
+    chk "app: a remembered server is not asked about again" "! ghas '\\[query\\]' && ghas 'panel right'"
+    fwd 127.0.0.1:2224
+    gui WINSCP_DIALOG_SHOTS="$W/shots/hk" WINSCP_AUTOCONNECT=127.0.0.1:$FWP:jumper:jump456:sftp WINSCP_UITEST="print|right"
+    chk "app: another server behind the address - the security breach warning, Cancel by default, not connected" \
+        "ghas 'Potential security breach' && ghas '\\[Update|Add|Connect Once|Cancel\\] -> Cancel' && [ -s $W/shots/hk/query-changed.png ] && ghas '\\[autoconnect\\] failed' && ! ghas '\\[connecting\\] Session started'"
+    fwd 127.0.0.1:2223
+    chk "no engine call from inside a dialog the engine is waiting on" "noreentry"
+    unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+    export WINSCP_INI="$W/engine.ini"
+    fwdstop                     # not left behind: other sections "wait" for their own background jobs
+  else skip "hostkey: python3 needed for the test forwarder"; fi
+fi
+
+#==============================================================================================
+if want endurance; then
+  echo "== endurance: server response timeout and keepalives (Advanced Site Settings > Connection)"
+  GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 150 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  ORG="${WINSCP_SETTINGS_ORG:-WinSCP-native-port-test}"; DOM="com.$(echo "$ORG" | tr 'A-Z' 'a-z').WinSCP"
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
+  rm -f /tmp/winscp-session.log
+  WINSCP_SESSIONLOG=1 run $SSH timeout=33 ping=2:7 -- ls
+  chk "SFTP: the timeout and the keepalive reach the engine" "[ $RC -eq 0 ] && grep -q 'Ping type: Dummy, Ping interval: 7 sec; Timeout: 33 sec' /tmp/winscp-session.log"
+  rm -f /tmp/winscp-session.log
+  WINSCP_SESSIONLOG=1 run $FTP ping=2:9 -- ls
+  chk "FTP: 'and additionally reading the current directory'" "[ $RC -eq 0 ] && grep -q 'Ping type: List, Ping interval: 9 sec' /tmp/winscp-session.log"
+  rm -f /tmp/winscp-session.log
+  gui WINSCP_UITEST="savesite|e2e-en|127.0.0.1:2223:winscp:winscp123;siteinfo|e2e-en"
+  chk "a site has WinSCP's defaults (15 s, SSH keepalives off, FTP dummy commands every 30 s)" "ghas 'timeout=15 ping=0/30 ftpping=1/30'"
+  gui WINSCP_LOGIN_SELECT_SITE=e2e-en WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_ADVANCED_TAB=0 WINSCP_DIALOG_SHOTS=$SH \
+      WINSCP_DIALOG_SET="advanced.timeout=45;advanced.pingNull=1;advanced.pingInterval=12" WINSCP_DIALOG_ACCEPT=advanced WINSCP_LOGIN_SAVE_AS=e2e-en2 WINSCP_UITEST="login;siteinfo|e2e-en2"
+  chk "the Connection page sets them and the site keeps them" "ghas 'timeout=45 ping=1/12 ftpping=1/30' && [ -s $SH/advanced.png ]"; cp "$SH/advanced.png" "$SH/advanced-connection.png" 2>/dev/null
+
+  echo "== endurance: Preferences > Endurance"
+  gui WINSCP_PREFS_TAB=2 WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="preferences.reopenAuto=7;preferences.reopenAutoIdleCheck=0;preferences.reopenTimeout=120" \
+      WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs;endurance"
+  cp "$SH/preferences.png" "$SH/preferences-endurance.png" 2>/dev/null
+  gui WINSCP_UITEST="endurance"
+  chk "the Endurance page sets them and they are kept" "ghas 'transfer=7000 idle=0 stall=60000 keep=120000' && [ -s $SH/preferences-endurance.png ]"
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
+  gui WINSCP_UITEST="endurance"; chk "WinSCP's defaults: 5 s / 9 s / 60 s, reconnecting without limit" "ghas 'transfer=5000 idle=9000 stall=60000 keep=0'"
+
+  if fwdstart; then
+    export WINSCP_INI="$W/en.ini"; rm -f "$WINSCP_INI"; : > "$NLOG"
+    FAC="WINSCP_AUTOCONNECT=127.0.0.1:$FWP:winscp:winscp123:sftp"
+    echo "== endurance: the Connecting window, and the interface while the engine waits"
+    gui $FAC WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="pumpcount"
+    N="$(sed -n 's/^\[pump\] //p' "$GO")"
+    chk "the connection's steps are shown as WinSCP shows them" \
+        "ghas '\\[connecting\\] Searching for host' && ghas '\\[connecting\\] Authenticating' && ghas '\\[connecting\\] Session started' && [ -s $SH/connecting.png ]"
+    chk "the interface keeps being served while the engine waits ($N passes)" "[ \"\${N:-0}\" -gt 0 ]"
+    fwd hang; S0=$(date +%s)
+    gui $FAC WINSCP_CONNECT_CANCEL_MS=1500 WINSCP_UITEST="print|right"; S1=$(( $(date +%s) - S0 )); fwd 127.0.0.1:2223
+    chk "Cancel stops a connection to a server that does not answer, at once and without an error ($S1 s)" \
+        "ghas 'Cancelling' && grep -q 'connect: cancelled by the user' $NLOG && ghas 'The connection was cancelled' && ! ghas '\\[dialog\\]' && [ $S1 -lt 12 ]"
+
+    echo "== endurance: a broken session reconnects (WinSCP's Reconnect, pressed by itself)"
+    ( sleep 6; fwd drop; sleep 2; fwd 127.0.0.1:2223 ) & BG=$!
+    gui $FAC WINSCP_IDLE_MS=300 WINSCP_UITEST="endurance|5000|3000|60000|0;nav|right|/config/.ssh;wait|14000;print|right"; wait $BG
+    chk "a session that breaks while idle is noticed, reconnected, back in its directory" \
+        "ghas '\\[query\\] The connection to the server was lost. \\[Reconnect|OK\\] -> Reconnect' && ghas 'panel right\\] /config/.ssh' && grep -q 'idle: session 0 lost' $NLOG"
+    ( sleep 6; fwd drop; sleep 14; fwd 127.0.0.1:2223 ) & BG=$!
+    gui $FAC WINSCP_IDLE_MS=300 WINSCP_UITEST="endurance|5000|1000|60000|3000;wait|12000;print|right"; wait $BG
+    chk "'keep reconnecting for': attempts stop after it, the session stays disconnected" \
+        "[ \$(grep -c 'lost. \\[Reconnect|OK\\] -> Reconnect' $GO) -ge 2 ] && ghas 'lost. \\[Reconnect|OK\\] -> OK'"
+    ( sleep 6; fwd hang; sleep 12; fwd 127.0.0.1:2223 ) & BG=$!
+    gui $FAC WINSCP_IDLE_MS=300 WINSCP_AC_TIMEOUT=5 WINSCP_AC_PING=2:2 WINSCP_UITEST="endurance|5000|2000|3000|0;nav|right|/config/.ssh;wait|26000;print|right"; wait $BG
+    chk "a dead network is found by the keepalives: 'Host is not communicating', then reconnected" \
+        "ghas '\\[query\\] Host is not communicating for 5 seconds' && grep -A1 'lost. \\[Reconnect' $GO | grep -q . && ghas 'panel right\\] /config/.ssh'"
+
+    : > "$GO"; ( for _ in $(seq 300); do grep -aq '^\[uitest\] wait|8000' "$GO" && break; sleep 0.2; done; fwd drop; sleep 3; fwd 127.0.0.1:2223 ) & BG=$!
+    gui $FAC WINSCP_IDLE_MS=300 WINSCP_UITEST="endurance|5000|2000|60000|0;nav|right|/config/.ssh;connect|127.0.0.1:2223:winscp:winscp123;wait|8000;tabs;tab|0;wait|6000;tabs;print|right"; wait $BG
+    chk "a session lost in another tab is marked, and reconnected when its tab is opened" \
+        "ghas 'tabs\\] count=2 current=1 engine-active=1 lost=<0>' && ghas 'lost. \\[Reconnect|OK\\] -> Reconnect' && ghas 'tabs\\] count=2 current=0 engine-active=0 lost=<>' && ghas 'panel right\\] /config/.ssh'"
+
+    echo "== endurance: a transfer that breaks continues by itself"
+    EN="$DATA/sshhome/e2e-endur"; rm -rf "$EN" "$W/up"; mkdir -p "$EN" "$W/up"; chmod 777 "$EN"
+    head -c 20000000 /dev/urandom > "$W/up/big.bin"; : > "$NLOG"
+    ( sleep 7; fwd drop; sleep 2; fwd 127.0.0.1:2223 ) & BG=$!
+    gui $FAC WINSCP_IDLE_MS=300 WINSCP_UITEST="endurance|1000|3000|60000|0;setxfer|speed=400;nav|left|$W/up;nav|right|/config/e2e-endur;select|left|big.bin;xfer|left;waitidle;setxfer|speed=0"; wait $BG
+    chk "an upload cut midway reconnects after 'Reconnect after' and completes intact" \
+        "grep -q 'timed query' $NLOG && cmp -s $W/up/big.bin $EN/big.bin"
+    gui WINSCP_UITEST="setxfer|speed=0"
+    rm -rf "$EN"
+    chk "no engine call from inside the interface while the engine waits" "noreentry"
+    export WINSCP_INI="$W/engine.ini"
+    fwdstop
+  else skip "endurance: python3 needed for the test forwarder"; fi
+  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+if want editors; then
+  echo "== editors: Preferences > Editors, F4 in an external editor (offscreen)"
+  GO="$W/gui.out"; SH="$W/shots"; mkdir -p "$SH"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  ORG="${WINSCP_SETTINGS_ORG:-WinSCP-native-port-test}"; DOM="com.$(echo "$ORG" | tr 'A-Z' 'a-z').WinSCP"
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
+  AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"
+  # a stand-in external editor in a directory with a blank: logs its arguments, then saves the file once
+  ED="$W/my editor"; mkdir -p "$ED"; rm -f "$ED/calls.log"
+  printf '#!/bin/sh\necho "args: $*" >> "%s/calls.log"\nf="$2"; [ -n "$f" ] || f="$1"\n( sleep 1; printf "edited by fake\\n" >> "$f" ) &\n' "$ED" > "$ED/fake-ed.sh"
+  chmod +x "$ED/fake-ed.sh"
+  HE="$DATA/sshhome/e2e-ext"; rm -rf "$HE"; mkdir -p "$HE"; printf 'hello\n' > "$HE/a.txt"; printf 'img\n' > "$HE/b.png"; chmod -R 777 "$HE"
+  gui WINSCP_UITEST="editors"
+  chk "WinSCP's default: the internal editor for every file" "ghas '^\\[editors\\] kind=0 command=<> mask=<\\*\\.\\*>' && [ \$(grep -c '^\\[editors\\]' $GO) = 1 ]"
+  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="editorpref.editorCommand=\"$ED/fake-ed.sh\" -x !.!;editorpref.editorMask=*.txt, *.log" WINSCP_DIALOG_ACCEPT=editorpref WINSCP_UITEST="editoradd;editors"
+  chk "Add Editor: an external editor for *.txt, placed first, kept" \
+      "[ -s $SH/editorpref.png ] && [ \"\$(grep '^\\[editors\\]' $GO | head -1)\" = '[editors] kind=1 command=<\"$ED/fake-ed.sh\" -x !.!> mask=<*.txt, *.log>' ]"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-ext;select|right|a.txt;edit|right;wait|4000"
+  chk "F4 on a remote .txt: the external editor gets the copy (path with a blank, !.! replaced)" \
+      "ghas '^\\[exteditor\\] external $ED/fake-ed.sh \\[-x|' && grep -q '^args: -x .*/a.txt\$' '$ED/calls.log'"
+  chk "... and the file is uploaded again when the editor saves it" "[ \"\$(cat $HE/a.txt)\" = \"\$(printf 'hello\\nedited by fake')\" ]"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-ext;select|right|b.png;edit|right;editinfo;editclose"
+  chk "a file the mask does not cover opens in the internal editor" "! ghas '^\\[exteditor\\]' && ghas '^\\[editor\\] ' && ! ghas '^\\[editor\\] none'"
+  LE="$W/local-edit"; rm -rf "$LE"; mkdir -p "$LE"; printf 'local\n' > "$LE/l.log"
+  gui WINSCP_UITEST="nav|left|$LE;select|left|l.log;edit|left;wait|2500"
+  chk "a local file is edited in place by the external editor" "ghas \"external $ED/fake-ed.sh \\[-x|$LE/l.log\\]\" && grep -q 'edited by fake' $LE/l.log"
+  gui WINSCP_DIALOG_SET="editorpref.editorAssociated=1;editorpref.editorMask=*.md" WINSCP_DIALOG_ACCEPT=editorpref WINSCP_UITEST="editoradd"
+  printf '# t\n' > "$LE/r.md"
+  gui WINSCP_UITEST="editors;nav|left|$LE;select|left|r.md;edit|left"
+  chk "Associated application: the file goes to the system's application" "ghas '^\\[editors\\] kind=2 command=<> mask=<\\*\\.md>' && ghas \"^\\[exteditor\\] associated $LE/r.md\""
+  gui WINSCP_DIALOG_SET="editorpref.editorCommand=/nonexistent/editor-xyz;editorpref.editorMask=*.cfg" WINSCP_DIALOG_ACCEPT=editorpref WINSCP_UITEST="editoradd"
+  printf 'x\n' > "$LE/c.cfg"
+  gui WINSCP_UITEST="nav|left|$LE;select|left|c.cfg;edit|left"
+  chk "an editor that cannot be started is reported" "ghas 'could not be started'"
+  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_PREFS_TAB=4 WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs;editors"
+  cp "$SH/preferences.png" "$SH/preferences-editors.png" 2>/dev/null
+  chk "the Editors page renders; accepting Preferences keeps the list" "[ -s $SH/preferences-editors.png ] && [ \$(grep -c '^\\[editors\\]' $GO) = 4 ]"
+  rm -rf "$HE" "$LE"
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 

@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <thread>
@@ -42,6 +43,7 @@ int freescp_ppk_to_openssh(const char * in, const char * out, const char * passp
 
 void __fastcall PuttyInitialize();   // one-time PuTTY init (sk_init + appname)
 void __fastcall NeonInitialize();    // ne_sock_init (WebDAV/HTTP)
+extern void (*FreeSCPGuiPump)();     // native/harness/interface_stub.cpp: called by ::ProcessGUI()
 
 namespace {
 
@@ -87,7 +89,7 @@ public:
 // Last successful connect options, so we can open additional (parallel) connections to the same server.
 // `interactive`: the login needed answers only the user can give (2FA / keyboard-interactive codes) -
 // such a session is not silently reconnected for parallel transfers.
-struct ConnParams { engine::ConnectOptions o; bool valid = false; bool interactive = false; };
+struct ConnParams { engine::ConnectOptions o; bool valid = false; bool interactive = false; UnicodeString hostKey, tunnelHostKey; };
 
 // One open session = one tab. The active session's members are reached via the g_terminal/g_sessionData/
 // g_password/g_lastParams macros below, so the ~70 existing call sites are unchanged. When no session
@@ -100,6 +102,8 @@ struct Sess {
   std::string label;
   std::vector<std::string> tempKeys;   // converted private keys, removed once the session is open
   int autoAnswers = 0;                 // prompts answered without a user (headless), per connect
+  bool lostReported = false;           // engine::idle() has reported this session lost
+  std::string lostReason;              // ... and why
   int id = 0;                          // see engine::activeSessionId()
 };
 int g_nextSessionId = 1;
@@ -140,22 +144,238 @@ bool RecoverWithYes(const std::string & query)
   last = query; at = now;
   return repeats < 2;
 }
-// Confirmation callback (host-key verification). Returns true to accept. If unset, auto-accept.
+// Questions asked while a session opens (engine::ServerQuery): the server's identity above all.
 // Connect runs on the caller (UI) thread, so the GUI can show a modal dialog from here.
-std::function<bool(const std::string &)> g_confirmCb;
-// True only while connectSftp runs (the UI thread). g_confirmCb shows a modal dialog, so it must
+std::function<int(const engine::ServerQuery &)> g_queryCb;
+// True while the UI runs inside an engine call on its thread: the GUI pump, a question or an
+// authentication prompt the engine asks. Nothing may call the engine then (engine::insideEngine).
+bool g_uiInside = false;
+std::string g_stallReason;             // see AskServerQuery: why a session given up on was lost
+std::thread::id g_pumpThread;          // the UI thread (engine::setGuiPump)
+struct UiInside
+{
+  bool Prev;
+  UiInside() : Prev(g_uiInside) { g_uiInside = true; }
+  ~UiInside() { g_uiInside = Prev; }
+};
+// True only while connect() runs (the UI thread). g_queryCb shows a modal dialog, so it must
 // NEVER be called from a transfer worker thread (Qt GUI off the main thread = crash/deadlock).
 bool g_connecting = false;
 // Authentication prompts (password, passphrase, keyboard-interactive / 2FA). Same threading rule
-// as g_confirmCb: only ever called while g_connecting.
+// as g_queryCb: only ever called while g_connecting.
 std::function<bool(const engine::PromptRequest &, std::vector<std::string> &)> g_promptCb;
+
+
+// The engine's server-identity questions, told apart by their help keywords (HELP_UNKNOWN_KEY,
+// HELP_DIFFERENT_KEY, HELP_VERIFY_CERTIFICATE in source/resource/HelpCore.h).
+bool IsIdentityQuery(const TQueryParams * Params)
+{
+  if (Params == nullptr) return false;
+  const std::string Keyword = ToU8(Params->HelpKeyword);
+  return (Keyword == "message_host_key") || (Keyword == "message_security_breach") || (Keyword == "ftps");
+}
+std::string WithoutHotkey(const std::string & Label)
+{
+  std::string Result;
+  for (size_t i = 0; i < Label.size(); i++)
+  {
+    if (Label[i] != '&') Result += Label[i];
+    else if ((i + 1 < Label.size()) && (Label[i + 1] == '&')) { Result += '&'; i++; }
+  }
+  return Result;
+}
+// Asks the user a question of the engine: the buttons are the answers it offers, labelled with its
+// aliases (WinSCP's "Accept", "Connect Once", "Update", "Add", "Reconnect"). The engine's "Copy Key"
+// / "Paste Key" buttons of the identity questions (qaRetry / qaIgnore with a handler) are not
+// offered. Without a user (Interactive false or no callback) an identity question is refused and a
+// timed one is answered as WinSCP does when nobody answers (see NoUserTimedAnswer).
+unsigned int NoUserTimedAnswer(unsigned int Answers, const TQueryParams * Params);
+unsigned int AskServerQuery(const UnicodeString & Query, TStrings * MoreMessages, unsigned int Answers,
+                            const TQueryParams * Params, TQueryType Type, bool Interactive)
+{
+  const bool Identity = IsIdentityQuery(Params);
+  const bool Timed = (Params != nullptr) && ((Params->Timeout > 0) || (Params->TimerEvent != nullptr));
+  if (!Interactive || !g_queryCb)
+  {
+    if (Identity && (Answers & qaCancel))
+    {
+      LogLine("  server identity not verified and no user to ask: refused");
+      return qaCancel;
+    }
+    if (Timed) return NoUserTimedAnswer(Answers, Params);
+    return (Answers & qaYes) ? qaYes : ((Answers & qaOK) ? qaOK : Answers);
+  }
+  engine::ServerQuery Q;
+  Q.kind = (Type == qtError) ? engine::ServerQuery::Error : (Type == qtInformation) ? engine::ServerQuery::Information
+         : (Type == qtConfirmation) ? engine::ServerQuery::Confirmation : engine::ServerQuery::Warning;
+  Q.identity = Identity;
+  Q.changed = Identity && (ToU8(Params->HelpKeyword) == "message_security_breach");
+  std::string Text = ToU8(Query);
+  for (int i = 0; (MoreMessages != nullptr) && (i < MoreMessages->Count); i++)
+    Text += (Text.empty() ? "" : "\n") + ToU8(MoreMessages->Strings[i]);
+  // "**main instruction**\n\nthe rest" (MainInstructions())
+  if ((Text.size() > 4) && (Text.compare(0, 2, "**") == 0))
+  {
+    const size_t End = Text.find("**", 2);
+    if (End != std::string::npos)
+    {
+      Q.mainInstruction = Text.substr(2, End - 2);
+      Text = Text.substr(End + 2);
+      while (!Text.empty() && ((Text[0] == '\n') || (Text[0] == '\r'))) Text.erase(0, 1);
+    }
+  }
+  else if (Type == qtError)   // an error's first line is its main instruction
+  {
+    const size_t Nl = Text.find('\n');
+    Q.mainInstruction = Text.substr(0, Nl);
+    Text = (Nl == std::string::npos) ? std::string() : Text.substr(Nl + 1);
+  }
+  Q.message = Text;
+  struct TButton { unsigned int Answer; const char * Label; };
+  static const TButton IdentityOrder[] = { { qaYes, "Yes" }, { qaNo, "No" }, { qaOK, "OK" }, { qaCancel, "Cancel" } };
+  static const TButton Order[] = { { qaRetry, "Retry" }, { qaYes, "Yes" }, { qaNo, "No" }, { qaOK, "OK" },
+                                   { qaSkip, "Skip" }, { qaAbort, "Abort" }, { qaCancel, "Cancel" } };
+  std::vector<unsigned int> Map;
+  for (const TButton & B : (Identity ? std::vector<TButton>(std::begin(IdentityOrder), std::end(IdentityOrder))
+                                     : std::vector<TButton>(std::begin(Order), std::end(Order))))
+  {
+    if ((Answers & B.Answer) == 0) continue;
+    std::string Label = B.Label;
+    for (unsigned int i = 0; (Params != nullptr) && (i < Params->AliasesCount); i++)
+      if ((Params->Aliases[i].Button == B.Answer) && !Params->Aliases[i].Alias.IsEmpty())
+        Label = ToU8(Params->Aliases[i].Alias);
+    if ((B.Answer == qaCancel) || ((B.Answer == qaAbort) && !(Answers & qaCancel))) Q.cancelIndex = (int)Map.size();
+    if (Timed && (Params->Timeout > 0) && (B.Answer == Params->TimeoutAnswer)) Q.timeoutIndex = (int)Map.size();
+    Q.buttons.push_back(WithoutHotkey(Label));
+    Map.push_back(B.Answer);
+  }
+  unsigned int Polled = 0;
+  if (Timed)
+  {
+    if (Q.timeoutIndex >= 0) Q.timeoutMs = (int)Params->Timeout;
+    if (Params->TimerEvent != nullptr)
+    {
+      Q.pollMs = (Params->Timer > 0) ? (int)Params->Timer : 500;
+      Q.poll = [Params, &Polled]() -> bool { unsigned int R = 0; Params->TimerEvent(R); if (R != 0) { Polled = R; return true; } return false; };
+    }
+  }
+  int Chosen;
+  {
+    UiInside Inside;
+    Chosen = g_queryCb(Q);
+  }
+  if (Chosen == -2 && Polled != 0)
+  {
+    LogLine("  query answered by itself");
+    return Polled;
+  }
+  const unsigned int Answer = ((Chosen >= 0) && (Chosen < (int)Map.size())) ? Map[Chosen]
+                            : ((Answers & qaCancel) ? qaCancel : (Answers & qaAbort) ? qaAbort : Map.empty() ? 0 : Map.back());
+  // Giving up on a host that stopped communicating ends the session with the engine's "Terminated
+  // by user": the reason worth showing is the silence
+  if ((Answer == qaAbort) && (Params != nullptr) && (ToU8(Params->HelpKeyword) == "message_host_is_not_communicating"))
+    g_stallReason = Q.mainInstruction.substr(0, Q.mainInstruction.find('\n'));
+  LogLine("  query answered: " + ((Chosen >= 0) && (Chosen < (int)Q.buttons.size()) ? Q.buttons[Chosen] : std::string("(closed)")));
+  return Answer;
+}
+// A timed question with no user to answer it (a transfer on a worker thread): what WinSCP's dialog
+// does when nobody touches it - wait for its timeout (watching the timer event, e.g. data that
+// arrives after all) and give the timeout answer. The automatic reconnect of a transfer
+// (Configuration->SessionReopenAuto, the "Reconnect" countdown) is limited: after
+// SessionReopenTimeout - or 2 minutes when that is 0 ("unlimited", which suits a user watching,
+// not an unattended transfer that would otherwise retry for ever) - it gives up.
+unsigned int NoUserTimedAnswer(unsigned int Answers, const TQueryParams * Params)
+{
+  const unsigned int GiveUp = (Answers & qaAbort) ? qaAbort : (Answers & qaCancel) ? qaCancel : qaNo;
+  if (Params->Timeout == 0) return GiveUp;
+  if (Params->TimeoutAnswer == qaRetry)
+  {
+    thread_local std::chrono::steady_clock::time_point First, Last;
+    const auto Now = std::chrono::steady_clock::now();
+    if ((First == std::chrono::steady_clock::time_point()) || ((Now - Last) > std::chrono::minutes(5))) First = Now;
+    Last = Now;
+    const int Limit = (Configuration->SessionReopenTimeout > 0) ? Configuration->SessionReopenTimeout : 120000;
+    if (std::chrono::duration_cast<std::chrono::milliseconds>(Now - First).count() > Limit)
+    {
+      LogLine("  reconnecting for too long without a user: given up");
+      return GiveUp;
+    }
+  }
+  const auto Until = std::chrono::steady_clock::now() + std::chrono::milliseconds(Params->Timeout);
+  const unsigned int Step = (Params->Timer > 0) ? Params->Timer : 100;
+  while (std::chrono::steady_clock::now() < Until)
+  {
+    std::this_thread::sleep_for(std::chrono::milliseconds(Step));
+    if (Params->TimerEvent != nullptr)
+    {
+      unsigned int R = 0;
+      Params->TimerEvent(R);
+      if (R != 0) return R;
+    }
+  }
+  LogLine("  timed query: no user, answered by its timeout");
+  return Params->TimeoutAnswer;
+}
+// The host key (and certificate) the user verified for a session, so that the connections opened
+// for it without a user - parallel transfers, reconnects - accept exactly that server and no other
+// (WinSCP: TTerminal::FillSessionDataForCode). Matters for "Connect Once", whose key is not cached.
+void PinVerifiedKeys(TSessionData * Data, const ConnParams & Params)
+{
+  if (!Params.hostKey.IsEmpty()) Data->HostKey = Params.hostKey;
+  if (!Params.tunnelHostKey.IsEmpty()) Data->TunnelHostKey = Params.tunnelHostKey;
+}
+void RememberVerifiedKeys(TTerminal * Terminal, ConnParams & Params)
+{
+  std::unique_ptr<TSessionData> Verified(new TSessionData(L""));
+  Terminal->FillSessionDataForCode(Verified.get());
+  Params.hostKey = Verified->HostKey;
+  Params.tunnelHostKey = Verified->TunnelHostKey;
+  // ... and for the engine's own reconnect of this session (TTerminal::Reopen, "Reconnect")
+  PinVerifiedKeys(Terminal->SessionData, Params);
+}
 
 // Serializes ALL engine access. The engine + single TTerminal are not thread-safe; the GUI runs
 // transfers on a worker thread, so every public entry point takes this (recursive: some call each
 // other, e.g. upload -> remoteConnected). Defensive — the GUI also gates remote UI actions while a
 // transfer batch runs, but this guarantees no concurrent engine use even if a gate is missed.
 std::recursive_mutex g_engineMutex;
-#define ENGINE_LOCK std::lock_guard<std::recursive_mutex> _elk(g_engineMutex)
+
+// The GUI's pump (engine::setGuiPump): called through ::ProcessGUI() while the engine waits on the UI
+// thread, so the windows repaint and the Connecting window's Cancel works. Whatever runs in the pump
+// must not call the engine (it is in the middle of something): a call that does is logged as
+// "REENTRANT" (the tests look for it) - the GUI defers such work while engine::insideEngine().
+std::function<void()> g_pumpCb;
+long g_pumpCount = 0;                // for the tests: the pump really runs while the engine waits
+std::atomic<bool> g_cancelConnect(false);
+bool g_connectCancelled = false;
+std::function<void(const std::string &)> g_informationCb;   // connect steps, UI thread, while g_connecting
+struct ReentryCheck
+{
+  explicit ReentryCheck(const char * Function)
+  {
+    if (g_uiInside && (std::this_thread::get_id() == g_pumpThread))
+      LogLine(std::string("REENTRANT engine call during the GUI pump: ") + Function);
+  }
+};
+#define ENGINE_LOCK std::lock_guard<std::recursive_mutex> _elk(g_engineMutex); ReentryCheck _erc(__func__)
+
+void GuiPump()
+{
+  if (!g_pumpCb || g_uiInside || (std::this_thread::get_id() != g_pumpThread)) return;
+  ++g_pumpCount;
+  {
+    UiInside Inside;
+    try { g_pumpCb(); } catch (...) {}
+  }
+  // Cancel of the Connecting window: abort the session being opened, as WinSCP's
+  // TTerminalThread::CheckCancel does (FatalAbort throws out of the engine's wait).
+  if (g_connecting && g_cancelConnect.exchange(false))
+  {
+    g_connectCancelled = true;
+    LogLine("  connect: cancelled by the user");
+    if (g_terminal) g_terminal->FatalAbort();
+  }
+}
 
 void EnsureEngineInited()
 {
@@ -190,11 +410,12 @@ void EnsureEngineInited()
 // Flatten an engine exception (incl. ExtException MoreMessages chain) to a UTF-8 string.
 std::string ExceptionToU8(Exception & E)
 {
-  UnicodeString msg = E.Message;
+  // the "**main instruction**" markup WinSCP's message dialogs render in bold is removed
+  UnicodeString msg = RemoveMainInstructionsTag(E.Message);
   ExtException * Ext = dynamic_cast<ExtException *>(&E);
   if ((Ext != nullptr) && (Ext->MoreMessages != nullptr))
     for (int i = 0; i < Ext->MoreMessages->Count; i++)
-      msg += UnicodeString(L"\n") + Ext->MoreMessages->Strings[i];
+      msg += UnicodeString(L"\n") + RemoveMainInstructionsTag(Ext->MoreMessages->Strings[i]);
   return std::string(UTF8String(msg).c_str());
 }
 
@@ -256,6 +477,11 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
                            d->FtpPasvMode = o.ftpPassive; break;
     default:               d->FSProtocol = fsSFTPonly; break;
   }
+  d->Timeout = std::max(5, std::min(6000, o.timeout));
+  d->PingType = (o.pingType == 1) ? ptNullPacket : (o.pingType == 2) ? ptDummyCommand : ptOff;
+  d->PingInterval = std::max(1, std::min(3600, o.pingInterval));
+  d->FtpPingType = (o.ftpPingType == 0) ? fptOff : (o.ftpPingType == 2) ? fptDirectoryListing : fptDummyCommand;
+  d->FtpPingInterval = std::max(1, std::min(3600, o.ftpPingInterval));
   const bool ssh = (o.protocol == Protocol::Sftp || o.protocol == Protocol::Scp);
   d->TryAgent = o.useAgent;     // the tunnel's session takes it from here (TSessionData::CreateTunnelData)
   d->AgentFwd = false;          // no stream connection to the agent on this port (uxagent.c)
@@ -552,6 +778,9 @@ TerminalKey terminalKeyFile(const std::string & keyFile, const std::string & pas
   return r;
 }
 
+// Set by reconnect() around its connect(): the keys the lost session had verified.
+const ConnParams * g_reconnectPin = nullptr;
+
 ConnectResult connect(const ConnectOptions & o)
 {
   LogLine("connect(" + o.user + "@" + o.host + ":" + std::to_string(o.port) + " proto=" + std::to_string((int)o.protocol) +
@@ -585,6 +814,12 @@ ConnectResult connect(const ConnectOptions & o)
 
     g_sessionData.reset(new TSessionData(L""));
     ConfigureSessionData(g_sessionData.get(), o, self->tempKeys);
+    if (g_reconnectPin != nullptr)   // reconnecting: the server verified when the session was opened
+    {
+      PinVerifiedKeys(g_sessionData.get(), *g_reconnectPin);
+      self->params.hostKey = g_reconnectPin->hostKey;
+      self->params.tunnelHostKey = g_reconnectPin->tunnelHostKey;
+    }
 
     g_terminal.reset(new TTerminal(g_sessionData.get(), Configuration));
     g_terminal->OnPromptUser =
@@ -605,7 +840,10 @@ ConnectResult connect(const ConnectOptions & o)
             rq.echo.push_back(has && ((reinterpret_cast<intptr_t>(Prompts->Objects[i]) & pupEcho) != 0));
           }
           std::vector<std::string> answers(rq.prompts.size());
-          Result = g_promptCb(rq, answers);
+          {
+            UiInside Inside;
+            Result = g_promptCb(rq, answers);
+          }
           if (!Result) return;
           answers.resize(rq.prompts.size());
           for (int i = 0; i < Results->Count; i++) Results->Strings[i] = FromU8(answers[i]);
@@ -630,10 +868,14 @@ ConnectResult connect(const ConnectOptions & o)
         }
       };
     g_terminal->OnQueryUser =
-      [](TObject *, const UnicodeString & Query, TStrings *, unsigned int Answers, const TQueryParams *, unsigned int & Answer, TQueryType Type, void *)
+      [](TObject *, const UnicodeString & Query, TStrings * MoreMessages, unsigned int Answers, const TQueryParams * Params, unsigned int & Answer, TQueryType Type, void *)
       {
         LogLine("  OnQueryUser type=" + std::to_string((int)Type) + " answers=" + std::to_string(Answers) + " msg='" + ToU8(Query) + "'");
-        if (Type == qtError)
+        if ((Params != nullptr) && ((Params->Timeout > 0) || (Params->TimerEvent != nullptr)))
+          // the connection lost ("Reconnect" countdown) or a host not communicating: the user on the
+          // UI thread, else as nobody answering WinSCP's dialog
+          Answer = AskServerQuery(Query, MoreMessages, Answers, Params, Type, std::this_thread::get_id() == g_pumpThread);
+        else if (Type == qtError)
         {
           // qaYes here is a recoverable action (e.g. "Delete & recreate" to overwrite a file the
           // server won't truncate) -> take it. Otherwise it's a real failure (permission denied,
@@ -641,8 +883,8 @@ ConnectResult connect(const ConnectOptions & o)
           if ((Answers & qaYes) && RecoverWithYes(ToU8(Query))) Answer = qaYes;
           else { g_lastTransferError = ToU8(Query); Answer = (Answers & qaSkip) ? qaSkip : ((Answers & qaAbort) ? qaAbort : Answers); }
         }
-        else if ((Answers & qaYes) && (Answers & qaNo) && g_confirmCb && g_connecting)   // host key (connect, UI thread only)
-          Answer = g_confirmCb(ToU8(Query)) ? qaYes : qaNo;
+        else if (IsIdentityQuery(Params) || (g_connecting && (Answers & qaYes) && (Answers & qaNo)))
+          Answer = AskServerQuery(Query, MoreMessages, Answers, Params, Type, g_connecting);   // the user, while connecting (UI thread) - else refused
         else
           Answer = (Answers & qaYes) ? qaYes : ((Answers & qaOK) ? qaOK : Answers);   // transfer-time confirmations: proceed
       };
@@ -672,10 +914,20 @@ ConnectResult connect(const ConnectOptions & o)
         LogLine("  engine error: " + g_lastTransferError);
       };
 
+    g_terminal->OnInformation =
+      [](TTerminal *, const UnicodeString & Str, int, const UnicodeString &)
+      {
+        if (Str.IsEmpty()) return;
+        LogLine("  info: " + ToU8(Str));
+        if (g_informationCb && g_connecting) { UiInside Inside; g_informationCb(ToU8(Str)); }
+      };
+
+    g_cancelConnect = false; g_connectCancelled = false;
     g_connecting = true;            // host-key / authentication prompts may fire inside Open() (UI thread)
     try { g_terminal->Open(); } catch (...) { g_connecting = false; throw; }
     g_connecting = false;
     RemoveTempKeys(self->tempKeys);
+    RememberVerifiedKeys(g_terminal.get(), self->params);
     r.ok = true;
     r.currentDir = ToU8(g_terminal->CurrentDirectory);
     self->params.valid = true;      // for parallel connections
@@ -685,6 +937,7 @@ ConnectResult connect(const ConnectOptions & o)
   {
     g_connecting = false;
     r.error = ExceptionToU8(E);
+    if (g_connectCancelled) { r.cancelled = true; r.error = "The connection was cancelled."; }
     // The usual cause with an agent: it holds more keys than the server lets a client try.
     if (o.useAgent && agent_exists() && (r.error.find("Too many authentication failures") != std::string::npos))
       r.error += "\n\nThe SSH agent offered several keys and the server gave up before the right one. Enter the public "
@@ -810,7 +1063,17 @@ bool matchFileMask(const std::string & mask, const std::vector<DirEntry> & entri
 }
 
 void setProgressSink(const std::function<bool(const TransferProgress &)> & cb) { g_progressCb = cb; }
-void setConfirmCallback(const std::function<bool(const std::string &)> & cb) { g_confirmCb = cb; }
+void setQueryCallback(const std::function<int(const ServerQuery &)> & cb) { g_queryCb = cb; }
+void setGuiPump(const std::function<void()> & pump)
+{
+  g_pumpCb = pump;
+  g_pumpThread = std::this_thread::get_id();
+  FreeSCPGuiPump = pump ? &GuiPump : nullptr;
+}
+bool insideEngine() { return g_uiInside; }
+long pumpCount() { return g_pumpCount; }
+void cancelConnect() { if (g_connecting) g_cancelConnect = true; }
+void setInformationCallback(const std::function<void(const std::string &)> & cb) { g_informationCb = cb; }
 
 bool remoteConnected() { ENGINE_LOCK; return g_terminal && g_terminal->Active; }
 
@@ -829,7 +1092,10 @@ ConnectResult reconnect()
   const ConnectOptions o = g_sess[slot]->params.o;   // includes a password typed at the prompt
   const size_t before = g_sess.size();
   LogLine("reconnect: session " + std::to_string(slot));
-  r = connect(o);     // adds a session at the end and makes it active (and removes it again on failure)
+  const ConnParams pin = g_sess[slot]->params;
+  g_reconnectPin = &pin;
+  try { r = connect(o); } catch (...) { g_reconnectPin = nullptr; throw; }   // adds a session at the end and makes it active (and removes it again on failure)
+  g_reconnectPin = nullptr;
   if (r.ok && g_sess.size() == before + 1)
   {
     std::unique_ptr<Sess> fresh = std::move(g_sess.back());
@@ -841,6 +1107,49 @@ ConnectResult reconnect()
   g_active = slot;
   return r;
 }
+
+void setEndurance(const Endurance & e)
+{
+  ENGINE_LOCK;
+  EnsureEngineInited();
+  Configuration->SessionReopenAuto = std::max(0, e.reopenAuto);
+  Configuration->SessionReopenAutoStall = std::max(0, e.reopenAutoStall);
+  Configuration->SessionReopenTimeout = std::max(0, e.reopenTimeout);
+}
+
+std::vector<LostSession> idle()
+{
+  std::vector<LostSession> lost;
+  if (g_uiInside) return lost;                      // inside an engine call: never
+  std::unique_lock<std::recursive_mutex> lk(g_engineMutex, std::try_to_lock);
+  if (!lk.owns_lock()) return lost;                 // a transfer holds the engine: it is not idle
+  ReentryCheck _erc(__func__);
+  for (size_t i = 0; i < g_sess.size(); i++)
+  {
+    Sess * s = g_sess[i].get();
+    if (!s->term || !s->params.valid || s->lostReported) continue;
+    std::string reason;
+    if (s->term->Active)
+    {
+      try { s->term->Idle(); }
+      catch (Exception & E) { reason = ExceptionToU8(E); }
+      catch (...) { reason = "unknown error"; }
+    }
+    if (!s->term->Active)
+    {
+      if (!g_stallReason.empty() && ((int)i == g_active)) { reason = g_stallReason; g_stallReason.clear(); }
+      s->lostReported = true;
+      s->lostReason = reason;
+      LogLine("idle: session " + std::to_string(i) + " lost" + (reason.empty() ? std::string() : ": " + reason));
+      LostSession l; l.index = (int)i; l.active = ((int)i == g_active); l.reason = reason;
+      lost.push_back(l);
+    }
+  }
+  return lost;
+}
+
+std::string sessionLostReason() { ENGINE_LOCK; return AS().lostReason; }
+void acknowledgeLost() { ENGINE_LOCK; if (g_active >= 0 && g_active < (int)g_sess.size()) g_sess[g_active]->lostReported = true; }
 
 void debugDropConnection()
 {
@@ -950,13 +1259,16 @@ int openParallelConnection(std::string * error)
     c->data.reset(new TSessionData(L""));
     const engine::ConnectOptions po = g_lastParams.o;   // includes a password typed at the login prompt
     ConfigureSessionData(c->data.get(), po, c->tempKeys);
+    PinVerifiedKeys(c->data.get(), g_lastParams);   // the server the user verified, no other
     ParConn * cp = c.get();
     c->term.reset(new TTerminal(c->data.get(), Configuration));
     c->term->OnPromptUser = [po, cp](TTerminal *, TPromptKind, UnicodeString, UnicodeString Instructions, TStrings *, TStrings * Results, bool & Result, void *)
       { UnicodeString pw = FromU8(IsTunnelPrompt(cp->data.get(), Instructions) ? po.tunnelPassword : po.password);
         if (Results) for (int i = 0; i < Results->Count; i++) Results->Strings[i] = pw; Result = true; };
-    c->term->OnQueryUser = [](TObject *, const UnicodeString & Query, TStrings *, unsigned int Answers, const TQueryParams *, unsigned int & Answer, TQueryType Type, void *)
-      { if (Type == qtError) { if ((Answers & qaYes) && RecoverWithYes(ToU8(Query))) Answer = qaYes; else { g_lastTransferError = ToU8(Query); Answer = (Answers & qaSkip) ? qaSkip : ((Answers & qaAbort) ? qaAbort : Answers); } }
+    c->term->OnQueryUser = [](TObject *, const UnicodeString & Query, TStrings *, unsigned int Answers, const TQueryParams * Params, unsigned int & Answer, TQueryType Type, void *)
+      { if ((Params != nullptr) && ((Params->Timeout > 0) || (Params->TimerEvent != nullptr))) Answer = AskServerQuery(Query, nullptr, Answers, Params, Type, false);
+        else if (Type == qtError) { if ((Answers & qaYes) && RecoverWithYes(ToU8(Query))) Answer = qaYes; else { g_lastTransferError = ToU8(Query); Answer = (Answers & qaSkip) ? qaSkip : ((Answers & qaAbort) ? qaAbort : Answers); } }
+        else if (IsIdentityQuery(Params)) { g_lastTransferError = "The server's identity could not be verified."; Answer = AskServerQuery(Query, nullptr, Answers, Params, Type, false); }
         else Answer = (Answers & qaYes) ? qaYes : ((Answers & qaOK) ? qaOK : Answers); };
     c->term->OnProgress = [cp](TFileOperationProgressType & P)
       { if (cp->sink) { engine::TransferProgress tp; tp.file = ToU8(P.FileName); tp.transferred = P.TransferredSize; tp.total = P.TransferSize; tp.cps = (std::int64_t)P.CPS(); if (cp->sink(tp)) P.SetCancel(csCancel); } };

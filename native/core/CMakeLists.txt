@@ -107,7 +107,8 @@ foreach(name ${CORE_SSH_NAMES})
   list(APPEND CORE_SSH_GEN_SOURCES ${GEN_DIR}/${name})
 endforeach()
 
-add_library(winscpcore_ssh OBJECT ${CORE_SSH_GEN_SOURCES})
+add_library(winscpcore_ssh OBJECT ${CORE_SSH_GEN_SOURCES}
+  ${CMAKE_CURRENT_SOURCE_DIR}/UnixHostKeys.cpp)   # PuTTY's host key cache in WinSCP's storage
 add_dependencies(winscpcore_ssh winscpcore_genheaders)
 target_link_libraries(winscpcore_ssh PUBLIC winscpcore_flags)
 target_compile_definitions(winscpcore_ssh PRIVATE WINSCP NO_GSSAPI)  # MPEXT comes from PuttyIntf.h

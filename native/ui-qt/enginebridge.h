@@ -74,6 +74,7 @@ struct ConnectResult
   bool ok = false;
   std::string error;        // human-readable on failure
   std::string currentDir;   // resolved home directory on success
+  bool cancelled = false;   // the user cancelled it (engine::cancelConnect)
 };
 
 // File-transfer protocol for a remote session.
@@ -107,6 +108,14 @@ struct ConnectOptions
   // Directories the session opens in (WinSCP's Environment > Directories); empty = the home
   // directory / the local panel stays where it is. Used by the GUI, not by the engine.
   std::string remoteDir, localDir;
+  // WinSCP's Connection page. timeout: seconds the server may stay silent before "Host is not
+  // communicating" is asked (WinSCP: 15). Keepalives keep a quiet connection alive (and find a dead
+  // one): SSH 0 = off, 1 = null SSH packets, 2 = dummy protocol commands (WinSCP default: off);
+  // FTP 0 = off, 1 = dummy protocol commands, 2 = and additionally reading the current directory
+  // (default: dummy commands). Intervals in seconds.
+  int timeout = 15;
+  int pingType = 0, pingInterval = 30;
+  int ftpPingType = 1, ftpPingInterval = 30;
 };
 
 // An authentication prompt the server (or the tunnel's server) asks during connect:
@@ -124,6 +133,21 @@ struct PromptRequest
 // return true, or return false to cancel the login. If no callback is set, every field is answered
 // with the session password (headless tools).
 void setPromptCallback(const std::function<bool(const PromptRequest &, std::vector<std::string> & answers)> & cb);
+
+//--- keeping the GUI alive while the engine works on its thread ---
+// The engine calls `pump` about every 100 ms while it waits (connecting, listing, ...) on the thread
+// that calls setGuiPump (the UI thread). The pump may repaint and handle the Connecting window, but
+// must not call the engine: work that would is deferred while insideEngine() is true.
+void setGuiPump(const std::function<void()> & pump);
+// True while the UI runs inside an engine call on its thread (the pump, a question, a prompt):
+// nothing may call the engine then - such work is deferred until it is false.
+bool insideEngine();
+long pumpCount();   // how many times the pump ran (tests)
+// Cancel of the Connecting window: the session being opened is aborted at the engine's next wait.
+void cancelConnect();
+// The steps of opening a session ("Searching for host...", "Authenticating...", "Session started."),
+// as WinSCP's Authenticate window lists them. UI thread, while connect() runs.
+void setInformationCallback(const std::function<void(const std::string &)> & cb);
 
 // The SSH agent socket to use instead of $SSH_AUTH_SOCK ("" = the environment's). A desktop may
 // not pass the variable to applications started from its menu. "~/" is the home directory.
@@ -170,8 +194,33 @@ struct TransferProgress
 // Register a transfer-progress sink. Return TRUE to request cancellation of the current transfer.
 // Pass an empty std::function to clear. Fired on the thread running the transfer.
 void setProgressSink(const std::function<bool(const TransferProgress &)> & cb);
-// Host-key (Yes/No) confirmation callback; returns true to accept. Unset -> auto-accept.
-void setConfirmCallback(const std::function<bool(const std::string &)> & cb);
+// A question the engine asks while a session is being opened: the server's identity (an SSH host key
+// that is not cached or does not match, a TLS certificate that is not trusted) and the few other
+// questions of a login. The buttons are the engine's own (WinSCP's labels: "Accept", "Connect Once",
+// "Update", "Add", ...), in WinSCP's order; the callback returns the index of the chosen one, or -1
+// for "Cancel". Only called on the thread that opened the session, while it opens it. Unset, or for a
+// connection opened without a user (parallel transfers, unattended reconnects), an identity question
+// is answered Cancel: no server is ever trusted without being asked.
+//
+// The same callback gets the engine's timed questions on the UI thread: "connection lost -
+// Reconnect" (pressed by itself after a few seconds, WinSCP's automatic reconnect) and "host is not
+// communicating - Retry / Abort" (closes by itself when data arrives).
+struct ServerQuery
+{
+  enum Kind { Information, Warning, Error, Confirmation };
+  Kind kind = Warning;
+  bool identity = false;              // host key / certificate verification
+  bool changed = false;               // ... and the cached key does not match (possible attack)
+  std::string mainInstruction;        // the first, bold line
+  std::string message;                // the rest
+  std::vector<std::string> buttons;   // labels, without '&'
+  int cancelIndex = -1;               // the button that refuses (-1: none)
+  int timeoutMs = 0;                  // > 0: button timeoutIndex presses itself after that long
+  int timeoutIndex = -1;
+  int pollMs = 0;                     // > 0: call poll() that often; true = the question is answered
+  std::function<bool()> poll;         //       by itself - return -2 then
+};
+void setQueryCallback(const std::function<int(const ServerQuery &)> & cb);
 // List the remote directory (empty path = current/home). Sorted dirs-first; includes "..".
 // On failure (cannot change to / read the directory) returns what could be read - usually nothing -
 // and sets `error` to the engine's message; the session stays in its previous directory.
@@ -328,6 +377,24 @@ bool localCalculateSize(const std::string & path, SizeResult & result,
 void disconnectSftp();   // closes + removes the active session (tab)
 
 //--- session tabs (multiple concurrent connections) ---
+//--- endurance (WinSCP's Preferences > Endurance) and session upkeep ---
+struct Endurance
+{
+  int reopenAuto = 5000;      // ms: a session that breaks during a transfer reconnects after this (0 = asks)
+  int reopenAutoStall = 60000;// ms: a stalled session (server silent) is reconnected after this (0 = off)
+  int reopenTimeout = 0;      // ms: keep reconnecting for this long (0 = unlimited)
+};
+void setEndurance(const Endurance & e);
+// The engine's upkeep of the open sessions (TTerminal::Idle, as WinSCP runs it when the application is
+// idle): keepalives, and noticing a connection the server or the network has closed. Skipped while
+// the engine is busy (a transfer, or this thread inside an engine call). Returns the sessions found
+// lost by this call, each once.
+struct LostSession { int index = -1; bool active = false; std::string reason; };
+std::vector<LostSession> idle();
+// Why the active session was lost, if known ("Network error: Software caused connection abort").
+std::string sessionLostReason();
+// The active session's loss has been dealt with (offered to reconnect): idle() does not report it again.
+void acknowledgeLost();
 int sessionCount();                 // number of open sessions
 int activeSession();                // index of the active session (-1 if none)
 // A number that identifies the active session for as long as its tab exists (the index changes when

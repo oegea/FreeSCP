@@ -41,5 +41,7 @@ QString routeSummary(const engine::ConnectOptions & o);
 // Headless runs take the answers from WINSCP_PROMPT_ANSWERS ("a|b|c", consumed in order) and cancel
 // when it runs out.
 bool showAuthPrompt(QWidget * parent, const engine::PromptRequest & rq, std::vector<std::string> & answers);
+// The engine's questions while a session opens (server identity first): see engine::ServerQuery.
+int askServerQuery(QWidget * parent, const engine::ServerQuery & q);
 
 #endif

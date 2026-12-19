@@ -16,6 +16,7 @@
 #include "enginebridge.h"
 
 #include <cstdio>
+#include <strings.h>
 #include <fcntl.h>
 #include <cstdlib>
 #include <deque>
@@ -68,6 +69,13 @@ int main(int argc, char ** argv)
   if (opt.count("passive")) o.ftpPassive = (opt["passive"] != "0");
   if (opt.count("crlf")) o.serverCrLf = (opt["crlf"] != "0");
   if (opt.count("utf8")) o.utf8Names = (opt["utf8"] == "on") ? 1 : (opt["utf8"] == "off") ? 2 : 0;
+  if (opt.count("timeout")) o.timeout = std::atoi(opt["timeout"].c_str());   // server response timeout, s
+  if (opt.count("ping"))                                                // ping=<type>:<interval> (SSH and FTP alike)
+  {
+    auto p = split(opt["ping"], ':');
+    o.pingType = o.ftpPingType = std::atoi(arg(p, 0).c_str());
+    o.pingInterval = o.ftpPingInterval = std::atoi(arg(p, 1, "30").c_str());
+  }
   if (opt.count("agent")) o.useAgent = (opt["agent"] != "0");          // agent=0: do not use the ssh-agent
   if (opt.count("agentsock")) engine::setAgentSocket(opt["agentsock"]);   // instead of $SSH_AUTH_SOCK
   if (opt.count("tunnel"))
@@ -101,9 +109,20 @@ int main(int argc, char ** argv)
       return true;
     });
   }
-  engine::setConfirmCallback([](const std::string & msg) -> bool {
-    std::printf("CONFIRM %.60s...\n", msg.c_str());
-    return true;
+  // WINSCP_QUERY_ANSWER=<label>: the button to press (default: as the app's dialog - the first one,
+  // "Accept" / "Yes"; Cancel for a changed key)
+  // noquery=1: no one to ask (as a headless run): an unknown server is refused
+  if (opt["noquery"] != "1") engine::setQueryCallback([](const engine::ServerQuery & q) -> int {
+    int chosen = (q.changed && q.cancelIndex >= 0) ? q.cancelIndex : (q.buttons.empty() ? -1 : 0);
+    if (const char * want = std::getenv("WINSCP_QUERY_ANSWER"))
+    {
+      chosen = q.cancelIndex;
+      for (size_t i = 0; i < q.buttons.size(); i++) if (strcasecmp(q.buttons[i].c_str(), want) == 0) chosen = (int)i;
+    }
+    std::string bl; for (const std::string & b : q.buttons) bl += (bl.empty() ? "" : "|") + b;
+    std::printf("CONFIRM %s%.60s... [%s] -> %s\n", q.changed ? "CHANGED " : "", q.mainInstruction.c_str(), bl.c_str(),
+                chosen >= 0 ? q.buttons[chosen].c_str() : "(none)");
+    return chosen;
   });
 
   // offline=1: only commands that need no session (password protection)

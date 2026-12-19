@@ -610,3 +610,41 @@ are imported and shared. For ssh: a user name `-oProxyCommand=...` is an option 
 with `--` and refuse names starting with `-`); a ProxyCommand goes to `sh -c`, so everything in it
 is quoted a second time. ssh expands `%h`-style tokens in `-i` paths but checks the file exists
 *before* expanding, so `%%` does not work either: a path with `%` has to be given as a link. `tests/logic_test.cpp` checks the result by letting bash split the command.
+
+## 24. Host keys, the Connecting window and reconnecting (2026-12-19)
+
+**a. `retrieve_host_key` has the MPEXT return convention, and the cache is the configuration's.**
+`TSecureShell::RetrieveHostKey` sets `PuttyStorage` (the `[SshHostKeys]` section of the engine's
+storage) and expects `retrieve_host_key` to return 0 when the key is found, 1 when there is none.
+Our `uxstore.c` kept keys in memory with the opposite return, so every key was "unknown" - and the
+bridge, which asked only when the answers included `qaNo` (the changed-key case), accepted unknown
+keys without a word. The cache is now `native/core/UnixHostKeys.cpp`, on `PuttyStorage`, with
+PuTTY's value names (`<type>@<port>:<escaped host>`) - the same INI lines WinSCP writes.
+
+**b. Only the primary connection may ask.** A parallel transfer connection or a reconnect asking
+"unknown server" from a worker thread is either a dialog the user cannot place or a silent
+accept. WinSCP pins them instead: `TTerminal::FillSessionDataForCode` gives the fingerprints the
+session verified (also after "Connect Once"), and `SessionData->HostKey` (with
+`OverrideCachedHostKey`, the default) makes any other key a hard "does not match" error.
+
+**c. `ProcessGUI` is where the engine lets the interface live.** `TSecureShell::EventSelectLoop`
+and the FTP wait call `::ProcessGUI()`; serving Qt events there keeps the window painted and lets a
+Cancel button work during a connect (cancel = `FatalAbort()` from the pump, as WinSCP's
+`TTerminalThread::CheckCancel` does). The price is reentrancy: a click handler that calls the
+engine from inside the pump would run on top of a half-finished engine call. The bridge logs
+`REENTRANT engine call during the GUI pump` and the UI defers such work (`afterEngine`); during a
+connect the pump excludes user input except for the Connecting window, which is modal.
+
+**d. Timed queries need a user or a clock.** `DoQueryReopen` (transfer broke: Reconnect after
+`SessionReopenAuto`) and `TimeoutPrompt` ("Host is not communicating", with a `TimerEvent` that
+answers when data arrives) carry `Params->Timeout` / `TimeoutAnswer`. On a worker thread there is
+nobody to show them to: the bridge waits the timeout itself, polling the timer event, and gives up
+reconnecting after `SessionReopenTimeout` - otherwise a dead server means a transfer that retries
+forever (or, before this, an answer of "all buttons at once" that the engine read as Abort).
+
+**e. Listing errors do not reopen by themselves.** The engine's own reconnect loop covers
+transfers and file operations with `folRetryOnFatal` only; a session that breaks while idle is
+WinSCP's GUI: `TTerminal::Idle()` from the application's idle handler (keepalives, and finding the
+connection gone), then an error with "Reconnect" pressed after `SessionReopenAutoIdle`. The app
+runs `engine::idle()` from a 1 s timer with a `try_lock` on the engine, so a transfer holding it
+simply skips the upkeep.

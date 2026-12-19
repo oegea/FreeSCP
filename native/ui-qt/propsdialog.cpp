@@ -435,7 +435,8 @@ void showSessionInfoDialog(QWidget * parent, const engine::SessionInformation & 
   auto * pathRow = new QHBoxLayout;
   auto * pathEdit = new QLineEdit(path); pathEdit->setObjectName("spacepath");
   auto * check = new QPushButton("&Check space");
-  pathRow->addWidget(new QLabel("&Path:")); pathRow->addWidget(pathEdit, 1); pathRow->addWidget(check);
+  auto * pathLabel = new QLabel("&Path:"); pathLabel->setBuddy(pathEdit);
+  pathRow->addWidget(pathLabel); pathRow->addWidget(pathEdit, 1); pathRow->addWidget(check);
   spLay->addLayout(pathRow);
   auto * spaceTable = new QTreeWidget; spaceTable->setRootIsDecorated(false); spaceTable->setHeaderLabels({ "Item", "Value" });
   spaceTable->setColumnWidth(0, 250);

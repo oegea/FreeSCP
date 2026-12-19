@@ -8,6 +8,7 @@
 //---------------------------------------------------------------------------
 #include "logindialog.h"
 #include "uicommon.h"
+#include <QRadioButton>
 #include "icons.h"
 #include "secrets.h"
 
@@ -78,7 +79,7 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
 {
   QDialog d(parent);
   d.setWindowTitle("Advanced Site Settings");
-  d.resize(520, 380);
+  d.resize(540, 520);
   auto * outer = new QVBoxLayout(&d);
   auto * tabs = new QTabWidget;
   outer->addWidget(tabs, 1);
@@ -102,7 +103,8 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
   auto * utfRow = new QHBoxLayout;
   auto * utfCombo = new QComboBox; utfCombo->addItems({ "Auto", "On", "Off" });
   utfCombo->setCurrentIndex(qBound(0, o.utf8Names, 2));
-  utfRow->addWidget(new QLabel("&UTF-8 encoding for filenames:")); utfRow->addWidget(utfCombo); utfRow->addStretch(1);
+  auto * utfLabel = new QLabel("&UTF-8 encoding for filenames:"); utfLabel->setBuddy(utfCombo);
+  utfRow->addWidget(utfLabel); utfRow->addWidget(utfCombo); utfRow->addStretch(1);
   auto * utfHint = new QLabel("Choose On if file names with accents or non-Latin characters look wrong or cannot "
                               "be transferred (typically SCP, or FTP servers that do not announce UTF-8).");
   utfHint->setWordWrap(true); utfHint->setStyleSheet("color: gray;");
@@ -110,7 +112,35 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
   conLay->addSpacing(8);
   conLay->addWidget(cbCrLf); conLay->addWidget(crlfHint);
   conLay->addSpacing(8);
-  conLay->addLayout(utfRow); conLay->addWidget(utfHint); conLay->addStretch(1);
+  conLay->addLayout(utfRow); conLay->addWidget(utfHint);
+  // Timeouts and keepalives, as on WinSCP's Connection page
+  auto * toBox = new QGroupBox("Timeouts");
+  auto * toRow = new QHBoxLayout(toBox);
+  auto * toSpin = new QSpinBox; toSpin->setObjectName("timeout"); toSpin->setRange(5, 6000); toSpin->setValue(qBound(5, o.timeout, 6000));
+  auto * toLabel = new QLabel("Server &response timeout:"); toLabel->setBuddy(toSpin);
+  toRow->addWidget(toLabel); toRow->addWidget(toSpin); toRow->addWidget(new QLabel("seconds")); toRow->addStretch(1);
+  const bool ftp = (o.protocol == engine::Protocol::Ftp);
+  const bool keepalives = ftp || isSsh(o.protocol);   // WinSCP has none for WebDAV / S3
+  auto * kaBox = new QGroupBox("Keepalives");
+  auto * kaLay = new QVBoxLayout(kaBox);
+  auto * kaOff = new QRadioButton("&Off"); kaOff->setObjectName("pingOff");
+  auto * kaOne = new QRadioButton(ftp ? "Executing &dummy protocol commands" : "Sending of &null SSH packets");
+  kaOne->setObjectName(ftp ? "pingDummy" : "pingNull");
+  auto * kaTwo = new QRadioButton(ftp ? "&And additionally reading the current directory" : "Executing &dummy protocol commands");
+  kaTwo->setObjectName(ftp ? "pingList" : "pingDummy");
+  const int kaType = ftp ? o.ftpPingType : o.pingType;
+  (kaType == 1 ? kaOne : kaType == 2 ? kaTwo : kaOff)->setChecked(true);
+  auto * kaSpin = new QSpinBox; kaSpin->setObjectName("pingInterval"); kaSpin->setRange(1, 3600);
+  kaSpin->setValue(qBound(1, ftp ? o.ftpPingInterval : o.pingInterval, 3600));
+  auto * kaRow = new QHBoxLayout;
+  auto * kaLabel = new QLabel("Seconds &between keepalives:"); kaLabel->setBuddy(kaSpin);
+  kaRow->addWidget(kaLabel); kaRow->addWidget(kaSpin); kaRow->addStretch(1);
+  kaLay->addWidget(kaOff); kaLay->addWidget(kaOne); kaLay->addWidget(kaTwo); kaLay->addLayout(kaRow);
+  auto syncKa = [=] { kaSpin->setEnabled(!kaOff->isChecked()); kaLabel->setEnabled(!kaOff->isChecked()); };
+  syncKa();
+  QObject::connect(kaOff, &QRadioButton::toggled, &d, syncKa);
+  kaBox->setVisible(keepalives);
+  conLay->addSpacing(8); conLay->addWidget(toBox); conLay->addWidget(kaBox); conLay->addStretch(1);
   tabs->addTab(conTab, "Connection");
 
   //--- Proxy ---
@@ -237,6 +267,13 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
   o.ftpPassive = cbPassive->isChecked();
   o.serverCrLf = cbCrLf->isChecked();
   o.utf8Names = utfCombo->currentIndex();
+  o.timeout = toSpin->value();
+  if (keepalives)
+  {
+    const int t = kaOne->isChecked() ? 1 : kaTwo->isChecked() ? 2 : 0;
+    if (ftp) { o.ftpPingType = t; o.ftpPingInterval = kaSpin->value(); }
+    else { o.pingType = t; o.pingInterval = kaSpin->value(); }
+  }
   o.proxyMethod = pxType->currentIndex();
   o.proxyHost = s8(pxHost->text().trimmed());
   o.proxyPort = pxPort->value();
@@ -334,6 +371,11 @@ bool loadSite(const QString & name, engine::ConnectOptions & o)
   o.tunnelKeyFile = s8(s.value("tunnelKeyFile").toString());
   o.remoteDir = s8(s.value("remoteDir").toString());
   o.localDir = s8(s.value("localDir").toString());
+  o.timeout = qBound(5, s.value("timeout", 15).toInt(), 6000);
+  o.pingType = qBound(0, s.value("pingType", 0).toInt(), 2);
+  o.pingInterval = qBound(1, s.value("pingInterval", 30).toInt(), 3600);
+  o.ftpPingType = qBound(0, s.value("ftpPingType", 1).toInt(), 2);
+  o.ftpPingInterval = qBound(1, s.value("ftpPingInterval", 30).toInt(), 3600);
   s.endGroup();
   return true;
 }
@@ -388,6 +430,13 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
   s.setValue("tunnelKeyFile", u8(o.tunnelKeyFile));
   if (!o.remoteDir.empty()) s.setValue("remoteDir", u8(o.remoteDir));
   if (!o.localDir.empty()) s.setValue("localDir", u8(o.localDir));
+  // only what differs from WinSCP's defaults
+  const engine::ConnectOptions defaults;
+  if (o.timeout != defaults.timeout) s.setValue("timeout", o.timeout);
+  if (o.pingType != defaults.pingType) s.setValue("pingType", o.pingType);
+  if (o.pingInterval != defaults.pingInterval) s.setValue("pingInterval", o.pingInterval);
+  if (o.ftpPingType != defaults.ftpPingType) s.setValue("ftpPingType", o.ftpPingType);
+  if (o.ftpPingInterval != defaults.ftpPingInterval) s.setValue("ftpPingInterval", o.ftpPingInterval);
   s.endGroup();
   s.sync();                                  // persist immediately (survives an abrupt close)
   return true;
@@ -663,6 +712,22 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
 }
 
 //--- authentication prompt ---------------------------------------------------
+int askServerQuery(QWidget * parent, const engine::ServerQuery & q)
+{
+  QueryView v;
+  v.title = q.identity ? (q.changed ? "Warning - Potential Security Breach!" : "Warning")
+          : q.kind == engine::ServerQuery::Error ? "Error" : q.kind == engine::ServerQuery::Information ? "Information"
+          : q.kind == engine::ServerQuery::Confirmation ? "Confirm" : "Warning";
+  v.changed = q.changed;
+  v.mainInstruction = u8(q.mainInstruction);
+  v.message = u8(q.message);
+  for (const std::string & b : q.buttons) v.buttons << u8(b);
+  v.cancelIndex = q.cancelIndex;
+  v.timeoutMs = q.timeoutMs; v.timeoutIndex = q.timeoutIndex;
+  v.pollMs = q.pollMs; v.poll = q.poll;
+  return askQuery(parent, v);
+}
+
 bool showAuthPrompt(QWidget * parent, const engine::PromptRequest & rq, std::vector<std::string> & answers)
 {
   answers.assign(rq.prompts.size(), std::string());

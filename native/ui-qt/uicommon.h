@@ -5,6 +5,7 @@
 #define WINSCP_UIQT_UICOMMON_H
 
 #include <string>
+#include <functional>
 #include <QString>
 #include <QStringList>
 #include <QDialog>
@@ -13,6 +14,7 @@
 #include <QTimer>
 #include <QLineEdit>
 #include <QCheckBox>
+#include <QRadioButton>
 #include <QComboBox>
 #include <QSpinBox>
 #include <QAbstractButton>
@@ -56,6 +58,104 @@ inline QMessageBox::StandardButton appMessage(
   return static_cast<QMessageBox::StandardButton>(box.exec());
 }
 
+// A question of the engine (engine::ServerQuery, passed as a QueryView so this header does not
+// need the bridge): WinSCP's message box with the engine's buttons. A button may press itself after
+// a while (timeoutMs: its label counts down, "Reconnect (5 s)") and the question may answer itself
+// (poll() true: returns -2). Returns the index of the button, -1 for none.
+// Scripted runs: WINSCP_QUERY_ANSWER=<label> picks a button by its label (case-insensitive); else a
+// question with a countdown runs for real (it ends by itself), any other gets its default button
+// (the first one; Cancel for a changed host key). The question goes to the diagnostics output as
+// "[query] <main instruction> [<buttons>] -> <answer>".
+struct QueryView
+{
+  QString title;                 // "Warning", "Error", ...
+  bool changed = false;          // a changed host key: Cancel is the default button
+  QString mainInstruction, message;
+  QStringList buttons;
+  int cancelIndex = -1;
+  int defaultIndex = -1;         // the button Enter presses (-1: see askQuery)
+  int timeoutMs = 0, timeoutIndex = -1;
+  int pollMs = 0;
+  std::function<bool()> poll;
+};
+inline int askQuery(QWidget * parent, const QueryView & q)
+{
+  QMessageBox box(parent);
+  box.setWindowTitle(q.title);
+  box.setIcon(q.title == "Error" ? QMessageBox::Critical : q.title == "Information" ? QMessageBox::Information
+              : q.title == "Confirm" ? QMessageBox::Question : QMessageBox::Warning);
+  box.setTextFormat(Qt::PlainText);
+  box.setText(q.mainInstruction.isEmpty() ? q.message : q.mainInstruction);
+  if (!q.mainInstruction.isEmpty() && !q.message.isEmpty()) box.setInformativeText(q.message);
+  QList<QPushButton *> pushed;
+  for (int i = 0; i < q.buttons.size(); i++)
+    pushed.append(box.addButton(q.buttons[i], i == q.cancelIndex ? QMessageBox::RejectRole : QMessageBox::AcceptRole));
+  // a changed key is a possible attack: Cancel is the default there, so that Enter accepts nothing
+  if (q.changed && q.cancelIndex >= 0) box.setDefaultButton(pushed[q.cancelIndex]);
+  else if (q.defaultIndex >= 0 && q.defaultIndex < pushed.size()) box.setDefaultButton(pushed[q.defaultIndex]);
+  else if (q.timeoutIndex >= 0) box.setDefaultButton(pushed[q.timeoutIndex]);
+  else if (!pushed.isEmpty()) box.setDefaultButton(pushed[0]);
+  if (q.cancelIndex >= 0) box.setEscapeButton(pushed[q.cancelIndex]);
+  int result = -1;
+  // the countdown on the button that presses itself, and the poll that can close the question
+  QTimer countdown, poller;
+  int left = q.timeoutMs;
+  auto label = [&] {
+    if (q.timeoutIndex >= 0) pushed[q.timeoutIndex]->setText(QString("%1 (%2 s)").arg(q.buttons[q.timeoutIndex]).arg((left + 999) / 1000));
+  };
+  if (q.timeoutMs > 0 && q.timeoutIndex >= 0)
+  {
+    label();
+    QObject::connect(&countdown, &QTimer::timeout, &box, [&] {
+      left -= 250;
+      if (left <= 0) { result = q.timeoutIndex; countdown.stop(); box.done(0); return; }
+      label();
+    });
+    countdown.start(250);
+  }
+  if (q.pollMs > 0 && q.poll)
+  {
+    QObject::connect(&poller, &QTimer::timeout, &box, [&] { if (q.poll()) { result = -2; poller.stop(); box.done(0); } });
+    poller.start(q.pollMs);
+  }
+  const QString want = qEnvironmentVariable("WINSCP_QUERY_ANSWER");
+  int chosen;
+  if (uiScripted() && (q.timeoutMs <= 0 || !want.isEmpty()))
+  {
+    const QString shots = qEnvironmentVariable("WINSCP_DIALOG_SHOTS");
+    if (!shots.isEmpty())
+    {
+      box.show();
+      box.grab().save(shots + (q.changed ? "/query-changed.png" : "/query.png"));
+      box.hide();
+    }
+    chosen = static_cast<int>(pushed.indexOf(static_cast<QPushButton *>(box.defaultButton())));   // what Enter would press
+    if (!want.isEmpty())
+    {
+      chosen = -1;
+      for (int i = 0; i < q.buttons.size(); i++)
+        if (q.buttons[i].compare(want, Qt::CaseInsensitive) == 0) chosen = i;
+      if (chosen < 0) chosen = q.cancelIndex;
+    }
+  }
+  else
+  {
+    if (uiScripted() && !qEnvironmentVariableIsEmpty("WINSCP_DIALOG_SHOTS"))
+    {
+      static int shot = 0;
+      const QString name = QString("/query-timed-%1.png").arg(++shot);
+      QTimer::singleShot(300, &box, [&box, name] { box.grab().save(qEnvironmentVariable("WINSCP_DIALOG_SHOTS") + name); });
+    }
+    box.exec();
+    chosen = (result != -1) ? result : static_cast<int>(pushed.indexOf(static_cast<QPushButton *>(box.clickedButton())));
+  }
+  if (uiScripted())
+    fprintf(stderr, "[query] %s [%s] -> %s\n", (q.mainInstruction.isEmpty() ? q.message.section('\n', 0, 0) : q.mainInstruction).toUtf8().constData(),
+            q.buttons.join('|').toUtf8().constData(),
+            chosen >= 0 ? q.buttons[chosen].toUtf8().constData() : chosen == -2 ? "(answered by itself)" : "(none)");
+  return chosen;
+}
+
 // exec() a dialog. Dev/test affordance: with WINSCP_DIALOG_SHOTS=<dir> the dialog is rendered to
 // <dir>/<name>.png shortly after it opens and then closed - accepted if <name> is listed in
 // WINSCP_DIALOG_ACCEPT (comma separated), rejected otherwise - so every dialog can be looked at and
@@ -74,6 +174,7 @@ inline void applyDialogPresets(QDialog & d, const QString & name)
     const QString obj = key.section('.', 1);
     if (auto * e = d.findChild<QLineEdit *>(obj)) { e->setText(value); continue; }
     if (auto * c = d.findChild<QCheckBox *>(obj)) { c->setChecked(value != "0"); continue; }
+    if (auto * r = d.findChild<QRadioButton *>(obj)) { if (value != "0") r->setChecked(true); continue; }
     if (auto * c = d.findChild<QComboBox *>(obj))
     {
       // a combo box that is typed into takes the value as text ("1000" is a group id, not the 1000th item)

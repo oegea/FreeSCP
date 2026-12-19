@@ -61,8 +61,10 @@
 #include <QCloseEvent>
 #include <QDockWidget>
 #include <QCheckBox>
+#include <QRadioButton>
 #include <QMenu>
 #include <QTimer>
+#include <QElapsedTimer>
 #include <QSettings>
 #include <QPainter>
 #include <QPointer>
@@ -100,6 +102,9 @@
 #include "propsdialog.h"
 #include "localops.h"
 #include "keepuptodate.h"
+#include "connectwindow.h"
+#include "launcherenv.h"
+#include "externaleditor.h"
 #include "editor.h"
 #include "secrets.h"
 
@@ -107,6 +112,123 @@
 #define FREESCP_VERSION "dev"
 #endif
 
+static ConnectWindow * gConnectWindow = nullptr;   // up while a session opens (see the GUI pump)
+// Preferences > Endurance (WinSCP's defaults). The transfer and stall ones are the engine's
+// (engine::setEndurance); these two are the GUI's, as in WinSCP's GUIConfiguration.
+static int gReopenAutoIdleMs = 9000;   // "if it breaks while idle": Reconnect presses itself after this (0 = off)
+static int gReopenTimeoutMs = 0;       // "Keep reconnecting for" (0 = unlimited)
+static engine::Endurance gEndurance;
+
+//--- Preferences > Editors (WinSCP's editor list; externaleditor.h) ---------
+static std::vector<exteditor::Editor> gEditors = exteditor::defaults();
+static std::vector<exteditor::Editor> loadEditors()
+{
+  QSettings s;
+  std::vector<exteditor::Editor> list;
+  const int n = s.beginReadArray("editors");
+  for (int i = 0; i < n; ++i)
+  {
+    s.setArrayIndex(i);
+    exteditor::Editor e;
+    e.kind = qBound(0, s.value("kind", 0).toInt(), 2);
+    e.command = s.value("command").toString().toStdString();
+    e.mask = s.value("mask", "*.*").toString().toStdString();
+    list.push_back(e);
+  }
+  s.endArray();
+  return list.empty() ? exteditor::defaults() : list;
+}
+static void saveEditors(const std::vector<exteditor::Editor> & list)
+{
+  QSettings s;
+  s.remove("editors");
+  s.beginWriteArray("editors", (int)list.size());
+  for (int i = 0; i < (int)list.size(); ++i)
+  {
+    s.setArrayIndex(i);
+    s.setValue("kind", list[i].kind);
+    s.setValue("command", QString::fromStdString(list[i].command));
+    s.setValue("mask", QString::fromStdString(list[i].mask));
+  }
+  s.endArray();
+  s.sync();
+}
+// WinSCP's Add / Edit Editor dialog: which editor, and for which files.
+static bool editEditorDialog(QWidget * parent, exteditor::Editor & e, bool adding)
+{
+  QDialog d(parent);
+  d.setWindowTitle(adding ? "Add Editor" : "Edit Editor");
+  auto * lay = new QVBoxLayout(&d);
+  auto * edBox = new QGroupBox("Editor");
+  auto * edGrid = new QGridLayout(edBox);
+  auto * rbInternal = new QRadioButton("&Internal editor"); rbInternal->setObjectName("editorInternal");
+  auto * rbExternal = new QRadioButton("&External editor:"); rbExternal->setObjectName("editorExternal");
+  auto * rbAssoc = new QRadioButton("&Associated application"); rbAssoc->setObjectName("editorAssociated");
+  auto * cmd = new QLineEdit(QString::fromStdString(e.command)); cmd->setObjectName("editorCommand");
+#ifdef __APPLE__
+  cmd->setPlaceholderText("/Applications/BBEdit.app");
+#else
+  cmd->setPlaceholderText("gedit !.!");
+#endif
+  auto * browse = new QPushButton("B&rowse\xE2\x80\xA6");
+  edGrid->addWidget(rbInternal, 0, 0, 1, 3);
+  edGrid->addWidget(rbExternal, 1, 0, 1, 3);
+  auto * cmdRow = new QHBoxLayout; cmdRow->addSpacing(20); cmdRow->addWidget(cmd, 1); cmdRow->addWidget(browse);
+  edGrid->addLayout(cmdRow, 2, 0, 1, 3);
+  auto * cmdHint = new QLabel("The file is passed at the end of the command, or where !.! is written."
+#ifdef __APPLE__
+                              " An application (.app) opens the file in its running window."
+#endif
+                              );
+  cmdHint->setWordWrap(true); cmdHint->setStyleSheet("color: gray;");
+  edGrid->addWidget(cmdHint, 3, 0, 1, 3);
+  edGrid->addWidget(rbAssoc, 4, 0, 1, 3);
+  edGrid->setColumnStretch(2, 1);
+  (e.kind == exteditor::External ? rbExternal : e.kind == exteditor::Associated ? rbAssoc : rbInternal)->setChecked(true);
+  auto * maskBox = new QGroupBox("Editor autoselection");
+  auto * maskLay = new QVBoxLayout(maskBox);
+  auto * mask = new QLineEdit(QString::fromStdString(e.mask)); mask->setObjectName("editorMask");
+  auto * maskLabel = new QLabel("Use this editor for &following files:"); maskLabel->setBuddy(mask);
+  auto * maskHint = new QLabel("For example *.php; *.html. *.* is every file. The first editor of the list whose mask matches is used.");
+  maskHint->setWordWrap(true); maskHint->setStyleSheet("color: gray;");
+  maskLay->addWidget(maskLabel); maskLay->addWidget(mask); maskLay->addWidget(maskHint);
+  lay->addWidget(edBox); lay->addWidget(maskBox);
+  auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+  lay->addWidget(bb);
+  auto sync = [=] { cmd->setEnabled(rbExternal->isChecked()); browse->setEnabled(rbExternal->isChecked()); };
+  sync();
+  for (QRadioButton * r : { rbInternal, rbExternal, rbAssoc }) QObject::connect(r, &QRadioButton::toggled, &d, sync);
+  QObject::connect(browse, &QPushButton::clicked, &d, [&d, cmd] {
+#ifdef __APPLE__
+    const QString start = "/Applications";
+#else
+    const QString start = "/usr/bin";
+#endif
+    const QString f = QFileDialog::getOpenFileName(&d, "Select editor", start);
+    if (!f.isEmpty()) cmd->setText(QString::fromStdString(exteditor::quoteIfNeeded(f.toStdString())));
+  });
+  QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
+    if (rbExternal->isChecked() && exteditor::splitCommand(cmd->text().toStdString()).empty())
+    { appMessage(&d, "Editor", "Enter the external editor's command, or select it with Browse."); return; }
+    if (mask->text().trimmed().isEmpty()) { appMessage(&d, "Editor", "Enter the files this editor is used for (*.* for every file)."); return; }
+    d.accept();
+  });
+  QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+  d.resize(500, d.sizeHint().height());
+  if (execDialog(d, "editorpref") != QDialog::Accepted) return false;
+  e.kind = rbExternal->isChecked() ? exteditor::External : rbAssoc->isChecked() ? exteditor::Associated : exteditor::Internal;
+  e.command = (e.kind == exteditor::External) ? cmd->text().trimmed().toStdString() : std::string();
+  e.mask = mask->text().trimmed().toStdString();
+  return true;
+}
+// Runs fn now - or, when called while the engine is busy on this thread (inside its GUI pump: a
+// timer, a finished worker, a file watcher), as soon as the engine is free. Work that calls the
+// engine must never run inside the pump.
+static void afterEngine(QObject * context, std::function<void()> fn)
+{
+  if (!engine::insideEngine()) { fn(); return; }
+  QTimer::singleShot(50, context, [context, fn] { afterEngine(context, fn); });
+}
 static bool gConfirmDelete = true;     // confirm before deleting
 static bool gConfirmOverwrite = true;  // confirm before overwriting (stored; enforcement TBD)
 static int  gParallelMax = 2;          // max concurrent connections for queue parallelism (1-4)
@@ -131,6 +253,10 @@ int main(int argc, char ** argv)
   app.setApplicationVersion(FREESCP_VERSION);
   app.setApplicationDisplayName("FreeSCP");   // stable app-menu name (avoids LaunchServices "FreeSCP 2")
   app.setWindowIcon(QIcon(":/winscp.png"));
+  // AppImage: Qt has its plugin paths now (read once, kept); the programs this process opens get
+  // the user's environment back (launcherenv.h)
+  (void)QCoreApplication::libraryPaths();
+  launcherenv::restore();
   { QSettings s;
     gShowHidden = s.value("prefs/showHidden", true).toBool();
     gConfirmDelete = s.value("prefs/confirmDelete", true).toBool();
@@ -139,7 +265,14 @@ int main(int argc, char ** argv)
     gAltColors = s.value("prefs/altColors", true).toBool();
     gCompareByTime = s.value("prefs/compareByTime", true).toBool();
     gCompareBySize = s.value("prefs/compareBySize", false).toBool();
-    engine::setAgentSocket(s8(s.value("ssh/agentSocket").toString())); }   // "" = $SSH_AUTH_SOCK
+    engine::setAgentSocket(s8(s.value("ssh/agentSocket").toString()));     // "" = $SSH_AUTH_SOCK
+    gReopenAutoIdleMs = qBound(0, s.value("endurance/reopenAutoIdle", 9000).toInt(), 300000);
+    gReopenTimeoutMs = qBound(0, s.value("endurance/reopenTimeout", 0).toInt(), 86400000);
+    gEndurance.reopenAuto = qBound(0, s.value("endurance/reopenAuto", 5000).toInt(), 300000);
+    gEndurance.reopenAutoStall = qBound(0, s.value("endurance/reopenAutoStall", 60000).toInt(), 300000);
+    gEndurance.reopenTimeout = gReopenTimeoutMs;
+    engine::setEndurance(gEndurance);
+    gEditors = loadEditors(); }
   engine::setTransferSettings(loadTransferSettings());   // text/binary, timestamps, masks, resume, speed limit
 
   QMainWindow window;
@@ -259,7 +392,7 @@ int main(int argc, char ** argv)
     showSessionStatus();
   };
   auto * sessTimer = new QTimer(&window);
-  QObject::connect(sessTimer, &QTimer::timeout, [&] { if (!sessProtocol.isEmpty()) showSessionStatus(); });
+  QObject::connect(sessTimer, &QTimer::timeout, [&] { if (!sessProtocol.isEmpty() && !engine::insideEngine()) showSessionStatus(); });
   sessTimer->start(1000);
 
   auto updateStatuses = [&] { left->updateStatus(); right->updateStatus(); };
@@ -349,11 +482,11 @@ int main(int argc, char ** argv)
     std::string lp = s8(localPath), rd = s8(remoteDir);
     std::thread([&, row, lp, rd]{
       std::string err; bool ok = engine::uploadToRemote(lp, rd, &err, true);   // editor save: this exact file, as is
-      QMetaObject::invokeMethod(&window, [&, row, ok, err]{
+      QMetaObject::invokeMethod(&window, [&, row, ok, err]{ afterEngine(&window, [&, row, ok, err]{
         queueStatus(row, ok ? "done" : ("failed: " + u8(err)));
         if (ok) { queueCell(row, 3, "100%"); window.statusBar()->showMessage("Uploaded " + queueModel->item(row, 1)->text()); if (right->isRemote()) right->refresh(); }
         else window.statusBar()->showMessage("Upload failed: " + u8(err));
-      }, Qt::QueuedConnection);
+      }); }, Qt::QueuedConnection);
     }).detach();
   };
 
@@ -370,39 +503,92 @@ int main(int argc, char ** argv)
     }
   });
 
-  // A lost connection (dropped by the server or the network, a laptop that slept): offer to open
-  // the session again in the same tab, back in the directory the panel was showing.
+  static engine::ConnectOptions connOpts;   // the active session's options (Open Terminal, copy URL)
+  // Opens (or reopens) a session with the Connecting window up - WinSCP's Authenticate form: the
+  // steps of the login, the time taken, Cancel. Test hooks: WINSCP_CONNECT_CANCEL_MS=<ms> presses
+  // Cancel after that long; with WINSCP_DIALOG_SHOTS the window is saved as connecting.png when the
+  // login ends.
+  auto connectShowing = [&](const engine::ConnectOptions & o, bool reopen) -> engine::ConnectResult {
+    ConnectWindow cw(&window, QString("%1@%2").arg(u8(o.user), u8(o.host)), [] { engine::cancelConnect(); });
+    engine::setInformationCallback([&cw](const std::string & step) { cw.addStep(u8(step)); });
+    gConnectWindow = &cw;
+    cw.show();
+    const int cancelMs = qEnvironmentVariableIntValue("WINSCP_CONNECT_CANCEL_MS");
+    if (cancelMs > 0) QTimer::singleShot(cancelMs, &cw, [&cw] { cw.cancel(); });
+    QApplication::processEvents();
+    const engine::ConnectResult r = reopen ? engine::reconnect() : engine::connect(o);
+    const QString shots = qEnvironmentVariable("WINSCP_DIALOG_SHOTS");
+    if (!shots.isEmpty()) cw.grab().save(shots + "/connecting.png");
+    gConnectWindow = nullptr;
+    engine::setInformationCallback(nullptr);
+    cw.hide();
+    return r;
+  };
+  // A lost connection (dropped by the server or the network, a laptop that slept): WinSCP's error
+  // with "Reconnect", which presses itself after a few seconds (Preferences > Endurance, "if it breaks
+  // while idle") and is offered again while reconnecting fails (for "Keep reconnecting for", or
+  // until OK). The session reopens in the same tab, back in the directory the panel was showing.
   static bool reconnecting = false;
-  auto offerReconnect = [&]() -> bool {
+  auto offerReconnect = [&](const QString & reason, const QString & dir = QString()) -> bool {
     if (reconnecting || gTransferRunning.load() || !engine::sessionLost()) return false;
     reconnecting = true;
+    engine::acknowledgeLost();                 // offered once: the upkeep timer does not offer it again
     bool ok = false;
-    log("The connection to the server was lost.");
-    if (appMessage(&window, "Connection lost", "The connection to the server was lost.\n\nReconnect?",
-                   QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) == QMessageBox::Yes)
+    QString why = !reason.isEmpty() ? reason : u8(engine::sessionLostReason());
+    log("The connection to the server was lost." + (why.isEmpty() ? QString() : " " + why));
+    QElapsedTimer since; since.start();
+    const QString where = dir.isEmpty() ? right->path() : dir;   // dir: a tab's own directory
+    for (;;)
     {
+      QueryView q;
+      q.title = "Error";
+      q.mainInstruction = "The connection to the server was lost.";
+      q.message = why;
+      q.buttons = QStringList{ "Reconnect", "OK" };
+      q.cancelIndex = 1;
+      const bool keepTrying = (gReopenTimeoutMs == 0) || (since.elapsed() < gReopenTimeoutMs);
+      if (gReopenAutoIdleMs > 0 && keepTrying) { q.timeoutMs = gReopenAutoIdleMs; q.timeoutIndex = 0; }
+      else q.defaultIndex = 1;   // no countdown: Enter leaves the session disconnected
+      if (askQuery(&window, q) != 0) { window.statusBar()->showMessage("Disconnected"); break; }
       window.statusBar()->showMessage("Reconnecting\xE2\x80\xA6");
-      QApplication::processEvents();
-      const QString where = right->path();
-      const engine::ConnectResult cr = engine::reconnect();
+      const engine::ConnectResult cr = connectShowing(connOpts, true);
       if (cr.ok)
       {
         log("Reconnected. Remote directory: " + u8(cr.currentDir));
+        if (tabBar->currentIndex() >= 0) { tabBar->setTabIcon(tabBar->currentIndex(), QIcon()); tabBar->setTabToolTip(tabBar->currentIndex(), QString()); }
         readSessionStatus(); refreshPanelRoles();
         right->navigate(where.isEmpty() ? u8(cr.currentDir) : where);
         window.statusBar()->showMessage("Reconnected");
         ok = true;
+        break;
       }
-      else
-      {
-        log("Reconnect FAILED: " + u8(cr.error));
-        window.statusBar()->showMessage("Reconnect failed");
-        appMessage(&window, "Reconnect", u8(cr.error));
-      }
+      log("Reconnect FAILED: " + u8(cr.error));
+      if (cr.cancelled) { window.statusBar()->showMessage("Disconnected"); break; }
+      why = u8(cr.error);
     }
     reconnecting = false;
     return ok;
   };
+
+  // The engine's upkeep of the sessions while the application is idle (WinSCP runs TTerminal::Idle
+  // from its idle handler): keepalives, and noticing a connection that was closed meanwhile. A lost
+  // active session gets the Reconnect error at once; a lost session in another tab is marked and
+  // offered again when its tab is opened. WINSCP_IDLE_MS changes the period (tests).
+  auto * idleTimer = new QTimer(&window);
+  QObject::connect(idleTimer, &QTimer::timeout, &window, [&] {
+    if (engine::insideEngine() || gTransferRunning.load() || reconnecting || QApplication::activeModalWidget() != nullptr) return;
+    for (const engine::LostSession & l : engine::idle())
+    {
+      if (l.active) { QTimer::singleShot(0, &window, [&, l] { afterEngine(&window, [&, l] { offerReconnect(u8(l.reason)); }); }); continue; }
+      if (l.index >= 0 && l.index < tabBar->count())
+      {
+        tabBar->setTabIcon(l.index, window.style()->standardIcon(QStyle::SP_MessageBoxWarning));
+        tabBar->setTabToolTip(l.index, "The connection to the server was lost." + (l.reason.empty() ? QString() : "\n" + u8(l.reason)));
+        log(QString("Session %1: the connection to the server was lost.").arg(tabBar->tabText(l.index)));
+      }
+    }
+  });
+  idleTimer->start(qEnvironmentVariableIsEmpty("WINSCP_IDLE_MS") ? 1000 : qMax(50, qEnvironmentVariableIntValue("WINSCP_IDLE_MS")));
 
   auto busy = [&]() -> bool {
     if (gTransferRunning.load()) { window.statusBar()->showMessage("Transfer in progress\xE2\x80\xA6 please wait"); return true; }
@@ -509,17 +695,17 @@ int main(int argc, char ** argv)
       else { for (int h : handles) ts.emplace_back([&, h]{ worker(h); }); for (auto & t : ts) t.join(); }
 
       int ok = okCount->load(), total = (int)names.size();
-      QMetaObject::invokeMethod(&window, [&, ok, total, isMove, from, to]{
+      QMetaObject::invokeMethod(&window, [&, ok, total, isMove, from, to]{ afterEngine(&window, [&, ok, total, isMove, from, to]{
         engine::setProgressSink(nullptr);
         engine::closeParallelConnections();
         gTransferRunning = false;
         btnCancel->setEnabled(false);
         to->refresh(); if (isMove) from->refresh();
         window.statusBar()->showMessage(QString("Transferred %1/%2 item(s)").arg(ok).arg(total));
-        if (ok < total && engine::sessionLost()) offerReconnect();     // the reason they failed
+        if (ok < total && engine::sessionLost()) offerReconnect(QString());     // the reason they failed
         else if (ok < total) appMessage(&window, "Transfer",
           QString("%1 of %2 item(s) failed. See the Transfer queue for the error.").arg(total - ok).arg(total));
-      }, Qt::QueuedConnection);
+      }); }, Qt::QueuedConnection);
     }).detach();
   };
 
@@ -567,13 +753,13 @@ int main(int argc, char ** argv)
         if (r) ++ok;
       }
       int total = (int)srcs.size();
-      QMetaObject::invokeMethod(&window, [&, ok, total, dest]{
+      QMetaObject::invokeMethod(&window, [&, ok, total, dest]{ afterEngine(&window, [&, ok, total, dest]{
         engine::setProgressSink(nullptr); gTransferRunning = false; btnCancel->setEnabled(false);
         dest->refresh(); window.statusBar()->showMessage(QString("Imported %1/%2 item(s)").arg(ok).arg(total));
-        if (ok < total && engine::sessionLost()) offerReconnect();
+        if (ok < total && engine::sessionLost()) offerReconnect(QString());
         else if (ok < total) appMessage(&window, "Import",
           QString("%1 of %2 item(s) failed. See the Transfer queue for the error.").arg(total - ok).arg(total));
-      }, Qt::QueuedConnection);
+      }); }, Qt::QueuedConnection);
     }).detach();
   };
   left->onDropExternal = importFiles; right->onDropExternal = importFiles;
@@ -584,7 +770,7 @@ int main(int argc, char ** argv)
     window.statusBar()->showMessage("Error listing directory");
     log("Error listing directory: " + msg);
     // not from inside the panel's own navigation: it would overwrite the listing we come back with
-    if (engine::sessionLost() && !reconnecting) { QTimer::singleShot(0, &window, [&]{ offerReconnect(); }); return; }
+    if (engine::sessionLost() && !reconnecting) { QTimer::singleShot(0, &window, [&, msg]{ afterEngine(&window, [&, msg]{ offerReconnect(msg); }); }); return; }
     appMessage(&window, "Error", msg);
   };
   left->onListError = listError; right->onListError = listError;
@@ -607,19 +793,27 @@ int main(int argc, char ** argv)
     enqueueUpload(localPath, it.value(), "Edit-upload");   // shows in the transfer queue
     if (QFileInfo::exists(localPath) && !watcher->files().contains(localPath)) watcher->addPath(localPath);  // editors that save-by-rename drop the watch
   };
-  QObject::connect(watcher, &QFileSystemWatcher::fileChanged, &window, [reupload](const QString & p) { reupload(p); });
+  QObject::connect(watcher, &QFileSystemWatcher::fileChanged, &window, [&window, reupload](const QString & p) { afterEngine(&window, [reupload, p] { reupload(p); }); });
 
   // Host-key verification: show the engine's message (fingerprint) + Yes/No instead of auto-accepting.
-  engine::setConfirmCallback([&](const std::string & msg) -> bool {
-    if (qgetenv("QT_QPA_PLATFORM") == "offscreen") return true;   // headless tests: auto-accept
-    return appMessage(&window, "Verify server identity", u8(msg),   // SSH host key or TLS certificate
-                                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
+  // Questions of a login: above all the server's identity (an SSH host key that is not cached or
+  // has changed, an untrusted TLS certificate), with WinSCP's buttons. Nothing is trusted unasked.
+  engine::setQueryCallback([&](const engine::ServerQuery & q) -> int {
+    return askServerQuery(&window, q);
   });
 
   // Authentication prompts the stored credentials could not answer: a missing or rejected password,
   // a key passphrase, keyboard-interactive / two-factor challenges, proxy credentials.
   engine::setPromptCallback([&](const engine::PromptRequest & rq, std::vector<std::string> & answers) -> bool {
     return showAuthPrompt(&window, rq, answers);
+  });
+
+  // While the engine works on this thread (connecting, listing a directory, ...) it calls this
+  // about every 100 ms: the windows repaint instead of freezing. Input is held back - except while
+  // the Connecting window is up: it is application-modal, so only it (its Cancel) and the prompts
+  // opened on top of it take input. Nothing that runs here may call the engine (see afterEngine).
+  engine::setGuiPump([] {
+    QCoreApplication::processEvents(gConnectWindow != nullptr ? QEventLoop::AllEvents : QEventLoop::ExcludeUserInputEvents);
   });
 
   //--- session tabs -------------------------------------------------------
@@ -640,6 +834,17 @@ int main(int argc, char ** argv)
     engine::switchSession(i);
     right->setRemote(tabBar->tabText(i));
     QStringList st = tabBar->tabData(i).toStringList();
+    if (engine::sessionLost())
+    {
+      // lost while in the background (marked by the upkeep timer): Reconnect first, back into the
+      // tab's own directory - listing it now would only fail
+      if (st.size() >= 2 && !st[1].isEmpty()) left->navigate(st[1]);
+      curTab = i;
+      readSessionStatus(); refreshPanelRoles();
+      const QString dir = st.value(0);
+      QTimer::singleShot(0, &window, [&, dir] { afterEngine(&window, [&, dir] { offerReconnect(QString(), dir); }); });
+      return;
+    }
     if (st.size() >= 1 && !st[0].isEmpty()) right->navigate(st[0]);
     if (st.size() >= 2 && !st[1].isEmpty()) left->navigate(st[1]);
     curTab = i;
@@ -678,7 +883,6 @@ int main(int argc, char ** argv)
 
   //--- operations ---------------------------------------------------------
   // After a successful connect (interactive or scripted): show the session in the remote panel.
-  static engine::ConnectOptions connOpts;   // the active session's options (Open Terminal, copy URL)
   auto sessionOpened = [&](const engine::ConnectOptions & o, const engine::ConnectResult & r) {
     right->setRemote(QString("%1@%2").arg(u8(o.user), u8(o.host)));
     remoteHome = u8(r.currentDir);
@@ -707,7 +911,13 @@ int main(int argc, char ** argv)
     // come back at the directory it was opened in, not the one the user had navigated to).
     if (curTab >= 0 && curTab < tabBar->count() && right->isRemote())
       tabBar->setTabData(curTab, QStringList{ right->path(), left->path() });
-    engine::ConnectResult r = engine::connect(o);
+    engine::ConnectResult r = connectShowing(o, false);
+    if (r.cancelled)
+    {
+      log("Connection cancelled.");
+      window.statusBar()->showMessage("Connection cancelled");
+      return false;
+    }
     if (!r.ok)
     {
       log("FAILED: " + u8(r.error));
@@ -717,6 +927,7 @@ int main(int argc, char ** argv)
       return false;
     }
     sessionOpened(o, r);
+    window.statusBar()->clearMessage();      // not "Connecting..." left behind
     return true;
   };
   auto doConnect = [&] {
@@ -1163,30 +1374,62 @@ int main(int argc, char ** argv)
       });
   };
 
+  // The file to hand to another application: a remote file is downloaded to its own temporary
+  // directory and watched - every save uploads it again. "" when the download failed (reported).
+  auto fileForOutside = [&](const QString & f, const QString & what) -> QString {
+    if (!active->isRemote()) return active->path() + "/" + f;
+    static int openSeq = 0;      // one directory per opened file: same-named files of two directories stay apart
+    QString tmp = privateTempDir(QString("open/%1").arg(++openSeq));
+    std::string err;
+    window.statusBar()->showMessage("Opening " + f + "\xE2\x80\xA6");
+    QApplication::processEvents();
+    if (!engine::downloadFromRemote(engine::joinPath(s8(active->path()), s8(f)), s8(tmp), &err, true))
+    { appMessage(&window, what, "Could not download: " + u8(err)); return QString(); }
+    const QString localPath = tmp + "/" + f;
+    // watch the temp copy: any save (this app's editor or an external one) re-uploads it
+    (*watchRemoteDir)[localPath] = active->path();
+    (*watchSession)[localPath] = engine::activeSessionId();
+    if (!watcher->files().contains(localPath)) watcher->addPath(localPath);
+    return localPath;
+  };
   auto doOpen = [&] {
     if (active->isRemote() && busy()) return;
     QStringList sel = active->selectedFiles();
     if (sel.size() != 1) { window.statusBar()->showMessage("Select one file to open"); return; }
     QString f = sel.first();
-    QString localPath;
-    if (active->isRemote())
-    {
-      static int openSeq = 0;      // one directory per opened file: same-named files of two directories stay apart
-      QString tmp = privateTempDir(QString("open/%1").arg(++openSeq));
-      std::string err;
-      window.statusBar()->showMessage("Opening " + f + "\xE2\x80\xA6");
-      QApplication::processEvents();
-      if (!engine::downloadFromRemote(engine::joinPath(s8(active->path()), s8(f)), s8(tmp), &err, true))
-      { appMessage(&window, "Open", "Could not download: " + u8(err)); return; }
-      localPath = tmp + "/" + f;
-      // watch the temp copy: any save (this app's editor or an external one) re-uploads it
-      (*watchRemoteDir)[localPath] = active->path();
-      (*watchSession)[localPath] = engine::activeSessionId();
-      if (!watcher->files().contains(localPath)) watcher->addPath(localPath);
-    }
-    else localPath = active->path() + "/" + f;
+    const QString localPath = fileForOutside(f, "Open");
+    if (localPath.isEmpty()) return;
     QDesktopServices::openUrl(QUrl::fromLocalFile(localPath));
     window.statusBar()->showMessage(active->isRemote() ? ("Opened " + f + " (auto-uploads on save)") : ("Opened " + f));
+  };
+  // F4 with an external editor or the associated application (Preferences > Editors).
+  auto editOutside = [&](const QString & f, const exteditor::Editor & e) {
+    const QString localPath = fileForOutside(f, "Edit");
+    if (localPath.isEmpty()) return;
+    const QString how = active->isRemote() ? " (uploaded again on every save)" : QString();
+    if (e.kind == exteditor::Associated)
+    {
+      if (uiScripted()) { fprintf(stderr, "[exteditor] associated %s\n", localPath.toUtf8().constData()); fflush(stderr); }
+      else QDesktopServices::openUrl(QUrl::fromLocalFile(localPath));
+      window.statusBar()->showMessage("Opened " + f + how);
+      return;
+    }
+#ifdef __APPLE__
+    const bool mac = true;
+#else
+    const bool mac = false;
+#endif
+    std::string program, err; std::vector<std::string> args;
+    if (!exteditor::commandFor(e.command, s8(localPath), mac, program, args, &err)) { appMessage(&window, "Edit", u8(err)); return; }
+    QStringList qargs; for (const std::string & a : args) qargs << u8(a);
+    if (uiScripted()) { fprintf(stderr, "[exteditor] external %s [%s]\n", program.c_str(), qargs.join("|").toUtf8().constData()); fflush(stderr); }
+    if (!QProcess::startDetached(u8(program), qargs))
+    {
+      appMessage(&window, "Edit", "The editor could not be started:\n\n" + u8(e.command) + "\n\nCheck it in Preferences > Editors.");
+      return;
+    }
+    log("Editing " + f + " in " + u8(e.command) + how);
+    window.statusBar()->showMessage("Opened " + f + " in the external editor" + how);
   };
   // Internal editor (F4): download a remote file to temp, edit it in the built-in text editor; Save
   // writes it back (and uploads it for a remote file). The file's encoding and line endings are kept.
@@ -1196,6 +1439,9 @@ int main(int argc, char ** argv)
     QStringList sel = active->selectedFiles();
     if (sel.size() != 1) { window.statusBar()->showMessage("Select one file to edit"); return; }
     QString f = sel.first();
+    // Preferences > Editors: the first editor whose mask matches (none: the internal one)
+    if (const exteditor::Editor * e = exteditor::forFile(gEditors, s8(f)); e != nullptr && e->kind != exteditor::Internal)
+    { editOutside(f, *e); return; }
     bool remote = active->isRemote();
     QString remoteDir = active->path();
     QString localPath;
@@ -1250,7 +1496,7 @@ int main(int argc, char ** argv)
       {
         window.statusBar()->showMessage("Upload failed: " + f);
         appMessage(&window, "Save", QString("The file was not uploaded:\n\n%1").arg(u8(err).trimmed()));
-        if (engine::sessionLost()) offerReconnect();
+        if (engine::sessionLost()) offerReconnect(u8(err));
         return false;
       }
       window.statusBar()->showMessage("Uploaded " + f);
@@ -1402,13 +1648,13 @@ int main(int argc, char ** argv)
         }, Qt::QueuedConnection);
       }
       const bool wasCancelled = cancel->load();
-      QMetaObject::invokeMethod(&window, [&, total, files, done, wasCancelled, lastErr] {
+      QMetaObject::invokeMethod(&window, [&, total, files, done, wasCancelled, lastErr] { afterEngine(&window, [&, total, files, done, wasCancelled, lastErr] {
         gTransferRunning = false;
         btnCancel->setEnabled(false);
         window.statusBar()->showMessage(QString("%1 director%2: %3 in %4 file(s)%5")
           .arg(done).arg(done == 1 ? "y" : "ies").arg(u8(engine::formatSize(total))).arg(files).arg(wasCancelled ? " (cancelled)" : ""));
         if (!lastErr.empty()) appMessage(&window, "Calculate Directory Sizes", "Some directories could not be read:\n" + u8(lastErr));
-      }, Qt::QueuedConnection);
+      }); }, Qt::QueuedConnection);
     }).detach();
   };
 
@@ -1614,7 +1860,7 @@ int main(int argc, char ** argv)
 
     // --- Transfer ---
     auto * trTab = new QWidget; auto * trForm = new QFormLayout(trTab);
-    auto * spinPar = new QSpinBox; spinPar->setRange(1, 4); spinPar->setValue(gParallelMax);
+    auto * spinPar = new QSpinBox; spinPar->setRange(1, 9); spinPar->setValue(gParallelMax);
     trForm->addRow("Maximum parallel transfers:", spinPar);
     auto * xferSummary = new QLabel(transferSummary(engine::transferSettings())); xferSummary->setWordWrap(true);
     auto * xferEdit = new QPushButton("Transfer settings\xE2\x80\xA6");
@@ -1624,6 +1870,40 @@ int main(int argc, char ** argv)
       if (editTransferSettings(&d)) xferSummary->setText(transferSummary(engine::transferSettings()));
     });
     tabs->addTab(trTab, "Transfer");
+
+    // --- Endurance: WinSCP's "Automatic reconnect" ---
+    auto * enTab = new QWidget; auto * enLay = new QVBoxLayout(enTab);
+    auto * enBox = new QGroupBox("Automatic reconnect");
+    auto * enGrid = new QGridLayout(enBox);
+    auto secs = [](const char * name, int ms, int fallback) {
+      auto * sp = new QSpinBox; sp->setObjectName(name); sp->setRange(1, 300); sp->setValue(ms > 0 ? ms / 1000 : fallback); return sp; };
+    auto * cbXfer = new QCheckBox("&Automatically reconnect session, if it breaks during transfer"); cbXfer->setObjectName("reopenAutoCheck");
+    cbXfer->setChecked(gEndurance.reopenAuto > 0);
+    auto * spXfer = secs("reopenAuto", gEndurance.reopenAuto, 5);
+    auto * cbIdle = new QCheckBox("Automatically reconnect session, if it breaks &while idle"); cbIdle->setObjectName("reopenAutoIdleCheck");
+    cbIdle->setChecked(gReopenAutoIdleMs > 0);
+    auto * spIdle = secs("reopenAutoIdle", gReopenAutoIdleMs, 9);
+    auto * cbStall = new QCheckBox("Automatically reconnect session, if it &stalls"); cbStall->setObjectName("reopenAutoStallCheck");
+    cbStall->setChecked(gEndurance.reopenAutoStall > 0);
+    auto * spStall = secs("reopenAutoStall", gEndurance.reopenAutoStall, 60);
+    auto * spKeep = new QSpinBox; spKeep->setObjectName("reopenTimeout"); spKeep->setRange(0, 86400);
+    spKeep->setSpecialValueText("Unlimited"); spKeep->setValue(gReopenTimeoutMs / 1000);
+    int row = 0;
+    auto addPair = [&](QCheckBox * cb, QSpinBox * sp, const char * label) {
+      enGrid->addWidget(cb, row++, 0, 1, 3);
+      auto * l = new QLabel(label); l->setBuddy(sp);
+      enGrid->addWidget(l, row, 0, Qt::AlignRight); enGrid->addWidget(sp, row, 1); enGrid->addWidget(new QLabel("seconds"), row++, 2);
+      auto sync = [cb, sp, l] { sp->setEnabled(cb->isChecked()); l->setEnabled(cb->isChecked()); };
+      sync(); QObject::connect(cb, &QCheckBox::toggled, sp, sync);
+    };
+    addPair(cbXfer, spXfer, "&Reconnect after:");
+    addPair(cbIdle, spIdle, "Reco&nnect after:");
+    addPair(cbStall, spStall, "Re&connect after:");
+    { auto * l = new QLabel("&Keep reconnecting for:"); l->setBuddy(spKeep);
+      enGrid->addWidget(l, row, 0, Qt::AlignRight); enGrid->addWidget(spKeep, row, 1); enGrid->addWidget(new QLabel("seconds"), row++, 2); }
+    enGrid->setColumnStretch(3, 1);
+    enLay->addWidget(enBox); enLay->addStretch(1);
+    tabs->addTab(enTab, "Endurance");
 
     // --- Panels ---
     auto * pnTab = new QWidget; auto * pnLay = new QVBoxLayout(pnTab);
@@ -1637,6 +1917,57 @@ int main(int argc, char ** argv)
     cmpLay->addWidget(cbCmpTime); cmpLay->addWidget(cbCmpSize); cmpLay->addWidget(cmpHint);
     pnLay->addWidget(cbAlt); pnLay->addWidget(cmpBox); pnLay->addStretch(1);
     tabs->addTab(pnTab, "Panels");
+
+    // --- Editors: WinSCP's editor list ---
+    auto * edTab = new QWidget; auto * edLay = new QVBoxLayout(edTab);
+    auto * edBox = new QGroupBox("Editor preference");
+    auto * edBoxLay = new QHBoxLayout(edBox);
+    auto * edList = new QTreeWidget; edList->setObjectName("editorList");
+    edList->setRootIsDecorated(false); edList->setHeaderLabels({ "Editor", "Mask" });
+    edList->setColumnWidth(0, 260);
+    auto edItems = std::make_shared<std::vector<exteditor::Editor>>(gEditors);
+    auto fillEd = [edList, edItems](int select) {
+      edList->clear();
+      for (const exteditor::Editor & e : *edItems)
+        edList->addTopLevelItem(new QTreeWidgetItem({ QString::fromStdString(exteditor::describe(e)), QString::fromStdString(e.mask) }));
+      if (select >= 0 && select < edList->topLevelItemCount()) edList->setCurrentItem(edList->topLevelItem(select));
+    };
+    fillEd(0);
+    auto * edBtns = new QVBoxLayout;
+    auto * edAdd = new QPushButton("&Add\xE2\x80\xA6"); auto * edEdit = new QPushButton("&Edit\xE2\x80\xA6");
+    auto * edUp = new QPushButton("&Up"); auto * edDown = new QPushButton("&Down"); auto * edRemove = new QPushButton("&Remove");
+    for (QPushButton * b : { edAdd, edEdit, edUp, edDown, edRemove }) edBtns->addWidget(b);
+    edBtns->addStretch(1);
+    edBoxLay->addWidget(edList, 1); edBoxLay->addLayout(edBtns);
+    auto edCur = [edList] { return edList->indexOfTopLevelItem(edList->currentItem()); };
+    auto syncEd = [=] {
+      const int i = edCur(), n = (int)edItems->size();
+      edEdit->setEnabled(i >= 0); edUp->setEnabled(i > 0); edDown->setEnabled(i >= 0 && i < n - 1);
+      edRemove->setEnabled(i >= 0 && n > 1);    // the list is never empty
+    };
+    syncEd();
+    QObject::connect(edList, &QTreeWidget::currentItemChanged, &d, syncEd);
+    QObject::connect(edAdd, &QPushButton::clicked, &d, [=, &d] {
+      exteditor::Editor e; e.kind = exteditor::External;
+      if (!editEditorDialog(&d, e, true)) return;
+      int i = edCur(); if (i < 0) i = (int)edItems->size();       // WinSCP: before the selected editor
+      edItems->insert(edItems->begin() + i, e); fillEd(i); syncEd();
+    });
+    auto editCur = [=, &d] {
+      const int i = edCur(); if (i < 0) return;
+      exteditor::Editor e = (*edItems)[i];
+      if (editEditorDialog(&d, e, false)) { (*edItems)[i] = e; fillEd(i); syncEd(); }
+    };
+    QObject::connect(edEdit, &QPushButton::clicked, &d, editCur);
+    QObject::connect(edList, &QTreeWidget::itemDoubleClicked, &d, editCur);
+    QObject::connect(edUp, &QPushButton::clicked, &d, [=] { const int i = edCur(); if (i > 0) { std::swap((*edItems)[i], (*edItems)[i - 1]); fillEd(i - 1); syncEd(); } });
+    QObject::connect(edDown, &QPushButton::clicked, &d, [=] { const int i = edCur(); if (i >= 0 && i + 1 < (int)edItems->size()) { std::swap((*edItems)[i], (*edItems)[i + 1]); fillEd(i + 1); syncEd(); } });
+    QObject::connect(edRemove, &QPushButton::clicked, &d, [=] { const int i = edCur(); if (i >= 0 && edItems->size() > 1) { edItems->erase(edItems->begin() + i); fillEd(qMin(i, (int)edItems->size() - 1)); syncEd(); } });
+    auto * edHint = new QLabel("F4 (Edit) opens a file in the first editor whose mask matches its name. A remote file opened "
+                               "in an external editor is uploaded again each time it is saved.");
+    edHint->setWordWrap(true); edHint->setStyleSheet("color: gray;");
+    edLay->addWidget(edBox, 1); edLay->addWidget(edHint);
+    tabs->addTab(edTab, "Editors");
 
     // --- Security: the master password protecting the saved sites' passwords ---
     auto * secTab = new QWidget; auto * secLay = new QVBoxLayout(secTab);
@@ -1693,6 +2024,15 @@ int main(int argc, char ** argv)
     s.setValue("prefs/confirmOverwrite", gConfirmOverwrite); s.setValue("prefs/parallelMax", gParallelMax);
     s.setValue("prefs/altColors", gAltColors);
     s.setValue("prefs/compareByTime", gCompareByTime); s.setValue("prefs/compareBySize", gCompareBySize);
+    gEditors = *edItems; saveEditors(gEditors);
+    gEndurance.reopenAuto = cbXfer->isChecked() ? spXfer->value() * 1000 : 0;
+    gEndurance.reopenAutoStall = cbStall->isChecked() ? spStall->value() * 1000 : 0;
+    gReopenAutoIdleMs = cbIdle->isChecked() ? spIdle->value() * 1000 : 0;
+    gReopenTimeoutMs = spKeep->value() * 1000;
+    gEndurance.reopenTimeout = gReopenTimeoutMs;
+    engine::setEndurance(gEndurance);
+    s.setValue("endurance/reopenAuto", gEndurance.reopenAuto); s.setValue("endurance/reopenAutoStall", gEndurance.reopenAutoStall);
+    s.setValue("endurance/reopenAutoIdle", gReopenAutoIdleMs); s.setValue("endurance/reopenTimeout", gReopenTimeoutMs);
     left->view()->setAlternatingRowColors(gAltColors); right->view()->setAlternatingRowColors(gAltColors);
     left->refresh(); right->refresh();
   };
@@ -2015,6 +2355,14 @@ int main(int argc, char ** argv)
     if (qEnvironmentVariable("WINSCP_AC_PASSIVE") == "0") o.ftpPassive = false;
     if (qEnvironmentVariable("WINSCP_AC_CRLF") == "1") o.serverCrLf = true;
     if (!qEnvironmentVariableIsEmpty("WINSCP_AC_UTF8")) o.utf8Names = qEnvironmentVariable("WINSCP_AC_UTF8") == "on" ? 1 : 2;
+    // WINSCP_AC_TIMEOUT=<s>, WINSCP_AC_PING=<type>:<interval> (SSH 0 off / 1 null packets / 2 dummy commands; FTP 0/1/2)
+    if (!qEnvironmentVariableIsEmpty("WINSCP_AC_TIMEOUT")) o.timeout = qEnvironmentVariableIntValue("WINSCP_AC_TIMEOUT");
+    if (!qEnvironmentVariableIsEmpty("WINSCP_AC_PING"))
+    {
+      const QStringList p = qEnvironmentVariable("WINSCP_AC_PING").split(':');
+      o.pingType = o.ftpPingType = p.value(0).toInt();
+      o.pingInterval = o.ftpPingInterval = p.value(1, "30").toInt();
+    }
   };
   auto autoConnectFromEnv = [&] {
       // WINSCP_AUTOCONNECT=host:port:user:pass:proto[:keyfile]; optional WINSCP_AC_TUNNEL=host:port:user:pass[:keyfile]
@@ -2031,7 +2379,7 @@ int main(int argc, char ** argv)
                        fprintf(stderr, "[autoconnect] no saved site named %s\n", acSite.toUtf8().constData()); }
         } else optionsFromEnv(o);
         engine::ConnectResult r;
-        if (have) r = engine::connect(o);
+        if (have) r = connectShowing(o, false);
         if (have && r.ok) { sessionOpened(o, r);
           if (!qEnvironmentVariable("WINSCP_DEMO").isEmpty()) {   // marketing screenshot: generic dirs
             left->navigate("/tmp/freescp-demo");
@@ -2060,6 +2408,29 @@ int main(int argc, char ** argv)
     QEventLoop l2; QTimer::singleShot(150, &l2, &QEventLoop::quit); l2.exec();   // let the queued completion handlers run
   };
   uiCmd["shot"] = [&](const QStringList & a) { window.grab().save(a.value(0)); };
+  // endurance|<transfer ms>|<idle ms>|<stall ms>|<keep reconnecting ms> : Preferences > Endurance (not saved); without arguments: prints it
+  uiCmd["endurance"] = [&](const QStringList & a) {
+    if (a.isEmpty())
+    {
+      fprintf(stdout, "[endurance] transfer=%d idle=%d stall=%d keep=%d\n", gEndurance.reopenAuto, gReopenAutoIdleMs, gEndurance.reopenAutoStall, gReopenTimeoutMs);
+      fflush(stdout); return;
+    }
+    gEndurance.reopenAuto = a.value(0).toInt(); gReopenAutoIdleMs = a.value(1).toInt();
+    gEndurance.reopenAutoStall = a.value(2).toInt(); gReopenTimeoutMs = a.value(3).toInt();
+    gEndurance.reopenTimeout = gReopenTimeoutMs; engine::setEndurance(gEndurance);
+  };
+  // editors : prints the editor list; editoradd : the Add Editor dialog (inserted at the top, as with
+  // the first editor selected), saved
+  uiCmd["editors"] = [&](const QStringList &) {
+    for (const exteditor::Editor & e : gEditors)
+      fprintf(stdout, "[editors] kind=%d command=<%s> mask=<%s>\n", e.kind, e.command.c_str(), e.mask.c_str());
+    fflush(stdout);
+  };
+  uiCmd["editoradd"] = [&](const QStringList &) {
+    exteditor::Editor e; e.kind = exteditor::External;
+    if (editEditorDialog(&window, e, true)) { gEditors.insert(gEditors.begin(), e); saveEditors(gEditors); }
+  };
+  uiCmd["pumpcount"] = [&](const QStringList &) { fprintf(stdout, "[pump] %ld\n", engine::pumpCount()); fflush(stdout); };
   uiCmd["login"] = [&](const QStringList &) { doConnect(); };
   uiCmd["terminal"] = [&](const QStringList &) { doOpenTerminal(); };   // offscreen: writes the script, opens nothing
   // connect|host:port:user:pass:proto : open ANOTHER session (a new tab);  tab|<index> : switch;  closetab|<index>
@@ -2075,7 +2446,9 @@ int main(int argc, char ** argv)
   uiCmd["tab"] = [&](const QStringList & a) { tabBar->setCurrentIndex(a.value(0).toInt()); };
   uiCmd["closetab"] = [&](const QStringList & a) { closeTab(a.value(0).toInt()); };
   uiCmd["tabs"] = [&](const QStringList &) {
-    fprintf(stdout, "[tabs] count=%d current=%d engine-active=%d\n", tabBar->count(), tabBar->currentIndex(), engine::activeSession()); fflush(stdout);
+    QString lost;
+    for (int i = 0; i < tabBar->count(); ++i) if (!tabBar->tabIcon(i).isNull()) lost += QString(lost.isEmpty() ? "%1" : ",%1").arg(i);
+    fprintf(stdout, "[tabs] count=%d current=%d engine-active=%d lost=<%s>\n", tabBar->count(), tabBar->currentIndex(), engine::activeSession(), lost.toUtf8().constData()); fflush(stdout);
   };
   uiCmd["find"] = [&](const QStringList & a) {          // find|left|*.txt
     (a.value(0) == "right" ? right : left)->onActivated(); doFind(a.value(1, "*"));
@@ -2278,8 +2651,9 @@ int main(int argc, char ** argv)
   };
   uiCmd["siteinfo"] = [&](const QStringList & a) {    // siteinfo|<name> : what loading the site gives (test data only)
     engine::ConnectOptions o; const bool ok = loadSite(a.value(0), o);
-    fprintf(stdout, "[site] %s ok=%d user=%s pass=<%s> proxypass=<%s> tunnelpass=<%s> remotedir=<%s> localdir=<%s> agent=%d\n", a.value(0).toUtf8().constData(), ok ? 1 : 0,
-            o.user.c_str(), o.password.c_str(), o.proxyPassword.c_str(), o.tunnelPassword.c_str(), o.remoteDir.c_str(), o.localDir.c_str(), o.useAgent ? 1 : 0);
+    fprintf(stdout, "[site] %s ok=%d user=%s pass=<%s> proxypass=<%s> tunnelpass=<%s> remotedir=<%s> localdir=<%s> timeout=%d ping=%d/%d ftpping=%d/%d agent=%d\n", a.value(0).toUtf8().constData(), ok ? 1 : 0,
+            o.user.c_str(), o.password.c_str(), o.proxyPassword.c_str(), o.tunnelPassword.c_str(), o.remoteDir.c_str(), o.localDir.c_str(),
+            o.timeout, o.pingType, o.pingInterval, o.ftpPingType, o.ftpPingInterval, o.useAgent ? 1 : 0);
     fflush(stdout);
   };
   uiCmd["agentinfo"] = [&](const QStringList &) {     // agentinfo : the SSH agent socket in effect

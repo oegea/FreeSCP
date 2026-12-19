@@ -31,6 +31,7 @@
 #include <cwctype>
 #include <cstdlib>
 #include <math.h>   // bare fabs() in FtpFileSystem; global-namespace math on libstdc++
+#include <algorithm> // std::find in Common.h; newer libstdc++ (GCC 15) no longer brings it in with other headers
 #else
 #include <stddef.h>
 #endif

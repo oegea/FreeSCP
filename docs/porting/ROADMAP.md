@@ -80,7 +80,11 @@ Directories** (remote / local directory the session opens in).
   WinSCP falls back to a second shell session or a local temporary copy.
 - ⬜ Custom commands (run a command on the selection, local/remote).
 - 🟡 Internal editor: encodings detected (UTF-8 / BOM / UTF-16 / ISO-8859-1), not selectable; no
-  "save in another encoding", no colour / font options, no editor list (external editors per mask).
+  "save in another encoding", no colour / font options.
+- ✅ Editor list (0.6.0): Preferences > Editors as in WinSCP - internal editor, an external editor's
+  command (`!.!`, a macOS `.app` opened with `open -a`) or the associated application, chosen by
+  file mask; F4 uses the first match, a remote file is uploaded on every save. Not done: "Edit with"
+  menu, text-only editors, the external editor options (text mode, separate process).
 - 🟡 Compare Files: read-only side-by-side view done; no merge / external diff tool hook (WinSCP does this through extensions).
 
 ## UI / polish
@@ -89,8 +93,14 @@ Directories** (remote / local directory the session opens in).
 - 🟡 Icon overlays: symbolic links are marked; hidden files are not dimmed.
 - 🟡 Free space: in Server and Protocol Information (SFTP, WebDAV); not in the status bar.
 - ⬜ Full Preferences (WinSCP has ~15 pages: Storage, Logging, Integration, Editors list, presets…).
-- 🟡 Reconnect: a lost session is offered to be reopened in the same tab (same directory); no automatic
-  retry after a delay, no keep-alive setting, a transfer that was running is not resumed by itself.
+- ✅ Reconnect (0.6.0): WinSCP's error with "Reconnect" pressed by itself, Preferences > Endurance
+  (during transfer / while idle / stalls / keep reconnecting for), server response timeout and
+  keepalives per site (Advanced > Connection), a broken transfer reconnects and continues, a lost
+  background tab is marked. Not done: "reconnect while inactive" (WinSCP's default is off).
+- ✅ Host keys (0.6.0): unknown / changed keys asked as in WinSCP and kept in `[SshHostKeys]`;
+  parallel connections and reconnects pinned to the verified key. Not done: the engine's
+  "Copy Key" / "Paste Key" buttons.
+- ✅ Connecting window with Cancel; the window keeps repainting while the engine waits (0.6.0).
 - ⬜ Translations / i18n.
 
 ## Out of scope (for now)

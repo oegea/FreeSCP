@@ -65,9 +65,10 @@ public:
     resize(620, 460);
     auto * lay = new QVBoxLayout(this);
 
-    lay->addWidget(new QLabel("&Watch for changes in the local directory:"));
+    auto * watchLabel = new QLabel("&Watch for changes in the local directory:");
+    lay->addWidget(watchLabel);
     auto * localRow = new QHBoxLayout;
-    FLocal = new QLineEdit(ctx.localDir); FLocal->setObjectName("local");
+    FLocal = new QLineEdit(ctx.localDir); FLocal->setObjectName("local"); watchLabel->setBuddy(FLocal);
     auto * browse = new QPushButton("B&rowse\xE2\x80\xA6");
     localRow->addWidget(FLocal, 1); localRow->addWidget(browse);
     lay->addLayout(localRow);
