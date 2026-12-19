@@ -2,7 +2,7 @@
 
 Update this whenever a target starts/stops building. Verify by actually building.
 
-_Last updated: 2026-12-19 — **v0.6.0**: SSH host keys verified and remembered as in WinSCP (security fix: unknown keys were accepted), parallel connections / reconnects pinned to the verified key; Connecting window with Cancel and an interface that keeps painting while the engine waits; WinSCP's automatic reconnect (Preferences > Endurance), server response timeout and keepalives per site; Preferences > Editors (external editors for F4) (see the last section)._
+_Last updated: 2026-12-19 — **v0.6.0** released: SSH host keys verified and remembered as in WinSCP (security fix: unknown keys were accepted), parallel connections / reconnects pinned to the verified key; Connecting window with Cancel and an interface that keeps painting while the engine waits; WinSCP's automatic reconnect (Preferences > Endurance), server response timeout and keepalives per site; Preferences > Editors (external editors for F4) (see the last section)._
 
 _Previous header:_ Last updated: 2026-12-19 — **v0.5.2**: Open Terminal logs in with the session's key (.ppk converted), jump host key, one Terminal window on macOS; a site keeps its remote / local directories (GitHub issue #2; see the last section)._
 
@@ -1597,3 +1597,25 @@ following WinSCP's own code.
   reconnect checks updated; `logic_test.cpp` checks `launcherenv` and the editor list (masks,
   command splitting, `!.!`, `.app`). bridge CLI: `noquery=1`, `timeout=`, `ping=`;
   app UI-test commands `endurance`, `pumpcount`, `tabs` reports lost tabs.
+- Verified (commit `5e19c10cd`, 2026-12-19):
+
+  | Platform | unit | `e2e-ssh.sh` | `e2e-features.sh` |
+  |---|---|---|---|
+  | macOS arm64 | 4/4 | ALL OK | 613/613 |
+  | macOS x86-64 (Rosetta, universal build) | 4/4 | ALL OK (staged bundle, `E2E_QPA=native`) | 604/604 before the editor list; then `editors agent security editor hostkey` 129/129 |
+  | Linux arm64 (Docker) | 4/4 | ALL OK | 611 + 2 skipped (no `docker exec`) |
+  | Linux amd64 (Docker, emulated) | 4/4 | ALL OK | 611 + 2 skipped (no `docker exec`) |
+  | Linux x86-64 (CI, native) | 4/4 | ALL OK | 613/613 (on `main` and on the tag) |
+
+### Release v0.6.0 (2026-12-19)
+Same pipeline as 0.5.2 (workflows started by hand on `main`, then the tag).
+- macOS: CI bundle (0.6.0, x86_64 + arm64) signed + notarized with `release-macos.sh 0.6.0`
+  (notary: Accepted; stapled). Signed app: `e2e-ssh.sh` ALL OK natively and under Rosetta. The zip
+  downloaded back from GitHub: identical to the signed one, 0.6.0, `spctl` accepted (Notarized
+  Developer ID), ticket validated, `codesign --verify --deep --strict` OK.
+- Linux: AppImages attached by the tag's CI (x86-64: unit, `e2e-ssh`, features 613/613). The
+  published aarch64 AppImage run under Xvfb in Docker: starts, editor list / Endurance answer, an
+  external editor is started with the user's own `LD_LIBRARY_PATH` (bundle variables restored).
+- Website (`gh-pages`): version strings.
+- Not verified automatically: a real BBEdit / `open -a` on screen; the Connecting window and the
+  Reconnect countdown on a real display (rendered offscreen only).
