@@ -61,7 +61,11 @@ target_link_libraries(winscp-qt PRIVATE
 # Command-line driver for the engine bridge (no Qt): the end-to-end feature tests
 # (native/scripts/e2e-features.sh) use it to exercise connection options, authentication prompts,
 # transfer settings, find and size calculation through the same API the GUI calls.
-add_executable(freescp-bridge-cli tests/bridgecli.cpp)
+add_executable(freescp-bridge-cli tests/bridgecli.cpp tests/keyppk.c)
+# keyppk.c is PuTTY C code: build it the way puttycore builds its own files.
+set_source_files_properties(tests/keyppk.c PROPERTIES
+  COMPILE_DEFINITIONS "WINSCP;MPEXT;NO_GSSAPI;NDEBUG"
+  COMPILE_OPTIONS "-include;platform.h;-std=gnu11;-w")
 foreach(lib winscpcore winscp_harness puttycore puttyplatform)
   if(APPLE)
     target_link_options(freescp-bridge-cli PRIVATE -Wl,-force_load,$<TARGET_FILE:${lib}>)

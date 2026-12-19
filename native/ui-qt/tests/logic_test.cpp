@@ -13,6 +13,7 @@
 #include "../panellogic.h"
 #include "../keeplogic.h"
 #include "../editorlogic.h"
+#include "../terminallogic.h"
 
 using textdiff::Row;
 
@@ -285,11 +286,79 @@ static void testEditorLogic()
   std::printf("editor logic: ok\n");
 }
 
+// The words bash makes of `cmd` (the first one, "ssh", replaced by a printer): what ssh would get.
+static std::vector<std::string> bashWords(const std::string & cmd)
+{
+  std::string script = "w() { for a in \"$@\"; do printf '%s\\0' \"$a\"; done; }; " + std::string("w") + cmd.substr(3);
+  std::string full = "bash -c " + terminallogic::shellQuote(script);
+  std::vector<std::string> out; std::string cur;
+  FILE * f = popen(full.c_str(), "r");
+  assert(f);
+  int c;
+  while ((c = fgetc(f)) != EOF) { if (c == 0) { out.push_back(cur); cur.clear(); } else cur += char(c); }
+  pclose(f);
+  return out;
+}
+
+static void testTerminalLogic()
+{
+  using namespace terminallogic;
+  SshTarget t; t.host = "example.com"; t.user = "me"; t.port = 2222;
+  assert(sshCommand(t) == "ssh -p 2222 -- 'me@example.com'");
+  // names that would be ssh options or shell commands: refused
+  for (const char * bad : { "-oProxyCommand=touch x", "a;touch x", "a$(touch x)", "a`x`", "a b", "a'b", "a\"b", "a|b", "a%h", "" })
+  {
+    SshTarget b = t; b.host = bad; assert(sshCommand(b).empty());
+    b = t; b.user = bad; assert(sshCommand(b).empty());
+    b = t; b.tunnel = true; b.tunnelHost = std::string(bad).empty() ? "-x" : bad; assert(sshCommand(b).empty());
+    b = t; b.tunnel = true; b.tunnelHost = "jump"; b.tunnelUser = std::string(bad).empty() ? "-x" : bad; assert(sshCommand(b).empty());
+  }
+  // names that are fine
+  for (const char * ok : { "10.0.0.1", "::1", "[fe80::1]", "host-1.example_x", "servidor-ñ" })
+  { SshTarget g = t; g.host = ok; assert(!sshCommand(g).empty()); }
+  for (const char * ok : { "user@domain.com", "DOMAIN\\user", "a+b", "josé" })
+  { SshTarget g = t; g.user = ok; assert(!sshCommand(g).empty()); }
+
+  // a key path with '%': refused (ssh would expand it; the app passes a link instead)
+  { SshTarget p = t; p.key = "/a%h/k"; assert(sshCommand(p).empty()); p = t; p.tunnel = true; p.tunnelHost = "j"; p.tunnelKey = "/a%h/k"; assert(sshCommand(p).empty()); }
+  // a key path with everything nasty in it reaches ssh as one argument
+  const std::string nasty = "/tmp/evil $(touch /tmp/pwned) `id` 'q' \"d\" ;x";
+  SshTarget k = t; k.key = nasty;
+  std::vector<std::string> w = bashWords(sshCommand(k));
+  assert(w.size() == 8);
+  assert(w[0] == "-i" && w[1] == nasty);
+  assert(w[2] == "-o" && w[3] == "IdentitiesOnly=yes" && w[4] == "-p" && w[5] == "2222" && w[6] == "--" && w[7] == "me@example.com");
+
+  // jump host without a key: -J
+  SshTarget j = t; j.tunnel = true; j.tunnelHost = "jump.example.com"; j.tunnelUser = "ju"; j.tunnelPort = 2200;
+  w = bashWords(sshCommand(j));
+  assert(w.size() == 6 && w[0] == "-J" && w[1] == "ju@jump.example.com:2200");
+  // ... with a key: a ProxyCommand. ssh gives it to sh -c after expanding its %-tokens: expand them
+  // as ssh would and check what sh makes of it.
+  j.tunnelKey = nasty;
+  w = bashWords(sshCommand(j));
+  assert(w.size() == 6 && w[0] == "-o" && w[1].rfind("ProxyCommand=", 0) == 0);
+  std::string pc = w[1].substr(13), expanded;
+  for (size_t i = 0; i < pc.size(); ++i)
+  {
+    if (pc[i] != '%') { expanded += pc[i]; continue; }
+    char n = pc[++i];
+    expanded += (n == '%') ? std::string("%") : (n == 'h') ? std::string("example.com") : (n == 'p') ? std::string("2222") : std::string("?");
+  }
+  w = bashWords(expanded);
+  assert(w.size() == 10);
+  assert(w[0] == "-i" && w[1] == nasty);
+  assert(w[4] == "-p" && w[5] == "2200" && w[6] == "-W" && w[7] == "example.com:2222" && w[8] == "--" && w[9] == "ju@jump.example.com");
+  // tunnel switched off: its fields are ignored
+  j.tunnel = false; assert(sshCommand(j) == "ssh -p 2222 -- 'me@example.com'");
+}
+
 int main()
 {
   testPanelLogic();
   testKeepLogic();
   testEditorLogic();
+  testTerminalLogic();
   if (versionTests() != 0) return 1;
   //--- splitLines ---
   {

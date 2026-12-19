@@ -1492,3 +1492,50 @@ Same pipeline as 0.5.0.
 (`WINSCP_AUTOXFER` + `WINSCP_SHOT`) and failed 4 times in 6 on a busy machine, the app being closed
 in the middle of the 20 MB file (a `.filepart` left behind). It now drives the same transfer with
 `WINSCP_UITEST` and `waitidle`. With the queue waited for, the signed app was right 12 times in 12.
+
+## Open Terminal logs in like the session; a site's directories (2026-12-18, GitHub issue #2, unreleased)
+Reported: with a site that logs in by private key, Commands > Open Terminal asked for a password,
+and Terminal opened two windows.
+- **Open Terminal** now passes the session's key to `ssh` (`-i <key> -o IdentitiesOnly=yes`). OpenSSH
+  cannot read `.ppk`: those are converted (`terminalKeyFile` in the bridge, `uxkeyexport.c` →
+  PuTTY's `export_ssh2`) to a 0600 temporary OpenSSH file, encrypted with the same passphrase; when
+  the session's passphrase is not known (typed at the prompt) the app asks for it. A jump host with
+  its own key is spelled out as a `ProxyCommand` (`-J` cannot carry a key). The command runs from a
+  throwaway `.command` script opened with `open -a Terminal` (exactly one window; the old
+  AppleScript `do script` opened Terminal's default window too). The script deletes itself and,
+  when ssh ends or the window closes, the converted keys. Linux: the same script, run by the first
+  terminal emulator found.
+- The command is built in `terminallogic.h` (pure, unit-tested): a site may come from someone else,
+  so host and user names that could become an ssh option (leading `-`) or a shell command are
+  refused (no terminal is opened), file names are shell-quoted, and the destination follows `--`.
+  ssh checks an `-i` file exists *before* expanding its %-tokens, so a key path with `%` cannot be
+  given in any spelling: it is passed as a temporary link (removed like a converted key).
+  The `-J` path and the destination had the same exposure before this change.
+- **Advanced Site Settings > Directories** (WinSCP: Environment > Directories): remote and local
+  directory, saved with the site; the panels open there on connect. A remote directory that cannot
+  be opened is reported ("Error changing directory to ...") and the session stays in the home
+  directory, as in WinSCP.
+- Tests: unit tests of the command (`logic_test.cpp`: refused names; bash splits the command, and
+  the ProxyCommand once more, into exactly the expected words for a key path full of `$( )`, quotes
+  and `;`). New `e2e-features.sh` section `terminal` (18 checks: a key path with `$( )`, quotes and
+  `%` through a jump host, nothing run and the key left in place; `.ppk` → OpenSSH conversion of the
+  same key + passphrase + 0600, wrong passphrase, the app's script run for real against the test
+  sshd with an encrypted `.ppk`, a `.ppk` in a path with spaces and a quote, an OpenSSH key, a jump
+  host with its own `.ppk`, a password site unchanged; directories saved / opened / missing /
+  edited in the dialog / page rendered). `freescp-bridge-cli` offline commands `toppk` (makes `.ppk`
+  fixtures, as puttygen) and `termkey`; app UI-test command `terminal` (offscreen: writes the
+  script and prints its path, opens nothing).
+- Verified (working tree, 2026-12-19):
+
+  | Platform | unit | `e2e-ssh.sh` | `e2e-features.sh` |
+  |---|---|---|---|
+  | macOS arm64 | 4/4 | ALL OK | 567/567 |
+  | macOS x86-64 (Rosetta, universal build; `e2e-ssh` on the staged bundle, `E2E_QPA=native`) | 4/4 | ALL OK | 567/567 |
+  | Linux arm64 (Docker) | 4/4 | ALL OK | 565 + 2 skipped (no `docker exec`) |
+  | Linux amd64 (Docker, emulated) | 4/4 | ALL OK | 565 + 2 skipped (no `docker exec`) |
+
+  Linux, the real launch (not offscreen; Xvfb, a stand-in `x-terminal-emulator` that runs what it
+  is given): called as `-e bash <script>`, ssh logged in with a converted `.ppk`, directly and
+  through a jump host with its own key; no key or script left.
+  Not verified automatically: the single Terminal window (needs Terminal.app on screen) and the
+  passphrase dialog of Open Terminal.

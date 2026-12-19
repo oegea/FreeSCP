@@ -32,6 +32,10 @@ directories** (persisted) · Tabs > **Sites** · **Server and Protocol Informati
 that keeps the file's encoding / byte-order mark / line endings, with find & replace, go to line, reload ·
 **master password** (saved passwords encrypted with the engine's AES-256 scheme).
 
+✅ Added 2026-12-18 (GitHub issue #2): **Open Terminal** logs in with the session's private key (`.ppk`
+converted for OpenSSH) and jump host, in a single Terminal window · **Advanced Site Settings >
+Directories** (remote / local directory the session opens in).
+
 ## High value, next
 - 🟡 **Drag OUT of folders** — drag-out works for files; remote *directories* aren't exported yet
   (needs recursive temp download or macOS file promises).

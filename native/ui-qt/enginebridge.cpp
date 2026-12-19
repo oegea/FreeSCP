@@ -36,6 +36,8 @@ extern "C" {
 void winscp_agent_set_socket(const char * path);
 char * winscp_agent_socket(void);       // malloc'ed, or NULL
 bool agent_exists(void);
+// native/putty/src/uxkeyexport.c
+int freescp_ppk_to_openssh(const char * in, const char * out, const char * passphrase);
 }
 
 void __fastcall PuttyInitialize();   // one-time PuTTY init (sk_init + appname)
@@ -505,6 +507,51 @@ std::vector<DirEntry> listLocalDir(const std::string & utf8Path)
 }
 
 //--- remote session -----------------------------------------------------------
+// The key for the system ssh client (Open Terminal). OpenSSH reads its own formats (and a .pub
+// selecting an agent key) as they are; a .ppk is converted to a 0600 OpenSSH temporary file,
+// encrypted with the same passphrase. A path with '%' is given as a temporary link.
+TerminalKey terminalKeyFile(const std::string & keyFile, const std::string & passphrase)
+{
+  TerminalKey r;
+  if (keyFile.empty()) return r;
+  TKeyType kt = ktUnknown;
+  try { kt = KeyType(FromU8(keyFile)); } catch (...) {}
+  if (kt != ktSSH2)
+  {
+    r.path = keyFile;
+    // ssh checks that an -i file exists BEFORE expanding its %-tokens, so a path with '%' cannot be
+    // given to it in any spelling: hand it a link with a plain name instead.
+    if (keyFile.find('%') != std::string::npos)
+    {
+      std::error_code ec;
+      const std::string target = std::filesystem::absolute(keyFile, ec).string();
+      char tmpl[] = "/tmp/.freescp-term-key-XXXXXX";
+      int fd = mkstemp(tmpl);
+      if (fd < 0 || ec) { if (fd >= 0) { close(fd); ::remove(tmpl); } r.path.clear(); r.error = "Cannot create a temporary link to the key."; return r; }
+      close(fd); ::remove(tmpl);
+      if (::symlink(target.c_str(), tmpl) != 0) { r.path.clear(); r.error = "Cannot create a temporary link to the key."; return r; }
+      r.path = tmpl; r.temporary = true;
+    }
+    return r;
+  }
+  char tmpl[] = "/tmp/.freescp-term-key-XXXXXX";
+  int fd = mkstemp(tmpl);                      // created 0600
+  if (fd < 0) { r.error = "Cannot create a temporary file for the key."; return r; }
+  close(fd);
+  int res = freescp_ppk_to_openssh(keyFile.c_str(), tmpl, passphrase.c_str());
+  if (res != 0)
+  {
+    ::remove(tmpl);
+    r.wrongPassphrase = (res == 1);
+    r.error = r.wrongPassphrase ? "The key passphrase is needed to convert the key for ssh."
+                                : "The key \"" + keyFile + "\" could not be converted to the OpenSSH format.";
+    return r;
+  }
+  ::chmod(tmpl, 0600);
+  r.path = tmpl; r.temporary = true;
+  return r;
+}
+
 ConnectResult connect(const ConnectOptions & o)
 {
   LogLine("connect(" + o.user + "@" + o.host + ":" + std::to_string(o.port) + " proto=" + std::to_string((int)o.protocol) +

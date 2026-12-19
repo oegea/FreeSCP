@@ -590,3 +590,23 @@ must start from deleted settings.
 **f. Widths in pixels are per platform.** "10 Dec 2026 10:53:24" (Linux) needs more room than
 "10/12/2026 10:53:24" (macOS) - a column that fits on the Mac is cut on Linux. Measure text with
 the font; and look at a Linux screenshot with remote data, not only local panels.
+
+## 23. Open Terminal and key export (2026-12-18)
+
+**a. Writing a key needs PuTTY's PRNG.** `ppk_save_f` and `export_ssh2` (encrypted output: salt,
+check bytes) call `random_read`, which crashes (`prng_read` on a NULL pool) unless something holds a
+`random_ref()`. The app holds one once the engine is initialised (`PuttyInitialize`), but a tool or
+a code path that runs before that does not. `uxkeyexport.c` takes its own `random_ref()` /
+`random_unref()` around the write.
+
+**b. Terminal.app: open a `.command` file instead of scripting it.** `tell application "Terminal"
+to do script` on a Terminal that is not running opens its default window *and* the script's. `open
+-a Terminal x.command` runs the file in one new window (to be confirmed on screen with Terminal not
+running) and needs no AppleScript quoting. The file is
+an ordinary bash script: it can delete itself (`rm -f "$0"`) and clean up with a `trap`.
+
+**c. A command line built from a site is a command line built from someone else's input.** Sites
+are imported and shared. For ssh: a user name `-oProxyCommand=...` is an option (end the options
+with `--` and refuse names starting with `-`); a ProxyCommand goes to `sh -c`, so everything in it
+is quoted a second time. ssh expands `%h`-style tokens in `-i` paths but checks the file exists
+*before* expanding, so `%%` does not work either: a path with `%` has to be given as a link. `tests/logic_test.cpp` checks the result by letting bash split the command.

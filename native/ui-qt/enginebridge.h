@@ -104,6 +104,9 @@ struct ConnectOptions
   int proxyMethod = 0;
   std::string proxyHost; int proxyPort = 0;
   std::string proxyUser, proxyPassword;
+  // Directories the session opens in (WinSCP's Environment > Directories); empty = the home
+  // directory / the local panel stays where it is. Used by the GUI, not by the engine.
+  std::string remoteDir, localDir;
 };
 
 // An authentication prompt the server (or the tunnel's server) asks during connect:
@@ -128,6 +131,13 @@ void setAgentSocket(const std::string & path);
 // The agent socket in effect ("" = none), and whether something is there to talk to.
 std::string agentSocket();
 bool agentAvailable();
+
+// The private key to give the system ssh client (Open Terminal) for `keyFile` (`passphrase` is its
+// passphrase). OpenSSH cannot read .ppk keys: those are converted to a temporary OpenSSH file
+// (`temporary`), which the caller removes once ssh no longer needs it; so is the link that stands in
+// for a path containing '%' (which ssh cannot take).
+struct TerminalKey { std::string path, error; bool temporary = false, wrongPassphrase = false; };
+TerminalKey terminalKeyFile(const std::string & keyFile, const std::string & passphrase);
 
 // Open a remote session (blocking) and make it the active one (a new tab).
 ConnectResult connect(const ConnectOptions & options);

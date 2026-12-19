@@ -192,6 +192,29 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
   auLay->addWidget(cbAgent); auLay->addWidget(auState); auLay->addSpacing(8); auLay->addWidget(auHint); auLay->addStretch(1);
   tabs->addTab(auTab, "Authentication");
 
+  //--- Directories (WinSCP: Environment > Directories) ---
+  auto * drTab = new QWidget; auto * drLay = new QVBoxLayout(drTab);
+  auto * drForm = new QFormLayout;
+  auto * drRemote = new QLineEdit(u8(o.remoteDir)); drRemote->setObjectName("remoteDir");
+  drRemote->setPlaceholderText("(home directory)");
+  auto * drLocal = new QLineEdit(u8(o.localDir)); drLocal->setObjectName("localDir");
+  drLocal->setPlaceholderText("(unchanged)");
+  auto * drLocalRow = new QWidget; auto * drLocalLay = new QHBoxLayout(drLocalRow);
+  drLocalLay->setContentsMargins(0, 0, 0, 0);
+  auto * drBrowse = new QToolButton; drBrowse->setText("\xE2\x80\xA6");
+  drLocalLay->addWidget(drLocal, 1); drLocalLay->addWidget(drBrowse);
+  QObject::connect(drBrowse, &QToolButton::clicked, &d, [&d, drLocal] {
+    QString f = QFileDialog::getExistingDirectory(&d, "Select local directory",
+                                                  drLocal->text().isEmpty() ? QDir::homePath() : drLocal->text());
+    if (!f.isEmpty()) drLocal->setText(f);
+  });
+  drForm->addRow("&Remote directory:", drRemote);
+  drForm->addRow("&Local directory:", drLocalRow);
+  auto * drHint = new QLabel("The directories the panels open when the session connects.");
+  drHint->setWordWrap(true); drHint->setStyleSheet("color: gray;");
+  drLay->addLayout(drForm); drLay->addWidget(drHint); drLay->addStretch(1);
+  tabs->addTab(drTab, "Directories");
+
   // open on the page that has something set
   tabs->setCurrentIndex(o.tunnel ? 2 : (o.proxyMethod != 0 ? 1 : 0));
   {
@@ -226,6 +249,8 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
   o.tunnelPassword = s8(tnPass->text());
   o.tunnelKeyFile = s8(tnKey->text().trimmed());
   o.useAgent = cbAgent->isChecked();
+  o.remoteDir = s8(drRemote->text().trimmed());
+  o.localDir = s8(drLocal->text().trimmed());
   return true;
 }
 
@@ -307,6 +332,8 @@ bool loadSite(const QString & name, engine::ConnectOptions & o)
   o.tunnelUser = s8(s.value("tunnelUser").toString());
   o.tunnelPassword = s8(secrets::fromStored(s.value("tunnelPass").toString(), top, nullptr));
   o.tunnelKeyFile = s8(s.value("tunnelKeyFile").toString());
+  o.remoteDir = s8(s.value("remoteDir").toString());
+  o.localDir = s8(s.value("localDir").toString());
   s.endGroup();
   return true;
 }
@@ -359,6 +386,8 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
   s.setValue("tunnelUser", u8(o.tunnelUser));
   s.setValue("tunnelPass", tunnelPass);
   s.setValue("tunnelKeyFile", u8(o.tunnelKeyFile));
+  if (!o.remoteDir.empty()) s.setValue("remoteDir", u8(o.remoteDir));
+  if (!o.localDir.empty()) s.setValue("localDir", u8(o.localDir));
   s.endGroup();
   s.sync();                                  // persist immediately (survives an abrupt close)
   return true;

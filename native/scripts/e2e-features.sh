@@ -25,6 +25,8 @@
 #            binary files are refused, find / replace / go to line / reload, remote files
 #   security the master password: the engine's encryption (checked against an independent
 #            computation), saved sites encrypted / decrypted, set / change / remove, the refusals
+#   terminal Open Terminal logs in like the session (key file, .ppk converted, jump host with its
+#            own key) and a site's remote / local directories (Advanced > Directories)
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -39,7 +41,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security review}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security terminal review}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -1289,6 +1291,82 @@ PY
   gui WINSCP_DIALOG_SHOTS=$SH WINSCP_PREFS_TAB=3 WINSCP_UITEST="prefs"
   chk "Preferences > Security renders" "[ -s $SH/preferences.png ]"
   sclean
+  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+# Open Terminal (GitHub issue #2) and a site's directories.
+if want terminal; then
+  echo "== terminal: the key Open Terminal hands to ssh"
+  TK="$W/tk"; rm -rf "$TK"; mkdir -p "$TK/dir with 'quote"
+  run offline=1 -- "toppk|$K/k_enc|$TK/k_enc.ppk|keypass" "toppk|$K/k_plain|$TK/dir with 'quote/k plain.ppk|"
+  chk "fixtures: OpenSSH keys written as .ppk" "[ $RC -eq 0 ] && head -1 $TK/k_enc.ppk | grep -q PuTTY-User-Key-File"
+  tkpath() { sed -n 's/.*path=\(.*\) temporary=.*/\1/p' "$OUT"; }
+  run offline=1 -- "termkey|$TK/k_enc.ppk|keypass"; P1="$(tkpath)"
+  chk "an encrypted .ppk becomes an OpenSSH key (same key, same passphrase, 0600)" \
+      "[ $RC -eq 0 ] && has 'temporary=1' && [ \"\$(ssh-keygen -y -P keypass -f '$P1' | cut -d' ' -f1-2)\" = \"\$(cut -d' ' -f1-2 $K/k_enc.pub)\" ] && [ \"\$(perm '$P1')\" = 600 ] && ! ssh-keygen -y -P '' -f '$P1' >/dev/null 2>&1"
+  rm -f "$P1"
+  run offline=1 -- "termkey|$TK/k_enc.ppk|wrong";   chk "a wrong passphrase is reported (the app then asks for it)" "[ $RC -eq 2 ] && has 'wrongpass=1'"
+  run offline=1 -- "termkey|$K/k_plain|";            chk "an OpenSSH key is used as it is" "[ $RC -eq 0 ] && has \"path=$K/k_plain temporary=0\""
+  run offline=1 -- "termkey|$K/k_agent.pub|";        chk "a .pub (picks the agent's key) is used as it is" "[ $RC -eq 0 ] && has 'temporary=0'"
+  mkdir -p "$TK/a%hb"; cp "$K/k_plain" "$TK/a%hb/k"
+  run offline=1 -- "termkey|$TK/a%hb/k|"; P1="$(tkpath)"
+  chk "a path with '%' (ssh cannot take it): a temporary link to it" "[ $RC -eq 0 ] && has 'temporary=1' && [ -L '$P1' ] && [ \"\$(readlink '$P1')\" = '$TK/a%hb/k' ]"
+  rm -f "$P1"
+
+  echo "== terminal: the app's Open Terminal (offscreen: the script is written, not opened, and run here)"
+  GO="$W/gui.out"
+  export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  if command -v ssh >/dev/null 2>&1; then
+    printf '#!/bin/sh\necho keypass\n' > "$TK/askpass"; chmod +x "$TK/askpass"
+    printf 'StrictHostKeyChecking no\nUserKnownHostsFile /dev/null\nLogLevel ERROR\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n' > "$TK/ssh_config"
+    # termrun <label> <env...>: Open Terminal, then run its script with a remote command instead of a shell
+    termrun() {
+      local label="$1"; shift
+      gui "$@" WINSCP_UITEST="terminal"
+      local sc; sc="$(sed -n 's/^\[terminal\] //p' "$GO")"
+      if [ -z "$sc" ] || [ ! -f "$sc" ]; then bad "$label: no script"; return; fi
+      sed -i.bak "s|^ssh |ssh -F $TK/ssh_config |; s|ProxyCommand=ssh |ProxyCommand=ssh -F $TK/ssh_config |; \$ s|\$| 'echo TERMINAL-OK \$(hostname)'|" "$sc"; rm -f "$sc.bak"
+      cp "$sc" "$TK/last-script"
+      TERM=dumb SSH_ASKPASS="$TK/askpass" SSH_ASKPASS_REQUIRE=force DISPLAY=:0 tmo 60 bash "$sc" < /dev/null > "$OUT" 2>&1
+      chk "$label" "has TERMINAL-OK && [ ! -e '$sc' ] && [ \"\$(ls /tmp/.freescp-term-key-* 2>/dev/null | wc -l | tr -d ' ')\" = 0 ]"
+    }
+    termrun "encrypted .ppk: ssh logs in with the key; the script and the converted key are removed" \
+      "WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:keypass:sftp:$TK/k_enc.ppk"
+    termrun ".ppk in a directory with spaces and a quote (SCP session)" \
+      "WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp::scp:$TK/dir with 'quote/k plain.ppk"
+    termrun "OpenSSH key: passed to ssh as it is" "WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:keypass:sftp:$K/k_enc"
+    termrun "jump host with its own .ppk key (ProxyCommand), target by key" \
+      "WINSCP_AUTOCONNECT=freescp-e2e-sshd:2222:winscp:keypass:sftp:$TK/k_enc.ppk" "WINSCP_AC_TUNNEL=127.0.0.1:2224:jumper:keypass:$TK/k_enc.ppk"
+    gui "WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp" WINSCP_UITEST="terminal"
+    sc="$(sed -n 's/^\[terminal\] //p' "$GO")"
+    chk "a password session: plain ssh (no -i), as before" "[ -f '$sc' ] && grep -q \"^ssh -p 2223 -- 'winscp@127.0.0.1'\" '$sc'"; rm -f "$sc"
+    # A site may come from someone else: nothing in it may become an ssh option or a shell command.
+    PW="$TK/pwned"; mkdir -p "$TK/evil \$(touch $PW)%h"; cp "$K/k_enc" "$TK/evil \$(touch $PW)%h/k \"'q"
+    termrun "a key path with \$( ), quotes and % (also inside the jump host's ProxyCommand): used as a path" \
+      "WINSCP_AUTOCONNECT=freescp-e2e-sshd:2222:winscp:keypass:sftp:$TK/evil \$(touch $PW)%h/k \"'q" "WINSCP_AC_TUNNEL=127.0.0.1:2224:jumper:keypass:$TK/evil \$(touch $PW)%h/k \"'q"
+    chk "  ... nothing in it was run, and the key itself is still there (only the link to it was removed)" "[ ! -e '$PW' ] && [ -f \"$TK/evil \\\$(touch $PW)%h/k \\\"'q\" ]"
+    # (host and user names that would be ssh options or commands are refused: tests/logic_test.cpp)
+  else
+    skip "Open Terminal: no ssh client on this machine"
+  fi
+
+  echo "== terminal: a site's directories (Advanced > Directories)"
+  ORG="${WINSCP_SETTINGS_ORG:-WinSCP-native-port-test}"; DOM="com.$(echo "$ORG" | tr 'A-Z' 'a-z').WinSCP"
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
+  mkdir -p "$DATA/sshhome/e2e-dirs/web" "$W/local dir ñ"; echo x > "$DATA/sshhome/e2e-dirs/web/index.html"; echo y > "$W/local dir ñ/here.txt"
+  gui WINSCP_UITEST="savesite|e2e-dirs|127.0.0.1:2223:winscp:winscp123||||/config/e2e-dirs/web|$W/local dir ñ;siteinfo|e2e-dirs;connectsite|e2e-dirs;print|right;print|left"
+  chk "saved with the site" "ghas 'remotedir=</config/e2e-dirs/web> localdir=<$W/local dir ñ>'"
+  chk "connecting opens both panels there" "ghas '^\[panel right\] /config/e2e-dirs/web' && ghas 'index.html' && ghas \"^\\[panel left\\] $W/local dir ñ\" && ghas 'here.txt'"
+  gui WINSCP_UITEST="savesite|e2e-dirs-bad|127.0.0.1:2223:winscp:winscp123||||/config/e2e-no-such-dir|;connectsite|e2e-dirs-bad;print|right"
+  chk "a remote directory that is gone: reported, the session stays in the home directory" "ghas \"Error changing directory to '/config/e2e-no-such-dir'\" && ghas '^\[panel right\] /config\$'"
+  gui WINSCP_LOGIN_SELECT_SITE=e2e-dirs WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_DIALOG_SET="advanced.remoteDir=/config;advanced.localDir=" WINSCP_DIALOG_ACCEPT=advanced WINSCP_LOGIN_SAVE_AS=e2e-dirs2 WINSCP_UITEST="login;siteinfo|e2e-dirs2"
+  chk "edited in Advanced Site Settings and saved" "ghas 'site\] e2e-dirs2 ok=1 .* remotedir=</config> localdir=<>'"
+  gui WINSCP_DIALOG_SHOTS=$W/shots WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_ADVANCED_TAB=4 WINSCP_UITEST="login"
+  chk "the Directories page renders" "[ $RC -eq 0 ] && [ -s $W/shots/advanced.png ]"; cp "$W/shots/advanced.png" "$W/shots/advanced-directories.png" 2>/dev/null
+  rm -rf "$DATA/sshhome/e2e-dirs" "$TK"
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 

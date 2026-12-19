@@ -73,6 +73,7 @@
 #include <QUrl>
 #include <QDir>
 #include <QFile>
+#include <QTemporaryFile>
 #include <QFileInfo>
 #include <QFileIconProvider>
 #include <QHash>
@@ -89,6 +90,7 @@
 #include "enginebridge.h"
 #include "uicommon.h"
 #include "logindialog.h"
+#include "terminallogic.h"
 #include "transferdialog.h"
 #include "finddialog.h"
 #include "diffview.h"
@@ -684,6 +686,10 @@ int main(int argc, char ** argv)
     connHost = u8(o.host); connUser = u8(o.user); connPort = o.port;
     connSsh = (o.protocol == engine::Protocol::Sftp || o.protocol == engine::Protocol::Scp);
     right->navigate(u8(r.currentDir));
+    // The site's directories (Advanced > Directories). Like WinSCP, a remote directory that cannot
+    // be opened is reported and the session stays in the home directory.
+    if (!o.remoteDir.empty() && u8(o.remoteDir) != right->path()) right->navigate(u8(o.remoteDir));
+    if (!o.localDir.empty()) left->navigate(u8(o.localDir));
     right->onActivated();
     actDisconnect->setEnabled(true);
     window.setWindowTitle(QString("%1@%2 \xE2\x80\x94 FreeSCP").arg(u8(o.user), u8(o.host)));
@@ -733,24 +739,74 @@ int main(int argc, char ** argv)
     readSessionStatus(); refreshPanelRoles();
   };
 
-  // Open a system terminal with an ssh command to the current server (the "open in PuTTY" of Windows).
+  // Open a system terminal with an ssh command to the current server (the "open in PuTTY" of Windows),
+  // logging in the way the session did: same host, port, user, private key and jump host.
   auto doOpenTerminal = [&] {
     if (!engine::remoteConnected() || !connSsh)
     { window.statusBar()->showMessage("Open Terminal needs an active SFTP/SCP session"); return; }
-    // A tunnelled session: the target is only reachable through the jump host (ssh -J).
-    QString jump = (connOpts.tunnel && !connOpts.tunnelHost.empty())
-      ? QString("-J %1%2:%3 ").arg(connOpts.tunnelUser.empty() ? QString() : u8(connOpts.tunnelUser) + "@", u8(connOpts.tunnelHost)).arg(connOpts.tunnelPort)
-      : QString();
-    QString sshCmd = QString("ssh %1%2@%3 -p %4").arg(jump, connUser, connHost).arg(connPort);
+    auto sq = [](const QString & v) { return u8(terminallogic::shellQuote(s8(v))); };
+    QStringList temps;          // converted .ppk keys, removed when the terminal's ssh ends
+    // OpenSSH cannot read .ppk keys: convert them (asking for the passphrase if the session's is not known).
+    auto keyFor = [&](const std::string & keyFile, const std::string & pass, const QString & what, QString & out) -> bool {
+      out.clear();
+      if (keyFile.empty()) return true;
+      engine::TerminalKey k = engine::terminalKeyFile(keyFile, pass);
+      if (k.wrongPassphrase)
+      {
+        bool ok = false;
+        QString p = QInputDialog::getText(&window, "Open Terminal",
+          QString("Passphrase for the %1 key \"%2\":").arg(what, u8(keyFile)), QLineEdit::Password, QString(), &ok);
+        if (!ok) return false;
+        k = engine::terminalKeyFile(keyFile, s8(p));
+      }
+      if (!k.error.empty()) { appMessage(&window, "Open Terminal", u8(k.error)); return false; }
+      out = u8(k.path);
+      if (k.temporary) temps << out;
+      return true;
+    };
+    QString key, tunnelKey;
+    if (!keyFor(connOpts.keyFile, connOpts.password, "session", key) ||
+        (connOpts.tunnel && !keyFor(connOpts.tunnelKeyFile, connOpts.tunnelPassword, "tunnel", tunnelKey)))
+    { for (const QString & t : temps) QFile::remove(t); return; }
+    terminallogic::SshTarget tg;
+    tg.host = s8(connHost); tg.user = s8(connUser); tg.port = connPort; tg.key = s8(key);
+    tg.tunnel = connOpts.tunnel; tg.tunnelHost = connOpts.tunnelHost; tg.tunnelUser = connOpts.tunnelUser;
+    tg.tunnelPort = connOpts.tunnelPort; tg.tunnelKey = s8(tunnelKey);
+    const QString sshCmd = u8(terminallogic::sshCommand(tg));
+    if (sshCmd.isEmpty())   // a name that would be an ssh option or a shell command (the site may not be the user's own)
+    {
+      for (const QString & t : temps) QFile::remove(t);
+      appMessage(&window, "Open Terminal", "The host or user name of this session contains characters that "
+                 "cannot be passed safely to ssh, so no terminal was opened.");
+      return;
+    }
+    // A throwaway script: it removes itself and, once ssh ends (or the window closes), any converted key.
+    QTemporaryFile script(QDir::tempPath() + "/freescp-ssh-XXXXXX.command");
+    script.setAutoRemove(false);
+    if (!script.open()) { for (const QString & t : temps) QFile::remove(t); appMessage(&window, "Open Terminal", "Cannot create the terminal script."); return; }
+    QString body = "#!/bin/bash\nrm -f \"$0\"\n";
+    if (!temps.isEmpty())
+    {
+      QStringList q; for (const QString & t : temps) q << sq(t);
+      body += "trap 'rm -f " + q.join(' ').replace("'", "'\\''") + "' EXIT HUP INT TERM\n";
+    }
+    body += "clear\n" + sshCmd + "\n";
+    script.write(body.toUtf8());
+    script.close();
+    QFile::setPermissions(script.fileName(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+    if (qgetenv("QT_QPA_PLATFORM") == "offscreen")   // headless tests: leave the script to be checked and run
+    { fprintf(stdout, "[terminal] %s\n", script.fileName().toUtf8().constData()); fflush(stdout); return; }
 #ifdef Q_OS_MACOS
-    QString script = QString("tell application \"Terminal\"\nactivate\ndo script \"%1\"\nend tell").arg(sshCmd);
-    QProcess::startDetached("osascript", { "-e", script });
+    // Opening the .command file runs it in exactly one new Terminal window (a "do script" sent to a
+    // Terminal that was not running opened two: its default window and the ssh one).
+    QProcess::startDetached("open", { "-a", "Terminal", script.fileName() });
 #else
-    // Linux: try the common terminal emulators with an ssh command.
+    // Linux: try the common terminal emulators.
     for (const QString & term : { QString("x-terminal-emulator"), QString("gnome-terminal"), QString("konsole"), QString("xterm") })
       if (QStandardPaths::findExecutable(term).size())
-      { QProcess::startDetached(term, term == "gnome-terminal" ? QStringList{ "--", "bash", "-c", sshCmd + "; exec bash" } : QStringList{ "-e", sshCmd }); break; }
+      { QProcess::startDetached(term, term == "gnome-terminal" ? QStringList{ "--", "bash", script.fileName() } : QStringList{ "-e", "bash", script.fileName() }); break; }
 #endif
+    log("Opened terminal: " + sshCmd);
     window.statusBar()->showMessage("Opened terminal: " + sshCmd);
   };
 
@@ -2005,6 +2061,7 @@ int main(int argc, char ** argv)
   };
   uiCmd["shot"] = [&](const QStringList & a) { window.grab().save(a.value(0)); };
   uiCmd["login"] = [&](const QStringList &) { doConnect(); };
+  uiCmd["terminal"] = [&](const QStringList &) { doOpenTerminal(); };   // offscreen: writes the script, opens nothing
   // connect|host:port:user:pass:proto : open ANOTHER session (a new tab);  tab|<index> : switch;  closetab|<index>
   uiCmd["connect"] = [&](const QStringList & a) {
     QStringList p = a.value(0).split(':');
@@ -2211,17 +2268,18 @@ int main(int argc, char ** argv)
             secrets::masterEnabled() ? 1 : 0, secrets::unlocked() ? 1 : 0, err.toUtf8().constData());
     fflush(stdout);
   };
-  uiCmd["savesite"] = [&](const QStringList & a) {    // savesite|<name>|host:port:user:pass[|proxypass|tunnelpass]
+  uiCmd["savesite"] = [&](const QStringList & a) {    // savesite|<name>|host:port:user:pass[|proxypass|tunnelpass|keyfile|remotedir|localdir]
     const QStringList p = a.value(1).split(':');
     engine::ConnectOptions o; o.host = s8(p.value(0)); o.port = p.value(1).toInt(); o.user = s8(p.value(2)); o.password = s8(p.mid(3).join(':'));
     o.proxyPassword = s8(a.value(2)); o.tunnelPassword = s8(a.value(3));
+    o.keyFile = s8(a.value(4)); o.remoteDir = s8(a.value(5)); o.localDir = s8(a.value(6));
     const bool ok = saveSite(a.value(0), o);
     fprintf(stdout, "[savesite] %s ok=%d\n", a.value(0).toUtf8().constData(), ok ? 1 : 0); fflush(stdout);
   };
   uiCmd["siteinfo"] = [&](const QStringList & a) {    // siteinfo|<name> : what loading the site gives (test data only)
     engine::ConnectOptions o; const bool ok = loadSite(a.value(0), o);
-    fprintf(stdout, "[site] %s ok=%d user=%s pass=<%s> proxypass=<%s> tunnelpass=<%s> agent=%d\n", a.value(0).toUtf8().constData(), ok ? 1 : 0,
-            o.user.c_str(), o.password.c_str(), o.proxyPassword.c_str(), o.tunnelPassword.c_str(), o.useAgent ? 1 : 0);
+    fprintf(stdout, "[site] %s ok=%d user=%s pass=<%s> proxypass=<%s> tunnelpass=<%s> remotedir=<%s> localdir=<%s> agent=%d\n", a.value(0).toUtf8().constData(), ok ? 1 : 0,
+            o.user.c_str(), o.password.c_str(), o.proxyPassword.c_str(), o.tunnelPassword.c_str(), o.remoteDir.c_str(), o.localDir.c_str(), o.useAgent ? 1 : 0);
     fflush(stdout);
   };
   uiCmd["agentinfo"] = [&](const QStringList &) {     // agentinfo : the SSH agent socket in effect

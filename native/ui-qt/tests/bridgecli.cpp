@@ -25,6 +25,8 @@
 #include <thread>
 #include <vector>
 
+extern "C" int freescp_test_openssh_to_ppk(const char * in, const char * out, const char * passphrase);   // tests/keyppk.c
+
 namespace {
 
 std::vector<std::string> split(const std::string & s, char sep)
@@ -117,6 +119,14 @@ int main(int argc, char ** argv)
       { std::string plain; ok = engine::unprotectSecret(arg(a, 1), arg(a, 2), plain); std::printf("UNPROTECTED ok=%d plain=%s\n", ok ? 1 : 0, plain.c_str()); }
       else if (a[0] == "verifier") std::printf("VERIFIER %s\n", engine::masterVerifier(arg(a, 1)).c_str());             // verifier|master
       else if (a[0] == "verify") { ok = engine::masterVerify(arg(a, 1), arg(a, 2)); std::printf("VERIFY ok=%d\n", ok ? 1 : 0); }   // verify|master|verifier
+      else if (a[0] == "toppk")   // toppk|openssh-key|out.ppk|passphrase : make a .ppk fixture (as puttygen would)
+      { int rc = freescp_test_openssh_to_ppk(arg(a, 1).c_str(), arg(a, 2).c_str(), arg(a, 3).c_str()); ok = (rc == 0); std::printf("TOPPK rc=%d\n", rc); }
+      else if (a[0] == "termkey")   // termkey|key|passphrase : the key file Open Terminal hands to ssh
+      {
+        engine::TerminalKey k = engine::terminalKeyFile(arg(a, 1), arg(a, 2));
+        ok = k.error.empty();
+        std::printf("TERMKEY path=%s temporary=%d wrongpass=%d error=%s\n", k.path.c_str(), k.temporary ? 1 : 0, k.wrongPassphrase ? 1 : 0, k.error.c_str());
+      }
       else { std::fprintf(stderr, "unknown offline command: %s\n", a[0].c_str()); return 3; }
       std::printf("%s %s\n", ok ? "OK  " : "FAIL", a[0].c_str());
       if (!ok) bad = 1;
