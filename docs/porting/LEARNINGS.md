@@ -648,3 +648,74 @@ WinSCP's GUI: `TTerminal::Idle()` from the application's idle handler (keepalive
 connection gone), then an error with "Reconnect" pressed after `SessionReopenAutoIdle`. The app
 runs `engine::idle()` from a 1 s timer with a `try_lock` on the engine, so a transfer holding it
 simply skips the upkeep.
+
+## 25. Silent defaults, round two (2026-12-20)
+
+A hunt for the class of 0.6.0's host-key bug (a stub or a default that says "yes" and so hides a
+missing decision). Each one was reproduced before it was fixed; each has a regression check.
+
+**a. A stub of a security check is a decision.** `WindowsValidateCertificate` returned false
+("n/a on macOS - OpenSSL verifies"). But on Windows it is what makes a Let's Encrypt certificate
+trusted for FTPS: FileZilla's OpenSSL has no CA file of its own. Result: every FTPS server asked
+"certificate not known", which trains people to press Yes. The test servers use self-signed
+certificates, where the question is right, so the suite could not see it: a negative test needs a
+positive twin (a CA the test trusts: `freescp-e2e-ftpsca`, `SSL_CERT_FILE`).
+
+**b. A shared accessor is shared.** The first fix made
+`TConfiguration::GetCertificateStorageExpanded` fall back to the system bundle - and every S3 /
+WebDAV connection over plain HTTP crashed, because neon reads the same value and
+`ne_ssl_set_certificates_storage` assumes a TLS session. Change behaviour at the caller that needs
+it, not in a getter others use; and run the whole suite, not only the section you changed (the
+crash showed up in "panels").
+
+**c. "Answer Yes when nobody is asked" must ask "is somebody there?".** `OnQueryUser` answered Yes
+to every confirmation off the connect path. Transfers are fine (they run with `cpNoConfirmation`
+after the interface asked), but rename / Move To / Duplicate onto an existing name are engine
+questions on the user's thread: "Directory 'x' already exists. Overwrite? All files in the target
+directory will be deleted!" was answered Yes - a whole directory gone after F2. Rule now: a
+question on the thread that installed the query callback goes to the user; only background threads
+get the automatic answer (logged as such). A declined question leaves no error behind
+(`g_userDeclined`), so the operation must not be reported as done.
+
+**d. POSIX `rename(2)` replaces; Windows `MoveFile` refuses.** The local panel's rename used
+`std::filesystem::rename` and silently replaced an existing file. Any local operation translated
+from Win32 must check the target first (`localCopyOrMove` already did).
+
+**e. `/tmp` is shared.** The diagnostics log was a fixed name in `/tmp`, 0644, opened with
+`fopen("a")`: another local user could read user and host names, pre-create the file, or plant a
+link that the app then appended to. Logs now live in `~/Library/Logs/FreeSCP` /
+`$XDG_STATE_HOME/freescp` (0700), files 0600, `O_NOFOLLOW`, rotated at 10 MB; `FREESCP_LOG_DIR`
+for tests. Same lesson as the editor's temporary copies in §21m - look for every other fixed path.
+
+**f. Qt's settings file takes the umask.** On Linux `QSettings` writes `~/.config/<org>/<app>.conf`
+0644 - with the saved sites' passwords in it when no master password is set. Created 0600 (directory
+0700) before the first write; Qt keeps an existing file's permissions. macOS's preferences are 0600
+already.
+
+**g. A build that failed is not a build that passed.** `linux-docker.sh build` piped the build
+into `tail -25 && ctest`: the pipe's status is tail's, so a compile error (a missing
+`<openssl/x509v3.h>` on the Linux-only branch) still ran ctest - green, on the previous day's
+binaries - and the feature suite then "tested" those. Now `pipefail`, and the error lines are kept.
+After a Linux run, check the binary's date (or a new string in it) before reading the results.
+Platform branches (`#ifdef __APPLE__` / `#else`) are only compiled where they apply: build both.
+
+**h. Run every suite for a release - and in an order that leaves the servers intact.**
+`e2e-adversarial.sh` was not run for 0.6.0; six of its checks had been failing since the automatic
+reconnect, unnoticed. It also restarts the SSH container, which kills the second sshd (root, port
+2225) that `servers.sh` starts in it: run `e2e-features.sh` first, or `servers.sh up` again after
+the adversarial suite ("as root ... Server unexpectedly closed network connection" = this).
+
+**i. When a dialog's time runs out, WinSCP answers with `TimeoutResponse`, not with the button.**
+The button that counts down (`TimeoutAnswer`) and the answer given when it reaches zero
+(`TimeoutResponse`) differ for "Host is not communicating" (Abort vs No). Read upstream's
+`ConsoleRunner.cpp` / `WinInterface.cpp` for what a question returns, not only its button list.
+
+**j. Tests and the user's keychain.** `security create-keychain` silently adds the new keychain to
+the user's search list - put the list back right away and address the test keychain by file
+(`kSecMatchSearchList` / `kSecUseKeychain`). And make scripted runs refuse the default keychain
+unless told otherwise: a test that writes to the login keychain leaves items behind on the
+developer's Mac, under the developer's account. Never read an item's *password* from the test with
+`security find-generic-password -w`: the item's access list names only the app that created it, so
+macOS asks the person at the Mac for the keychain's password - a dialog in the middle of a test run,
+about a keychain they do not know. Read the passwords through the app; `security` without `-w`
+(existence, attributes) asks nothing.

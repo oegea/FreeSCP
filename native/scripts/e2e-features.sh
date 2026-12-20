@@ -35,6 +35,10 @@
 #            Connecting window with Cancel, the interface served while the engine waits, sessions
 #            that break while idle / stall / break during a transfer reconnect by themselves
 #            (hostkey and endurance use e2e/switchfwd.py to change the server or cut the network)
+#   keychain (macOS) saved passwords in the Keychain, one item per site, without a master password:
+#            in a throw-away keychain file (FREESCP_KEYCHAIN), never the user's; rename / delete move
+#            the items, migration of passwords stored as typed, a locked keychain, an item deleted,
+#            master password on top, turning it off
 #   editors  Preferences > Editors: Add Editor, F4 in an external editor (a path with a blank, !.!), the
 #            remote copy uploaded again when the editor saves, masks, the associated application,
 #            an editor that cannot be started, the page rendered
@@ -52,7 +56,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security terminal review hostkey endurance editors}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -66,7 +70,9 @@ if [ -n "${E2E_RUN:-}" ]; then
   printf '#!/bin/sh\nexec %s "%s" "$@"\n' "$E2E_RUN" "$C" > "$W/bin/cli"; printf '#!/bin/sh\nexec %s "%s" "$@"\n' "$E2E_RUN" "$APP" > "$W/bin/app"
   chmod +x "$W/bin/cli" "$W/bin/app"; C="$W/bin/cli"; APP="$W/bin/app"
 fi
-OUT="$W/last.out"; LOG=/tmp/winscp-session.log
+# the app's diagnostics / protocol logs (normally ~/Library/Logs/FreeSCP or ~/.local/state/freescp)
+export FREESCP_LOG_DIR="$W/logs"
+OUT="$W/last.out"; LOG="$FREESCP_LOG_DIR/freescp-session.log"
 # The developer's own ssh-agent must not take part: with its keys every "wrong password" case would
 # first try them (and a key that asks for confirmation would stop the run). Section agent sets its own.
 unset SSH_AUTH_SOCK SSH_AGENT_PID
@@ -654,6 +660,24 @@ fi
 
 #==============================================================================================
 if want ops; then
+  echo "== ops: rename / move / duplicate onto an existing name ask first (WinSCP's overwrite question)"
+  RN="$DATA/sshhome/e2e-rn"; rnset() { rm -rf "$RN"; mkdir -p "$RN/dirB"; echo A > "$RN/a.txt"; echo B > "$RN/b.txt"; echo C > "$RN/c.txt"; echo D > "$RN/d.txt"; echo keep > "$RN/dirB/inside.txt"; }
+  run $SSH -- ls    # the server's key accepted first: the answers below are for the overwrite question
+  rnset; WINSCP_QUERY_ANSWER=No run $SSH -- "ls|/config/e2e-rn" "rename|a.txt|b.txt"
+  chk "rename onto an existing file: asked; No keeps both files, reported as not renamed" \
+      "[ $RC -ne 0 ] && has 'CONFIRM.*already exists' && [ \"\$(cat $RN/b.txt)\" = B ] && [ -f $RN/a.txt ]"
+  rnset; WINSCP_QUERY_ANSWER=No run $SSH -- "ls|/config/e2e-rn" "rename|c.txt|dirB"
+  chk "rename onto an existing directory: asked; No keeps the directory and its files" \
+      "[ $RC -ne 0 ] && has 'CONFIRM.*already exists' && [ -f $RN/dirB/inside.txt ] && [ -f $RN/c.txt ]"
+  rnset; WINSCP_QUERY_ANSWER=No run $SSH -- "ls|/config/e2e-rn" "mv|d.txt|/config/e2e-rn/|b.txt" "dup|d.txt|/config/e2e-rn/|c.txt"
+  chk "Move To / Duplicate onto an existing name: asked; No keeps the target" \
+      "[ $RC -ne 0 ] && [ \"\$(grep -c 'CONFIRM.*already exists' $OUT)\" = 2 ] && [ \"\$(cat $RN/b.txt)\" = B ] && [ \"\$(cat $RN/c.txt)\" = C ] && [ -f $RN/d.txt ]"
+  rnset; WINSCP_QUERY_ANSWER=Yes run $SSH -- "ls|/config/e2e-rn" "rename|a.txt|b.txt"
+  chk "rename onto an existing file, Yes: replaced, as in WinSCP" "[ $RC -eq 0 ] && has 'CONFIRM.*already exists' && [ \"\$(cat $RN/b.txt)\" = A ] && [ ! -e $RN/a.txt ]"
+  rnset; run $SSH -- "ls|/config/e2e-rn" "rename|a.txt|new.txt"
+  chk "rename to a free name: no question" "[ $RC -eq 0 ] && ! has CONFIRM && [ -f $RN/new.txt ]"
+  rm -rf "$RN"
+
   echo "== ops: capabilities and session information"
   OPS="$W/ops"; rm -rf "$OPS"; mkdir -p "$OPS"
   echo "alpha content" > "$OPS/a.txt"; echo "beta ñ" > "$OPS/b ñ.txt"; head -c 70000 /dev/urandom > "$OPS/c.bin"
@@ -960,10 +984,12 @@ if want panels; then
   else skip "the Group column fixture /opt/e2e-grp is not on the SSH server (servers.sh up creates it)"; fi
 
   echo "== panels: navigation, recent directories, bookmarks"
+  # "/ , /a , /a/b" - every directory from the root down to $1 (as the drop-down lists them)
+  pathchain() { local p="" out="/" IFS=/; for c in ${1#/}; do p="$p/$c"; out="$out , $p"; done; echo "$out"; }
   gui WINSCP_UITEST="nav|left|$PL;nav|left|$PL/dirA;up|left;back|left;print|left;recent|left;forward|left;print|left"
   chk "up / back / forward" "ghas '^\\[panel left\\] $PL/dirA\$' && ghas '^\\[panel left\\] $PL\$'"
   chk "recent directories, most recent first; the drop-down lists the path from the root" \
-      "ghas '^\\[recent left\\] $PL/dirA , $PL' && ghas '^\\[dircombo left\\] / , /tmp , /tmp/freescp-e2e , $PL , $PL/dirA , '"
+      "ghas '^\\[recent left\\] $PL/dirA , $PL' && ghas \"^\\\\[dircombo left\\\\] \$(pathchain $PL/dirA) , \""
   gui WINSCP_UITEST="recent|left"
   chk "recent directories are remembered by the next start" "ghas '^\\[recent left\\] .*$PL/dirA'"
   gui WINSCP_UITEST="nav|left|$PL;nav|left|$PL/e2e-nope;print|left"
@@ -1066,6 +1092,17 @@ if want panels; then
   chk "a remote directory is not moved into itself" "ghas 'into itself' && [ -d $HP/sub/deep ]"
   gui WINSCP_DIALOG_SET="moveto.target=$PL/dirA" WINSCP_DIALOG_ACCEPT=moveto WINSCP_UITEST="nav|left|$PL;select|left|c.md, old.bak;moveto|left;print|left"
   chk "Move To: two local files into a subdirectory" "[ -f $PL/dirA/c.md ] && [ -f $PL/dirA/old.bak ] && [ ! -e $PL/c.md ] && ! ghas '  old.bak |'"
+
+  echo "== panels: rename (F2) onto an existing name"
+  echo keepme > "$PL/rn-target.txt"; echo src > "$PL/rn-src.txt"
+  gui WINSCP_UITEST="nav|left|$PL;select|left|rn-src.txt;rename|left|rn-target.txt"
+  chk "local: never replaces an existing file (the name is taken)" "ghas 'already exists' && [ \"\$(cat $PL/rn-target.txt)\" = keepme ] && [ -f $PL/rn-src.txt ]"
+  mkdir -p "$HP/rn-dir"; echo keep > "$HP/rn-dir/inside.txt"; echo rs > "$HP/rn-src.txt"
+  gui $AC WINSCP_QUERY_ANSWER=No WINSCP_UITEST="$N;select|right|rn-src.txt;rename|right|rn-dir"
+  chk "remote: WinSCP's question ('All files in the target directory will be deleted!'), No keeps the directory" \
+      "ghas 'query.*already exists' && ghas 'Not renamed' && [ -f $HP/rn-dir/inside.txt ] && [ -f $HP/rn-src.txt ]"
+  gui $AC WINSCP_UITEST="$N;select|right|rn-src.txt;rename|right|rn-new.txt"
+  chk "remote: rename to a free name, no question" "! ghas 'query' && [ -f $HP/rn-new.txt ] && [ ! -e $HP/rn-src.txt ]"
 
   echo "== panels: reconnect"
   gui $AC WINSCP_UITEST="endurance|5000|200|60000|0;$N;dropsession;nav|right|$RP/sub;wait|600;print|right;mainstatus;tabs"
@@ -1210,6 +1247,30 @@ fi
 
 #==============================================================================================
 if want security; then
+  echo "== security: diagnostics logs are private"
+  H="$W/loghome"; rm -rf "$H"; mkdir -p "$H"
+  if [ "$(uname)" = Darwin ]; then LD="$H/Library/Logs/FreeSCP"; else LD="$H/.local/state/freescp"; fi
+  [ -e /tmp/winscp-native.log ] && TMPLOG_BEFORE="$(mt /tmp/winscp-native.log)" || TMPLOG_BEFORE=none
+  tmo 60 env -u FREESCP_LOG_DIR -u XDG_STATE_HOME HOME="$H" "$C" $SSH -- ls > "$OUT" 2>&1; RC=$?
+  chk "default place: a per-user directory (0700), the log 0600, with the connection in it" \
+      "[ $RC -eq 0 ] && [ \"\$(perm $LD)\" = 700 ] && [ \"\$(perm $LD/freescp.log)\" = 600 ] && grep -q 'connect(winscp@' $LD/freescp.log"
+  chk "nothing written to the shared /tmp" "[ \"\$( [ -e /tmp/winscp-native.log ] && mt /tmp/winscp-native.log || echo none)\" = \"$TMPLOG_BEFORE\" ]"
+  SD="$W/logsym"; rm -rf "$SD"; mkdir -p "$SD"; chmod 755 "$SD"; echo "someone else's file" > "$W/victim.txt"
+  ln -s "$W/victim.txt" "$SD/freescp.log"
+  FREESCP_LOG_DIR="$SD" WINSCP_SESSIONLOG=1 tmo 60 "$C" $SSH -- ls > "$OUT" 2>&1; RC=$?
+  chk "a link planted where the log goes is not followed, the directory is made private" \
+      "[ $RC -eq 0 ] && [ \"\$(cat $W/victim.txt)\" = \"someone else's file\" ] && [ \"\$(perm $SD)\" = 700 ]"
+  chk "the protocol log (WINSCP_SESSIONLOG) goes to the same private directory, 0600" \
+      "[ -s $SD/freescp-session.log ] && [ \"\$(perm $SD/freescp-session.log)\" = 600 ]"
+
+  echo "== security: the settings file (saved sites) is the user's alone"
+  QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_SETTINGS_ORG=freescp-e2e-perm WINSCP_UITEST="wait|100" tmo 60 "$APP" > "$OUT" 2>&1
+  if [ "$(uname)" = Darwin ]; then SF="$HOME/Library/Preferences/com.freescp-e2e-perm.WinSCP.plist"; SDIR=""
+  else SF="$HOME/.config/freescp-e2e-perm/WinSCP.conf"; SDIR="$HOME/.config/freescp-e2e-perm"; fi
+  [ -n "$SDIR" ] || { defaults write com.freescp-e2e-perm.WinSCP probe -int 1; sleep 1; }
+  chk "a new settings file: 0600 (directory 0700 where it is ours)" "[ -f \"$SF\" ] && [ \"\$(perm \"$SF\")\" = 600 ] && { [ -z \"$SDIR\" ] || [ \"\$(perm \"$SDIR\")\" = 700 ]; }"
+  if [ -n "$SDIR" ]; then rm -rf "$SDIR"; else defaults delete com.freescp-e2e-perm.WinSCP >/dev/null 2>&1; rm -f "$SF"; fi
+
   echo "== security: password protection (engine)"
   CO() { tmo 60 "$C" offline=1 -- "$@" > "$OUT" 2>&1; RC=$?; }
   CO "protect|s3cret ñ pw|master-1"; H1="$(awk '/^PROTECTED/{print $2}' "$OUT")"
@@ -1301,8 +1362,109 @@ PY
   chk "...also through setting and removing a master password" "[ \$(grep -ac 'pass=<enc:abcd>' $GO) = 2 ] && [ \$(grep -ac 'pass=<plain:x>' $GO) = 2 ]"
   gui WINSCP_DIALOG_SHOTS=$SH WINSCP_PREFS_TAB=5 WINSCP_UITEST="prefs"
   chk "Preferences > Security renders" "[ -s $SH/preferences.png ]"
+  if [ "$(uname)" = Darwin ]; then SF="$HOME/Library/Preferences/com.winscp-native-port-test.WinSCP.plist"; else SF="$HOME/.config/WinSCP-native-port-test/WinSCP.conf"; fi
+  chk "the settings file with the saved sites is still 0600 after they were written" "[ -f \"$SF\" ] && [ \"\$(perm \"$SF\")\" = 600 ]"
   sclean
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+# Saved passwords in the macOS Keychain, one item per site (never the user's keychain: a file).
+if want keychain; then
+  echo "== keychain: saved passwords in the macOS Keychain, one item per site"
+  if [ "$(uname)" != Darwin ]; then skip "keychain: macOS only"
+  else
+  KC="$W/e2e.keychain-db"; KORG=freescp-e2e-kc; KPL="com.$KORG.WinSCP"
+  SVC="FreeSCP [$KORG]"; SVCP="FreeSCP proxy [$KORG]"; SVCT="FreeSCP tunnel [$KORG]"
+  SAVED_LIST="$(security list-keychains -d user | tr -d '"' | xargs)"
+  rm -f "$KC"; security create-keychain -p e2e-kc "$KC" && security unlock-keychain -p e2e-kc "$KC" && security set-keychain-settings "$KC"
+  # (create-keychain adds it to the user's search list: put the list back, the test addresses it by file)
+  security list-keychains -d user -s $SAVED_LIST
+  defaults delete $KPL >/dev/null 2>&1
+  kg() { tmo 120 env QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_SETTINGS_ORG=$KORG FREESCP_KEYCHAIN="$KC" "$@" "$APP" > "$OUT" 2>&1; RC=$?; }
+  kval() { defaults read $KPL "sites.$1.${2:-pass}" 2>/dev/null; }
+  # Only FreeSCP may read the items' passwords (their access list): reading one with `security -w`
+  # makes macOS ask for the keychain's password. The tests read the passwords through the app
+  # (siteinfo) and check the items' existence and attributes, which needs no permission.
+  kitem() { security find-generic-password -s "${2:-$SVC}" -a "$1" "$KC" >/dev/null 2>&1; }
+  kcount() { security dump-keychain "$KC" 2>/dev/null | grep -c '"svce"<blob>="FreeSCP'; }
+
+  kg WINSCP_UITEST="keychain|state"
+  chk "available and in use by default; no item before a password is saved" "has 'available=1 wanted=1 enabled=1' && [ \"\$(kcount)\" = 0 ]"
+  kg WINSCP_UITEST="savesite|kc1|127.0.0.1:2223:winscp:winscp123|px-pw|tun-pw"
+  chk "a saved site: each password is its own item; the settings hold only a marker" \
+      "has 'savesite. kc1 ok=1' && [ \"\$(kval kc1)\" = keychain: ] && [ \"\$(kval kc1 proxyPass)\" = keychain: ] && kitem kc1 && kitem kc1 \"$SVCP\" && kitem kc1 \"$SVCT\" && ! defaults read $KPL | grep -q -e winscp123 -e px-pw -e tun-pw"
+  chk "...shown in Keychain Access as \"FreeSCP: <site> (user@host)\"" \
+      "security find-generic-password -s \"$SVC\" -a kc1 \"$KC\" | grep -q '0x00000007 <blob>=\"FreeSCP: kc1 (winscp@127.0.0.1)\"'"
+  kg WINSCP_UITEST="siteinfo|kc1"
+  chk "a new start reads them back without asking anything" "has 'pass=<winscp123> proxypass=<px-pw> tunnelpass=<tun-pw>' && ! has '\[master\]'"
+  kg WINSCP_AUTOCONNECT_SITE=kc1 WINSCP_UITEST="print|right"
+  chk "...and the saved site connects with it" "has '^\[panel right\] /config'"
+
+  kg WINSCP_UITEST="renamesite|kc1|kc1 renamed;siteinfo|kc1 renamed"
+  chk "renaming a site moves its items (none left under the old name)" \
+      "has 'renamesite. kc1 -> kc1 renamed ok=1' && has 'pass=<winscp123> proxypass=<px-pw> tunnelpass=<tun-pw>' && kitem 'kc1 renamed' && ! kitem kc1 && ! kitem kc1 \"$SVCP\" && ! kitem kc1 \"$SVCT\" && [ \"\$(kcount)\" = 3 ]"
+  kg WINSCP_UITEST="savesite|kc1 renamed|127.0.0.1:2223:winscp:changed-pw"
+  chk "saving it again: the password changed in its item, the cleared proxy / tunnel passwords' items deleted" \
+      "kitem 'kc1 renamed' && ! kitem 'kc1 renamed' \"$SVCP\" && ! kitem 'kc1 renamed' \"$SVCT\" && [ \"\$(kcount)\" = 1 ]"
+  kg WINSCP_UITEST="deletesite|kc1 renamed"
+  chk "deleting a site deletes its items" "[ \"\$(kcount)\" = 0 ] && [ -z \"\$(kval 'kc1 renamed' host)\" ]"
+
+  defaults delete $KPL >/dev/null 2>&1
+  defaults write $KPL "sites.old.host" -string 127.0.0.1; defaults write $KPL "sites.old.port" -int 2223
+  defaults write $KPL "sites.old.user" -string winscp; defaults write $KPL "sites.old.pass" -string winscp123
+  defaults write $KPL "sites.old.tunnelPass" -string "tun ñ pw"
+  defaults write $KPL "sites.tagged.host" -string h; defaults write $KPL "sites.tagged.pass" -string "plain:keychain:x"
+  kg WINSCP_UITEST="siteinfo|old;siteinfo|tagged"
+  chk "passwords stored as typed (older version) are moved into the keychain at start" \
+      "[ \"\$(kval old)\" = keychain: ] && [ \"\$(kval old tunnelPass)\" = keychain: ] && kitem old && kitem old \"$SVCT\" && has 'pass=<winscp123>' && has 'tunnelpass=<tun ñ pw>'"
+  chk "...also a password that itself looks like a marker" "kitem tagged && has 'site. tagged ok=1 user= pass=<keychain:x>'"
+
+  kg WINSCP_MASTER_PASSWORD=mpw-1 WINSCP_UITEST="master|set|mpw-1;keychain|state"
+  chk "a master password replaces the keychain: encrypted in the settings, the items deleted" \
+      "has 'master=1' && has 'enabled=0' && [ \"\$(kcount)\" = 0 ] && kval old | grep -q '^enc:' && kval old tunnelPass | grep -q '^enc:'"
+  kg WINSCP_MASTER_PASSWORD=mpw-1 WINSCP_UITEST="siteinfo|old"
+  chk "...and opens with the master password" "has 'pass=<winscp123>' && has 'tunnelpass=<tun ñ pw>'"
+  kg WINSCP_MASTER_PASSWORD=mpw-1 WINSCP_UITEST="master|remove|mpw-1;keychain|state"
+  chk "removing the master password moves them back into the keychain, not to plain text" \
+      "has 'master=0' && has 'enabled=1' && [ \"\$(kval old)\" = keychain: ] && kitem old && [ \"\$(kcount)\" = 3 ]"
+
+  kg FREESCP_KEYCHAIN=off WINSCP_UITEST="siteinfo|old;keychain|state"
+  chk "no keychain to read (another computer, a copied settings file): no password, no crash" "[ \$RC -eq 0 ] && has 'site. old ok=1' && has 'pass=<>' && has 'available=0'"
+
+  security lock-keychain "$KC"
+  kg WINSCP_UITEST="siteinfo|old;savesite|old|127.0.0.1:2223:winscp:;siteinfo|old;renamesite|old|old2;keychain|off;savesite|new|127.0.0.1:2223:winscp:new-pw"
+  security unlock-keychain -p e2e-kc "$KC"
+  chk "a locked keychain (never a dialog in a test): no password, and no plain text anywhere" \
+      "[ \$RC -eq 0 ] && has 'pass=<>' && has 'savesite. new ok=0' && [ -z \"\$(kval new host)\" ] && ! defaults read $KPL | grep -q new-pw"
+  chk "...saving the form filled without it keeps the item; rename and turning it off change nothing" \
+      "has 'savesite. old ok=1' && [ \"\$(kval old)\" = keychain: ] && kitem old && has 'renamesite. old -> old2 ok=0' && has 'keychain. off ok=0' && [ -z \"\$(kval old2 host)\" ]"
+
+  security delete-generic-password -s "$SVC" -a old "$KC" >/dev/null 2>&1
+  kg WINSCP_UITEST="siteinfo|old;savesite|old|127.0.0.1:2223:winscp:again-pw;siteinfo|old"
+  chk "an item deleted in Keychain Access: that site has no password (the others keep theirs); saving it again works" \
+      "[ \$RC -eq 0 ] && has 'pass=<> proxypass=<> tunnelpass=<tun ñ pw>' && kitem old && has 'pass=<again-pw>'"
+
+  kg WINSCP_UITEST="keychain|off;keychain|state"
+  chk "turned off in Preferences: back in the settings as typed, the items deleted" \
+      "has 'keychain. off ok=1' && has 'wanted=0 enabled=0' && [ \"\$(kval old)\" = again-pw ] && [ \"\$(kval tagged)\" = plain:keychain:x ] && [ \"\$(kcount)\" = 0 ]"
+  kg WINSCP_UITEST="savesite|kc2|127.0.0.1:2223:winscp:other-pw;keychain|state"
+  chk "...and stays off: a new site is stored as typed" "has 'enabled=0' && [ \"\$(kval kc2)\" = other-pw ] && [ \"\$(kcount)\" = 0 ]"
+  kg WINSCP_UITEST="keychain|on;keychain|state;siteinfo|kc2"
+  chk "turned on again: every password back in its own item" "has 'enabled=1' && [ \"\$(kval kc2)\" = keychain: ] && kitem kc2 && has 'pass=<other-pw>' && [ \"\$(kcount)\" = 3 ]"
+
+  rm -rf "$W/kcshots"; mkdir -p "$W/kcshots"
+  kg WINSCP_UITEST="prefs" WINSCP_PREFS_TAB=5 WINSCP_DIALOG_SHOTS="$W/kcshots"
+  chk "Preferences > Security renders with the keychain switch" "[ -s $W/kcshots/preferences.png ]"
+
+  security delete-keychain "$KC" 2>/dev/null; security list-keychains -d user -s $SAVED_LIST
+  defaults delete $KPL >/dev/null 2>&1
+  chk "the user's own keychains were not touched (no item of the test store, the search list as before)" \
+      "! security find-generic-password -s '$SVC' >/dev/null 2>&1 && [ \"\$(security list-keychains -d user | tr -d '\"' | xargs)\" = \"$SAVED_LIST\" ]"
+  tmo 60 env QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_SETTINGS_ORG=$KORG WINSCP_UITEST="keychain|state" "$APP" > "$OUT" 2>&1
+  chk "a scripted run without FREESCP_KEYCHAIN never uses the user's keychain" "has 'available=0'"
+  defaults delete $KPL >/dev/null 2>&1
+  fi
 fi
 
 #==============================================================================================
@@ -1477,7 +1639,7 @@ fwdstart() {
 }
 fwdstop()  { [ -n "$FWPID" ] && kill $FWPID 2>/dev/null; wait $FWPID 2>/dev/null; FWPID=""; }
 trap fwdstop EXIT
-NLOG=/tmp/winscp-native.log
+NLOG="$FREESCP_LOG_DIR/freescp.log"
 noreentry() { ! grep -q "REENTRANT" "$NLOG" 2>/dev/null; }
 
 if want hostkey; then
@@ -1542,6 +1704,14 @@ if want hostkey; then
     WINSCP_QUERY_ANSWER=No run $FS -- ls;     chk "certificate, No: connected once, not remembered" "[ $RC -eq 0 ] && ! grep -qA1 FtpsCertificates $WINSCP_INI 2>/dev/null"
     WINSCP_QUERY_ANSWER=Yes run $FS -- ls;    chk "certificate, Yes: remembered" "[ $RC -eq 0 ] && grep -A1 FtpsCertificates $WINSCP_INI | grep -q '='"
     run $FS -- ls;                            chk "a remembered certificate is not asked about again" "[ $RC -eq 0 ] && ! has CONFIRM"
+    echo "== hostkey: FTPS certificates the system trusts (a test CA standing in for the system's)"
+    rm -f "$WINSCP_INI"; FCA="host=localhost port=2122 user=winscp pass=winscp123 proto=ftp tls=1"
+    SSL_CERT_FILE="$DATA/tlsca/ca.pem" WINSCP_QUERY_ANSWER=Cancel run $FCA -- ls
+    chk "certificate of a trusted CA: connected without a question, nothing cached" "[ $RC -eq 0 ] && ! has CONFIRM && ! grep -qA1 FtpsCertificates $WINSCP_INI 2>/dev/null"
+    WINSCP_QUERY_ANSWER=Cancel run $FCA -- ls
+    chk "same certificate, CA not trusted: asked (Cancel: not connected)" "[ $RC -ne 0 ] && has CONFIRM"
+    SSL_CERT_FILE="$DATA/tlsca/ca.pem" WINSCP_QUERY_ANSWER=Cancel run host=127.0.0.1 port=2122 user=winscp pass=winscp123 proto=ftp tls=1 -- ls
+    chk "trusted CA, but the certificate is not for the host connected to: asked" "[ $RC -ne 0 ] && has CONFIRM"
 
     echo "== hostkey: the app's dialogs (offscreen)"
     GO="$W/gui.out"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
@@ -1573,13 +1743,13 @@ if want endurance; then
   ghas() { grep -aq -- "$1" "$GO"; }
   ORG="${WINSCP_SETTINGS_ORG:-WinSCP-native-port-test}"; DOM="com.$(echo "$ORG" | tr 'A-Z' 'a-z').WinSCP"
   defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
-  rm -f /tmp/winscp-session.log
+  rm -f $LOG
   WINSCP_SESSIONLOG=1 run $SSH timeout=33 ping=2:7 -- ls
-  chk "SFTP: the timeout and the keepalive reach the engine" "[ $RC -eq 0 ] && grep -q 'Ping type: Dummy, Ping interval: 7 sec; Timeout: 33 sec' /tmp/winscp-session.log"
-  rm -f /tmp/winscp-session.log
+  chk "SFTP: the timeout and the keepalive reach the engine" "[ $RC -eq 0 ] && grep -q 'Ping type: Dummy, Ping interval: 7 sec; Timeout: 33 sec' $LOG"
+  rm -f $LOG
   WINSCP_SESSIONLOG=1 run $FTP ping=2:9 -- ls
-  chk "FTP: 'and additionally reading the current directory'" "[ $RC -eq 0 ] && grep -q 'Ping type: List, Ping interval: 9 sec' /tmp/winscp-session.log"
-  rm -f /tmp/winscp-session.log
+  chk "FTP: 'and additionally reading the current directory'" "[ $RC -eq 0 ] && grep -q 'Ping type: List, Ping interval: 9 sec' $LOG"
+  rm -f $LOG
   gui WINSCP_UITEST="savesite|e2e-en|127.0.0.1:2223:winscp:winscp123;siteinfo|e2e-en"
   chk "a site has WinSCP's defaults (15 s, SSH keepalives off, FTP dummy commands every 30 s)" "ghas 'timeout=15 ping=0/30 ftpping=1/30'"
   gui WINSCP_LOGIN_SELECT_SITE=e2e-en WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_ADVANCED_TAB=0 WINSCP_DIALOG_SHOTS=$SH \

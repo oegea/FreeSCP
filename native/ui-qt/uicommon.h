@@ -61,7 +61,8 @@ inline QMessageBox::StandardButton appMessage(
 // A question of the engine (engine::ServerQuery, passed as a QueryView so this header does not
 // need the bridge): WinSCP's message box with the engine's buttons. A button may press itself after
 // a while (timeoutMs: its label counts down, "Reconnect (5 s)") and the question may answer itself
-// (poll() true: returns -2). Returns the index of the button, -1 for none.
+// (poll() true: returns -2). Returns the index of the button, -1 for none, -3 when the countdown
+// ran out (the button timeoutIndex pressed itself: the caller decides what that means).
 // Scripted runs: WINSCP_QUERY_ANSWER=<label> picks a button by its label (case-insensitive); else a
 // question with a countdown runs for real (it ends by itself), any other gets its default button
 // (the first one; Cancel for a changed host key). The question goes to the diagnostics output as
@@ -108,7 +109,7 @@ inline int askQuery(QWidget * parent, const QueryView & q)
     label();
     QObject::connect(&countdown, &QTimer::timeout, &box, [&] {
       left -= 250;
-      if (left <= 0) { result = q.timeoutIndex; countdown.stop(); box.done(0); return; }
+      if (left <= 0) { result = -3; countdown.stop(); box.done(0); return; }   // -3: the time ran out
       label();
     });
     countdown.start(250);
@@ -152,7 +153,8 @@ inline int askQuery(QWidget * parent, const QueryView & q)
   if (uiScripted())
     fprintf(stderr, "[query] %s [%s] -> %s\n", (q.mainInstruction.isEmpty() ? q.message.section('\n', 0, 0) : q.mainInstruction).toUtf8().constData(),
             q.buttons.join('|').toUtf8().constData(),
-            chosen >= 0 ? q.buttons[chosen].toUtf8().constData() : chosen == -2 ? "(answered by itself)" : "(none)");
+            chosen >= 0 ? q.buttons[chosen].toUtf8().constData() : chosen == -2 ? "(answered by itself)"
+            : (chosen == -3 && q.timeoutIndex >= 0) ? q.buttons[q.timeoutIndex].toUtf8().constData() : "(none)");
   return chosen;
 }
 

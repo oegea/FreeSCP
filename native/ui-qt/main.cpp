@@ -77,6 +77,9 @@
 #include <QFile>
 #include <QTemporaryFile>
 #include <QFileInfo>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <QFileIconProvider>
 #include <QHash>
 #include <QIcon>
@@ -252,6 +255,20 @@ int main(int argc, char ** argv)
   app.setApplicationName("WinSCP");
   app.setApplicationVersion(FREESCP_VERSION);
   app.setApplicationDisplayName("FreeSCP");   // stable app-menu name (avoids LaunchServices "FreeSCP 2")
+#ifndef Q_OS_MACOS
+  // The settings file holds the saved sites - with their passwords, unless a master password is set.
+  // Qt creates it with the umask's permissions (0644: readable by every local user). Make the file
+  // and its directory the user's alone before anything is written; Qt keeps an existing file's
+  // permissions when it rewrites it. (macOS: the preferences system already writes 0600.)
+  {
+    const QString file = QSettings().fileName();
+    const QString dir = QFileInfo(file).absolutePath();
+    QDir().mkpath(dir);
+    ::chmod(QFile::encodeName(dir).constData(), 0700);
+    const int fd = ::open(QFile::encodeName(file).constData(), O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd >= 0) { ::fchmod(fd, 0600); ::close(fd); }
+  }
+#endif
   app.setWindowIcon(QIcon(":/winscp.png"));
   // AppImage: Qt has its plugin paths now (read once, kept); the programs this process opens get
   // the user's environment back (launcherenv.h)
@@ -549,7 +566,8 @@ int main(int argc, char ** argv)
       const bool keepTrying = (gReopenTimeoutMs == 0) || (since.elapsed() < gReopenTimeoutMs);
       if (gReopenAutoIdleMs > 0 && keepTrying) { q.timeoutMs = gReopenAutoIdleMs; q.timeoutIndex = 0; }
       else q.defaultIndex = 1;   // no countdown: Enter leaves the session disconnected
-      if (askQuery(&window, q) != 0) { window.statusBar()->showMessage("Disconnected"); break; }
+      const int answer = askQuery(&window, q);   // -3: the countdown ran out = "Reconnect" pressed by itself
+      if ((answer != 0) && !(answer == -3 && q.timeoutIndex == 0)) { window.statusBar()->showMessage("Disconnected"); break; }
       window.statusBar()->showMessage("Reconnecting\xE2\x80\xA6");
       const engine::ConnectResult cr = connectShowing(connOpts, true);
       if (cr.ok)
@@ -1187,12 +1205,14 @@ int main(int argc, char ** argv)
     QApplication::clipboard()->setText(paths.join("\n"));
     window.statusBar()->showMessage(QString("Copied %1 path(s) to clipboard").arg(paths.size()));
   };
+  static QString scriptedRename;   // WINSCP_UITEST "rename|<side>|<new name>": the name typed
   auto doRename = [&] {
     if (busy()) return;
     QStringList sel = active->selectedItems();
     if (sel.size() != 1) { window.statusBar()->showMessage("Select exactly one item to rename"); return; }
-    bool okIn = false;
-    QString nn = QInputDialog::getText(&window, "Rename", "New name:", QLineEdit::Normal, sel.first(), &okIn);
+    bool okIn = !scriptedRename.isEmpty();
+    QString nn = okIn ? scriptedRename : QInputDialog::getText(&window, "Rename", "New name:", QLineEdit::Normal, sel.first(), &okIn);
+    scriptedRename.clear();
     if (!okIn || nn.isEmpty() || nn == sel.first()) return;
     std::string err;
     bool ok = active->isRemote() ? engine::remoteRename(s8(sel.first()), s8(nn), &err)
@@ -1973,19 +1993,32 @@ int main(int argc, char ** argv)
     auto * secTab = new QWidget; auto * secLay = new QVBoxLayout(secTab);
     auto * secState = new QLabel; secState->setWordWrap(true);
     auto * secBtn = new QPushButton; secBtn->setObjectName("masterButton");
-    auto * secHint = new QLabel("With a master password the passwords of saved sites (also tunnel and proxy passwords) are stored "
-                                "encrypted (AES-256). You are asked for it once per start, when a saved password is first needed.");
+    auto * secHint = new QLabel(QString(secrets::keychainAvailable()
+                                ? "Without a master password, the passwords of saved sites (also tunnel and proxy passwords) are kept "
+                                  "in the macOS Keychain, one item per site (\"FreeSCP: <site>\" in Keychain Access): nothing to type. "
+                                : "")
+                                + "With a master password they are stored encrypted (AES-256) with a key made from it instead; you are "
+                                  "asked for it once per start, when a saved password is first needed.");
     secHint->setWordWrap(true); secHint->setStyleSheet("color: gray;");
-    auto refreshSec = [secState, secBtn] {
+    auto * secKeychain = new QCheckBox("Keep saved passwords in the macOS &Keychain"); secKeychain->setObjectName("useKeychain");
+    secKeychain->setVisible(secrets::keychainAvailable());
+    auto refreshSec = [secState, secBtn, secKeychain] {
       const bool on = secrets::masterEnabled();
-      secState->setText(on ? "A master password is set: the saved passwords are stored encrypted."
-                           : "No master password is set: the saved passwords are stored unprotected, as typed.");
+      secState->setText(secrets::stateText());
       secBtn->setText(on ? "Change or remove the &master password\xE2\x80\xA6" : "Set a &master password\xE2\x80\xA6");
+      const QSignalBlocker block(secKeychain);
+      secKeychain->setChecked(secrets::keychainWanted());
+      secKeychain->setEnabled(!on);
     };
     refreshSec();
     QObject::connect(secBtn, &QPushButton::clicked, &d, [&d, refreshSec] { secrets::showMasterPasswordDialog(&d); refreshSec(); });
+    QObject::connect(secKeychain, &QCheckBox::toggled, &d, [&d, refreshSec](bool on) {
+      QString error;
+      if (!secrets::setUseKeychain(on, &error)) appMessage(&d, "Preferences", error);
+      refreshSec();
+    });
     auto * secBtnRow = new QHBoxLayout; secBtnRow->addWidget(secBtn); secBtnRow->addStretch(1);
-    secLay->addWidget(secState); secLay->addLayout(secBtnRow); secLay->addSpacing(8); secLay->addWidget(secHint);
+    secLay->addWidget(secState); secLay->addWidget(secKeychain); secLay->addLayout(secBtnRow); secLay->addSpacing(8); secLay->addWidget(secHint);
     // SSH agent: which socket. Empty = the environment's SSH_AUTH_SOCK, which is right almost always.
     auto * agBox = new QGroupBox("SSH agent");
     auto * agLay = new QVBoxLayout(agBox);
@@ -2336,6 +2369,7 @@ int main(int argc, char ** argv)
   engine::logLine("[ui] " + engine::banner());
   window.statusBar()->showMessage("Ready");
   window.show();
+  secrets::startup(&window);   // passwords saved as typed -> into the keychain (macOS)
 
   // Dev affordances (scripted runs).
   auto optionsFromEnv = [&](engine::ConnectOptions & o) {
@@ -2560,6 +2594,8 @@ int main(int argc, char ** argv)
     createLink(side(a.value(0)), a.value(1), a.value(2), a.value(3) != "hard");
   };
   uiCmd["duplicate"] = [&](const QStringList & a) { side(a.value(0))->onActivated(); doCopyOrMoveWithin(false); };   // the dialogs
+  uiCmd["rename"] = [&](const QStringList & a) { side(a.value(0))->onActivated(); scriptedRename = a.value(1); doRename();
+                                                  std::fprintf(stderr, "[rename] %s\n", qPrintable(window.statusBar()->currentMessage())); };
   uiCmd["moveto"] = [&](const QStringList & a) { side(a.value(0))->onActivated(); doCopyOrMoveWithin(true); };
   uiCmd["sessioninfo"] = [&](const QStringList & a) {  // sessioninfo[|dialog]
     if (a.value(0) == "dialog") { doSessionInfo(); return; }
@@ -2641,6 +2677,14 @@ int main(int argc, char ** argv)
             secrets::masterEnabled() ? 1 : 0, secrets::unlocked() ? 1 : 0, err.toUtf8().constData());
     fflush(stdout);
   };
+  uiCmd["keychain"] = [&](const QStringList & a) {    // keychain|on  keychain|off  keychain|state
+    QString err; bool ok = true;
+    if (a.value(0) == "on" || a.value(0) == "off") ok = secrets::setUseKeychain(a.value(0) == "on", &err);
+    fprintf(stdout, "[keychain] %s ok=%d available=%d wanted=%d enabled=%d master=%d unlocked=%d %s\n", a.value(0).toUtf8().constData(), ok ? 1 : 0,
+            secrets::keychainAvailable() ? 1 : 0, secrets::keychainWanted() ? 1 : 0, secrets::keychainEnabled() ? 1 : 0,
+            secrets::masterEnabled() ? 1 : 0, secrets::unlocked() ? 1 : 0, err.toUtf8().constData());
+    fflush(stdout);
+  };
   uiCmd["savesite"] = [&](const QStringList & a) {    // savesite|<name>|host:port:user:pass[|proxypass|tunnelpass|keyfile|remotedir|localdir]
     const QStringList p = a.value(1).split(':');
     engine::ConnectOptions o; o.host = s8(p.value(0)); o.port = p.value(1).toInt(); o.user = s8(p.value(2)); o.password = s8(p.mid(3).join(':'));
@@ -2648,6 +2692,14 @@ int main(int argc, char ** argv)
     o.keyFile = s8(a.value(4)); o.remoteDir = s8(a.value(5)); o.localDir = s8(a.value(6));
     const bool ok = saveSite(a.value(0), o);
     fprintf(stdout, "[savesite] %s ok=%d\n", a.value(0).toUtf8().constData(), ok ? 1 : 0); fflush(stdout);
+  };
+  uiCmd["renamesite"] = [&](const QStringList & a) {  // renamesite|<old>|<new> : as Login > Manage > Rename
+    const bool ok = renameSite(a.value(0), a.value(1));
+    fprintf(stdout, "[renamesite] %s -> %s ok=%d\n", a.value(0).toUtf8().constData(), a.value(1).toUtf8().constData(), ok ? 1 : 0); fflush(stdout);
+  };
+  uiCmd["deletesite"] = [&](const QStringList & a) {  // deletesite|<name> : as Login > Manage > Delete
+    deleteSite(a.value(0));
+    fprintf(stdout, "[deletesite] %s\n", a.value(0).toUtf8().constData()); fflush(stdout);
   };
   uiCmd["siteinfo"] = [&](const QStringList & a) {    // siteinfo|<name> : what loading the site gives (test data only)
     engine::ConnectOptions o; const bool ok = loadSite(a.value(0), o);

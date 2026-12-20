@@ -347,7 +347,7 @@ bool loadSite(const QString & name, engine::ConnectOptions & o)
   // encrypted values need the master password: asked for once per run; without it the password is
   // simply not filled in (the connection then asks for it, as for a site saved without one)
   QWidget * top = QApplication::activeWindow();
-  o.password = s8(secrets::fromStored(s.value("pass").toString(), top, nullptr));
+  o.password = s8(secrets::fromStored(name, "pass", s.value("pass").toString(), top, nullptr));
   o.keyFile = s8(s.value("keyFile").toString());
   o.useAgent = s.value("useAgent", true).toBool();
   // Sites saved before 0.3 have no "tls" key (the Encryption choice was not stored): an HTTP-based
@@ -362,12 +362,12 @@ bool loadSite(const QString & name, engine::ConnectOptions & o)
   o.proxyHost = s8(s.value("proxyHost").toString());
   o.proxyPort = s.value("proxyPort", 0).toInt();
   o.proxyUser = s8(s.value("proxyUser").toString());
-  o.proxyPassword = s8(secrets::fromStored(s.value("proxyPass").toString(), top, nullptr));
+  o.proxyPassword = s8(secrets::fromStored(name, "proxyPass", s.value("proxyPass").toString(), top, nullptr));
   o.tunnel = s.value("tunnel", false).toBool();
   o.tunnelHost = s8(s.value("tunnelHost").toString());
   o.tunnelPort = s.value("tunnelPort", 22).toInt();
   o.tunnelUser = s8(s.value("tunnelUser").toString());
-  o.tunnelPassword = s8(secrets::fromStored(s.value("tunnelPass").toString(), top, nullptr));
+  o.tunnelPassword = s8(secrets::fromStored(name, "tunnelPass", s.value("tunnelPass").toString(), top, nullptr));
   o.tunnelKeyFile = s8(s.value("tunnelKeyFile").toString());
   o.remoteDir = s8(s.value("remoteDir").toString());
   o.localDir = s8(s.value("localDir").toString());
@@ -383,33 +383,41 @@ bool loadSite(const QString & name, engine::ConnectOptions & o)
 bool saveSite(const QString & name, const engine::ConnectOptions & o, const QString & carryFrom)
 {
   secrets::askAgain();      // saving is something the user asked for: the prompt may come back
-  // With a master password the passwords are stored encrypted - never as plain text because the
-  // master password was not given: then the site is not saved at all.
+  // With a master password the passwords are stored encrypted, with the keychain in its items -
+  // never as plain text because the master password was not given or the keychain refused: then
+  // the site is not saved at all.
   QWidget * top = QApplication::activeWindow();
-  bool ok1 = true, ok2 = true, ok3 = true;
-  QString pass = secrets::toStored(u8(o.password), top, &ok1);
-  QString proxyPass = secrets::toStored(u8(o.proxyPassword), top, &ok2);
-  QString tunnelPass = secrets::toStored(u8(o.tunnelPassword), top, &ok3);
-  if (!ok1 || !ok2 || !ok3) return false;
   QSettings s;
-  // Locked (the master password was not given): the form was filled without the encrypted passwords.
-  // Saving it must not wipe them.
-  if (!secrets::unlocked())
-  {
-    const QString from = "sites/" + (carryFrom.isEmpty() ? name : carryFrom) + "/";
-    auto keep = [&](QString & value, const char * key) {
-      const QString stored = s.value(from + key).toString();
-      if (value.isEmpty() && secrets::isEncrypted(stored)) value = stored;
-    };
-    keep(pass, "pass"); keep(proxyPass, "proxyPass"); keep(tunnelPass, "tunnelPass");
-  }
+  const QString from = carryFrom.isEmpty() ? name : carryFrom;
+  auto who = [](const std::string & user, const std::string & host) {
+    return host.empty() ? u8(user) : user.empty() ? u8(host) : u8(user) + "@" + u8(host);
+  };
+  auto store = [&](const char * key, const std::string & plain, const QString & whoText, QString & value) {
+    // Not unlocked (master password not given / keychain refused): the form was filled without the
+    // protected passwords. An empty one means "could not be read", and saving must not wipe it.
+    const QString stored = s.value("sites/" + from + "/" + key).toString();
+    if (!secrets::unlocked() && plain.empty() && secrets::isProtected(stored))
+    {
+      if (secrets::isInKeychain(stored) && (from != name)) return false;   // cannot move an item it cannot read
+      value = stored;
+      return true;
+    }
+    bool ok = true;
+    value = secrets::toStored(name, key, u8(plain), whoText, top, &ok);
+    return ok;
+  };
+  QString pass, proxyPass, tunnelPass;
+  if (!store("pass", o.password, who(o.user, o.host), pass)
+      || !store("proxyPass", o.proxyPassword, who(o.proxyUser, o.proxyHost), proxyPass)
+      || !store("tunnelPass", o.tunnelPassword, who(o.tunnelUser, o.tunnelHost), tunnelPass))
+    return false;
   s.remove("sites/" + name);                 // no stale keys from an earlier version of the site
   s.beginGroup("sites/" + name);
   s.setValue("protocol", protocolIndex(o.protocol));
   s.setValue("host", u8(o.host));
   s.setValue("port", o.port);
   s.setValue("user", u8(o.user));
-  s.setValue("pass", pass);                  // as typed, or encrypted when a master password is set (secrets.h)
+  s.setValue("pass", pass);                  // as typed, encrypted, or "keychain:" (secrets.h)
   s.setValue("keyFile", u8(o.keyFile));
   s.setValue("useAgent", o.useAgent);
   s.setValue("tls", o.tls);
@@ -442,8 +450,18 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
   return true;
 }
 
+bool renameSite(const QString & from, const QString & to)
+{
+  engine::ConnectOptions o;
+  if (!loadSite(from, o)) return false;
+  if (!saveSite(to, o, from)) return false;
+  deleteSite(from);
+  return true;
+}
+
 void deleteSite(const QString & name)
 {
+  secrets::forgetSite(name);                 // its keychain items
   QSettings s;
   s.remove("sites/" + name);
   s.sync();
@@ -655,10 +673,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     if (!okIn || name.isEmpty() || name == old) return;
     name.replace('/', '_');
     if (savedSiteNames().contains(name)) { appMessage(&dlg, "Rename site", QString("A site named \"%1\" already exists.").arg(name)); return; }
-    engine::ConnectOptions o;
-    if (!loadSite(old, o)) return;
-    if (!saveSite(name, o, old)) { appMessage(&dlg, "Rename site", "The site was not renamed: the master password is needed to store its password."); return; }
-    deleteSite(old);
+    if (!renameSite(old, name)) { appMessage(&dlg, "Rename site", "The site was not renamed: its password could not be read or stored (master password / keychain)."); return; }
     reloadSites(); selectSite(name);
   });
   QObject::connect(saveBtn, &QPushButton::clicked, &dlg, [&] {
@@ -670,7 +685,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     QString name = QInputDialog::getText(&dlg, "Save session", "Site name:", QLineEdit::Normal, def, &okIn).trimmed();
     if (!okIn || name.isEmpty()) return;
     name.replace('/', '_');                  // '/' would nest the QSettings group
-    if (!saveSite(name, o, loadedFrom)) { appMessage(&dlg, "Save session", "The site was not saved: the master password is needed to store its password."); return; }
+    if (!saveSite(name, o, loadedFrom)) { appMessage(&dlg, "Save session", "The site was not saved: its password could not be stored (master password / keychain)."); return; }
     reloadSites();
     selectSite(name);
   });

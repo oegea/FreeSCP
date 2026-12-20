@@ -23,6 +23,7 @@ if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUIL
 else APP="$BUILD/ui-qt/winscp-qt"; fi
 W=/tmp/freescp-adv; rm -rf "$W"; mkdir -p "$W/dl" "$W/l"; OUT="$W/out"; GO="$W/gui.out"
 export WINSCP_INI="$W/engine.ini"
+export FREESCP_LOG_DIR="$W/logs"; LOG="$FREESCP_LOG_DIR/freescp-session.log"
 FAILED=0; PASSED=0
 ok()  { echo "  ok    $1"; PASSED=$((PASSED+1)); }
 bad() { echo "  FAIL  $1"; FAILED=$((FAILED+1)); [ -f "$OUT" ] && tail -6 "$OUT" | sed 's/^/        | /'; }
@@ -77,19 +78,22 @@ for p in "sftp|$SSH|/config/adv|$D/sshhome/adv" "scp|$SSH proto=scp|/config/adv|
   chk "$name: cancelled download fails, retry is complete" "grep -aq 'FAIL get' $OUT && cmp -s $W/c.bin $W/dl/c.bin"
 done
 
-echo "== server dies mid-transfer: a reported error, no hang, no crash"
+echo "== server restarts mid-transfer: WinSCP's automatic reconnect (0.6.0) completes the upload intact"
 H=$D/sshhome/adv; R=/config/adv
+rm -f $D/sshhome/adv/c.bin*
 ( sleep 4; docker restart -t 0 freescp-e2e-sshd >/dev/null 2>&1 ) &
 T0=$(date +%s); TMO=60 run $SSH -- "set|speed=200" "put|$W/c.bin|$R"; T1=$(date +%s); wait
-chk "sftp upload: rc=$RC after $((T1-T0)) s: $(grep -a 'FAIL' $OUT | head -1 | cut -c1-90)" "[ $RC -eq 2 ] && [ $((T1-T0)) -lt 45 ]"
+chk "sftp upload: rc=$RC after $((T1-T0)) s, reconnected and complete" "[ $RC -eq 0 ] && [ $((T1-T0)) -lt 60 ] && cmp -s $W/c.bin $D/sshhome/adv/c.bin"
 sleep 6
+rm -f $D/ftphome/adv/c.bin*
 ( sleep 4; docker restart -t 0 freescp-e2e-ftp >/dev/null 2>&1 ) &
 T0=$(date +%s); TMO=90 run $FTP -- "set|speed=200" "put|$W/c.bin|/home/winscp/adv"; T1=$(date +%s); wait
-chk "ftp upload: rc=$RC after $((T1-T0)) s: $(grep -a 'FAIL' $OUT | head -1 | cut -c1-90)" "[ $RC -eq 2 ] && [ $((T1-T0)) -lt 80 ]"
+chk "ftp upload: rc=$RC after $((T1-T0)) s, reconnected and complete" "[ $RC -eq 0 ] && [ $((T1-T0)) -lt 80 ] && cmp -s $W/c.bin $D/ftphome/adv/c.bin"
 sleep 6
+rm -f $D/sshhome/adv/c.bin*
 ( sleep 5; docker restart -t 0 freescp-e2e-jump >/dev/null 2>&1 ) &
 T0=$(date +%s); TMO=90 run host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 tunnel=127.0.0.1:2224:jumper:jump456 -- "set|speed=200" "put|$W/c.bin|$R"; T1=$(date +%s); wait
-chk "upload through a tunnel whose jump host dies: rc=$RC after $((T1-T0)) s: $(grep -a 'FAIL' $OUT | head -1 | cut -c1-90)" "[ $RC -ne 0 ] && [ $RC -ne 142 ] && [ $RC -lt 128 ]"
+chk "upload through a tunnel whose jump host restarts: rc=$RC after $((T1-T0)) s, reconnected through it and complete" "[ $RC -eq 0 ] && cmp -s $W/c.bin $D/sshhome/adv/c.bin"
 sleep 8
 
 echo "== text / automatic mode on FTP, WebDAV, S3 (Unix servers): content must come back identical"
@@ -133,23 +137,23 @@ rm -rf $W/dl; mkdir -p $W/dl
 T0=$(date +%s); TMO=150 run port=2121 user=winscp pass=winscp123 proto=ftp tls=1 -- "set|speed=1000" "put|$W/long.bin|/home/winscp" "get|/home/winscp/long.bin|$W/dl"; T1=$(date +%s)
 chk "same over FTPS: $((T1-T0)) s, byte-identical" "[ $RC -eq 0 ] && cmp -s $W/long.bin $W/dl/long.bin"
 echo "== FTP: an idle session is kept alive and still works after 75 s"
-rm -f /tmp/winscp-session.log
+rm -f "$LOG"
 WINSCP_SESSIONLOG=1 TMO=150 run $FTP -- "ls|$R" "sleep|75" "ls|$R" "put|$W/c.bin|$R"
-chk "ls after idling, then upload (keep-alive commands sent: $(grep -ac '^> .* \(NOOP\|PWD\|REST 0\|TYPE [AI]\)$' /tmp/winscp-session.log))" "[ $RC -eq 0 ]"
-grep -a "^> " /tmp/winscp-session.log | sed -n '/LIST/,$p' | awk '{print $4,$5}' | tr '\n' ';' | cut -c1-300; echo
-echo "== FTP: a server that stops answering -> timeout error, not an endless wait"
+chk "ls after idling, then upload (keep-alive commands sent: $(grep -ac '^> .* \(NOOP\|PWD\|REST 0\|TYPE [AI]\)$' "$LOG"))" "[ $RC -eq 0 ]"
+grep -a "^> " "$LOG" | sed -n '/LIST/,$p' | awk '{print $4,$5}' | tr '\n' ';' | cut -c1-300; echo
+echo "== FTP: a server that stops answering -> timeout error, not an endless wait (reconnecting for 20 s)"
 ( sleep 3; docker pause freescp-e2e-ftp >/dev/null 2>&1 ) &
-T0=$(date +%s); TMO=120 run $FTP -- "ls|$R" "sleep|6" "ls|$R"; T1=$(date +%s); wait; docker unpause freescp-e2e-ftp >/dev/null 2>&1
+T0=$(date +%s); TMO=120 run $FTP reopen=20000 -- "ls|$R" "sleep|6" "ls|$R"; T1=$(date +%s); wait; docker unpause freescp-e2e-ftp >/dev/null 2>&1
 chk "frozen server during a listing: rc=$RC after $((T1-T0)) s: $(grep -a FAIL $OUT | head -1 | cut -c1-110)" "[ $RC -eq 2 ] && [ $((T1-T0)) -lt 60 ]"
 sleep 3
 ( sleep 4; docker pause freescp-e2e-ftp >/dev/null 2>&1 ) &
-T0=$(date +%s); TMO=120 run $FTP -- "set|speed=300" "put|$W/c.bin|$R"; T1=$(date +%s); wait; docker unpause freescp-e2e-ftp >/dev/null 2>&1
+T0=$(date +%s); TMO=120 run $FTP reopen=20000 -- "set|speed=300" "put|$W/c.bin|$R"; T1=$(date +%s); wait; docker unpause freescp-e2e-ftp >/dev/null 2>&1
 chk "frozen server during an upload: rc=$RC after $((T1-T0)) s: $(grep -a FAIL $OUT | head -1 | cut -c1-110)" "[ $RC -eq 2 ] && [ $((T1-T0)) -lt 80 ]"
 sleep 3
 echo "== SFTP: a server that stops answering -> timeout error"
 ( sleep 3; docker pause freescp-e2e-sshd >/dev/null 2>&1 ) &
-T0=$(date +%s); TMO=120 run port=2223 user=winscp pass=winscp123 -- "ls" "sleep|6" "ls|/config"; T1=$(date +%s); wait; docker unpause freescp-e2e-sshd >/dev/null 2>&1
-chk "frozen SSH server: rc=$RC after $((T1-T0)) s: $(grep -a 'FAIL' $OUT | head -1 | cut -c1-110)" "[ $RC -eq 2 ] && [ $((T1-T0)) -lt 60 ]"
+T0=$(date +%s); TMO=120 run port=2223 user=winscp pass=winscp123 reopen=20000 -- "ls" "sleep|6" "ls|/config"; T1=$(date +%s); wait; docker unpause freescp-e2e-sshd >/dev/null 2>&1
+chk "frozen SSH server: rc=$RC after $((T1-T0)) s: $(grep -a 'FAIL' $OUT | head -1 | cut -c1-110)" "[ $RC -eq 2 ] && [ $((T1-T0)) -lt 110 ] && ! grep -aq 'Terminated by user' $OUT"
 
 mkdir -p $W/many/sub; for i in $(seq 1 400); do echo "file $i" > $W/many/f$i.txt; done; for i in $(seq 1 100); do echo "s $i" > $W/many/sub/s$i.txt; done
 

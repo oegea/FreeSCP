@@ -17,6 +17,9 @@
 #pragma clang diagnostic ignored "-Wold-style-cast"
 #include <openssl/x509_vfy.h>
 #include <openssl/err.h>
+#ifndef _WIN32
+UnicodeString UnixSystemCertificateFile(); // native/core/UnixCertificates.cpp
+#endif
 #pragma clang diagnostic push
 //---------------------------------------------------------------------------
 #define FILE_OPERATION_LOOP_TERMINAL FTerminal
@@ -2767,6 +2770,14 @@ const wchar_t * __fastcall TFTPFileSystem::GetOption(int OptionID) const
 
     case OPTION_MPEXT_CERT_STORAGE:
       FOptionScratch = FTerminal->Configuration->CertificateStorageExpanded;
+#ifndef _WIN32
+      // Native port: no Windows certificate store behind OpenSSL - FileZilla loads the system's
+      // CA bundle instead (see UPSTREAM-PATCHES.md)
+      if (FOptionScratch.IsEmpty())
+      {
+        FOptionScratch = UnixSystemCertificateFile();
+      }
+#endif
       break;
 
     default:

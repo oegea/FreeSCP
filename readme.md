@@ -95,8 +95,8 @@ WinSCP's columns and status lines, menus in WinSCP's order, own icon set), plus:
 - **Properties** with owner / group / special bits, for several files and recursively; **links**;
   **Duplicate** and **Move To** on the server; panel **filter**; **Open Directory** with bookmarks
   and recent directories; **Server and Protocol Information**.
-- **Reconnect** a lost session in the same tab · optional **master password** (saved passwords
-  encrypted with AES-256).
+- **Reconnect** a lost session in the same tab · saved passwords kept in the macOS **Keychain**
+  (one item per site, nothing to type), or encrypted with AES-256 and an optional **master password**.
 - The **internal editor** keeps a file's encoding and line endings, and has find / replace, go to
   line and reload.
 

@@ -11,6 +11,9 @@
 #   freescp-e2e-ftp     vsftpd,  user winscp/winscp123, port 21  (passive 21000-21010)
 #   freescp-e2e-ftps    vsftpd,  explicit TLS, port 2121 (passive 21100-21110)
 #   freescp-e2e-ftpsi   vsftpd,  implicit TLS, port 2990 (passive 21200-21210)
+#   freescp-e2e-ftpsca  vsftpd,  explicit TLS, port 2122 (passive 21300-21310), certificate for
+#                       "localhost" signed by a test CA (<data-dir>/tlsca/ca.pem): trusted when
+#                       SSL_CERT_FILE names that CA, as a public certificate is by the system
 #   freescp-e2e-dav     Apache mod_dav, winscp/winscp123, port 8087
 #   freescp-e2e-s3      MinIO, minioadmin/minioadmin123, port 9101, bucket "testbucket"
 # All on the Docker network "freescp-e2e": the jump host reaches the others by container name,
@@ -26,7 +29,7 @@ set -uo pipefail
 CMD="${1:-}"; D="${2:-}"
 [ -n "$CMD" ] && [ -n "$D" ] || { echo "usage: $0 up|down <data-dir>"; exit 2; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
-NAMES="freescp-e2e-sshd freescp-e2e-jump freescp-e2e-ftp freescp-e2e-ftps freescp-e2e-ftpsi freescp-e2e-dav freescp-e2e-s3"
+NAMES="freescp-e2e-sshd freescp-e2e-jump freescp-e2e-ftp freescp-e2e-ftps freescp-e2e-ftpsi freescp-e2e-ftpsca freescp-e2e-dav freescp-e2e-s3"
 
 stop_host_helpers() { pkill -f "$HERE/proxy.py" 2>/dev/null; pkill -f "$HERE/kbdint_sshd.py" 2>/dev/null; true; }
 
@@ -39,8 +42,8 @@ fi
 [ "$CMD" = up ] || { echo "usage: $0 up|down <data-dir>"; exit 2; }
 
 mkdir -p "$D"; D="$(cd "$D" && pwd)"
-mkdir -p "$D"/{sshhome,jumphome,ftphome,ftpshome,ftpsihome,davdata,s3data/testbucket,tls,keys,kbroot,run}
-chmod -R 777 "$D/davdata" "$D/ftphome" "$D/ftpshome" "$D/ftpsihome" 2>/dev/null
+mkdir -p "$D"/{sshhome,jumphome,ftphome,ftpshome,ftpsihome,ftpscahome,tlsca,davdata,s3data/testbucket,tls,keys,kbroot,run}
+chmod -R 777 "$D/davdata" "$D/ftphome" "$D/ftpshome" "$D/ftpsihome" "$D/ftpscahome" 2>/dev/null
 
 # keys + certificate
 [ -f "$D/keys/k_plain" ]   || ssh-keygen -q -t ed25519 -N "" -f "$D/keys/k_plain" -C e2e-plain
@@ -53,6 +56,14 @@ chmod -R 777 "$D/davdata" "$D/ftphome" "$D/ftpshome" "$D/ftpsihome" 2>/dev/null
 mkdir -p "$D/agentkeys"
 for i in 1 2 3 4 5 6 7; do [ -f "$D/agentkeys/decoy$i" ] || ssh-keygen -q -t ed25519 -N "" -f "$D/agentkeys/decoy$i" -C "e2e-decoy$i"; done
 [ -f "$D/tls/cert.pem" ]   || openssl req -x509 -newkey rsa:2048 -nodes -keyout "$D/tls/key.pem" -out "$D/tls/cert.pem" -days 365 -subj "/CN=localhost" 2>/dev/null
+if [ ! -f "$D/tlsca/cert.pem" ]; then
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout "$D/tlsca/ca.key" -out "$D/tlsca/ca.pem" -days 365 -subj "/CN=FreeSCP e2e root" \
+    -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
+  openssl req -newkey rsa:2048 -nodes -keyout "$D/tlsca/key.pem" -out "$D/tlsca/srv.csr" -subj "/CN=localhost" 2>/dev/null
+  printf 'subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' > "$D/tlsca/ext.cnf"
+  openssl x509 -req -in "$D/tlsca/srv.csr" -CA "$D/tlsca/ca.pem" -CAkey "$D/tlsca/ca.key" -CAcreateserial -days 300 \
+    -extfile "$D/tlsca/ext.cnf" -out "$D/tlsca/cert.pem" 2>/dev/null
+fi
 for h in sshhome jumphome; do
   mkdir -p "$D/$h/.ssh"; cat "$D"/keys/*.pub > "$D/$h/.ssh/authorized_keys"
   chmod 700 "$D/$h/.ssh"; chmod 600 "$D/$h/.ssh/authorized_keys"
@@ -70,6 +81,9 @@ docker run -d --name freescp-e2e-ftp --network freescp-e2e -e 'USERS=winscp|wins
 docker run -d --name freescp-e2e-ftps -e 'USERS=winscp|winscp123|/home/winscp' -e ADDRESS=127.0.0.1 -e MIN_PORT=21100 -e MAX_PORT=21110 \
   -e TLS_CERT=/tls/cert.pem -e TLS_KEY=/tls/key.pem -p 2121:21 -p 21100-21110:21100-21110 \
   -v "$D/tls:/tls:ro" -v "$D/ftpshome:/home/winscp" delfer/alpine-ftp-server >/dev/null
+docker run -d --name freescp-e2e-ftpsca -e 'USERS=winscp|winscp123|/home/winscp' -e ADDRESS=127.0.0.1 -e MIN_PORT=21300 -e MAX_PORT=21310 \
+  -e TLS_CERT=/tls/cert.pem -e TLS_KEY=/tls/key.pem -p 2122:21 -p 21300-21310:21300-21310 \
+  -v "$D/tlsca:/tls:ro" -v "$D/ftpscahome:/home/winscp" delfer/alpine-ftp-server >/dev/null
 docker run -d --name freescp-e2e-ftpsi -e 'USERS=winscp|winscp123|/home/winscp' -p 2990:990 -p 21200-21210:21200-21210 \
   -v "$D/tls:/tls:ro" -v "$D/ftpsihome:/home/winscp" delfer/alpine-ftp-server \
   vsftpd /etc/vsftpd/vsftpd.conf -obackground=NO -olisten_port=990 -oimplicit_ssl=YES -opasv_min_port=21200 -opasv_max_port=21210 \

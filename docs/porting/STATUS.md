@@ -1619,3 +1619,107 @@ Same pipeline as 0.5.2 (workflows started by hand on `main`, then the tag).
 - Website (`gh-pages`): version strings.
 - Not verified automatically: a real BBEdit / `open -a` on screen; the Connecting window and the
   Reconnect countdown on a real display (rendered offscreen only).
+
+## Silent defaults, round two - four bugs reproduced and fixed (2026-12-20)
+A hunt for the class of 0.6.0's host-key bug: a stub or a default "yes" that hides a missing
+decision. Each was reproduced first (the reproduction is now a regression check), then fixed.
+See LEARNINGS §25.
+- **Rename / Move To / Duplicate onto an existing name replaced it without asking** (data loss,
+  present since rename existed). The engine asks "File 'x' already exists. Overwrite?" - for a
+  directory "All files in the target directory will be deleted!" - and the bridge answered Yes.
+  Questions on the user's thread now go to the user (WinSCP's message, its buttons); No keeps the
+  target and the operation is reported as not done. The **local** panel's rename (`rename(2)`)
+  replaced an existing file too; it now refuses, as on Windows.
+- **FTPS: every certificate was "not known"**, Let's Encrypt included (confirmed against
+  test.rebex.net). `WindowsValidateCertificate` was a stub returning false and FileZilla's OpenSSL
+  had no CAs. Now FTPS loads the system's CA bundle (`native/core/SystemCertificates.cpp`:
+  `$SSL_CERT_FILE`, OpenSSL's default, the distributions' bundles) and the "Windows store" check
+  is real: SecTrust on macOS (keychain roots, e.g. a company CA), OpenSSL's store elsewhere. Host
+  name mismatch, self-signed and unknown CAs are still asked about. Found on the way: neon crashed
+  on any http:// session when a CertificateStorage is configured (guarded fix, upstream has it too).
+- **Diagnostics log in the shared `/tmp`** (0644, followed a planted link): now
+  `~/Library/Logs/FreeSCP` / `$XDG_STATE_HOME/freescp`, 0700 / 0600, `O_NOFOLLOW`, rotated at 10 MB;
+  the protocol log (`WINSCP_SESSIONLOG`) goes there too. `FREESCP_LOG_DIR` overrides (tests).
+- **Linux: settings file 0644** with the saved sites' passwords (no master password): created
+  0600 in a 0700 directory.
+- **A timed question that ran out answered with its button, not its timeout response** (since
+  0.6.0): WinSCP returns `TimeoutResponse` (ConsoleRunner / `InitiateDialogTimeout`). For "Host is
+  not communicating" that is the timeout error; we gave Abort, read as "Terminated by user". Both
+  the dialog's countdown (`askQuery` returns -3) and the unattended path now give `TimeoutResponse`.
+- Tests: test server `freescp-e2e-ftpsca` (certificate from a test CA); `e2e-features.sh`: hostkey
+  +3, ops +5, panels +3 (app UI-test command `rename|<side>|<name>`), security +6; unit test
+  `test_syscerts` (5 in ctest). `e2e-adversarial.sh` had not been run for 0.6.0: six checks still
+  expected an error where WinSCP's automatic reconnect now completes the upload (checked against a
+  build of 0.6.0: same six failures) - they now check the reconnected upload byte for byte, and a
+  frozen server with a finite "keep reconnecting for" (bridge CLI `reopen=<ms>`). Test harness
+  fixes: `linux-docker.sh build` reported a failed build as passed (pipe status) and did not
+  forward port 2122; `e2e-ssh.sh` used the user's own host-key cache (a key from an older test
+  server was - rightly - refused as changed); the recent-directories check assumed `/tmp/freescp-e2e`.
+- Verified (working tree on top of `2a19fd972`, 2026-12-20):
+
+  | Platform | unit | `e2e-ssh.sh` | `e2e-features.sh` | `e2e-adversarial.sh` |
+  |---|---|---|---|---|
+  | macOS arm64 | 5/5 | ALL OK | 630/630 | ALL OK |
+  | Linux arm64 (Docker) | 5/5 | ALL OK | 628 + 2 skipped (no `docker exec`) | not run |
+
+  Not run this round: macOS x86-64 (Rosetta), Linux amd64, the signed release bundle.
+
+### macOS Keychain keeps the saved passwords by default, one item per site (2026-12-20)
+Without a master password the passwords of saved sites (also proxy and tunnel passwords) were
+stored as typed - below WinSCP, which at least obfuscates them. Now, on macOS, each password is a
+**keychain item of its own** (as Cyberduck / Transmit): generic password, service `FreeSCP` /
+`FreeSCP proxy` / `FreeSCP tunnel`, account = the site's name, shown in Keychain Access as
+"FreeSCP: <site> (user@host)". The settings keep only the marker `keychain:`. (A first version kept
+one random key in the keychain and the passwords encrypted in the settings; replaced before release,
+for transparency: the user sees, changes and deletes each password in Keychain Access.)
+- **Site lifecycle**: save writes / updates the items (a cleared password deletes its item); rename
+  moves them (saved under the new name, then the old site and its items deleted); delete deletes them.
+- **Migration**: at start, passwords stored as typed go into the keychain (all or nothing).
+- **Never falls back to plain text**: a keychain that cannot be read gives no password (one message
+  per run; the form filled without it is saved without deleting the item; a rename that would have
+  to move an unreadable item is refused); a password that cannot be written is not saved and the
+  site is not saved. An item deleted in Keychain Access: that site has no password, the others keep theirs.
+- **Master password** stays as the alternative: setting one moves every password into the settings,
+  encrypted, and deletes the items; removing it moves them back into the keychain.
+- Preferences > Security: "Keep saved passwords in the macOS Keychain" (default on). Turning it off
+  moves them back into the settings as typed. Linux unchanged (file 0600); libsecret later.
+- Code: `native/ui-qt/keychain.{h,cpp}` (Security framework; `FREESCP_KEYCHAIN=off|default|<file>`;
+  scripted runs never show a keychain dialog and never use the user's keychain unless told to),
+  `secrets.cpp` (stored forms plain / `enc:` / `keychain:`, `recodeAll` moves between them),
+  `logindialog.cpp` (`saveSite` / `renameSite` / `deleteSite`). App UI-test commands `keychain`,
+  `renamesite`, `deletesite`.
+- Tests: `e2e-features.sh` section **keychain** (23 checks, macOS) in a throw-away keychain file,
+  taken out of the user's search list again and deleted; the last checks verify the user's keychains
+  were not touched. Checked by hand against the real login keychain with an isolated settings store
+  (saved, read back with no prompt, renamed, deleted - no item left).
+- **Signed smoke test** (Developer ID, hardened runtime, not notarized - notarization does not
+  change the keychain's access check), isolated settings store, the real login keychain:
+  0.6.0 (installed, signed) saved a site as typed -> build A, started as a normal app, moved both
+  passwords into the keychain at start without a question -> A reads them -> **build B (same
+  signature, other version, other CDHash = an update) reads them without a question**. Control: the
+  unsigned dev build is refused (it would have been asked) - the probe runs with the keychain's
+  dialogs off, so "would ask" shows as an error instead of a dialog. Items deleted afterwards.
+- Unsigned dev builds: macOS asks once per item after each rebuild ("Always Allow").
+- **Release notes**: going back to 0.6.0 after this version shows the sites without their passwords
+  (0.6.0 does not know the `keychain:` marker: the login fails, the passwords stay in the keychain).
+- Verified, with the keychain and the silent-defaults fixes above (working tree on `2a19fd972`, 2026-12-20):
+
+  | Platform | unit | `e2e-ssh.sh` | `e2e-features.sh` |
+  |---|---|---|---|
+  | macOS arm64 | 5/5 | ALL OK | 648/648 (keychain section: 18, first design) |
+  | macOS x86-64 (Rosetta, universal build) | 5/5 | ALL OK | 648/648 (same) |
+  | Linux arm64 (Docker) | 5/5 | ALL OK | 628 + 3 skipped (2 no `docker exec`, keychain: macOS only) |
+  | Linux amd64 (Docker, emulated) | 5/5 | ALL OK | 628 + 3 skipped (same) |
+
+  `e2e-adversarial.sh` ALL OK on macOS arm64 (before the keychain, which it does not touch).
+  Not run: the signed release bundle (its keychain access list follows the Developer ID signature).
+- Verified, final (per-site keychain items; working tree on `2a19fd972`, 2026-12-21):
+
+  | Platform | unit | `e2e-ssh.sh` | `e2e-features.sh` | `e2e-adversarial.sh` |
+  |---|---|---|---|---|
+  | macOS arm64 | 5/5 | ALL OK | 653/653 | 84/84 |
+  | macOS x86-64 (Rosetta, universal build) | 5/5 | ALL OK | 653/653 | - |
+  | Linux arm64 (Docker) | 5/5 | ALL OK | 628 + 3 skipped (2 no `docker exec`, keychain: macOS only) | - |
+  | Linux amd64 (Docker, emulated) | 5/5 | ALL OK | 628 + 3 skipped (same) | - |
+
+  Then the "access was not allowed" message text: `security keychain review conn` 81/81 on macOS arm64.

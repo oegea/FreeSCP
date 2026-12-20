@@ -10,6 +10,7 @@
 //           passive=0|1  tunnel=host:port:user:pass  tunnelkey=<file>
 //           proxy=socks4|socks5|http:host:port[:user:pass]
 //           answers=a|b|c   (queue of answers for authentication prompts; unset = no prompt callback)
+//           reopen=<ms>     (Preferences > Endurance: keep reconnecting for; default unlimited)
 // Commands: see the dispatch table in main().
 // Exit code: 0 = every command succeeded, 1 = connect failed, 2 = a command failed, 3 = usage.
 //---------------------------------------------------------------------------
@@ -70,6 +71,12 @@ int main(int argc, char ** argv)
   if (opt.count("crlf")) o.serverCrLf = (opt["crlf"] != "0");
   if (opt.count("utf8")) o.utf8Names = (opt["utf8"] == "on") ? 1 : (opt["utf8"] == "off") ? 2 : 0;
   if (opt.count("timeout")) o.timeout = std::atoi(opt["timeout"].c_str());   // server response timeout, s
+  if (opt.count("reopen"))   // reopen=<ms>: Preferences > Endurance "keep reconnecting for" (default unlimited)
+  {
+    engine::Endurance e;
+    e.reopenTimeout = std::atoi(opt["reopen"].c_str());
+    engine::setEndurance(e);
+  }
   if (opt.count("ping"))                                                // ping=<type>:<interval> (SSH and FTP alike)
   {
     auto p = split(opt["ping"], ':');

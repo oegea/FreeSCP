@@ -231,3 +231,21 @@ section. The two new `source/` touches (plus the defs.h `_WIN32` tightening abov
   was added. The result is checked against an independent PBKDF2-HMAC-SHA1 / AES-256-CTR / HMAC-SHA1
   computation in `e2e-features.sh` (section "security"), i.e. it matches what Windows produces.
   Upstream `dev` still has the `unsigned long *`.
+
+## 2026-12-20 - FTPS trusts the system's CAs; neon on http:// sessions
+
+- **source/core/FtpFileSystem.cpp** - `TFTPFileSystem::GetOption(OPTION_MPEXT_CERT_STORAGE)`: when no
+  `CertificateStorage` is configured, `UnixSystemCertificateFile()` (`native/core/UnixCertificates.cpp`:
+  `$SSL_CERT_FILE`, OpenSSL's default file, the distributions' bundles) under `#ifndef _WIN32`.
+  On Windows FileZilla's OpenSSL has no CAs either, but a certificate it cannot verify is then
+  checked against the Windows certificate store (`WindowsValidateCertificate`); the port had a stub
+  there returning false, so every FTPS server - Let's Encrypt included - was "not known". The
+  fallback is deliberately here and not in `TConfiguration::GetCertificateStorageExpanded`: neon
+  reads that too (next entry). `WindowsValidateCertificate` itself is now real as well (SecTrust on
+  macOS, OpenSSL's default store elsewhere), in `native/core`.
+- **source/core/NeonIntf.cpp** - `SetNeonTlsInit` hands the configured `CertificateStorage` to
+  neon only for an `https` session (`#ifndef _WIN32`). `ne_ssl_set_certificates_storage`
+  dereferences the session's TLS context, which an http:// session (S3 on a plain port, WebDAV
+  over HTTP) does not have: with any CertificateStorage set - e.g. from an imported WinSCP.ini -
+  such a connection crashed. Found when the first version of the fallback above was put in
+  `GetCertificateStorageExpanded`. Upstream has the same latent crash.

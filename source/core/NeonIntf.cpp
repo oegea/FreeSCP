@@ -281,7 +281,13 @@ void ne_init_ssl_session(SSL * Ssl, void * UserData)
 void SetNeonTlsInit(ne_session * Session, TNeonTlsInit OnNeonTlsInit, TTerminal * Terminal)
 {
   UnicodeString CertificateStorage = Configuration->CertificateStorageExpanded;
+#ifndef _WIN32
+  // Native port: an http:// session has no TLS context, and neon's
+  // ne_ssl_set_certificates_storage dereferences it (crash with a configured CertificateStorage)
+  if (!CertificateStorage.IsEmpty() && (strcmp(ne_get_scheme(Session), "https") == 0))
+#else
   if (!CertificateStorage.IsEmpty())
+#endif
   {
     ne_ssl_set_certificates_storage(Session, StrToNeon(CertificateStorage));
     if (Terminal != NULL)

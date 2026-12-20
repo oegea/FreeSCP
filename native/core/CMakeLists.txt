@@ -108,7 +108,9 @@ foreach(name ${CORE_SSH_NAMES})
 endforeach()
 
 add_library(winscpcore_ssh OBJECT ${CORE_SSH_GEN_SOURCES}
-  ${CMAKE_CURRENT_SOURCE_DIR}/UnixHostKeys.cpp)   # PuTTY's host key cache in WinSCP's storage
+  ${CMAKE_CURRENT_SOURCE_DIR}/UnixHostKeys.cpp   # PuTTY's host key cache in WinSCP's storage
+  ${CMAKE_CURRENT_SOURCE_DIR}/UnixCertificates.cpp     # the system's trusted CAs (Windows store)
+  ${CMAKE_CURRENT_SOURCE_DIR}/SystemCertificates.cpp)
 add_dependencies(winscpcore_ssh winscpcore_genheaders)
 target_link_libraries(winscpcore_ssh PUBLIC winscpcore_flags)
 target_compile_definitions(winscpcore_ssh PRIVATE WINSCP NO_GSSAPI)  # MPEXT comes from PuttyIntf.h
@@ -116,6 +118,10 @@ target_include_directories(winscpcore_ssh PRIVATE
   ${CMAKE_SOURCE_DIR}/putty/include      # unix PuTTY platform contract (precedes source/putty)
   ${CMAKE_SOURCE_DIR}/../source/putty)
 target_sources(winscpcore PRIVATE $<TARGET_OBJECTS:winscpcore_ssh>)
+if(APPLE)
+  # SystemCertificates.cpp: SecTrust (the keychains' trusted roots)
+  target_link_libraries(winscpcore PUBLIC "-framework Security" "-framework CoreFoundation")
+endif()
 
 # --- step 4 (Phase 4): WebDAV/S3 engine objects (include neon/expat/libs3) ---
 set(CORE_NEON_NAMES
@@ -189,3 +195,12 @@ endforeach()
 add_library(winscpcore_parsecheck OBJECT ${PARSE_STUBS})
 add_dependencies(winscpcore_parsecheck winscpcore_genheaders)
 target_link_libraries(winscpcore_parsecheck PRIVATE winscpcore_flags)
+
+# --- unit test: the system's trusted CAs (SystemCertificates.cpp, plain C++) ---
+find_package(OpenSSL REQUIRED)
+add_executable(test_syscerts tests/test_syscerts.cpp SystemCertificates.cpp)
+target_link_libraries(test_syscerts PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+if(APPLE)
+  target_link_libraries(test_syscerts PRIVATE "-framework Security" "-framework CoreFoundation")
+endif()
+add_test(NAME syscerts COMMAND test_syscerts)

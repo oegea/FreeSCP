@@ -83,7 +83,7 @@ jobs:
             echo "--- bridge cli ftp under gdb"
             WINSCP_INI=/tmp/diag.ini timeout 120 gdb -batch -ex run -ex 'thread apply all bt 25' --args \
               native/build-linux/ui-qt/freescp-bridge-cli port=21 user=winscp pass=winscp123 proto=ftp -- ls 2>&1 | tail -150
-            echo "--- session log"; tail -80 /tmp/winscp-session.log 2>/dev/null
+            echo "--- session log"; tail -80 /tmp/freescp-e2e/logs/freescp-session.log 2>/dev/null; tail -80 /tmp/freescp-e2e/logs/freescp.log 2>/dev/null
             echo "::endgroup::"
           fi
           native/scripts/e2e/servers.sh down "$RUNNER_TEMP/e2e-data"

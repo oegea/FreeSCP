@@ -32,6 +32,7 @@
 #include <thread>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <fcntl.h>
 extern "C" {
 // native/putty/src/uxagent.c
 void winscp_agent_set_socket(const char * path);
@@ -53,12 +54,63 @@ UnicodeString FromU8(const std::string & s) { return UTF8ToString(RawByteString(
 //--- diagnostics log (flushes every line so the last entry survives a crash) -----------------
 std::mutex g_logMtx;
 FILE * g_logFp = nullptr;
-const char * kLogPath = "/tmp/winscp-native.log";
+
+// The diagnostics logs live in a private per-user directory, never in the shared /tmp: they carry
+// user and host names and server messages, and a fixed name in /tmp can be pre-created or linked by
+// another local user (the log used to follow a symbolic link there and append to its target).
+// macOS ~/Library/Logs/FreeSCP, else $XDG_STATE_HOME/freescp (~/.local/state/freescp);
+// FREESCP_LOG_DIR overrides (tests). The directory is 0700, the files 0600, opened without
+// following links.
+std::string LogDir()
+{
+  static const std::string Dir = []
+  {
+    if (const char * Env = getenv("FREESCP_LOG_DIR"); (Env != nullptr) && (*Env != '\0')) return std::string(Env);
+    const char * Home = getenv("HOME");
+    std::string Base = ((Home != nullptr) && (*Home != '\0')) ? Home : "/tmp";
+#ifdef __APPLE__
+    return Base + "/Library/Logs/FreeSCP";
+#else
+    const char * State = getenv("XDG_STATE_HOME");
+    return (((State != nullptr) && (State[0] == '/')) ? std::string(State) : Base + "/.local/state") + "/freescp";
+#endif
+  }();
+  return Dir;
+}
+// Creates the directory (0700) if needed; false when it is not a private directory of this user.
+bool EnsurePrivateLogDir()
+{
+  const std::string Dir = LogDir();
+  std::error_code Ec;
+  std::filesystem::create_directories(std::filesystem::path(Dir).parent_path(), Ec);
+  mkdir(Dir.c_str(), 0700);
+  struct stat St;
+  if ((lstat(Dir.c_str(), &St) != 0) || !S_ISDIR(St.st_mode) || (St.st_uid != getuid())) return false;
+  if ((St.st_mode & 077) != 0) chmod(Dir.c_str(), 0700);
+  return true;
+}
+const size_t kLogRotateSize = 10 * 1024 * 1024;   // then the log becomes <name>.1 (one generation kept)
+FILE * OpenPrivateLog(const std::string & Path)
+{
+  if (!EnsurePrivateLogDir()) return nullptr;
+  struct stat St;
+  if ((lstat(Path.c_str(), &St) == 0) && S_ISREG(St.st_mode) && (static_cast<size_t>(St.st_size) > kLogRotateSize))
+    rename(Path.c_str(), (Path + ".1").c_str());
+  int Fd = open(Path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0600);
+  if (Fd < 0) return nullptr;
+  if ((fstat(Fd, &St) != 0) || !S_ISREG(St.st_mode) || (St.st_uid != getuid())) { close(Fd); return nullptr; }
+  if ((St.st_mode & 077) != 0) fchmod(Fd, 0600);
+  FILE * Fp = fdopen(Fd, "a");
+  if (Fp == nullptr) close(Fd);
+  return Fp;
+}
+std::string DiagnosticsLogPath() { return LogDir() + "/freescp.log"; }
+std::string SessionLogPath() { return LogDir() + "/freescp-session.log"; }
 
 void LogLine(const std::string & s)
 {
   std::lock_guard<std::mutex> lk(g_logMtx);
-  if (g_logFp == nullptr) g_logFp = fopen(kLogPath, "a");
+  if (g_logFp == nullptr) g_logFp = OpenPrivateLog(DiagnosticsLogPath());
   if (g_logFp == nullptr) return;
   char ts[32]; time_t t = time(nullptr); struct tm tm; localtime_r(&t, &tm);
   strftime(ts, sizeof(ts), "%H:%M:%S", &tm);
@@ -152,6 +204,11 @@ std::function<int(const engine::ServerQuery &)> g_queryCb;
 bool g_uiInside = false;
 std::string g_stallReason;             // see AskServerQuery: why a session given up on was lost
 std::thread::id g_pumpThread;          // the UI thread (engine::setGuiPump)
+std::thread::id g_queryThread;         // the thread that installed the query callback (the user's)
+// Set when the user declined an engine question during an operation (No / Cancel to "already
+// exists. Overwrite?"): the engine then skips the file without an error, which must not be reported
+// as done. Reset by the operations that check it.
+bool g_userDeclined = false;
 struct UiInside
 {
   bool Prev;
@@ -269,6 +326,14 @@ unsigned int AskServerQuery(const UnicodeString & Query, TStrings * MoreMessages
     LogLine("  query answered by itself");
     return Polled;
   }
+  // The countdown ran out: what WinSCP's dialog returns then is TimeoutResponse, not the button
+  // (for "Host is not communicating" qaNo - the engine's timeout error - where the Abort button
+  // would read "Terminated by user")
+  if ((Chosen == -3) && (Params != nullptr))
+  {
+    LogLine("  query timed out");
+    return (Params->TimeoutResponse != 0) ? Params->TimeoutResponse : Params->TimeoutAnswer;
+  }
   const unsigned int Answer = ((Chosen >= 0) && (Chosen < (int)Map.size())) ? Map[Chosen]
                             : ((Answers & qaCancel) ? qaCancel : (Answers & qaAbort) ? qaAbort : Map.empty() ? 0 : Map.back());
   // Giving up on a host that stopped communicating ends the session with the engine's "Terminated
@@ -314,7 +379,8 @@ unsigned int NoUserTimedAnswer(unsigned int Answers, const TQueryParams * Params
     }
   }
   LogLine("  timed query: no user, answered by its timeout");
-  return Params->TimeoutAnswer;
+  // as WinSCP's dialog when its time runs out (ConsoleRunner / InitiateDialogTimeout)
+  return (Params->TimeoutResponse != 0) ? Params->TimeoutResponse : Params->TimeoutAnswer;
 }
 // The host key (and certificate) the user verified for a session, so that the connections opened
 // for it without a user - parallel transfers, reconnects - accept exactly that server and no other
@@ -585,7 +651,7 @@ std::string banner()
 }
 
 void logLine(const std::string & msg) { LogLine(msg); }
-std::string logPath() { return kLogPath; }
+std::string logPath() { return DiagnosticsLogPath(); }
 void installCrashHandler()
 {
   for (int sig : { SIGSEGV, SIGABRT, SIGBUS, SIGILL }) signal(sig, CrashHandler);
@@ -677,9 +743,21 @@ bool localDelete(const std::string & dirUtf8, const std::string & nameUtf8, std:
 bool localRename(const std::string & dirUtf8, const std::string & oldUtf8, const std::string & newUtf8,
                  std::string * error)
 {
+  // Never replaces an existing entry (rename(2) would, silently - a file, or an empty directory):
+  // as on Windows, where the local panel's rename fails when the name is taken. Renaming to another
+  // letter case on a case-insensitive volume is the same entry, and allowed.
+  namespace fs = std::filesystem;
+  const fs::path from = fs::path(dirUtf8) / oldUtf8, to = fs::path(dirUtf8) / newUtf8;
   std::error_code ec;
-  std::filesystem::rename(std::filesystem::path(dirUtf8) / oldUtf8,
-                          std::filesystem::path(dirUtf8) / newUtf8, ec);
+  const bool sameEntry = fs::equivalent(from, to, ec);
+  ec.clear();
+  if (!sameEntry && fs::exists(fs::symlink_status(to, ec)))
+  {
+    if (error) *error = "\"" + newUtf8 + "\" already exists.";
+    return false;
+  }
+  ec.clear();
+  fs::rename(from, to, ec);
   if (ec && error) *error = ec.message();
   return !ec;
 }
@@ -802,13 +880,14 @@ ConnectResult connect(const ConnectOptions & o)
     self->label = o.user + "@" + o.host;
     self->params.o = o;
     // Optional full SSH/SFTP protocol log (heavy — every packet). Off by default; set
-    // WINSCP_SESSIONLOG=1 to capture /tmp/winscp-session.log for diagnosing protocol issues.
-    if (getenv("WINSCP_SESSIONLOG"))
+    // WINSCP_SESSIONLOG=1 to capture <log dir>/freescp-session.log for diagnosing protocol issues.
+    if (getenv("WINSCP_SESSIONLOG") && EnsurePrivateLogDir())
     {
+      if (FILE * Fp = OpenPrivateLog(SessionLogPath())) fclose(Fp);   // created 0600; the engine appends
       Configuration->LogProtocol = 2;
-      Configuration->LogFileName = FromU8("/tmp/winscp-session.log");
+      Configuration->LogFileName = FromU8(SessionLogPath());
       Configuration->Logging = true;
-      LogLine("protocol log -> /tmp/winscp-session.log");
+      LogLine("protocol log -> " + SessionLogPath());
     }
     g_password = FromU8(o.password);
 
@@ -885,8 +964,23 @@ ConnectResult connect(const ConnectOptions & o)
         }
         else if (IsIdentityQuery(Params) || (g_connecting && (Answers & qaYes) && (Answers & qaNo)))
           Answer = AskServerQuery(Query, MoreMessages, Answers, Params, Type, g_connecting);   // the user, while connecting (UI thread) - else refused
+        else if (g_queryCb && (std::this_thread::get_id() == g_queryThread))
+        {
+          // An operation the user started on this thread asks (rename / move / duplicate onto an
+          // existing name: "Overwrite? All files in the target directory will be deleted!"). As in
+          // WinSCP it is the user's decision; it used to be answered Yes here, which replaced the
+          // target - a whole directory - without a word.
+          Answer = AskServerQuery(Query, MoreMessages, Answers, Params, Type, true);
+          if ((Answer == qaNo) || (Answer == qaNoToAll) || (Answer == qaCancel) || (Answer == qaAbort) || (Answer == qaSkip))
+            g_userDeclined = true;
+        }
         else
-          Answer = (Answers & qaYes) ? qaYes : ((Answers & qaOK) ? qaOK : Answers);   // transfer-time confirmations: proceed
+        {
+          // Off the user's thread: background transfers run with cpNoConfirmation (the interface
+          // asks about overwriting before it queues them), so what is left is resume / append.
+          Answer = (Answers & qaYes) ? qaYes : ((Answers & qaOK) ? qaOK : Answers);
+          LogLine("  answered without asking (background thread): " + std::to_string(Answer));
+        }
       };
     g_terminal->OnProgress =
       [](TFileOperationProgressType & P)
@@ -1063,7 +1157,7 @@ bool matchFileMask(const std::string & mask, const std::vector<DirEntry> & entri
 }
 
 void setProgressSink(const std::function<bool(const TransferProgress &)> & cb) { g_progressCb = cb; }
-void setQueryCallback(const std::function<int(const ServerQuery &)> & cb) { g_queryCb = cb; }
+void setQueryCallback(const std::function<int(const ServerQuery &)> & cb) { g_queryCb = cb; g_queryThread = std::this_thread::get_id(); }
 void setGuiPump(const std::function<void()> & pump)
 {
   g_pumpCb = pump;
@@ -1483,8 +1577,10 @@ bool remoteRename(const std::string & oldNameUtf8, const std::string & newNameUt
     if (rf->IsDirectory && AS().params.o.protocol == engine::Protocol::S3)     // the engine only says "Error renaming file"
     { if (error) *error = "Moving or renaming a folder is not supported on S3 (the files in it can be moved)."; return false; }
     g_lastTransferError.clear();
+    g_userDeclined = false;
     g_terminal->RenameFile(rf, FromU8(newNameUtf8));
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
+    if (g_userDeclined) { if (error) *error = "Not renamed: \"" + newNameUtf8 + "\" already exists and was kept."; return false; }
     return true;
   }
   catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
@@ -1767,10 +1863,13 @@ bool CopyOrMove(bool move, const std::string & nameUtf8, const std::string & tar
     std::unique_ptr<TStrings> files(new TStringList());
     files->AddObject(full, rf);
     g_lastTransferError.clear();
+    g_userDeclined = false;
     // the "file mask" is the new name: a mask without wildcards replaces the name as a whole
     bool ok = move ? g_terminal->MoveFiles(files.get(), target, newName, false)
                    : g_terminal->CopyFiles(files.get(), target, newName, false);
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
+    if (g_userDeclined)
+    { if (error) *error = "\"" + ToU8(target + newName) + "\" already exists and was kept."; return false; }
     if (!ok && error) *error = move ? "The file could not be moved." : "The file could not be duplicated.";
     return ok;
   }

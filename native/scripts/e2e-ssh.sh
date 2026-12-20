@@ -22,6 +22,9 @@ QPA="${E2E_QPA:-offscreen}"; QPAENV=(); [ "$QPA" != native ] && QPAENV=("QT_QPA_
 unset SSH_AUTH_SOCK SSH_AGENT_PID
 
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
+# a private host-key cache and logs (not the user's: a test server's key would land there, and a
+# key cached from an older test server would - rightly - be refused as a changed key)
+export WINSCP_INI="${WINSCP_INI:-$WORK/engine.ini}" FREESCP_LOG_DIR="${FREESCP_LOG_DIR:-$WORK/logs}"
 BIG="$WORK/big ñ file 测试.bin"
 head -c 20971520 /dev/urandom > "$BIG"
 mkdir -p "$WORK/tree/sub dir/deeper" "$WORK/tree/empty"

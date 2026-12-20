@@ -25,11 +25,15 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
 // Saved sites (QSettings group "sites/<name>").
 QStringList savedSiteNames();
 bool loadSite(const QString & name, engine::ConnectOptions & o);
-// False if the site was not saved (a master password is set and was not given: see secrets.h).
-// `carryFrom`: while the master password has not been given, an EMPTY password in `o` means "could
-// not be decrypted", not "none": the encrypted value stored for that site is kept as it is.
+// False if the site was not saved (a master password is set and was not given, or the keychain
+// refused: see secrets.h). `carryFrom`: while a stored password could not be read in this run, an
+// EMPTY password in `o` means "could not be read", not "none": the value stored for that site is
+// kept as it is. Renaming (`carryFrom` != `name`, then deleteSite(carryFrom)) moves the keychain items.
+// deleteSite deletes the site's keychain items too.
 bool saveSite(const QString & name, const engine::ConnectOptions & o, const QString & carryFrom = QString());
 void deleteSite(const QString & name);
+// Save under `to`, then delete `from` (Login > Manage > Rename). False: nothing was changed.
+bool renameSite(const QString & from, const QString & to);
 
 // "SFTP", "SCP", "FTP", "WebDAV", "S3".
 QString protocolName(engine::Protocol p);

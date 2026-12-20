@@ -96,9 +96,8 @@ UnicodeString DecryptPassword(RawByteString Password, UnicodeString /*Key*/, Int
 
 //--- NeonIntf.h: CertificateSummary/CertificateVerificationMessage/NeonWindowsValidateCertificate-
 //    WithMessage are now provided by the real NeonIntf.cpp (Phase 4 winscpcore_neon group).
-// Security.h: Windows cert-store validation (last-resort path); n/a on macOS — OpenSSL verifies.
-bool WindowsValidateCertificate(const unsigned char *, size_t, UnicodeString &)
-{ return false; }
+// Security.h: WindowsValidateCertificate (the certificate store, last resort) is in
+// native/core/UnixCertificates.cpp.
 
 //--- S3 env helpers (S3LibDefaultHostName/S3EnvUserName/...) are now provided by the real
 //    S3FileSystem.cpp (Phase 4 winscpcore_neon group). ---

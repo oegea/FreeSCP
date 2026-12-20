@@ -1,13 +1,20 @@
 //---------------------------------------------------------------------------
-// secrets.h — the master password: the passwords of saved sites (also tunnel and proxy passwords)
-// are stored encrypted with a key derived from it (the engine's AES-256 scheme, as WinSCP).
-// Without a master password they are stored as typed, as before.
+// secrets.h — where the passwords of saved sites (also tunnel and proxy passwords) are kept:
+//   master password set   encrypted with a key derived from it, in the settings (the engine's
+//                         AES-256 scheme, as WinSCP)
+//   else, macOS Keychain  (the default on macOS) one keychain item per password - service
+//                         "FreeSCP" / "FreeSCP proxy" / "FreeSCP tunnel", account = the site's name,
+//                         shown as "FreeSCP: <site> (user@host)" in Keychain Access
+//   else                  as typed, in the settings (a 0600 file on Linux)
 //
 // Stored forms of a password in the settings:
 //   ""               no password
 //   "enc:<hex>"      encrypted with the master password
-//   "plain:<text>"   plain text that itself starts with "enc:" or "plain:"
+//   "keychain:"      in the keychain item of this site and field
+//   "plain:<text>"   plain text that itself starts with "enc:", "keychain:" or "plain:"
 //   anything else    plain text
+// A password is never stored as plain text because the master password was not given or the
+// keychain could not be written: the site is then not saved.
 //---------------------------------------------------------------------------
 #ifndef WINSCP_UIQT_SECRETS_H
 #define WINSCP_UIQT_SECRETS_H
@@ -20,29 +27,51 @@ namespace secrets {
 
 // Is a master password set (QSettings "security/masterVerifier")?
 bool masterEnabled();
-// Has the master password been given in this run (or is none needed)?
+// Is there a keychain to use (macOS)?
+bool keychainAvailable();
+// The keychain is there and not turned off ("security/useKeychain", default on).
+bool keychainWanted();
+// New passwords go to the keychain: wanted, and no master password set.
+bool keychainEnabled();
+QString keychainName();
+// Turn the keychain on or off (Preferences > Security). Without a master password every stored
+// password is moved (into the keychain / back into the settings as typed). All or nothing.
+bool setUseKeychain(bool on, QString * error);
+// At start: passwords stored as typed are moved to the keychain when it is enabled.
+void startup(QWidget * parent);
+// One line for Preferences > Security: how the saved passwords are stored.
+QString stateText();
+// Can every stored password be read in this run: the master password, if one is set, was given,
+// and the keychain did not refuse?
 bool unlocked();
 // Ask for the master password if it is needed and was not given yet. False if the user cancelled
 // or it was wrong three times. Scripted runs take it from WINSCP_MASTER_PASSWORD and never ask.
 bool unlock(QWidget * parent);
 // Forget the master password given in this run (the next use asks again).
 void lock();
-// After the user cancelled the prompt it is not shown again (clicking through the saved sites would
-// ask for every one of them) until this is called - at the start of an action the user asked for.
+// After the user cancelled the prompt (or the keychain refused) it is not tried again for every
+// site until this is called - at the start of an action the user asked for.
 void askAgain();
 
-// A password in the form it is stored in. `ok` = false (and an empty result) if the master password
-// is needed and was not obtained: the caller must NOT fall back to storing plain text.
-QString toStored(const QString & plain, QWidget * parent, bool * ok);
-// The password of a stored value. `ok` = false if it is encrypted and could not be decrypted
-// (master password not given, or the value does not belong to it); the result is then empty.
-QString fromStored(const QString & stored, QWidget * parent, bool * ok);
-// Is this stored value encrypted?
-bool isEncrypted(const QString & stored);
+// The password of `site`'s field `key` ("pass", "proxyPass", "tunnelPass") in the form it is to be
+// stored in; with the keychain enabled this writes the item (and an empty password deletes it).
+// `who` ("user@host") is shown in Keychain Access. `ok` = false (and an empty result) if it cannot
+// be protected: the caller must NOT fall back to storing plain text.
+QString toStored(const QString & site, const QString & key, const QString & plain, const QString & who,
+                 QWidget * parent, bool * ok);
+// The password of a stored value. `ok` = false if it could not be read (master password not given,
+// keychain refused); the result is then empty. A keychain item that is gone gives no password.
+QString fromStored(const QString & site, const QString & key, const QString & stored, QWidget * parent, bool * ok);
+// Is this stored value one that may not be readable in this run (encrypted, or in the keychain)?
+bool isProtected(const QString & stored);
+bool isInKeychain(const QString & stored);
+// The site is deleted (or renamed - after the new name was saved): its keychain items go too.
+void forgetSite(const QString & site);
 
 // Set, change or remove the master password. Every saved site is rewritten in the new form; if any
-// existing value cannot be decrypted nothing is changed and `error` says so. `current` is checked
-// against the present master password (ignored when none is set).
+// existing value cannot be read nothing is changed and `error` says so. `current` is checked
+// against the present master password (ignored when none is set). Removing it moves the passwords
+// to the keychain when that is wanted, otherwise back to plain text.
 bool setMaster(const QString & current, const QString & newPassword, QString * error);
 bool removeMaster(const QString & current, QString * error);
 
