@@ -1723,3 +1723,16 @@ for transparency: the user sees, changes and deletes each password in Keychain A
   | Linux amd64 (Docker, emulated) | 5/5 | ALL OK | 628 + 3 skipped (same) | - |
 
   Then the "access was not allowed" message text: `security keychain review conn` 81/81 on macOS arm64.
+
+### Release v0.7.0 (2026-12-21)
+Same pipeline as 0.6.0 (workflows started by hand on `main`, then the tag).
+- CI on `main` and on the tag: macOS universal bundle; Linux x86-64 unit 5/5, `e2e-ssh` ALL OK,
+  features 630 + 1 skipped (keychain: macOS only); aarch64 unit + `e2e-ssh`; AppImages attached.
+- macOS: CI bundle (0.7.0, x86_64 + arm64) signed + notarized with `release-macos.sh 0.7.0`
+  (notary: Accepted; stapled). Signed app: `e2e-ssh.sh` ALL OK natively and under Rosetta. The zip
+  downloaded back from GitHub: identical to the signed one, 0.7.0, `spctl` accepted (Notarized
+  Developer ID), ticket validated, `codesign --verify --deep --strict` OK.
+- Keychain across updates: checked before the release with two Developer ID builds (see the
+  keychain section above); the 0.6.0 -> 0.7.0 migration with the installed 0.6.0.
+- Release notes say: going back to 0.6.0 shows the sites without their passwords.
+- Website (`gh-pages`): version strings.
