@@ -856,6 +856,15 @@ bool __fastcall TTerminalQueue::ItemDelete(TQueueItem * Item)
       Result = (Index >= 0);
       if (Result)
       {
+#ifndef _WIN32
+        // Already given to a terminal, which has not started on it yet, or is just leaving it: there
+        // is nothing to cancel at this moment, and the item is not ours to delete. The caller tries again.
+        if ((Item->Status == TQueueItem::qsPending) ? (Index < FItemsInProcess) : (Item->FTerminalItem == NULL))
+        {
+          Result = false;
+        }
+        else
+#endif
         if (Item->Status == TQueueItem::qsPending)
         {
           FItems->Delete(Index);

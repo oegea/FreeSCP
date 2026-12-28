@@ -198,16 +198,15 @@ thread_local std::string g_lastTransferError;
 // question again, and answering Yes for ever was an endless loop: uploading over a read-only file
 // in a read-only directory never returned. The same question three times in a row within a few
 // seconds is a failure.
-bool RecoverWithYes(const std::string & query)
+struct RecoverState { std::string last; int repeats = 0; std::chrono::steady_clock::time_point at; };
+bool RecoverWithYes(const std::string & query, RecoverState & s)
 {
-  thread_local std::string last;
-  thread_local int repeats = 0;
-  thread_local std::chrono::steady_clock::time_point at;
   const auto now = std::chrono::steady_clock::now();
-  if (query == last && (now - at) < std::chrono::seconds(5)) ++repeats; else repeats = 0;
-  last = query; at = now;
-  return repeats < 2;
+  if (query == s.last && (now - s.at) < std::chrono::seconds(5)) ++s.repeats; else s.repeats = 0;
+  s.last = query; s.at = now;
+  return s.repeats < 2;
 }
+bool RecoverWithYes(const std::string & query) { thread_local RecoverState s; return RecoverWithYes(query, s); }
 // Questions asked while a session opens (engine::ServerQuery): the server's identity above all.
 // Connect runs on the caller (UI) thread, so the GUI can show a modal dialog from here.
 std::function<int(const engine::ServerQuery &)> g_queryCb;
@@ -2534,8 +2533,15 @@ struct QueueEntry
 {
   engine::QueueItem item;
   bool ended = false;           // Done / Failed / Cancelled is final
+  bool cancelWanted = false;    // not possible at that moment (it was just starting or ending): tried again
   int prompts = 0;
+  RecoverState recover;
+  // a timed question being waited out (AnswerTimed)
+  typedef std::chrono::steady_clock::time_point Time;
+  bool asking = false;
+  Time askUntil, retryFirst, retryLast;
 };
+struct TQuestionPending {};     // thrown to the engine's queue: ask again at the next call
 struct SessionQueue
 {
   int session = 0;
@@ -2552,10 +2558,41 @@ std::vector<std::unique_ptr<QueueEntry>> g_queueEntries;   // in queue order
 QueueEntry * g_askingEntry = nullptr;                      // whose question is being answered (UI thread)
 int g_nextQueueId = 1, g_queueLimit = 2;
 bool g_queueEnabled = true;
+std::atomic<int> g_queuesEnding(0);      // queues being closed on a thread of their own (it may wait for the network)
 
 std::unordered_map<int, QueueEntry *> g_queueIndex;
 QueueEntry * FindEntry(int id)
 { auto i = g_queueIndex.find(id); return (i == g_queueIndex.end()) ? nullptr : i->second; }
+
+// NoUserTimedAnswer for a queue item. That one waits; here it would be the UI thread that waits (the
+// queue's questions are answered there), so the question is left open until its time is over.
+unsigned int AnswerTimed(QueueEntry * e, unsigned int Answers, const TQueryParams * Params)
+{
+  const unsigned int GiveUp = (Answers & qaAbort) ? qaAbort : (Answers & qaCancel) ? qaCancel : qaNo;
+  if (e == nullptr || Params->Timeout == 0) return GiveUp;
+  const QueueEntry::Time now = std::chrono::steady_clock::now();
+  if (!e->asking)
+  {
+    if (Params->TimeoutAnswer == qaRetry)
+    {
+      if (e->retryFirst == QueueEntry::Time() || (now - e->retryLast) > std::chrono::minutes(5)) e->retryFirst = now;
+      e->retryLast = now;
+      const int limit = (Configuration->SessionReopenTimeout > 0) ? Configuration->SessionReopenTimeout : 120000;
+      if ((now - e->retryFirst) > std::chrono::milliseconds(limit)) { LogLine("queue: reconnecting for too long: given up"); return GiveUp; }
+    }
+    e->asking = true;
+    e->askUntil = now + std::chrono::milliseconds(Params->Timeout);
+  }
+  if (Params->TimerEvent != nullptr)      // "host is not communicating": is there data by now?
+  {
+    unsigned int R = 0;
+    Params->TimerEvent(R);
+    if (R != 0) { e->asking = false; return R; }
+  }
+  if (now < e->askUntil) throw TQuestionPending();
+  e->asking = false;
+  return (Params->TimeoutResponse != 0) ? Params->TimeoutResponse : Params->TimeoutAnswer;
+}
 
 // Questions of a background transfer, as the parallel connections have always answered them.
 void HookQueue(SessionQueue * q)
@@ -2563,7 +2600,7 @@ void HookQueue(SessionQueue * q)
   q->queue->OnQueryUser = [](TObject *, const UnicodeString Query, TStrings *, unsigned int Answers, const TQueryParams * Params, unsigned int & Answer, TQueryType Type, void *)
   {
     QueueEntry * e = g_askingEntry;
-    if ((Params != nullptr) && ((Params->Timeout > 0) || (Params->TimerEvent != nullptr))) { Answer = AskServerQuery(Query, nullptr, Answers, Params, Type, false); return; }
+    if (!IsIdentityQuery(Params) && (Params != nullptr) && ((Params->Timeout > 0) || (Params->TimerEvent != nullptr))) { Answer = AnswerTimed(e, Answers, Params); return; }
     if (IsIdentityQuery(Params))
     {
       if (e != nullptr) e->item.error = "The server's identity could not be verified.";
@@ -2571,7 +2608,7 @@ void HookQueue(SessionQueue * q)
       return;
     }
     if (Type != qtError) { Answer = (Answers & qaYes) ? qaYes : (Answers & qaOK) ? qaOK : Answers; return; }
-    if ((Answers & qaYes) && RecoverWithYes(ToU8(Query))) { Answer = qaYes; return; }
+    if ((Answers & qaYes) && e != nullptr && RecoverWithYes(ToU8(Query), e->recover)) { Answer = qaYes; return; }
     if (e != nullptr) e->item.error = ToU8(Query);
     // "OK | Cancel" is the queue's own question after a failed login: OK would try again for ever
     Answer = (Answers & qaSkip) ? qaSkip : (Answers & qaCancel) ? qaCancel : (Answers & qaAbort) ? qaAbort : Answers;
@@ -2611,11 +2648,15 @@ void RefreshQueue(SessionQueue * q, const std::vector<int> & added = std::vector
     // Seen how it ended: the engine need not keep it. Not before it is among its finished ones - it
     // is marked as done a moment earlier, and "delete" would then mean "cancel" to a thread that is leaving.
     if (e->ended) { if (i < q->status->DoneCount) finished.push_back(p); continue; }
-    if (TQueueItem::IsUserActionStatus(p->Status))
+    if (e->cancelWanted) { e->item.error.clear(); if (p->Delete()) e->cancelWanted = false; }
+    if (!TQueueItem::IsUserActionStatus(p->Status)) e->asking = false;
+    else
     {
       QueueEntry * outer = g_askingEntry;
       g_askingEntry = e;
-      try { p->ProcessUserAction(); } catch (...) { LogLine("queue: a question could not be answered"); }
+      try { p->ProcessUserAction(); }
+      catch (const TQuestionPending &) {}
+      catch (...) { LogLine("queue: a question could not be answered"); }
       g_askingEntry = outer;
       continue;                                           // its state shows at the next call
     }
@@ -2683,19 +2724,22 @@ void DropQueues(int session, std::unique_ptr<Sess> last)
       gone.push_back(std::move(g_queues[i])); g_queues.erase(g_queues.begin() + i);
     }
     else i++;
-  if (!gone.empty()) std::thread([gone = std::move(gone)]() mutable { try { gone.clear(); } catch (...) {} }).detach();
+  if (!gone.empty()) { ++g_queuesEnding; std::thread([gone = std::move(gone)]() mutable { try { gone.clear(); } catch (...) {} --g_queuesEnding; }).detach(); }
 }
 } // namespace
 
 namespace {
 bool CloseQueues(int timeoutMs)
 {
-  if (g_queues.empty()) return true;
-  auto done = std::make_shared<std::atomic<bool>>(false);
-  std::thread([done, all = std::move(g_queues)]() mutable { try { all.clear(); } catch (...) {} done->store(true); }).detach();
-  g_queues.clear();
-  for (int waited = 0; !done->load() && waited < timeoutMs; waited += 20) std::this_thread::sleep_for(std::chrono::milliseconds(20));
-  return done->load();
+  if (!g_queues.empty())
+  {
+    ++g_queuesEnding;
+    std::thread([all = std::move(g_queues)]() mutable { try { all.clear(); } catch (...) {} --g_queuesEnding; }).detach();
+    g_queues.clear();
+  }
+  // also those of tabs closed a moment ago
+  for (int waited = 0; g_queuesEnding.load() > 0 && waited < timeoutMs; waited += 20) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  return g_queuesEnding.load() == 0;
 }
 }
 
@@ -2769,6 +2813,41 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
   return ids;
 }
 
+std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> & sources, const std::string & targetDir)
+{
+  auto server = [](const ConnectOptions & o) { return o.user + "@" + o.host + ":" + std::to_string(o.port) + ":" + std::to_string((int)o.protocol); };
+  auto join = [](std::string dir, const std::string & path) {
+    std::string p = path;
+    while (p.size() > 1 && p.back() == '/') p.pop_back();
+    while (!dir.empty() && dir.back() == '/') dir.pop_back();
+    return dir + "/" + p.substr(p.find_last_of('/') + 1);
+  };
+  // Local names are compared as macOS does by default; on Linux this is only a little too careful.
+  auto local = [](std::string s) { for (char & c : s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A'; return "local:" + s; };
+  auto overlap = [](const std::string & a, const std::string & b)
+  { return a == b || (a.size() > b.size() && a.compare(0, b.size() + 1, b + "/") == 0) || (b.size() > a.size() && b.compare(0, a.size() + 1, a + "/") == 0); };
+  std::vector<std::string> busy;                          // what the unfinished transfers write to
+  std::unordered_map<int, std::string> servers;
+  for (auto & q : g_queues) servers[q->session] = server(q->params.o);
+  for (auto & e : g_queueEntries)
+    if (!e->ended)
+    {
+      const std::string to = join(e->item.target, e->item.source);
+      busy.push_back(e->item.upload ? servers[e->item.session] + ":" + to : local(to));
+    }
+  std::vector<size_t> r;
+  if (busy.empty()) return r;
+  const std::string here = server(AS().params.o) + ":";
+  std::string dir; if (!upload && g_terminal) dir = ToU8(UnixExcludeTrailingBackslash(g_terminal->CurrentDirectory));
+  for (size_t i = 0; i < sources.size(); i++)
+  {
+    const std::string to = upload ? here + join(targetDir, sources[i]) : local(join(targetDir, sources[i]));
+    const std::string from = upload ? local(sources[i]) : here + join(dir, sources[i]);
+    for (const std::string & b : busy) if (overlap(to, b) || overlap(from, b)) { r.push_back(i); break; }
+  }
+  return r;
+}
+
 std::vector<QueueItem> queueItems()
 {
   for (size_t i = 0; i < g_queues.size(); i++)
@@ -2784,7 +2863,8 @@ std::vector<QueueItem> queueItems()
     for (auto & p : g_queues[i]->ids) if (QueueEntry * e = FindEntry(p.second); e != nullptr && !e->ended) busy = true;
     if (busy) { i++; continue; }
     std::unique_ptr<SessionQueue> done = std::move(g_queues[i]); g_queues.erase(g_queues.begin() + i);
-    std::thread([done = std::move(done)]() mutable { try { done.reset(); } catch (...) {} }).detach();
+    ++g_queuesEnding;
+    std::thread([done = std::move(done)]() mutable { try { done.reset(); } catch (...) {} --g_queuesEnding; }).detach();
   }
   std::vector<QueueItem> r;
   for (auto & e : g_queueEntries) r.push_back(e->item);
@@ -2800,7 +2880,8 @@ bool queueCancel(int id)
   QueueEntry * e = FindEntry(id);
   if (e == nullptr || e->ended || QueueOf(id, &p) == nullptr) return false;
   e->item.error.clear();                                  // what it says on the way out is not a failure
-  return p->Delete();
+  if (!p->Delete()) e->cancelWanted = true;
+  return true;
 }
 bool queueMove(int id, bool sooner)
 {
@@ -2826,6 +2907,13 @@ bool queueBusy(int session)
 
 int sessionCount() { ENGINE_LOCK; return (int)g_sess.size(); }
 int activeSession() { ENGINE_LOCK; return g_active; }
+int shownSessionId() { return (g_active >= 0 && g_active < (int)g_sess.size()) ? g_sess[g_active]->id : 0; }
+bool engineFree()
+{
+  if (g_uiInside) return false;
+  std::unique_lock<std::recursive_mutex> lk(g_engineMutex, std::try_to_lock);
+  return lk.owns_lock();
+}
 int sessionIdAt(int i) { ENGINE_LOCK; return (i >= 0 && i < (int)g_sess.size()) ? g_sess[i]->id : 0; }
 int activeSessionId() { ENGINE_LOCK; return (g_active >= 0 && g_active < (int)g_sess.size()) ? g_sess[g_active]->id : 0; }
 std::string sessionLabel(int i) { ENGINE_LOCK; return (i >= 0 && i < (int)g_sess.size()) ? g_sess[i]->label : std::string(); }

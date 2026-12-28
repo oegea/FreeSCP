@@ -757,15 +757,27 @@ int main(int argc, char ** argv)
   static QList<std::shared_ptr<TransferBatch>> batches;
   static QElapsedTimer queueClock; queueClock.start();
   auto showsStill = [&](FilePanel * p, const QString & dir, bool remote, int session) {
-    return p != nullptr && p->path() == dir && p->isRemote() == remote && (!remote || engine::activeSessionId() == session);
+    return p != nullptr && p->path() == dir && p->isRemote() == remote && (!remote || engine::shownSessionId() == session);
   };
-  auto queueTransfer = [&](FilePanel * from, FilePanel * to, const QStringList & names, const std::vector<std::string> & sources, const QString & fromDir, bool upload, bool move) -> bool {
+  std::function<bool(FilePanel *, FilePanel *, const QStringList &, const std::vector<std::string> &, const QString &, bool, bool)> queueTransfer;
+  queueTransfer = [&](FilePanel * from, FilePanel * to, const QStringList & names, const std::vector<std::string> & sources, const QString & fromDir, bool upload, bool move) -> bool {
+    const std::vector<size_t> conflicts = engine::queueConflicts(upload, sources, s8(to->path()));
+    if (!conflicts.empty())
+    {
+      QStringList busyNames, freeNames; std::vector<std::string> freeSources;
+      for (size_t i = 0; i < sources.size(); ++i)
+        if (std::find(conflicts.begin(), conflicts.end(), i) != conflicts.end()) busyNames << names[(int)i];
+        else { freeNames << names[(int)i]; freeSources.push_back(sources[i]); }
+      appMessage(&window, "Transfer", QString("Not added to the queue, because an unfinished transfer is using the same file or folder:\n\n%1\n\nTry again when it has finished.")
+                 .arg(busyNames.mid(0, 10).join("\n") + (busyNames.size() > 10 ? "\n\xE2\x80\xA6" : "")));
+      return freeNames.isEmpty() ? false : queueTransfer(from, to, freeNames, freeSources, fromDir, upload, move);
+    }
     std::string err;
     const std::vector<int> ids = engine::queueAdd(upload, sources, s8(to->path()), move, &err);
     if (ids.empty()) { appMessage(&window, "Transfer", "The transfer could not be started.\n\n" + u8(err)); return false; }
     auto b = std::make_shared<TransferBatch>();
     b->from = from; b->to = to; b->fromDir = fromDir; b->toDir = to->path(); b->upload = upload; b->move = move;
-    b->session = engine::activeSessionId(); b->total = (int)ids.size();
+    b->session = engine::shownSessionId(); b->total = (int)ids.size();
     batches << b;
     queueDock->show();
     for (size_t i = 0; i < ids.size(); ++i)
@@ -799,10 +811,11 @@ int main(int argc, char ** argv)
       const std::shared_ptr<TransferBatch> b = batchOf.take(q.id);       // it has just ended
       if (!b) continue;
       ++b->ended;
+      b->changed = true;        // also a failed or cancelled one: part of a directory may have been transferred
       if (q.state != Q::Done) { if (q.state == Q::Failed) b->error = u8(q.error); continue; }
-      ++b->ok; b->changed = true;
+      ++b->ok;
       // done: no longer selected; what failed or was cancelled stays selected
-      if (b->from != nullptr && (b->upload || engine::activeSessionId() == b->session) && b->from->isRemote() != b->upload)
+      if (b->from != nullptr && (b->upload || engine::shownSessionId() == b->session) && b->from->isRemote() != b->upload)
         b->from->operationDone(b->fromDir, QFileInfo(u8(q.source)).fileName());
     }
     // the rows of the queue in its order (Move Up / Down)
@@ -820,18 +833,24 @@ int main(int argc, char ** argv)
     }
     syncQueueButtons();
     if (batches.isEmpty() || engine::insideEngine() || QApplication::mouseButtons() != Qt::NoButton) return;
+    // The panel of a session that is lost is not read again: its error, and the offer to reconnect, have been shown.
+    const bool canRead = engine::engineFree() && !gTransferRunning.load() && !reconnecting && QApplication::activeModalWidget() == nullptr;
+    const bool lost = canRead && engine::sessionLost();
     // show what has arrived: at the end, and now and then before it
     for (const std::shared_ptr<TransferBatch> & b : QList<std::shared_ptr<TransferBatch>>(batches))
     {
       const bool over = b->ended >= b->total;
-      if (over) batches.removeAll(b);
-      if (b->changed && (over || queueClock.elapsed() - b->refreshed > (b->upload ? 5000 : 1500)) && !gTransferRunning.load())
+      if (b->changed && (over || queueClock.elapsed() - b->refreshed > (b->upload ? 5000 : 1500)))
       {
+        FilePanel * source = b->move ? b->from : nullptr;
+        auto wants = [&](FilePanel * p, const QString & dir, bool remote) { return showsStill(p, dir, remote, b->session) && !(remote && lost); };
+        if (!canRead) continue;                    // the batch stays until its files can be shown
         b->changed = false; b->refreshed = queueClock.elapsed();
-        if (showsStill(b->to, b->toDir, b->upload, b->session)) b->to->refresh();
-        if (b->move && b->from != nullptr && showsStill(b->from, b->fromDir, !b->upload, b->session)) b->from->refresh();
+        if (wants(b->to, b->toDir, b->upload)) b->to->refresh();
+        if (source != nullptr && wants(source, b->fromDir, !b->upload)) source->refresh();
       }
       if (!over) continue;
+      batches.removeAll(b);
       window.statusBar()->showMessage(QString("Transferred %1/%2 item(s)").arg(b->ok).arg(b->total));
       log(QString("Transferred %1/%2 item(s) to %3").arg(b->ok).arg(b->total).arg(b->toDir));
       if (!b->error.isEmpty())

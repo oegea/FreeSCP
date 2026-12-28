@@ -265,3 +265,6 @@ All `#ifndef _WIN32`; upstream behaves the same as we did.
 - **source/core/SftpFileSystem.cpp** — `TSFTPPacket::FMessageCounter` is `std::atomic` (`#ifndef _WIN32`).
   Upstream accepts that two connections get the same number, but an unprotected counter can also be set
   back by a thread that was held up, and then repeats numbers within one connection.
+- **source/core/Queue.cpp** — `ItemDelete` (`#ifndef _WIN32`): an item already handed to a terminal that has not
+  started on it, or that the terminal is just leaving, was deleted under it / had a null `FTerminalItem`.
+  It now returns false and our bridge tries again (`QueueEntry::cancelWanted`).

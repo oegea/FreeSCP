@@ -1649,10 +1649,10 @@ if want review; then
   gui $AC WINSCP_UITEST="nav|left|$RL;nav|right|$RR;select|right|a;props|right"
   touch "$RL/exists.txt"; echo keep > "$RL/exists.txt"
   # synchronized browsing: a panel that could not move does not drag the other one along
-  # a tab cannot be changed while a transfer batch runs
+  # the tab is changed while a transfer runs: it goes on over its own connection
   head -c 6000000 /dev/urandom > "$HR/big.bin"; chmod 666 "$HR/big.bin"
   gui $AC WINSCP_UITEST="connect|127.0.0.1:2224:jumper:jump456:sftp;tab|0;nav|left|$RL;nav|right|$RR;setxfer|speed=1500;select|right|big.bin;xfer|right;tab|1;tabs;waitidle;setxfer|defaults=1;tabs"
-  chk "the tab cannot be changed while a transfer runs; the transfer completes from the right server" "ghas 'tabs\\] count=2 current=0 engine-active=0' && cmp -s $HR/big.bin $RL/big.bin"
+  chk "the tab can be changed while a transfer runs; the transfer completes from the right server" "ghas 'tabs\\] count=2 current=1 engine-active=1' && cmp -s $HR/big.bin $RL/big.bin"
 
   # master password not given: saving a site keeps its encrypted passwords
   gui WINSCP_UITEST="savesite|e2e-rv|127.0.0.1:2223:winscp:winscp123|proxy-pw|tunnel-pw;master|set|M-rv"
@@ -2075,6 +2075,17 @@ if want queue; then
   done
   run $SSH -- "set|speed=2000" "qput|$QS/big|/config/e2e-qu" "qsleep|800" drop reconnect "qput|$QS/c|/config/e2e-qu" "qwait|40" qlist "ls|/config"
   chk "the session is lost and opened again: its transfers go on, new ones are taken" "[ $RC -eq 0 ] && [ \$(grep -ac '^Q . done' $OUT) = 2 ] && cmp -s $QS/big $H/big"
+  # found by code review (2026-12-28)
+  mkdir -p "$QS/ro" "$H/ro"; cp "$QS/a" "$QS/ro/one"; cp "$QS/b" "$QS/ro/two"; echo old > "$H/ro/one"; echo old > "$H/ro/two"; chmod 444 "$H"/ro/*; chmod 555 "$H/ro"; sleep 1
+  TMO=40 run $SSH -- "qput|$QS/ro/one|/config/e2e-qu/ro" "qput|$QS/ro/two|/config/e2e-qu/ro" "qwait|25" qlist
+  chk "two files that cannot be replaced, at once: both fail, no endless attempts" "[ $RC -eq 0 ] && [ \$(grep -ac '^Q . failed' $OUT) = 2 ]"
+  chmod 755 "$H/ro"
+  echo 127.0.0.1:2223 > "$W/hangctl"; python3 "$(dirname "$0")/e2e/switchfwd.py" 2153 "$W/hangctl" > /dev/null 2>&1 & HF=$!; sleep 1
+  ( sleep 5; echo hang > "$W/hangctl" ) & HW=$!
+  TMO=60 run port=2153 user=winscp pass=winscp123 timeout=5 -- "ls|/config/e2e-qu" "set|speed=1500" "qget|cut|$W" "qsleep|14000" qlongest "qcancel|1" "qsleep|2500" qlist
+  chk "a network that hangs: the interface is not held up, Cancel works" "[ $RC -eq 0 ] && has '^Q 1 cancelled' && [ \$(sed -n 's/^LONGEST \([0-9]*\) ms/\1/p' $OUT) -lt 500 ]"
+  { kill $HF $HW; wait $HF $HW; } 2>/dev/null
+  run $SSH -- "set|speed=500" "qput|$QS/cut|/config/e2e-qu" "qsleep|700" close; chk "a tab with transfers is closed, then the program: a clean exit" "[ $RC -eq 0 ]"
   C0=$(date +%s); run $SSH -- "set|speed=300" "qput|$QS/cut|/config/e2e-qu" "qsleep|1500" qlist
   chk "leaving while a transfer runs does not hang" "[ $RC -eq 0 ] && [ \$((\$(date +%s) - C0)) -lt 12 ]"
 
@@ -2101,6 +2112,13 @@ if want queue; then
   qfresh; gui $AC WINSCP_UITEST="setxfer|speed=1500;$N;select|left|big;xfer|left;wait|500;connect|127.0.0.1:21:winscp:winscp123:ftp;nav|left|$QS;select|left|c;nav|right|/home/winscp;xfer|left;waitidle;queueprint;setxfer|defaults=1"
   chk "two sessions, each with its own transfers; the tab can be changed meanwhile" "cmp -s $QS/big $H/big && cmp -s $QS/c $DATA/ftphome/c && ghas 'big=done , c=done\\|c=done , big=done'"
   rm -f "$DATA/ftphome/c"
+  qfresh; mkdir -p "$W/qd/1" "$W/qd/2"; head -c 6000000 /dev/zero | tr '\0' A > "$W/qd/1/x.bin"; head -c 6000000 /dev/zero | tr '\0' B > "$W/qd/2/x.bin"
+  gui $AC WINSCP_UITEST="setxfer|speed=2500;nav|left|$W/qd/1;nav|right|/config/e2e-qu;select|left|x.bin;xfer|left;wait|1000;nav|left|$W/qd/2;select|left|x.bin;xfer|left;waitidle;queueprint;setxfer|defaults=1"
+  chk "another file for a target still being written is not queued: the two were mixed" "ghas 'Not added to the queue' && cmp -s $W/qd/1/x.bin $H/x.bin"
+  qfresh; mkdir -p "$W/qd/m/d"; echo m > "$W/qd/m/d/ok"; echo m > "$W/qd/m/d/no"; chmod 000 "$W/qd/m/d/no"
+  gui $AC WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="nav|left|$W/qd/m;nav|right|/config/e2e-qu;select|left|d;move|left;waitidle;print|right;print|left"
+  chk "a move that fails in part: what has arrived is shown, the folder stays selected" "ghas ' d/' && [ -e $H/d/ok ] && [ -e $W/qd/m/d/no ] && ghas '^  \\* d/'"
+  chmod 600 "$W/qd/m/d/no" 2>/dev/null
   if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
     gui WINSCP_AUTOCONNECT=127.0.0.1:2231:twofa:pw-secret:sftp "WINSCP_PROMPT_ANSWERS=pw-secret|246810" WINSCP_UITEST="nav|left|$W/qd;select|right|hello.txt;xfer|right;waitidle;queueprint"
     chk "a login with a one-time code: transferred over the session itself" "[ -f $W/qd/hello.txt ] && ghas 'hello.txt=done'"

@@ -16,6 +16,7 @@
 //---------------------------------------------------------------------------
 #include "enginebridge.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <strings.h>
 #include <fcntl.h>
@@ -44,6 +45,14 @@ std::string arg(const std::vector<std::string> & a, size_t i, const std::string 
 { return (i < a.size()) ? a[i] : def; }
 
 } // namespace
+
+static int g_longestLook = 0;
+static void lookAfterQueue()
+{
+  const auto t0 = std::chrono::steady_clock::now();
+  engine::queueItems();
+  g_longestLook = std::max(g_longestLook, (int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+}
 
 int main(int argc, char ** argv)
 {
@@ -332,9 +341,11 @@ int main(int argc, char ** argv)
     else if (cmd == "qlimit") engine::setQueueLimit(std::atoi(arg(a, 1).c_str()));
     else if (cmd == "qenabled") engine::setQueueEnabled(arg(a, 1) != "0");
     else if (cmd == "qsleep")     // qsleep|<ms> : time passes, the queue is looked after
-    { for (int ms = std::atoi(arg(a, 1).c_str()); ms > 0; ms -= 50) { engine::queueItems(); std::this_thread::sleep_for(std::chrono::milliseconds(50)); } }
+    { for (int ms = std::atoi(arg(a, 1).c_str()); ms > 0; ms -= 50) { lookAfterQueue(); std::this_thread::sleep_for(std::chrono::milliseconds(50)); } }
     else if (cmd == "qwait")      // until everything has ended (at most <s>, default 60)
-    { int ms = std::atoi(arg(a, 1, "60").c_str()) * 1000; do { engine::queueItems(); if (!engine::queueBusy()) break; std::this_thread::sleep_for(std::chrono::milliseconds(50)); } while ((ms -= 50) > 0); ok = !engine::queueBusy(); if (!ok) err = "the queue did not finish"; }
+    { int ms = std::atoi(arg(a, 1, "60").c_str()) * 1000; do { lookAfterQueue(); if (!engine::queueBusy()) break; std::this_thread::sleep_for(std::chrono::milliseconds(50)); } while ((ms -= 50) > 0); ok = !engine::queueBusy(); if (!ok) err = "the queue did not finish"; }
+    else if (cmd == "qlongest") std::printf("LONGEST %d ms\n", g_longestLook);   // one look at the queue: what the interface would stand still
+    else if (cmd == "close") engine::closeSession(engine::activeSession());
     else if (cmd == "qlist")
     {
       static const char * names[] = { "waiting", "connecting", "active", "suspended", "done", "failed", "cancelled" };

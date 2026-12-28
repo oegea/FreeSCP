@@ -1882,4 +1882,12 @@ Found on the way:
   nearly always; see the comment in `queueAdd`.
 - ThreadSanitizer (`-fsanitize=thread`, bridge CLI, all protocols, three transfers and browsing): what is
   left are upstream's plain flags (`FTerminated`, `AnySession`, `m_bSslInitialized`, statuses).
-- Tests: `e2e-features.sh` section **queue** (36 checks).
+- An independent code review found nine defects the green tests had missed; all fixed, the ones marked * were
+  reproduced first: * two different files queued for one target were mixed (2.9 MB of one inside the other,
+  reported "done"): not queued now, with a message; * a hanging network froze the interface (timed questions
+  were waited out on its thread); * two files that cannot be replaced were tried for ever; a finished
+  download made the interface wait for a running search; a lost session's error came back with each
+  finished file; panels not read again after a partly failed or cancelled transfer, or when another job
+  was running; quitting right after closing a tab did not wait for its transfers; cancelling at the moment
+  an item starts or ends (guarded patch in `Queue.cpp`).
+- Tests: `e2e-features.sh` section **queue** (41 checks).

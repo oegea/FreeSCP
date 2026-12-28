@@ -435,6 +435,9 @@ int activeSession();                // index of the active session (-1 if none)
 // A number that identifies the active session for as long as its tab exists (the index changes when
 // another tab is closed; a reconnect keeps the id). 0 if there is no session.
 int activeSessionId();
+// The same without waiting for the engine, which a job on another thread may hold for long. UI thread.
+int shownSessionId();
+bool engineFree();                  // nothing holds the engine now: a call would not wait
 int sessionIdAt(int i);             // the id of tab i
 std::string sessionLabel(int i);    // "user@host" for tab i
 void switchSession(int i);          // make session i active (subsequent remote calls target it)
@@ -463,6 +466,9 @@ bool queueSupported();
 // Adds transfers of the active session, one item each: local paths, or names of entries of the current
 // remote directory. The transfer settings are taken as they are now. Returns their ids, or none.
 std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, bool move, std::string * error = nullptr);
+// Which of these transfers would write to (or read) what an unfinished one is still writing: two
+// connections writing one file would mix them - the second even "resumes" the first one's partial file.
+std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> & sources, const std::string & targetDir);
 // All items in queue order, finished ones included until queueRemove. To be called regularly: it also
 // answers what a transfer asks (as an unattended one: errors skip the file and are reported here).
 std::vector<QueueItem> queueItems();
