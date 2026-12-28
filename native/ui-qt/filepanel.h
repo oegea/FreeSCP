@@ -37,6 +37,7 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QSplitter>
+#include <QSet>
 #include <QStackedWidget>
 #include <QStandardItemModel>
 #include <QStyle>
@@ -426,6 +427,17 @@ public:
     updateStatus();
     if (onStatusChanged) onStatusChanged();
   }
+  // An operation on this entry of `dir` has succeeded: WinSCP takes it out of the selection at once
+  // (VisualiseOperationFinished), so what stays selected is what has not been done. Nothing happens
+  // if the panel shows another directory by now.
+  void operationDone(const QString & dir, const QString & name) {
+    QItemSelectionModel * sm = FView->selectionModel();
+    if (!sm || dir != FPath) return;
+    const std::string n = s8(name);
+    for (int r = 0; r < (int)FEntries.size(); ++r)
+      if (!FEntries[r].isParent && FEntries[r].name == n)
+      { sm->select(FModel->index(r, 0), QItemSelectionModel::Deselect | QItemSelectionModel::Rows); return; }
+  }
   // Entry metadata by name (nullptr if not in the current listing).
   const engine::DirEntry * entryNamed(const QString & name) const {
     std::string n = s8(name);
@@ -636,6 +648,17 @@ public:
   // Selected items including directories (excludes ".."); used by copy/move/delete which the
   // engine handles recursively for folders.
   QStringList selectedItems() const { return selected(true); }
+  // What a command works on: the selection or, when nothing is selected, the focused entry (WinSCP's
+  // TCustomDirView::OperateOnFocusedFile). Never "..".
+  QStringList operandItems() const { return operands(true); }
+  QStringList operandFiles() const { return operands(false); }
+  QStringList operands(bool includeDirs) const
+  {
+    if (!selectedItems().isEmpty()) return selected(includeDirs);
+    const int r = FView->currentIndex().row();
+    if (r < 0 || r >= (int)FEntries.size() || FEntries[r].isParent || (FEntries[r].isDir && !includeDirs)) return QStringList();
+    return QStringList{ u8(FEntries[r].name) };
+  }
 
   QStringList selected(bool includeDirs) const
   {
@@ -764,7 +787,29 @@ public:
     byExt.insert(ext, t);
     return t;
   }
-  void refresh() { FNav = true; navigate(FPath); FNav = false; }
+  // Read the directory again; the selection and the focused entry stay (WinSCP's TCustomDirView.Reload).
+  void refresh() {
+    const QString dir = FPath;
+    QSet<QString> marked;
+    QString focused;
+    const auto nameAt = [this](int r) { return r >= 0 && r < (int)FEntries.size() ? u8(FEntries[r].name) : QString(); };
+    if (FView->selectionModel()) for (const auto & ix : FView->selectionModel()->selectedRows()) marked.insert(nameAt(ix.row()));
+    focused = nameAt(FView->currentIndex().row());
+    FNav = true; navigate(FPath); FNav = false;
+    QItemSelectionModel * sm = FView->selectionModel();
+    if (!sm || FPath != dir) return;
+    QItemSelection keep;
+    int focus = -1, first = -1;
+    for (int r = 0; r < (int)FEntries.size(); ++r) {
+      const QString n = u8(FEntries[r].name);
+      if (n == focused) focus = r;
+      if (marked.contains(n)) { keep.select(FModel->index(r, 0), FModel->index(r, FModel->columnCount() - 1)); if (first < 0) first = r; }
+    }
+    if (focus < 0) focus = first;
+    if (focus < 0) return;              // nothing of it is left: as after opening the directory
+    sm->select(keep, QItemSelectionModel::ClearAndSelect);
+    sm->setCurrentIndex(FModel->index(focus, 0), QItemSelectionModel::NoUpdate);
+  }
   // Norton-style: toggle selection of the current row, then move down one.
   void toggleSelectAndAdvance() {
     int row = FView->currentIndex().row();

@@ -42,6 +42,8 @@
 #   editors  Preferences > Editors: Add Editor, F4 in an external editor (a path with a blank, !.!), the
 #            remote copy uploaded again when the editor saves, masks, the associated application,
 #            an editor that cannot be started, the page rendered
+#   selection a transferred file is no longer selected, a failed one still is (WinSCP); refresh keeps the
+#            selection; with nothing selected a command works on the focused file
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -56,7 +58,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -1811,6 +1813,65 @@ if want endurance; then
     export WINSCP_INI="$W/engine.ini"
     fwdstop
   else skip "endurance: python3 needed for the test forwarder"; fi
+  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+if want selection; then
+  echo "== selection: what a transfer leaves selected (offscreen)"
+  GO="$W/gui.out"
+  export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  SFTPAC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  # marked <side> [n] : the selected names in the n-th listing printed for that panel
+  marked() { awk -v side="$1" -v want="${2:-1}" '/^\[/{p=0} $0 ~ "^\\[panel " side {p=(++n==want)} p && /^  \*/{print $2}' "$GO" | tr '\n' ','; }
+  defaults delete com.winscp-native-port-test.WinSCP >/dev/null 2>&1; rm -rf "$HOME/.config/WinSCP-native-port-test" 2>/dev/null
+  SL="$W/sel"; SR="$DATA/sshhome/e2e-sel"; SF="$DATA/ftphome/e2e-sel"
+  selfresh() {   # local: a, b, bad (unreadable), dir/, other; remote: r1, r2, rbad (unreadable)
+    chmod -R u+rwX "$SL" "$SR" "$SF" 2>/dev/null; rm -rf "$SL" "$SR" "$SF"; mkdir -p "$SL/dir" "$SR" "$SF"; chmod 777 "$SR" "$SF"
+    echo a > "$SL/a.txt"; echo b > "$SL/b.txt"; echo x > "$SL/bad.txt"; echo d > "$SL/dir/d.txt"; echo o > "$SL/other.log"; chmod 000 "$SL/bad.txt"
+    echo 1 > "$SR/r1.txt"; echo 2 > "$SR/r2.txt"; echo 3 > "$SR/rbad.txt"; chmod 000 "$SR/rbad.txt"
+  }
+  N="nav|left|$SL;nav|right|/config/e2e-sel"
+
+  selfresh; gui $SFTPAC WINSCP_UITEST="$N;select|left|a.txt;print|left;xfer|left;waitidle;print|left"
+  chk "one uploaded file is deselected" "[ \"\$(marked left 1)\" = 'a.txt,' ] && [ -z \"\$(marked left 2)\" ] && cmp -s $SL/a.txt $SR/a.txt"
+  selfresh; gui $SFTPAC WINSCP_UITEST="$N;select|left|*.txt,dir;xfer|left;waitidle;print|left"
+  chk "parallel upload: files and a folder are deselected, the failed file stays selected" \
+      "[ \"\$(marked left)\" = 'bad.txt,' ] && cmp -s $SL/b.txt $SR/b.txt && cmp -s $SL/dir/d.txt $SR/dir/d.txt"
+  selfresh; echo x > "$SL/dir/dbad.txt"; chmod 000 "$SL/dir/dbad.txt"; gui $SFTPAC WINSCP_UITEST="$N;select|left|dir;xfer|left;waitidle;print|left"
+  chk "a folder with a file that failed stays selected" "[ \"\$(marked left)\" = 'dir/,' ] && cmp -s $SL/dir/d.txt $SR/dir/d.txt"
+  selfresh; gui $SFTPAC WINSCP_UITEST="$N;select|right|r*.txt;xfer|right;waitidle;print|right"
+  chk "parallel download: the failed file stays selected" "[ \"\$(marked right)\" = 'rbad.txt,' ] && [ -f $SL/r1.txt ] && [ -f $SL/r2.txt ]"
+  selfresh; gui WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp WINSCP_UITEST="nav|left|$SL;nav|right|/home/winscp/e2e-sel;select|left|*.txt;xfer|left;waitidle;print|left"
+  chk "FTP (one connection): the same" "[ \"\$(marked left)\" = 'bad.txt,' ] && [ -f $SF/a.txt ] && [ -f $SF/b.txt ]"
+  selfresh; gui WINSCP_UITEST="nav|left|$SL;nav|right|$W/dl;select|left|*.txt;xfer|left;waitidle;print|left"
+  chk "local copy: the same" "[ \"\$(marked left)\" = 'bad.txt,' ] && [ -f $W/dl/a.txt ]"
+
+  selfresh; gui $SFTPAC WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="$N;select|left|*.txt;move|left;waitidle;print|left"
+  chk "move: the moved files are gone, the failed one is still there and selected" \
+      "[ \"\$(marked left)\" = 'bad.txt,' ] && [ ! -e $SL/a.txt ] && [ -f $SR/a.txt ] && [ -e $SL/bad.txt ]"
+
+  selfresh; rm -f "$SL/bad.txt"; head -c 900000 /dev/urandom > "$SL/z.txt"
+  gui WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp WINSCP_UITEST="setxfer|speed=150;nav|left|$SL;nav|right|/home/winscp/e2e-sel;select|left|*.txt;xfer|left;wait|2500;print|left;cancelxfer;waitidle;print|left;setxfer|defaults=1"
+  chk "each file is deselected as soon as it is done, not at the end" "[ \"\$(marked left 1)\" = 'z.txt,' ]"
+  chk "a cancelled file stays selected" "[ \"\$(marked left 2)\" = 'z.txt,' ]"
+
+  selfresh; gui $SFTPAC WINSCP_UITEST="$N;select|left|a.txt;xfer|left;nav|left|$SL/dir;select|left|*;waitidle;print|left"
+  chk "another directory opened meanwhile: its selection is left alone" "[ \"\$(marked left)\" = 'd.txt,' ]"
+
+  selfresh; gui WINSCP_UITEST="nav|left|$SL;select|left|*.txt;refresh|left;print|left"
+  chk "refresh keeps the selection" "[ \"\$(marked left)\" = 'a.txt,b.txt,bad.txt,' ]"
+
+  # after the transfer nothing is selected: F5 again works on the focused file
+  selfresh; gui $SFTPAC WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="$N;focus|left|b.txt;print|left;copy|left;waitidle;print|left"
+  chk "Copy with nothing selected transfers the focused file, and only that" "[ -z \"\$(marked left 1)\" ] && cmp -s $SL/b.txt $SR/b.txt && [ ! -e $SR/a.txt ]"
+  selfresh; printf '1\n2\n3\n4\n' > "$SL/b.txt"; gui $SFTPAC WINSCP_UITEST="$N;focus|left|b.txt;refresh|left;edit|left;editinfo"
+  chk "Edit with nothing selected opens the focused file, also after a refresh" "ghas '^\\[editor\\] .* lines=5 '"
+  selfresh; gui WINSCP_UITEST="nav|left|$SL;focus|left|..;delete|left;print|left"
+  chk "the parent directory is never operated on" "[ -e $SL/a.txt ] && [ -e $SL/dir/d.txt ] && [ -e $SL/other.log ]"
+  chmod -R u+rwX "$SL" "$SR" 2>/dev/null; rm -rf "$SL" "$SR" "$SF"
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 

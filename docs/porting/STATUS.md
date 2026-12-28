@@ -1736,3 +1736,30 @@ Same pipeline as 0.6.0 (workflows started by hand on `main`, then the tag).
   keychain section above); the 0.6.0 -> 0.7.0 migration with the installed 0.6.0.
 - Release notes say: going back to 0.6.0 shows the sites without their passwords.
 - Website (`gh-pages`): version strings.
+
+## Transferred files are deselected (GitHub issue #3, 2026-12-28)
+As WinSCP does (`VisualiseOperationFinished`), always - WinSCP has no option for it.
+- Each file or folder leaves the source panel's selection as soon as its transfer succeeds; what
+  failed or was cancelled stays selected (a folder too, when one file in it failed). Upload,
+  download, local copy, move, drag between the panels; serial and parallel connections.
+- **With nothing selected a command works on the focused entry** (`OperateOnFocusedFile`), never on
+  "..": without it F5 twice on the same file would have stopped working. Copy, Move, Duplicate,
+  Move To, Delete, Rename, Properties, Open, Edit, Compare Files, Copy Path and the context menu.
+- **Refresh keeps the selection and the focused entry** (`TCustomDirView.Reload`), also after a move
+  that failed in part and after a reconnect in the same directory.
+- Delete asks with WinSCP's texts: the file's name for one, the number for several. Message boxes
+  show plain text (a file name is never read as markup).
+- Tests: `e2e-features.sh` section **selection** (14 checks); app UI-test commands `focus`,
+  `refresh`, `move`, `cancelxfer`.
+- Verified (2026-12-28):
+
+  | Platform | unit | `e2e-ssh.sh` | `e2e-features.sh` |
+  |---|---|---|---|
+  | macOS arm64 | 5/5 | ALL OK | 667/667 |
+  | macOS x86-64 (Rosetta, universal build) | 5/5 | - | 667/667 (one agent check failed once, see below) |
+  | Linux arm64 (Docker) | 5/5 | ALL OK | 642 + 3 skipped (2 no `docker exec`, keychain: macOS only) |
+  | Linux amd64 (Docker, emulated) | 5/5 | ALL OK | 642 + 3 skipped (same) |
+
+  The sections were run in two groups at the same time against the same servers. That made one agent
+  login fail once: sshd refused the key ("bad ownership or modes for directory /config") while the
+  other group was working in that home directory. Alone, the section passed 5 times out of 5.

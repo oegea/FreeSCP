@@ -36,6 +36,9 @@ that keeps the file's encoding / byte-order mark / line endings, with find & rep
 converted for OpenSSH) and jump host, in a single Terminal window · **Advanced Site Settings >
 Directories** (remote / local directory the session opens in).
 
+✅ Added 2026-12-28 (GitHub issue #3): **transferred files are deselected**, failed ones stay selected ·
+commands work on the **focused file** when nothing is selected · refresh keeps the selection.
+
 ## High value, next
 - 🟡 **Drag OUT of folders** — drag-out works for files; remote *directories* aren't exported yet
   (needs recursive temp download or macOS file promises).

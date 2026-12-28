@@ -50,6 +50,7 @@ inline QMessageBox::StandardButton appMessage(
   }
   QMessageBox box(parent);
   box.setWindowTitle(title);
+  box.setTextFormat(Qt::PlainText);      // file names and server messages are never markup
   box.setText(text);
   box.setStandardButtons(buttons);
   if (def != QMessageBox::NoButton) box.setDefaultButton(def);

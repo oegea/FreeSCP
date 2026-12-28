@@ -575,7 +575,8 @@ int main(int argc, char ** argv)
         log("Reconnected. Remote directory: " + u8(cr.currentDir));
         if (tabBar->currentIndex() >= 0) { tabBar->setTabIcon(tabBar->currentIndex(), QIcon()); tabBar->setTabToolTip(tabBar->currentIndex(), QString()); }
         readSessionStatus(); refreshPanelRoles();
-        right->navigate(where.isEmpty() ? u8(cr.currentDir) : where);
+        if (dir.isEmpty() && !where.isEmpty()) right->refresh();      // the same listing: what is selected stays selected
+        else right->navigate(where.isEmpty() ? u8(cr.currentDir) : where);
         window.statusBar()->showMessage("Reconnected");
         ok = true;
         break;
@@ -704,6 +705,8 @@ int main(int argc, char ** argv)
           else r = srcRemote ? engine::downloadFromRemote(src, dstDir, &err) : engine::uploadToRemote(src, dstDir, &err);
           if (r && isMove) r = srcRemote ? engine::remoteDelete(names[i], &err) : engine::localDelete(srcDir, names[i], &err);
           bool cancelled = cancel->load();
+          if (r && !cancelled)      // done: no longer selected; what failed or was cancelled stays selected
+            QMetaObject::invokeMethod(&window, [from, srcDir, name = names[i]]{ from->operationDone(u8(srcDir), u8(name)); }, Qt::QueuedConnection);
           markDone(rowVal, cancelled ? "cancelled" : (r ? "done" : ("failed" + (err.empty() ? QString() : (": " + u8(err))))), r && !cancelled);
           if (r && !cancelled) okCount->fetch_add(1);
         }
@@ -1091,7 +1094,7 @@ int main(int argc, char ** argv)
   };
   auto doCopy = [&] {
     FilePanel * dst = (active == left) ? right : left;
-    QStringList files = active->selectedItems();
+    QStringList files = active->operandItems();
     if (files.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
     if (active->isRemote() && dst->isRemote())
     { appMessage(&window, "Copy", "Remote-to-remote copy is not supported yet."); return; }
@@ -1110,7 +1113,7 @@ int main(int argc, char ** argv)
   };
   auto doMove = [&] {
     FilePanel * dst = (active == left) ? right : left;
-    QStringList files = active->selectedItems();
+    QStringList files = active->operandItems();
     if (files.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
     if (active->isRemote() && dst->isRemote())
     { appMessage(&window, "Move", "Remote-to-remote move is not supported yet."); return; }
@@ -1194,7 +1197,7 @@ int main(int argc, char ** argv)
 
   // Copy the selected entries' full path(s) to the clipboard (and, for remote, an sftp:// URL).
   auto doCopyPath = [&] {
-    QStringList sel = active->selectedItems(); if (sel.isEmpty()) return;
+    QStringList sel = active->operandItems(); if (sel.isEmpty()) return;
     QStringList paths;
     for (const QString & f : sel) {
       QString full = active->path() + (active->path().endsWith('/') ? "" : "/") + f;
@@ -1208,7 +1211,7 @@ int main(int argc, char ** argv)
   static QString scriptedRename;   // WINSCP_UITEST "rename|<side>|<new name>": the name typed
   auto doRename = [&] {
     if (busy()) return;
-    QStringList sel = active->selectedItems();
+    QStringList sel = active->operandItems();
     if (sel.size() != 1) { window.statusBar()->showMessage("Select exactly one item to rename"); return; }
     bool okIn = !scriptedRename.isEmpty();
     QString nn = okIn ? scriptedRename : QInputDialog::getText(&window, "Rename", "New name:", QLineEdit::Normal, sel.first(), &okIn);
@@ -1222,9 +1225,10 @@ int main(int argc, char ** argv)
   };
   auto doDelete = [&] {
     if (busy()) return;
-    QStringList sel = active->selectedItems();
+    QStringList sel = active->operandItems();
     if (sel.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
-    if (gConfirmDelete && appMessage(&window, "Delete", QString("Delete %1 item(s)?").arg(sel.size()),
+    if (gConfirmDelete && appMessage(&window, "Delete", sel.size() == 1 ? QString("Are you sure you want to delete file '%1'?").arg(sel.first())
+                                                                   : QString("Are you sure you want to delete %1 selected files?").arg(sel.size()),
                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
     engine::logLine("[ui] doDelete: " + std::to_string(sel.size()) + " item(s) remote=" + (active->isRemote() ? "1" : "0") + " in '" + s8(active->path()) + "'");
     int ok = 0; std::string err, lastErr;
@@ -1241,7 +1245,7 @@ int main(int argc, char ** argv)
   auto doProps = [&] {
     if (active->isRemote() && busy()) return;
     FilePanel * panel = active;
-    const QStringList sel = panel->selectedItems();
+    const QStringList sel = panel->operandItems();
     if (sel.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
     PropsRequest rq;
     rq.names = sel; rq.location = panel->path(); rq.remote = panel->isRemote();
@@ -1335,7 +1339,7 @@ int main(int argc, char ** argv)
     const bool canHard = !panel->isRemote() || engine::remoteCapable(C::HardLink);
     if (!canSym && !canHard) { appMessage(&window, "Add Link", "The server does not support links."); return; }
     QString name, target; bool symbolic = canSym;
-    const QStringList sel = panel->selectedItems();
+    const QStringList sel = panel->operandItems();
     if (sel.size() == 1) target = sel.first();     // WinSCP: the link points to the selected file
     if (!showLinkDialog(&window, name, target, symbolic, canSym, canHard)) return;
     createLink(panel, name, target, symbolic);
@@ -1372,7 +1376,7 @@ int main(int argc, char ** argv)
   auto doCopyOrMoveWithin = [&](bool move) {
     if (busy()) return;
     FilePanel * panel = active;
-    const QStringList sel = panel->selectedItems();
+    const QStringList sel = panel->operandItems();
     if (sel.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
     if (panel->isRemote() && !engine::remoteCapable(move ? engine::Capability::RemoteMove : engine::Capability::RemoteCopy))
     { appMessage(&window, move ? "Move" : "Duplicate", move ? "The server does not support moving files." : "The server does not support duplicating files."); return; }
@@ -1414,7 +1418,7 @@ int main(int argc, char ** argv)
   };
   auto doOpen = [&] {
     if (active->isRemote() && busy()) return;
-    QStringList sel = active->selectedFiles();
+    QStringList sel = active->operandFiles();
     if (sel.size() != 1) { window.statusBar()->showMessage("Select one file to open"); return; }
     QString f = sel.first();
     const QString localPath = fileForOutside(f, "Open");
@@ -1456,7 +1460,7 @@ int main(int argc, char ** argv)
   static QList<QPointer<EditorWindow>> editors;      // open editor windows (the scripted checks address the last one)
   auto doEdit = [&] {
     if (active->isRemote() && busy()) return;
-    QStringList sel = active->selectedFiles();
+    QStringList sel = active->operandFiles();
     if (sel.size() != 1) { window.statusBar()->showMessage("Select one file to edit"); return; }
     QString f = sel.first();
     // Preferences > Editors: the first editor whose mask matches (none: the internal one)
@@ -1705,7 +1709,7 @@ int main(int argc, char ** argv)
   static int compareSeq = 0;
   auto doCompareFiles = [&]() -> QString {
     FilePanel * other = (active == left) ? right : left;
-    QStringList sel = active->selectedFiles();
+    QStringList sel = active->operandFiles();
     if (sel.size() != 1) { QString m = "Select one file to compare."; window.statusBar()->showMessage(m); return m; }
     QString mine = sel.first(), theirs;
     const engine::DirEntry * same = other->entryNamed(mine);
@@ -1751,20 +1755,20 @@ int main(int argc, char ** argv)
     QObject::connect(panel->view(), &QWidget::customContextMenuRequested, [&, panel](const QPoint & pos) {
       active = panel; panel->onActivated();
       FilePanel * other = (panel == left) ? right : left;
-      const bool any = !panel->selectedItems().isEmpty();
+      const bool any = !panel->operandItems().isEmpty();
       QMenu menu;
       auto add = [&](const QString & icon, const QString & text, const std::function<void()> & fn, bool enabled = true) {
         QAction * a = menu.addAction(appIcon(icon), text, fn); a->setEnabled(enabled); return a;
       };
-      add("open", "Open\tF3", ctxOpen, panel->selectedFiles().size() == 1);
-      add("edit", "Edit\tF4", ctxEdit, panel->selectedFiles().size() == 1);
+      add("open", "Open\tF3", ctxOpen, panel->operandFiles().size() == 1);
+      add("edit", "Edit\tF4", ctxEdit, panel->operandFiles().size() == 1);
       menu.addSeparator();
       add(panel->isRemote() ? "download" : (other->isRemote() ? "upload" : "copy"),
           panel->isRemote() ? "Download\xE2\x80\xA6\tF5" : (other->isRemote() ? "Upload\xE2\x80\xA6\tF5" : "Copy\xE2\x80\xA6\tF5"), doCopy, any);
       add("duplicate", "Duplicate\xE2\x80\xA6\tShift+F5", [&]{ doCopyOrMoveWithin(false); }, any);
       add("move", "Move To\xE2\x80\xA6\tShift+F6", [&]{ doCopyOrMoveWithin(true); }, any);
       add("delete", "Delete\tF8", doDelete, any);
-      add("rename", "Rename\tF2", doRename, panel->selectedItems().size() == 1);
+      add("rename", "Rename\tF2", doRename, panel->operandItems().size() == 1);
       menu.addSeparator();
       QMenu * mNew = menu.addMenu(appIcon("newfile"), "New");
       mNew->addAction(appIcon("newfile"), "File\xE2\x80\xA6\tShift+F4", ctxNewFile);
@@ -1772,7 +1776,7 @@ int main(int argc, char ** argv)
       mNew->addAction(appIcon("link"), "Link\xE2\x80\xA6\tCtrl+Alt+F6", doNewLink);
       menu.addSeparator();
       add("copy", "Copy Path to Clipboard\tCtrl+Shift+C", doCopyPath, any);
-      add("compare", "Compare Files", [&]{ doCompareFiles(); }, panel->selectedFiles().size() == 1);
+      add("compare", "Compare Files", [&]{ doCompareFiles(); }, panel->operandFiles().size() == 1);
       add("find", "Calculate Directory Sizes", doCalcSizes);
       menu.addSeparator();
       add("properties", "Properties\tF9", doProps, any);
@@ -2530,6 +2534,8 @@ int main(int argc, char ** argv)
     startTransfer(from, to, from->selectedItems(), false);
   };
   uiCmd["copy"] = [&](const QStringList & a) { (a.value(0) == "right" ? right : left)->onActivated(); doCopy(); };   // F5 with its dialog
+  uiCmd["move"] = [&](const QStringList & a) { (a.value(0) == "right" ? right : left)->onActivated(); doMove(); };   // F6 with its dialog
+  uiCmd["cancelxfer"] = [&](const QStringList &) { btnCancel->click(); };   // the queue's Cancel button
   // The Login dialog pre-filled from the WINSCP_AUTOCONNECT / WINSCP_AC_* variables; connects if accepted.
   uiCmd["loginpreset"] = [&](const QStringList &) {
     engine::ConnectOptions o; optionsFromEnv(o);
@@ -2722,6 +2728,11 @@ int main(int argc, char ** argv)
     FilePanel * pn = (a.value(0) == "right" ? right : left);
     pn->view()->clearSelection(); pn->selectByMask(a.value(1, "*"), true);
   };
+  uiCmd["focus"] = [&](const QStringList & a) {    // focus|left|a.txt : the focused entry, nothing selected
+    FilePanel * pn = side(a.value(0));
+    pn->selectNames({ a.value(1) }); pn->clearSelection();
+  };
+  uiCmd["refresh"] = [&](const QStringList & a) { side(a.value(0))->refresh(); };
   uiCmd["print"] = [&](const QStringList & a) {    // print|left : the panel's listing, for assertions
     FilePanel * pn = (a.value(0) == "right" ? right : left);
     fprintf(stdout, "[panel %s] %s\n", a.value(0).toUtf8().constData(), pn->path().toUtf8().constData());
