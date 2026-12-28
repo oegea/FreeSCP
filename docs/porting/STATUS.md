@@ -1832,3 +1832,16 @@ Verified (2026-12-28), WinSCP 6.7.2 + engine fixes (`a8d3efcd3`) and custom comm
 | macOS x86-64 (Rosetta) | 5/5 | ALL OK | 624/624 | 55/55 | 34/34 | - |
 | Linux arm64 (Docker) | 5/5 | ALL OK | 594 + 5 skipped | 55/55 | 34/34 | - |
 | Linux amd64 (Docker, emulated) | 5/5 | ALL OK | 594 + 5 skipped | 55/55 | 22 + 1 skipped | - |
+
+### Release v0.7.2 (2026-12-28)
+Same pipeline as 0.7.1 (workflows started by hand on `main`, then the tag).
+- CI on `main` and on the tag: macOS universal bundle; Linux x86-64 (native) unit 5/5, `e2e-ssh` ALL OK,
+  features 687 + 2 skipped (keychain, local network: macOS only) - the local custom commands, which
+  Docker's emulation cannot run, included; aarch64 unit + `e2e-ssh`.
+- macOS: CI bundle (0.7.2, x86_64 + arm64, OpenSSL 3.5.10) signed + notarized with `release-macos.sh 0.7.2`
+  (notary: Accepted; stapled). Signed app, natively and under Rosetta: `e2e-ssh.sh` ALL OK, a remote and
+  a local custom command, an upload. The zip downloaded back from GitHub: identical to the signed one,
+  0.7.2, `spctl` accepted (Notarized Developer ID), ticket validated, `codesign --verify --deep --strict` OK.
+- The bundle has only Qt's `cocoa` plugin: `e2e-features.sh` (offscreen) cannot run it.
+- Not tested: macOS's real local network question; a custom command's keyboard shortcut.
+- Website (`gh-pages`): version strings.
