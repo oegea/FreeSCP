@@ -1891,3 +1891,16 @@ Found on the way:
   was running; quitting right after closing a tab did not wait for its transfers; cancelling at the moment
   an item starts or ends (guarded patch in `Queue.cpp`).
 - Tests: `e2e-features.sh` section **queue** (41 checks).
+
+Verified (2026-12-29), commit `087c1c1d7`:
+
+| Platform | unit | `e2e-ssh.sh` | `e2e-features.sh` | adversarial |
+|---|---|---|---|---|
+| macOS arm64 | 5/5 | ALL OK | 761/761 | 89/89 |
+| macOS x86-64 (Rosetta) | 5/5 | ALL OK | 761/761 | - |
+| Linux arm64 (Docker) | 5/5 | ALL OK | 731 + 5 skipped | - |
+| Linux amd64 (Docker, emulated) | 5/5 | ALL OK | 719 + 6 skipped | - |
+
+One endurance check ("an upload cut midway") failed everywhere at first: it looked for a log line of the
+former transfers. The upload was complete and identical; the check was corrected and that section run again
+on all four (counted above).

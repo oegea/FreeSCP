@@ -1874,8 +1874,9 @@ if want endurance; then
     head -c 20000000 /dev/urandom > "$W/up/big.bin"; : > "$NLOG"
     ( sleep 7; fwd drop; sleep 2; fwd 127.0.0.1:2223 ) & BG=$!
     gui $FAC WINSCP_IDLE_MS=300 WINSCP_UITEST="endurance|1000|3000|60000|0;setxfer|speed=400;nav|left|$W/up;nav|right|/config/e2e-endur;select|left|big.bin;xfer|left;waitidle;setxfer|speed=0"; wait $BG
-    chk "an upload cut midway reconnects after 'Reconnect after' and completes intact" \
-        "grep -q 'timed query' $NLOG && cmp -s $W/up/big.bin $EN/big.bin"
+    # the queue's connection and the session's own are cut, and each logs in again by itself
+    chk "an upload cut midway reconnects and completes intact" \
+        "grep -q 'session 0 lost' $NLOG && grep -q 'Transferred 1/1' $NLOG && cmp -s $W/up/big.bin $EN/big.bin"
     gui WINSCP_UITEST="setxfer|speed=0"
     rm -rf "$EN"
     chk "no engine call from inside the interface while the engine waits" "noreentry"
