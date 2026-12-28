@@ -13,7 +13,7 @@
 set -euo pipefail
 
 QT_VERSION="${QT_VERSION:-6.8.3}"
-OPENSSL_VERSION="${OPENSSL_VERSION:-3.5.9}"      # same series as the headers vendored in libs/openssl
+OPENSSL_VERSION="${OPENSSL_VERSION:-3.5.10}"      # same series as the headers vendored in libs/openssl
 MACOS_MIN="${MACOS_MIN:-12.0}"
 
 NATIVE="$(cd "$(dirname "$0")/.." && pwd)"

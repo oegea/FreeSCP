@@ -1087,7 +1087,7 @@ const wchar_t * winscp_lookup_resstr(int id)
     {1921, L"Display license"},
     {1922, L"Toolbar2000 library %s"},
     {1923, L"Copyright \u00a9 Jordan Russell"},
-    {1924, L"https://jrsoftware.org/tb2kdl.php"},
+    {1924, L"https://jrsoftware.org/toolbar2000"},
     {1925, L"TBX library %s"},
     {1926, L"Copyright \u00a9 Alex A. Denisov and contributors"},
     {1927, L"https://github.com/plashenkov/TBX"},

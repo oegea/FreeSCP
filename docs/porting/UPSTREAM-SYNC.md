@@ -8,11 +8,11 @@ later upstream changes in safely.
 
 | | |
 |---|---|
-| **Upstream commit** | `b56534410` — `Issue 2492 – Failure when SCP upload fails` (= tag `6.7.1` + 15 post-release commits) |
-| Upstream version | WinSCP **6.7.1** (stable) plus the fixes for issues 2482–2485, 2487, 2489, 2492 |
-| Author / date | Martin Přikryl — 2026-11-23 |
-| Merged into the port | 2026-11-25, merge of `winscp/master` (the previous one: `8e38711ad`, 2026-11-13) |
-| Bundled libraries at this base | PuTTY 0.85 · neon 0.37.1 · Expat 2.10.0 · OpenSSL 3.5.9 (vendored copy; the native build links the system/Homebrew OpenSSL 3) |
+| **Upstream commit** | `75955d70a` — `Issue 2509 – Increase maximum username length` (= tag `6.7.2` + 2 commits) |
+| Upstream version | WinSCP **6.7.2** (stable) |
+| Author / date | Martin Přikryl — 2026-12-26 |
+| Merged into the port | 2026-12-28, merge of `winscp/master` (the previous one: 2026-11-25) |
+| Bundled libraries at this base | PuTTY 0.85 · neon 0.37.1 · Expat 2.11.0 · OpenSSL 3.5.10 (vendored copy; the native build links the system/Homebrew OpenSSL 3, the macOS bundle its own static build of the same version: `deps-macos.sh`) |
 | Upstream repo | https://github.com/winscp/winscp (official mirror) — remote `winscp` |
 
 History of bases:
@@ -23,6 +23,7 @@ History of bases:
 | `82e192fff` | 2026-11-13 | 737 upstream commits (6.5.x → 6.6 → 6.7.1). Triage and the port adaptation it needed are in the merge commit message of `8e38711ad`. |
 
 | `b56534410` | 2026-11-25 | 9 upstream commits, 3 of them in the engine: Issue 2492 (SCP upload failure), Issue 2487 (failed configuration save; replaced our destructor patch, needed a new guard - see UPSTREAM-PATCHES.md), a double free in `FtpControlSocket.cpp`. `winscp/dev` (6.8, unreleased) was NOT merged. |
+| `75955d70a` | 2026-12-28 | 21 upstream commits (6.7.2). 🔴 Issue 2500: FTPS data connections accepted any certificate. 🟠 SFTP: a failed write at the end of an upload was reported as success / the upload hung on a full disk (`b1f79369a`, issue 2498). OpenSSL 3.5.10, Expat 2.11.0, OpenSSH import (issues 2493, 2494). One conflict: our guard in `HierarchicalStorage.cpp` (Issue 2487), kept. `winscp/dev` NOT merged. |
 
 Everything in `source/`, `libs/`, `dotnet/`, `deployment/` is WinSCP's; the port lives in `native/` +
 `docs/porting/`. The only edits inside `source/`/`libs/` are the small guarded patches listed in
@@ -57,7 +58,7 @@ When asked to "update to the latest WinSCP", follow this:
    git remote add winscp https://github.com/winscp/winscp.git
    git fetch winscp
    ```
-2. **Pick the target** upstream commit/tag, call it `$NEW`. Record the old base: `OLD=b56534410`.
+2. **Pick the target** upstream commit/tag, call it `$NEW`. Record the old base: `OLD=75955d70a`.
 3. **Get the diff that matters** — only the parts the port compiles (engine + vendored libs), not the
    Windows GUI/IDE/build files we don't use:
    ```sh

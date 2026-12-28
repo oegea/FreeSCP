@@ -1839,7 +1839,12 @@ bool TIniFileStorage::Flush()
             return Result;
           }
 #endif
-          throw EOSExtException(FMTLOAD((Exists ? WRITE_ERROR : CREATE_FILE_ERROR), (Storage)));
+          UnicodeString HelpKeyword;
+          if (Error == ERROR_ACCESS_DENIED)
+          {
+            HelpKeyword = HELP_INI_ACCESS_DENIED;
+          }
+          throw EOSExtException(FMTLOAD((Exists ? WRITE_ERROR : CREATE_FILE_ERROR), (Storage)), Error, HelpKeyword);
         }
       }
       else
