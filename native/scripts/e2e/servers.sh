@@ -110,6 +110,16 @@ if docker exec freescp-e2e-jump grep -q '^AllowTcpForwarding no' /config/sshd/ss
   docker restart freescp-e2e-jump >/dev/null
 fi
 
+# StrictModes off: Docker Desktop shows a shared directory as owned by whoever looked at it last, for
+# about a second. Another container reading the data directory was enough for sshd to refuse a good key
+# ("bad ownership or modes for directory /config").
+for c in freescp-e2e-sshd freescp-e2e-jump; do
+  for i in $(seq 1 30); do docker exec $c test -f /config/sshd/sshd_config 2>/dev/null && break; sleep 1; done
+  docker exec $c sh -c 'f=/config/sshd/sshd_config; grep -q "^StrictModes no" $f && exit 0
+    grep -v "^#*StrictModes" $f > /tmp/c && { echo "StrictModes no"; cat /tmp/c; } > $f; exit 3' >/dev/null 2>&1
+  [ $? -eq 3 ] && docker restart $c >/dev/null
+done
+
 # OpenSSH 9.8+ refuses a client for a while after a few failed logins ("penalty: failed
 # authentication"); the suite fails logins on purpose, many in a row. Off, where sshd knows the option.
 for c in freescp-e2e-sshd freescp-e2e-jump; do

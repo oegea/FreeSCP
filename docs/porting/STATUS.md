@@ -1760,9 +1760,10 @@ As WinSCP does (`VisualiseOperationFinished`), always - WinSCP has no option for
   | Linux arm64 (Docker) | 5/5 | ALL OK | 642 + 3 skipped (2 no `docker exec`, keychain: macOS only) |
   | Linux amd64 (Docker, emulated) | 5/5 | ALL OK | 642 + 3 skipped (same) |
 
-  The sections were run in two groups at the same time against the same servers. That made one agent
-  login fail once: sshd refused the key ("bad ownership or modes for directory /config") while the
-  other group was working in that home directory. Alone, the section passed 5 times out of 5.
+  One agent login failed once: the test sshd refused the key ("bad ownership or modes for directory
+  /config"). Cause (found later the same day): Docker Desktop shows a shared directory as owned by
+  whoever read it last, for about a second; a Linux test container was reading it. `servers.sh` now
+  sets `StrictModes no`.
 
 ### Release v0.7.1 (2026-12-28)
 Same pipeline as 0.7.0 (workflows started by hand on `main`, then the tag).
@@ -1820,4 +1821,14 @@ WinSCP's custom commands (`ui-qt/customcommands.{h,cpp}`, the engine side in `en
   Known and unchanged, as in WinSCP: in a *remote* command the engine escapes a pattern that is not
   directly between quotes less strictly (`"!.up"`: not the backtick, nor the quote).
 - Tests: `e2e-features.sh` section **custom** (34 checks). Not tested: pressing a command's keyboard shortcut.
-  Run so far on macOS arm64 only.
+  Under Docker's x86-64 emulation Qt cannot start processes (no `CLONE_PIDFD`): the local commands are
+  skipped there; native x86-64 is still to be run (CI).
+
+Verified (2026-12-28), WinSCP 6.7.2 + engine fixes (`a8d3efcd3`) and custom commands on top:
+
+| Platform | unit | `e2e-ssh.sh` | `e2e-features.sh` without agent, custom | agent | custom | adversarial |
+|---|---|---|---|---|---|---|
+| macOS arm64 | 5/5 | ALL OK | 624/624 | 55/55 | 34/34 | 89/89 |
+| macOS x86-64 (Rosetta) | 5/5 | ALL OK | 624/624 | 55/55 | 34/34 | - |
+| Linux arm64 (Docker) | 5/5 | ALL OK | 594 + 5 skipped | 55/55 | 34/34 | - |
+| Linux amd64 (Docker, emulated) | 5/5 | ALL OK | 594 + 5 skipped | 55/55 | 22 + 1 skipped | - |
