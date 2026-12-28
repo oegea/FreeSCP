@@ -1763,3 +1763,18 @@ As WinSCP does (`VisualiseOperationFinished`), always - WinSCP has no option for
   The sections were run in two groups at the same time against the same servers. That made one agent
   login fail once: sshd refused the key ("bad ownership or modes for directory /config") while the
   other group was working in that home directory. Alone, the section passed 5 times out of 5.
+
+### Release v0.7.1 (2026-12-28)
+Same pipeline as 0.7.0 (workflows started by hand on `main`, then the tag).
+- Before the tag: `e2e-adversarial.sh` 84/84 on macOS arm64; CI on `main`: macOS universal bundle,
+  Linux x86-64 unit 5/5, `e2e-ssh` ALL OK, features 644 + 1 skipped (keychain: macOS only);
+  aarch64 unit + `e2e-ssh`.
+- On the tag the aarch64 job failed once in `e2e-ssh.sh` ("unwritable INI ..."), a race in the
+  script: `echo | grep -q` under `pipefail` ("Broken pipe") turned a passed check into a failure.
+  60 of 60 such logins passed on Linux arm64; the job was run again on the same tag and passed. The
+  script now uses here-strings (after the tag; the released code is unchanged).
+- macOS: CI bundle (0.7.1, x86_64 + arm64) signed + notarized with `release-macos.sh 0.7.1`
+  (notary: Accepted; stapled). Signed app: `e2e-ssh.sh` ALL OK natively and under Rosetta. The zip
+  downloaded back from GitHub: identical to the signed one, 0.7.1, `spctl` accepted (Notarized
+  Developer ID), ticket validated, `codesign --verify --deep --strict` OK.
+- Website (`gh-pages`): version strings.

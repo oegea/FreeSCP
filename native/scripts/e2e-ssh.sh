@@ -32,6 +32,8 @@ echo a > "$WORK/tree/a.txt"; echo b > "$WORK/tree/sub dir/b ñ.txt"; echo c > "$
 
 FAILED=0
 check() { if [ "$2" = ok ]; then echo "  ok    $1"; else echo "  FAIL  $1"; FAILED=1; fi; }
+# (grep reads a here-string, not `echo | grep -q`: grep -q stops at the first match, and with pipefail
+# the "Broken pipe" of the echo behind it made a passed check fail now and then)
 fresh() { rm -rf /tmp/dl; mkdir -p /tmp/dl; }
 
 for MODE in SFTP SCP; do
@@ -41,10 +43,10 @@ for MODE in SFTP SCP; do
   run() { env WINSCP_INI="$WORK/harness.ini" ${EXTRA[@]+"${EXTRA[@]}"} "$@" ${RUN[@]+"${RUN[@]}"} "$H" "$HOST" "$PORT" "$USER_" "$PASS" 2>&1; }
 
   fresh; OUT="$(run WINSCP_XFER=1 WINSCP_OPS=1)"; RC=$?
-  { [ $RC -eq 0 ] && echo "$OUT" | grep -aq 'UPLOAD ok=1' && cmp -s /tmp/xfer-up.txt /tmp/dl/xfer-up.txt; } && r=ok || r=no
+  { [ $RC -eq 0 ] && grep -aq 'UPLOAD ok=1' <<<"$OUT" && cmp -s /tmp/xfer-up.txt /tmp/dl/xfer-up.txt; } && r=ok || r=no
   check "$MODE connect + upload/download round trip" $r
   [ $r = ok ] || echo "$OUT" | tail -15
-  { echo "$OUT" | grep -aq 'mkdir ok=1' && echo "$OUT" | grep -aq 'rename ok=1' && echo "$OUT" | grep -aq 'delete ok=1'; } && r=ok || r=no
+  { grep -aq 'mkdir ok=1' <<<"$OUT" && grep -aq 'rename ok=1' <<<"$OUT" && grep -aq 'delete ok=1' <<<"$OUT"; } && r=ok || r=no
   check "$MODE mkdir / rename / delete" $r
 
   fresh; run WINSCP_XFER=1 "WINSCP_XFER_FILE=$BIG" > "$WORK/out.txt"
@@ -58,15 +60,15 @@ done
 
 echo "== failure paths"
 OUT="$(${RUN[@]+"${RUN[@]}"} "$H" no-such-host.invalid 22 a b 2>&1)"; RC=$?
-{ [ $RC -eq 1 ] && echo "$OUT" | grep -aq 'does not exist'; } && r=ok || r=no
+{ [ $RC -eq 1 ] && grep -aq 'does not exist' <<<"$OUT"; } && r=ok || r=no
 check "unknown host -> readable error, exit 1" $r
 [ $r = ok ] || echo "$OUT" | tail -4
 OUT="$(${RUN[@]+"${RUN[@]}"} "$H" 127.0.0.1 1 a b 2>&1)"; RC=$?
-{ [ $RC -eq 1 ] && echo "$OUT" | grep -aqi 'refused'; } && r=ok || r=no
+{ [ $RC -eq 1 ] && grep -aqi 'refused' <<<"$OUT"; } && r=ok || r=no
 check "closed port -> 'refused', exit 1" $r
 [ $r = ok ] || echo "$OUT" | tail -4
 OUT="$(env WINSCP_INI=/nonexistent-dir/x.ini ${RUN[@]+"${RUN[@]}"} "$H" "$HOST" "$PORT" "$USER_" "$PASS" 2>&1)"; RC=$?
-{ [ $RC -eq 0 ] && echo "$OUT" | grep -aq 'CONNECTED'; } && r=ok || r=no
+{ [ $RC -eq 0 ] && grep -aq 'CONNECTED' <<<"$OUT"; } && r=ok || r=no
 check "unwritable INI does not abort the connection" $r
 
 echo "== Qt GUI ($QPA)"
