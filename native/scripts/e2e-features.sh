@@ -128,7 +128,14 @@ if want conn; then
   run port=2223 user=winscp "key=$K/k_enc" pass=keypass -- ls "parallel|$W/par.txt|/config"; chk "encrypted OpenSSH key + passphrase (+ upload over a parallel connection)" "[ $RC -eq 0 ]"
   run port=2223 user=winscp "key=$K/k_rsa_pem" -- ls;                          chk "RSA PEM key" "[ $RC -eq 0 ]"
   run port=2223 user=winscp "key=$K/k_enc" pass=wrong -- ls;                   chk "wrong passphrase -> clean failure" "[ $RC -eq 1 ]"
-  chk "no converted key left on disk" "[ \"\$(ls /tmp/.freescp-key-* 2>/dev/null | wc -l | tr -d ' ')\" = 0 ]"
+  keysleft() { find /tmp "$FREESCP_LOG_DIR" -maxdepth 1 \( -name '.key-*' -o -name '.freescp-key-*' \) 2>/dev/null | wc -l | tr -d ' '; }
+  chk "no converted key left on disk" "[ \"\$(keysleft)\" = 0 ]"
+  ( sleep 2; cp "$FREESCP_LOG_DIR"/.key-* "$W/convkey" 2>/dev/null ) & run port=2223 user=winscp agent=0 "key=$K/k_plain" -- "sleep|4"; wait $!
+  chk "while the session is open the converted key is encrypted" "grep -q '^Encryption: aes256' $W/convkey"
+  ( tmo 30 "$C" port=2223 user=winscp agent=0 "key=$K/k_plain" -- "sleep|20" >/dev/null 2>&1 & sleep 3
+    kill -9 "$(ls -A "$FREESCP_LOG_DIR" | sed -n 's/^\.key-\([0-9]*\)-.*/\1/p' | head -1)"; wait ) 2>/dev/null
+  L1="$(keysleft)"; run port=2223 user=winscp pass=winscp123 -- ls
+  chk "one left by a killed process ($L1) is deleted at the next start" "[ $L1 = 1 ] && [ \"\$(keysleft)\" = 0 ]"
 
   echo "== conn: UTF-8 file names over SCP (server shell locale is not UTF-8)"
   mkdir -p "$W/utf"; echo x > "$W/utf/añ ö 测试.txt"; rm -rf "$DATA/sshhome/e2e-utf"; mkdir -p "$DATA/sshhome/e2e-utf"
@@ -1832,6 +1839,15 @@ if want endurance; then
     chk "Cancel stops a connection to a server that does not answer, at once and without an error ($S1 s)" \
         "ghas 'Cancelling' && grep -q 'connect: cancelled by the user' $NLOG && ghas 'The connection was cancelled' && ! ghas '\\[dialog\\]' && [ $S1 -lt 12 ]"
 
+    echo "== endurance: an upload whose connection is cut goes on after the engine logs in again"
+    head -c 40000000 /dev/urandom > "$W/cut.bin"
+    for A in "pass=winscp123" "key=$K/k_plain"; do
+      python3 "$(dirname "$0")/e2e/cutfwd.py" 2151 2223 10000000 > "$W/cut.log" 2>&1 & CUT=$!; sleep 1
+      rm -f "$DATA/sshhome/cut.bin"; run port=2151 user=winscp agent=0 $A -- "put|$W/cut.bin|/config"
+      chk "logged in with ${A%%=*}: complete and identical" "[ $RC -eq 0 ] && grep -q CUT $W/cut.log && cmp -s $W/cut.bin $DATA/sshhome/cut.bin"
+      { kill $CUT; wait $CUT; } 2>/dev/null
+    done
+    rm -f "$DATA/sshhome/cut.bin" "$W/cut.bin"
     echo "== endurance: a broken session reconnects (WinSCP's Reconnect, pressed by itself)"
     ( sleep 6; fwd drop; sleep 2; fwd 127.0.0.1:2223 ) & BG=$!
     gui $FAC WINSCP_IDLE_MS=300 WINSCP_UITEST="endurance|5000|3000|60000|0;nav|right|/config/.ssh;wait|14000;print|right"; wait $BG
@@ -1947,6 +1963,10 @@ if want custom; then
     chk "$P: apply to directories, recursively" "[ $RC -eq 0 ] && [ \$(mt $CR/d/e/z.txt) -gt 1760000000 ] && [ \$(mt $CR/d) -gt 1760000000 ]"
     run $SSH proto=$P -- "ls|$CB" 'cc|cat "!"; ls /e2e-nope|names=a.txt' "ls|$CB"
     chk "$P: a command that fails: its message, its output, and the session goes on" "has 'FAIL cc' && has 'No such file' && has 'OUT a needle' && [ \$(grep -c 'OK   ls' $OUT) = 2 ]"
+  done
+  for KY in "key=$K/k_plain" "key=$K/k_enc pass=keypass" "key=$K/k_rsa_pem"; do
+    run port=2223 user=winscp agent=0 $KY -- 'cc|pwd'
+    chk "sftp, logged in with a private key ($(basename "${KY%% *}")): the shell session uses it too" "[ $RC -eq 0 ] && has 'OUT /config'"
   done
   run $FTP -- 'cc|pwd'; chk "ftp: no shell, no command" "has 'possible=0' && has 'FAIL cc'"
   run $SSH -- 'cc|echo !?open'; chk "a pattern that does not end is an error" "has 'FAIL cc'"

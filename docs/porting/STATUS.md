@@ -1845,3 +1845,22 @@ Same pipeline as 0.7.1 (workflows started by hand on `main`, then the tag).
 - The bundle has only Qt's `cocoa` plugin: `e2e-features.sh` (offscreen) cannot run it.
 - Not tested: macOS's real local network question; a custom command's keyboard shortcut.
 - Website (`gh-pages`): version strings.
+
+## Sessions opened with a private key: later logins failed (2026-12-28)
+An OpenSSH / PEM key is converted to PuTTY's format in a temporary file, which was deleted as soon as
+the session was open. Every login the engine makes by itself after that had no key:
+- **a remote custom command over SFTP** ("Access denied" when opening the shell session; 0.7.2);
+- **a transfer whose connection broke** never recovered (since the automatic reconnect, 0.6.0).
+Sites with a password, an ssh-agent or a `.ppk` file were not affected. Both reproduced with 0.7.2.
+- The converted file now lives as long as the session, in the private log directory (0600 in 0700),
+  **encrypted** (AES-256) with a random passphrase kept only in memory. It is deleted with the session; one
+  left by a crash is deleted at the next start.
+- Why it was missed: the tests of both features logged in with a password. New checks: conn +2,
+  custom +3, endurance +2 (`e2e/cutfwd.py` cuts an upload in the middle).
+- Verified: macOS arm64 and Linux arm64 (Docker), sections conn, agent, terminal, custom, endurance,
+  hostkey: all passed. Not run yet: macOS x86-64, Linux x86-64, the other sections.
+
+## Transfer queue: findings (2026-12-28)
+Next feature. The engine's own `TTerminalQueue` (`source/core/Queue.cpp`: a background connection per
+running item, suspend / resume, order, limits) is already compiled into the port and has never been
+used: connect it to the interface instead of writing another one.

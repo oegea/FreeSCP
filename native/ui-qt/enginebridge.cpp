@@ -32,6 +32,7 @@
 #include <cmath>
 #include <thread>
 #include <unistd.h>
+#include <sys/random.h>     // getentropy
 #include <sys/stat.h>
 #include <fcntl.h>
 extern "C" {
@@ -147,13 +148,20 @@ struct ConnParams { engine::ConnectOptions o; bool valid = false; bool interacti
 // One open session = one tab. The active session's members are reached via the g_terminal/g_sessionData/
 // g_password/g_lastParams macros below, so the ~70 existing call sites are unchanged. When no session
 // is active, AS() returns a static empty Sess (null term) so remoteConnected() is simply false.
+void RemoveTempKeys(std::vector<std::string> & temps)
+{
+  for (const std::string & t : temps) ::remove(t.c_str());   // never leave a converted key on disk
+  temps.clear();
+}
 struct Sess {
   std::unique_ptr<TTerminal> term;
   std::unique_ptr<TSessionData> data;
   UnicodeString password;
   ConnParams params;
   std::string label;
-  std::vector<std::string> tempKeys;   // converted private keys, removed once the session is open
+  std::vector<std::string> tempKeys;   // converted private keys (see PrepareKey), kept as long as the session:
+                                       // the engine logs in again by itself (a broken transfer, a shell session)
+  ~Sess() { RemoveTempKeys(tempKeys); }
   int autoAnswers = 0;                 // prompts answered without a user (headless), per connect
   bool lostReported = false;           // engine::idle() has reported this session lost
   std::string lostReason;              // ... and why
@@ -444,9 +452,26 @@ void GuiPump()
   }
 }
 
+// Converted keys of a process that is gone (it crashed, or was killed)
+void RemoveStaleKeys()
+{
+  std::error_code Ec;
+  for (const std::string & Dir : { LogDir(), std::string("/tmp") })
+    for (std::filesystem::directory_iterator I(Dir, Ec), End; !Ec && I != End; I.increment(Ec))
+    {
+      const std::string Name = I->path().filename().string();
+      int Pid = 0;
+      if (sscanf(Name.c_str(), ".key-%d-", &Pid) != 1 || Pid <= 0 || Pid == getpid()) continue;
+      struct stat St;
+      if (lstat(I->path().c_str(), &St) == 0 && S_ISREG(St.st_mode) && St.st_uid == getuid() && kill(Pid, 0) != 0 && errno == ESRCH)
+        unlink(I->path().c_str());
+    }
+}
+
 void EnsureEngineInited()
 {
   if (g_engineInited) return;
+  RemoveStaleKeys();
   ApplicationLog = new TApplicationLog();          // AppLog macro derefs this unguarded
   Configuration = new BridgeConfiguration();
   // Keep the engine's INI (cached host keys, ...) in the per-user config directory. Left to itself
@@ -493,11 +518,6 @@ std::int64_t SecondsOf(const TDateTime & dt)
   return (std::int64_t)std::llround(dt.Val() * 86400.0);
 }
 
-void RemoveTempKeys(std::vector<std::string> & temps)
-{
-  for (const std::string & t : temps) ::remove(t.c_str());   // never leave a converted key on disk
-  temps.clear();
-}
 
 // PuTTY's authentication only reads .ppk private keys; OpenSSH / ssh.com keys are converted to a
 // temporary .ppk (private to the user, removed after the connect). Returns the file to hand to the
@@ -509,16 +529,23 @@ UnicodeString PrepareKey(const std::string & keyFile, UnicodeString & passphrase
   if (kt == ktOpenSSHPEM || kt == ktOpenSSHNew || kt == ktSSHCom)
   {
     TPrivateKey * pk = LoadKey(kt, kf, passphrase);
-    char tmpl[] = "/tmp/.freescp-key-XXXXXX";
-    int fd = mkstemp(tmpl);                    // created 0600
-    if (fd >= 0) close(fd);
-    temps.push_back(tmpl);
-    try { SaveKey(ktSSH2, FromU8(tmpl), UnicodeString(), pk); }
+    // Encrypted, with a passphrase that exists only in this process: the file lives as long as the
+    // session, and one left behind by a crash is of no use to anybody (RemoveStaleKeys deletes it).
+    unsigned char secret[32];
+    if (getentropy(secret, sizeof(secret)) != 0) { FreeKey(pk); throw Exception(L"No random data for the converted key."); }
+    std::string hex;
+    for (unsigned char c : secret) { char h[3]; snprintf(h, sizeof(h), "%02x", c); hex += h; }
+    std::string name = (EnsurePrivateLogDir() ? LogDir() : std::string("/tmp")) + "/.key-" + std::to_string(getpid()) + "-XXXXXX";
+    int fd = mkstemp(&name[0]);                // created 0600
+    if (fd < 0) { FreeKey(pk); throw Exception(L"The converted key could not be stored."); }
+    close(fd);
+    temps.push_back(name);
+    try { SaveKey(ktSSH2, FromU8(name), FromU8(hex), pk); }
     catch (...) { FreeKey(pk); throw; }
     FreeKey(pk);
-    ::chmod(tmpl, 0600);
-    passphrase = UnicodeString();
-    return FromU8(tmpl);
+    ::chmod(name.c_str(), 0600);
+    passphrase = FromU8(hex);
+    return FromU8(name);
   }
   return kf;
 }
@@ -893,6 +920,7 @@ ConnectResult connect(const ConnectOptions & o)
     g_password = FromU8(o.password);
 
     g_sessionData.reset(new TSessionData(L""));
+    RemoveTempKeys(self->tempKeys);
     ConfigureSessionData(g_sessionData.get(), o, self->tempKeys);
     if (g_reconnectPin != nullptr)   // reconnecting: the server verified when the session was opened
     {
@@ -1021,7 +1049,6 @@ ConnectResult connect(const ConnectOptions & o)
     g_connecting = true;            // host-key / authentication prompts may fire inside Open() (UI thread)
     try { g_terminal->Open(); } catch (...) { g_connecting = false; throw; }
     g_connecting = false;
-    RemoveTempKeys(self->tempKeys);
     RememberVerifiedKeys(g_terminal.get(), self->params);
     r.ok = true;
     r.currentDir = ToU8(g_terminal->CurrentDirectory);
@@ -1334,6 +1361,7 @@ struct ParConn
   std::recursive_mutex mtx;            // serializes THIS connection only (parallelism across conns)
   std::function<bool(const engine::TransferProgress &)> sink;
   std::vector<std::string> tempKeys;
+  ~ParConn() { RemoveTempKeys(tempKeys); }
 };
 std::vector<std::unique_ptr<ParConn>> g_pool;
 std::mutex g_poolMtx;
@@ -1369,8 +1397,7 @@ int openParallelConnection(std::string * error)
       { if (cp->sink) { engine::TransferProgress tp; tp.file = ToU8(P.FileName); tp.transferred = P.TransferredSize; tp.total = P.TransferSize; tp.cps = (std::int64_t)P.CPS(); if (cp->sink(tp)) P.SetCancel(csCancel); } };
     c->term->OnShowExtendedException = [](TTerminal *, Exception * E, void *)
       { if (E != nullptr) { g_lastTransferError = ExceptionToU8(*E); LogLine("  engine error (parallel): " + g_lastTransferError); } };
-    try { c->term->Open(); } catch (...) { RemoveTempKeys(c->tempKeys); throw; }
-    RemoveTempKeys(c->tempKeys);
+    c->term->Open();
     g_pool.push_back(std::move(c));
     return (int)g_pool.size();   // handle = 1-based index
   }
