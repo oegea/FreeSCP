@@ -11,6 +11,7 @@
 #include "Configuration.h"
 #include "SessionData.h"
 #include "Terminal.h"
+#include "Queue.h"
 #include <StrUtils.hpp>
 #include "CopyParam.h"
 #include "Interface.h"
@@ -31,6 +32,8 @@
 #include <chrono>
 #include <cmath>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <unistd.h>
 #include <sys/random.h>     // getentropy
 #include <sys/stat.h>
@@ -1205,6 +1208,8 @@ bool sessionLost()
   return g_active >= 0 && g_active < (int)g_sess.size() && AS().params.valid && !(g_terminal && g_terminal->Active);
 }
 
+namespace { void RetireQueue(int session, std::unique_ptr<Sess> & old); }
+
 ConnectResult reconnect()
 {
   ENGINE_LOCK;
@@ -1223,6 +1228,7 @@ ConnectResult reconnect()
     std::unique_ptr<Sess> fresh = std::move(g_sess.back());
     g_sess.pop_back();
     fresh->id = g_sess[slot]->id;                // still the same tab
+    RetireQueue(fresh->id, g_sess[slot]);        // transfers in its queue go on over their own connections
     try { g_sess[slot] = std::move(fresh); }     // the lost session's terminal is destroyed here
     catch (...) { LogLine("reconnect: the old session did not close cleanly"); }
   }
@@ -1468,8 +1474,10 @@ void closeParallelConnections()
   g_pool.clear();
 }
 
+namespace { bool CloseQueues(int timeoutMs); }
 bool shutdown(int timeoutMs)
 {
+  if (!CloseQueues(timeoutMs)) { LogLine("shutdown: a transfer does not stop, leaving without teardown"); return false; }
   // The transfer worker holds g_engineMutex while a file is in flight: wait a bounded time.
   bool locked = false;
   for (int waited = 0; !(locked = g_engineMutex.try_lock()) && waited < timeoutMs; waited += 50)
@@ -2520,8 +2528,305 @@ void disconnectSftp()   // closes + removes the ACTIVE session (tab)
 }
 
 //--- session tabs ---
+//--- the transfer queue --------------------------------------------------------
+namespace {
+struct QueueEntry
+{
+  engine::QueueItem item;
+  bool ended = false;           // Done / Failed / Cancelled is final
+  int prompts = 0;
+};
+struct SessionQueue
+{
+  int session = 0;
+  bool accepts = true;                      // false: the session has reconnected, a newer queue takes its transfers
+  ConnParams params;
+  std::unique_ptr<Sess> retired;            // that session's former connection: the engine's queue refers to it
+  std::unique_ptr<TTerminalQueue> queue;    // (declared after `retired`: destroyed first)
+  TTerminalQueueStatus * status = nullptr;
+  std::map<TQueueItemProxy *, int> ids;     // a proxy stays the same object as long as its item exists
+  ~SessionQueue() { queue.reset(); delete status; }
+};
+std::vector<std::unique_ptr<SessionQueue>> g_queues;
+std::vector<std::unique_ptr<QueueEntry>> g_queueEntries;   // in queue order
+QueueEntry * g_askingEntry = nullptr;                      // whose question is being answered (UI thread)
+int g_nextQueueId = 1, g_queueLimit = 2;
+bool g_queueEnabled = true;
+
+std::unordered_map<int, QueueEntry *> g_queueIndex;
+QueueEntry * FindEntry(int id)
+{ auto i = g_queueIndex.find(id); return (i == g_queueIndex.end()) ? nullptr : i->second; }
+
+// Questions of a background transfer, as the parallel connections have always answered them.
+void HookQueue(SessionQueue * q)
+{
+  q->queue->OnQueryUser = [](TObject *, const UnicodeString Query, TStrings *, unsigned int Answers, const TQueryParams * Params, unsigned int & Answer, TQueryType Type, void *)
+  {
+    QueueEntry * e = g_askingEntry;
+    if ((Params != nullptr) && ((Params->Timeout > 0) || (Params->TimerEvent != nullptr))) { Answer = AskServerQuery(Query, nullptr, Answers, Params, Type, false); return; }
+    if (IsIdentityQuery(Params))
+    {
+      if (e != nullptr) e->item.error = "The server's identity could not be verified.";
+      Answer = AskServerQuery(Query, nullptr, Answers, Params, Type, false);
+      return;
+    }
+    if (Type != qtError) { Answer = (Answers & qaYes) ? qaYes : (Answers & qaOK) ? qaOK : Answers; return; }
+    if ((Answers & qaYes) && RecoverWithYes(ToU8(Query))) { Answer = qaYes; return; }
+    if (e != nullptr) e->item.error = ToU8(Query);
+    // "OK | Cancel" is the queue's own question after a failed login: OK would try again for ever
+    Answer = (Answers & qaSkip) ? qaSkip : (Answers & qaCancel) ? qaCancel : (Answers & qaAbort) ? qaAbort : Answers;
+  };
+  q->queue->OnPromptUser = [q](TTerminal *, TPromptKind, UnicodeString, UnicodeString Instructions, TStrings *, TStrings * Results, bool & Result, void *)
+  {
+    QueueEntry * e = g_askingEntry;
+    if (e == nullptr || ++e->prompts > 3) { Result = false; return; }     // a server that keeps asking
+    const ConnectOptions & o = q->params.o;
+    const bool forTunnel = o.tunnel && (Instructions.Pos(FMTLOAD(TUNNEL_INSTRUCTION2, (FromU8(o.tunnelHost)))) == 1);
+    for (int i = 0; i < Results->Count; i++) Results->Strings[i] = FromU8(forTunnel ? o.tunnelPassword : o.password);
+    Result = true;
+  };
+  q->queue->OnShowExtendedException = [](TTerminal *, Exception * E, void *)
+  { if (E != nullptr && g_askingEntry != nullptr) { g_askingEntry->item.error = ExceptionToU8(*E); LogLine("queue: " + g_askingEntry->item.error); } };
+}
+
+// Reads the engine's queue into g_queueEntries. `added`: the ids of the items just put into it, in order.
+void RefreshQueue(SessionQueue * q, const std::vector<int> & added = std::vector<int>())
+{
+  size_t nextAdded = 0;
+  std::vector<TQueueItemProxy *> finished;
+  q->status = q->queue->CreateStatus(q->status);          // takes over the proxies of the previous one
+  std::map<TQueueItemProxy *, int> now;
+  std::vector<int> order;
+  for (int i = 0; i < q->status->Count; i++)
+  {
+    TQueueItemProxy * p = q->status->Items[i];
+    auto known = q->ids.find(p);
+    int id = (known != q->ids.end()) ? known->second : 0;
+    if (id == 0 && nextAdded < added.size() && p->Info->Primary) id = added[nextAdded++];
+    if (id == 0) continue;
+    now[p] = id;
+    QueueEntry * e = FindEntry(id);
+    if (e == nullptr) continue;
+    order.push_back(id);
+    // Seen how it ended: the engine need not keep it. Not before it is among its finished ones - it
+    // is marked as done a moment earlier, and "delete" would then mean "cancel" to a thread that is leaving.
+    if (e->ended) { if (i < q->status->DoneCount) finished.push_back(p); continue; }
+    if (TQueueItem::IsUserActionStatus(p->Status))
+    {
+      QueueEntry * outer = g_askingEntry;
+      g_askingEntry = e;
+      try { p->ProcessUserAction(); } catch (...) { LogLine("queue: a question could not be answered"); }
+      g_askingEntry = outer;
+      continue;                                           // its state shows at the next call
+    }
+    engine::QueueItem & x = e->item;
+    switch (p->Status)
+    {
+      case TQueueItem::qsPending: x.state = QueueItem::Waiting; break;
+      case TQueueItem::qsConnecting: x.state = QueueItem::Connecting; break;
+      case TQueueItem::qsPaused: x.state = QueueItem::Suspended; break;
+      case TQueueItem::qsDone: x.state = x.error.empty() ? QueueItem::Done : QueueItem::Failed; e->ended = true; break;
+      default: x.state = QueueItem::Active; break;
+    }
+    if (TFileOperationProgressType * d = p->ProgressData)
+    {
+      x.file = ToU8(d->FileName);
+      x.transferred = d->TotalTransferred;
+      x.cps = (x.state == QueueItem::Active) ? (std::int64_t)d->CPS() : 0;
+      x.percent = std::max(0, std::min(100, d->TotalSizeSet ? d->OverallProgress() : d->TransferProgress()));
+      x.secondsLeft = (d->TotalSizeSet && x.cps > 0) ? std::max<std::int64_t>(0, (d->TotalSize - d->TotalTransferred) / x.cps) : 0;
+    }
+    if (e->ended) { x.cps = x.secondsLeft = 0; if (x.state == QueueItem::Done) x.percent = 100; }
+  }
+  // what the engine has dropped: cancelled, or given up before it began
+  for (const auto & old : q->ids)
+    if (now.find(old.first) == now.end())
+      if (QueueEntry * e = FindEntry(old.second); e != nullptr && !e->ended)
+      { e->ended = true; e->item.state = e->item.error.empty() ? QueueItem::Cancelled : QueueItem::Failed; e->item.cps = e->item.secondsLeft = 0; }
+  q->ids.swap(now);
+  // the items in the engine's order (waiting ones can be moved)
+  const std::unordered_set<int> live(order.begin(), order.end());
+  std::vector<size_t> places;
+  for (size_t i = 0; i < g_queueEntries.size(); i++) if (live.count(g_queueEntries[i]->item.id) != 0) places.push_back(i);
+  bool same = (places.size() != order.size());
+  if (!same) { same = true; for (size_t k = 0; same && k < places.size(); k++) same = (g_queueEntries[places[k]]->item.id == order[k]); }
+  if (!same)
+  {
+    std::unordered_map<int, std::unique_ptr<QueueEntry>> taken;
+    for (size_t i : places) { const int id = g_queueEntries[i]->item.id; taken[id] = std::move(g_queueEntries[i]); }
+    for (size_t k = 0; k < places.size(); k++) g_queueEntries[places[k]] = std::move(taken[order[k]]);
+  }
+  for (TQueueItemProxy * p : finished) p->Delete();
+}
+
+SessionQueue * QueueOf(int id, TQueueItemProxy ** proxy)
+{
+  for (auto & q : g_queues) for (auto & p : q->ids) if (p.second == id) { *proxy = p.first; return q.get(); }
+  return nullptr;
+}
+
+// The session has a new connection: its queue keeps the former one until its transfers have ended
+void RetireQueue(int session, std::unique_ptr<Sess> & old)
+{
+  for (auto & q : g_queues) if (q->session == session && q->accepts) { q->accepts = false; q->retired = std::move(old); return; }
+}
+
+// Ends a session's queue. Stopping its threads may have to wait for the network: not on this thread.
+void DropQueues(int session, std::unique_ptr<Sess> last)
+{
+  std::vector<std::unique_ptr<SessionQueue>> gone;
+  for (size_t i = 0; i < g_queues.size(); )
+    if (g_queues[i]->session == session)
+    {
+      for (auto & p : g_queues[i]->ids) if (QueueEntry * e = FindEntry(p.second); e != nullptr && !e->ended) { e->ended = true; e->item.state = QueueItem::Cancelled; }
+      if (!g_queues[i]->retired && last) g_queues[i]->retired = std::move(last);
+      gone.push_back(std::move(g_queues[i])); g_queues.erase(g_queues.begin() + i);
+    }
+    else i++;
+  if (!gone.empty()) std::thread([gone = std::move(gone)]() mutable { try { gone.clear(); } catch (...) {} }).detach();
+}
+} // namespace
+
+namespace {
+bool CloseQueues(int timeoutMs)
+{
+  if (g_queues.empty()) return true;
+  auto done = std::make_shared<std::atomic<bool>>(false);
+  std::thread([done, all = std::move(g_queues)]() mutable { try { all.clear(); } catch (...) {} done->store(true); }).detach();
+  g_queues.clear();
+  for (int waited = 0; !done->load() && waited < timeoutMs; waited += 20) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  return done->load();
+}
+}
+
+bool queueSupported() { ENGINE_LOCK; return remoteConnected() && g_lastParams.valid && !g_lastParams.interactive; }
+
+std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, bool move, std::string * error)
+{
+  ENGINE_LOCK;
+  std::vector<int> ids;
+  if (!remoteConnected()) { if (error) *error = "not connected"; return ids; }
+  std::vector<TQueueItem *> items; std::vector<std::unique_ptr<QueueEntry>> entries;
+  try
+  {
+    const int session = AS().id;
+    SessionQueue * q = nullptr;
+    for (auto & x : g_queues) if (x->session == session && x->accepts) q = x.get();
+    if (q == nullptr)
+    {
+      std::unique_ptr<SessionQueue> fresh(new SessionQueue());
+      fresh->session = session; fresh->params = g_lastParams;
+      fresh->queue.reset(new TTerminalQueue(g_terminal.get(), Configuration));
+      fresh->queue->TransfersLimit = g_queueLimit;
+      fresh->queue->KeepDoneItemsFor = -1;                // until we have seen how they ended (RefreshQueue)
+      HookQueue(fresh.get());
+      q = fresh.get();
+      g_queues.push_back(std::move(fresh));
+    }
+    TCopyParamType cp; FillCopyParam(cp);
+    const int params = cpNoConfirmation | FLAGMASK(move, cpDelete);
+    std::unordered_map<std::string, TRemoteFile *> listing;
+    if (!upload && g_terminal->Files != nullptr)
+      for (int i = 0; i < g_terminal->Files->Count; i++) listing[ToU8(g_terminal->Files->Files[i]->FileName)] = g_terminal->Files->Files[i];
+    if (!upload) for (const std::string & source : sources)       // all or none
+      if (listing.count(source) == 0) { if (error) *error = "file not in current listing"; return ids; }
+    for (const std::string & source : sources)
+    {
+      std::unique_ptr<TStrings> files(new TStringList());
+      std::unique_ptr<QueueEntry> e(new QueueEntry());
+      e->item.id = g_nextQueueId++; e->item.session = session; e->item.upload = upload; e->item.move = move; e->item.target = targetDir;
+      if (upload)
+      {
+        e->item.source = source;
+        files->Add(FromU8(source));
+        items.push_back(new TUploadQueueItem(g_terminal.get(), files.get(), UnixIncludeTrailingBackslash(FromU8(targetDir)), &cp, params, false));
+      }
+      else
+      {
+        auto rf = listing.find(source);
+        const UnicodeString full = UnixExcludeTrailingBackslash(rf->second->FullFileName);
+        e->item.source = ToU8(full);
+        files->AddObject(full, rf->second);
+        items.push_back(new TDownloadQueueItem(g_terminal.get(), files.get(), IncludeTrailingBackslash(FromU8(targetDir)), &cp, params, false));
+      }
+      LogLine("queue: " + std::string(upload ? "upload " : "download ") + e->item.source + " -> " + targetDir + (move ? " (move)" : ""));
+      entries.push_back(std::move(e));
+    }
+    // The engine finds the proxy of an item by the item's address. That of an item that is gone would
+    // be taken for the proxy of a new one at the same address (the new item then "waited" for ever
+    // here, though it was transferred): drop those now, when the new items already have theirs.
+    RefreshQueue(q);
+    // Held back until each has been told apart: one that ended at once would change the order
+    q->queue->Enabled = false;
+    for (TQueueItem *& item : items) { q->queue->AddItem(item); item = nullptr; }
+    for (auto & e : entries) { ids.push_back(e->item.id); g_queueIndex[e->item.id] = e.get(); g_queueEntries.push_back(std::move(e)); }
+    RefreshQueue(q, ids);
+    q->queue->Enabled = g_queueEnabled;
+    return ids;
+  }
+  catch (Exception & E) { if (error) *error = ExceptionToU8(E); }
+  catch (...) { if (error) *error = "unknown error"; }
+  return ids;
+}
+
+std::vector<QueueItem> queueItems()
+{
+  for (size_t i = 0; i < g_queues.size(); i++)
+  {
+    try { RefreshQueue(g_queues[i].get()); g_queues[i]->queue->Idle(); }
+    catch (Exception & E) { LogLine("queue: " + ExceptionToU8(E)); }
+    catch (...) {}
+  }
+  // a former connection's queue that has finished is no longer needed
+  for (size_t i = 0; i < g_queues.size(); )
+  {
+    bool busy = g_queues[i]->accepts;
+    for (auto & p : g_queues[i]->ids) if (QueueEntry * e = FindEntry(p.second); e != nullptr && !e->ended) busy = true;
+    if (busy) { i++; continue; }
+    std::unique_ptr<SessionQueue> done = std::move(g_queues[i]); g_queues.erase(g_queues.begin() + i);
+    std::thread([done = std::move(done)]() mutable { try { done.reset(); } catch (...) {} }).detach();
+  }
+  std::vector<QueueItem> r;
+  for (auto & e : g_queueEntries) r.push_back(e->item);
+  return r;
+}
+
+bool queueSuspend(int id) { TQueueItemProxy * p; return QueueOf(id, &p) != nullptr && p->Pause(); }
+bool queueResume(int id) { TQueueItemProxy * p; return QueueOf(id, &p) != nullptr && p->Resume(); }
+bool queueExecute(int id) { TQueueItemProxy * p; return QueueOf(id, &p) != nullptr && p->ExecuteNow(); }
+bool queueCancel(int id)
+{
+  TQueueItemProxy * p;
+  QueueEntry * e = FindEntry(id);
+  if (e == nullptr || e->ended || QueueOf(id, &p) == nullptr) return false;
+  e->item.error.clear();                                  // what it says on the way out is not a failure
+  return p->Delete();
+}
+bool queueMove(int id, bool sooner)
+{
+  TQueueItemProxy * p;
+  SessionQueue * q = QueueOf(id, &p);
+  if (q == nullptr || !p->Move(sooner)) return false;
+  RefreshQueue(q);
+  return true;
+}
+void queueRemove(int id)
+{
+  QueueEntry * e = FindEntry(id);
+  if (e == nullptr || !e->ended) return;
+  g_queueIndex.erase(id);
+  for (size_t i = 0; i < g_queueEntries.size(); i++) if (g_queueEntries[i]->item.id == id) { g_queueEntries.erase(g_queueEntries.begin() + i); break; }
+}
+void setQueueLimit(int connections)
+{ g_queueLimit = std::max(1, std::min(9, connections)); for (auto & q : g_queues) q->queue->TransfersLimit = g_queueLimit; }
+void setQueueEnabled(bool enabled)
+{ g_queueEnabled = enabled; for (auto & q : g_queues) q->queue->Enabled = enabled; }
+bool queueBusy(int session)
+{ for (auto & e : g_queueEntries) if (!e->ended && (session == 0 || e->item.session == session)) return true; return false; }
+
 int sessionCount() { ENGINE_LOCK; return (int)g_sess.size(); }
 int activeSession() { ENGINE_LOCK; return g_active; }
+int sessionIdAt(int i) { ENGINE_LOCK; return (i >= 0 && i < (int)g_sess.size()) ? g_sess[i]->id : 0; }
 int activeSessionId() { ENGINE_LOCK; return (g_active >= 0 && g_active < (int)g_sess.size()) ? g_sess[g_active]->id : 0; }
 std::string sessionLabel(int i) { ENGINE_LOCK; return (i >= 0 && i < (int)g_sess.size()) ? g_sess[i]->label : std::string(); }
 void switchSession(int i) { ENGINE_LOCK; if (i >= 0 && i < (int)g_sess.size()) g_active = i; }
@@ -2530,7 +2835,14 @@ void closeSession(int i)
   ENGINE_LOCK;
   if (i < 0 || i >= (int)g_sess.size()) return;
   Sess * s = g_sess[i].get();
-  if (s->term) { try { if (s->term->Active) s->term->Close(); } catch (...) {} }
+  bool queued = false;
+  for (auto & q : g_queues) queued = queued || (q->session == s->id && q->accepts);
+  if (queued) DropQueues(s->id, std::move(g_sess[i]));    // its queue refers to it: they go together
+  else
+  {
+    DropQueues(s->id, nullptr);
+    if (s->term) { try { if (s->term->Active) s->term->Close(); } catch (...) {} }
+  }
   g_sess.erase(g_sess.begin() + i);
   if (g_sess.empty()) g_active = -1;
   else if (g_active > i) g_active--;

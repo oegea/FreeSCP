@@ -435,9 +435,46 @@ int activeSession();                // index of the active session (-1 if none)
 // A number that identifies the active session for as long as its tab exists (the index changes when
 // another tab is closed; a reconnect keeps the id). 0 if there is no session.
 int activeSessionId();
+int sessionIdAt(int i);             // the id of tab i
 std::string sessionLabel(int i);    // "user@host" for tab i
 void switchSession(int i);          // make session i active (subsequent remote calls target it)
 void closeSession(int i);           // close + remove session i
+
+//--- the transfer queue (WinSCP's TTerminalQueue, source/core/Queue.cpp) ---
+// Each session has a queue. Its transfers run in the background over connections of their own (up to
+// the limit), so the session stays free for browsing. UI thread only, except where noted; none of it
+// waits for a transfer, and it may be called while the engine is busy (insideEngine).
+struct QueueItem
+{
+  enum State { Waiting, Connecting, Active, Suspended, Done, Failed, Cancelled };
+  int id = 0;
+  int session = 0;              // activeSessionId() of the session it belongs to
+  bool upload = false, move = false;
+  std::string source, target;   // full path, and the directory it goes to
+  State state = Waiting;
+  std::string file;             // being transferred now (in a directory)
+  int percent = 0;
+  std::int64_t transferred = 0, cps = 0, secondsLeft = 0;
+  std::string error;
+};
+// False for a login that cannot be repeated without the user (one-time codes): transfers then use
+// the session itself (uploadToRemote / downloadFromRemote).
+bool queueSupported();
+// Adds transfers of the active session, one item each: local paths, or names of entries of the current
+// remote directory. The transfer settings are taken as they are now. Returns their ids, or none.
+std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, bool move, std::string * error = nullptr);
+// All items in queue order, finished ones included until queueRemove. To be called regularly: it also
+// answers what a transfer asks (as an unattended one: errors skip the file and are reported here).
+std::vector<QueueItem> queueItems();
+bool queueSuspend(int id);
+bool queueResume(int id);
+bool queueCancel(int id);                 // a waiting item, or a running one (which ends a little later)
+bool queueExecute(int id);                // "Execute Now": start it even if the limit is reached
+bool queueMove(int id, bool sooner);      // among the waiting items
+void queueRemove(int id);                 // forget a finished item
+void setQueueLimit(int connections);      // transfers at the same time, per session
+void setQueueEnabled(bool enabled);       // "Process Queue": off = waiting items do not start by themselves
+bool queueBusy(int session = 0);          // unfinished items (0 = of any session)
 
 //--- parallel-transfer connection pool (extra connections to the same server) ---
 // Open an additional connection to the primary's server. Returns a handle (>=1) or 0 on failure.

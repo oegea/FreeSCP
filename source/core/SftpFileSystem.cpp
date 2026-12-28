@@ -9,6 +9,9 @@
 #include "SecureShell.h"
 #include "Cryptography.h"
 #include <WideStrUtils.hpp>
+#ifndef _WIN32
+#include <atomic>
+#endif
 //---------------------------------------------------------------------------
 #define FILE_OPERATION_LOOP_TERMINAL FTerminal
 //---------------------------------------------------------------------------
@@ -937,7 +940,11 @@ private:
   unsigned int FMessageNumber;
   TSFTPFileSystem * FReservedBy;
 
+#ifdef _WIN32
   static int FMessageCounter;
+#else
+  static std::atomic<int> FMessageCounter;
+#endif
   static const int FSendPrefixLen = 4;
 
   void Init()
@@ -956,8 +963,14 @@ private:
     // this is not strictly thread-safe, but as it is accessed from multiple
     // threads only for multiple connection, it is not problem if two threads get
     // the same number
+#ifdef _WIN32
     FMessageNumber = (FMessageCounter << 8) + FType;
     FMessageCounter++;
+#else
+    // The same number in two connections is no problem, but a thread that was held up here could set
+    // the counter back, and another connection would repeat the number of a request still unanswered.
+    FMessageNumber = ((FMessageCounter++ & 0x7FFFFF) << 8) + FType;
+#endif
   }
 
   unsigned char GetRequestType()
@@ -1104,7 +1117,11 @@ private:
   }
 };
 //---------------------------------------------------------------------------
+#ifdef _WIN32
 int TSFTPPacket::FMessageCounter = 0;
+#else
+std::atomic<int> TSFTPPacket::FMessageCounter(0);
+#endif
 //---------------------------------------------------------------------------
 class TSFTPQueue
 {

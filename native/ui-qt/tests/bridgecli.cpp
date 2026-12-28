@@ -317,6 +317,30 @@ int main(int argc, char ** argv)
       ok = (cmd == "dup") ? engine::remoteDuplicate(arg(a, 1), arg(a, 2), arg(a, 3), &err)
                           : engine::remoteMoveTo(arg(a, 1), arg(a, 2), arg(a, 3), &err);
     }
+    // --- the transfer queue ---   qput|<local path>|<remote dir>[|move]   qget|<name in current dir>|<local dir>[|move]
+    else if (cmd == "qput" || cmd == "qget")
+    {
+      const std::vector<int> ids = engine::queueAdd(cmd == "qput", { arg(a, 1) }, arg(a, 2), arg(a, 3) == "move", &err);
+      ok = !ids.empty(); std::printf("QUEUED %d\n", ok ? ids[0] : 0);
+    }
+    else if (cmd == "qsuspend") ok = engine::queueSuspend(std::atoi(arg(a, 1).c_str()));
+    else if (cmd == "qresume") ok = engine::queueResume(std::atoi(arg(a, 1).c_str()));
+    else if (cmd == "qcancel") ok = engine::queueCancel(std::atoi(arg(a, 1).c_str()));
+    else if (cmd == "qexec") ok = engine::queueExecute(std::atoi(arg(a, 1).c_str()));
+    else if (cmd == "qmove") ok = engine::queueMove(std::atoi(arg(a, 1).c_str()), arg(a, 2) == "up");
+    else if (cmd == "qremove") engine::queueRemove(std::atoi(arg(a, 1).c_str()));
+    else if (cmd == "qlimit") engine::setQueueLimit(std::atoi(arg(a, 1).c_str()));
+    else if (cmd == "qenabled") engine::setQueueEnabled(arg(a, 1) != "0");
+    else if (cmd == "qsleep")     // qsleep|<ms> : time passes, the queue is looked after
+    { for (int ms = std::atoi(arg(a, 1).c_str()); ms > 0; ms -= 50) { engine::queueItems(); std::this_thread::sleep_for(std::chrono::milliseconds(50)); } }
+    else if (cmd == "qwait")      // until everything has ended (at most <s>, default 60)
+    { int ms = std::atoi(arg(a, 1, "60").c_str()) * 1000; do { engine::queueItems(); if (!engine::queueBusy()) break; std::this_thread::sleep_for(std::chrono::milliseconds(50)); } while ((ms -= 50) > 0); ok = !engine::queueBusy(); if (!ok) err = "the queue did not finish"; }
+    else if (cmd == "qlist")
+    {
+      static const char * names[] = { "waiting", "connecting", "active", "suspended", "done", "failed", "cancelled" };
+      for (const engine::QueueItem & i : engine::queueItems())
+        std::printf("Q %d %s %s %d%% %s -> %s %s\n", i.id, names[i.state], i.upload ? "up" : "down", i.percent, i.source.c_str(), i.target.c_str(), i.error.c_str());
+    }
     else if (cmd == "cc")      // cc|<command>[|names=a,b][|answers=x,y][|dirs][|recursive] : a remote custom command
     {
       std::vector<std::string> names, answers, out; engine::CommandScope sc; std::string done;

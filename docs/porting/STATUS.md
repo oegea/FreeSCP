@@ -1860,7 +1860,26 @@ Sites with a password, an ssh-agent or a `.ppk` file were not affected. Both rep
 - Verified: macOS arm64 and Linux arm64 (Docker), sections conn, agent, terminal, custom, endurance,
   hostkey: all passed. Not run yet: macOS x86-64, Linux x86-64, the other sections.
 
-## Transfer queue: findings (2026-12-28)
-Next feature. The engine's own `TTerminalQueue` (`source/core/Queue.cpp`: a background connection per
-running item, suspend / resume, order, limits) is already compiled into the port and has never been
-used: connect it to the interface instead of writing another one.
+## Transfer queue (2026-12-28)
+The interface now uses WinSCP's own queue, `TTerminalQueue` (`source/core/Queue.cpp`), one per session.
+- Transfers run over connections of their own (Preferences > Max parallel transfers, per session): while
+  they run the panels, the tabs and every other operation can be used, and more files can be added.
+- Queue panel: **Execute Now, Suspend, Resume, Cancel, Move Up, Move Down** for the selected files,
+  **Process Queue** (off: nothing starts by itself), Clear finished; context menu with WinSCP's items.
+- **FTP** transfers in parallel too (it was serial).
+- A lost connection of a transfer logs in again by itself; the session itself can be reconnected
+  while its transfers go on. Closing a tab or the window with transfers left asks, with WinSCP's text.
+- Finished files are deselected one by one; failed and cancelled ones stay selected.
+- Not over the queue, as before (one after the other, the session is busy): copies on this computer, and
+  sessions opened with one-time codes.
+- Code: `engine::queue*` in `enginebridge`, `queueTransfer` / `pollQueue` in `main.cpp`.
+
+Found on the way:
+- rtlcompat `ThreadObject`: a Win32 thread may close its own handle; ours aborted (`Execute Now`).
+- `TSFTPPacket::FMessageCounter`, shared by all connections, is atomic now (guarded; UPSTREAM-PATCHES).
+- The engine finds a queue item's proxy by address: a new item at the address of a deleted one was
+  taken for it and "waited" for ever in our list. Seen in FTP 5 times out of 8, under ThreadSanitizer
+  nearly always; see the comment in `queueAdd`.
+- ThreadSanitizer (`-fsanitize=thread`, bridge CLI, all protocols, three transfers and browsing): what is
+  left are upstream's plain flags (`FTerminated`, `AnySession`, `m_bSslInitialized`, statuses).
+- Tests: `e2e-features.sh` section **queue** (36 checks).

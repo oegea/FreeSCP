@@ -262,3 +262,6 @@ All `#ifndef _WIN32`; upstream behaves the same as we did.
 - **source/core/SessionInfo.cpp**, **S3FileSystem.cpp**, **NeonIntf.cpp** — S3 session tokens were
   written to the session log: in the session's description, when an IMDSv2 token is created, and
   in the logged request headers. They are hidden unless passwords are to be logged (`LogSensitive`).
+- **source/core/SftpFileSystem.cpp** — `TSFTPPacket::FMessageCounter` is `std::atomic` (`#ifndef _WIN32`).
+  Upstream accepts that two connections get the same number, but an unprotected counter can also be set
+  back by a thread that was held up, and then repeats numbers within one connection.

@@ -48,33 +48,41 @@ struct EventObject : WaitObject
 
 struct ThreadObject : WaitObject
 {
-  std::thread Th;
-  std::mutex M;
-  std::condition_variable StartCV;
-  bool Resumed = false;
-  bool Done = false;
-  std::condition_variable DoneCV;
-  TThreadFunc Fn;
-  void * Param;
-  DWORD ExitCode = 0;
-
-  ThreadObject(TThreadFunc fn, void * param, bool suspended) : Fn(fn), Param(param)
+  // Shared with the thread: it may outlive this object. A thread of WinSCP's transfer queue that is
+  // no longer needed destroys itself - it closes its own handle (TTerminalQueue::TerminalFinished).
+  struct State
   {
-    Resumed = !suspended;
-    Th = std::thread([this]{
-      { std::unique_lock<std::mutex> l(M); StartCV.wait(l, [&]{ return Resumed; }); }
-      ExitCode = static_cast<DWORD>(Fn(Param));
-      { std::lock_guard<std::mutex> l(M); Done = true; } DoneCV.notify_all();
+    std::mutex M;
+    std::condition_variable StartCV, DoneCV;
+    bool Resumed = false, Done = false;
+    DWORD ExitCode = 0;
+  };
+  std::shared_ptr<State> St = std::make_shared<State>();
+  std::thread Th;
+
+  ThreadObject(TThreadFunc fn, void * param, bool suspended)
+  {
+    St->Resumed = !suspended;
+    Th = std::thread([st = St, fn, param]{
+      { std::unique_lock<std::mutex> l(st->M); st->StartCV.wait(l, [&]{ return st->Resumed; }); }
+      const DWORD code = static_cast<DWORD>(fn(param));
+      { std::lock_guard<std::mutex> l(st->M); st->ExitCode = code; st->Done = true; } st->DoneCV.notify_all();
     });
   }
-  ~ThreadObject() override { if (Th.joinable()) { Resume(); Th.join(); } }
+  ~ThreadObject() override
+  {
+    if (!Th.joinable()) return;
+    if (Th.get_id() == std::this_thread::get_id()) { Th.detach(); return; }
+    Resume(); Th.join();
+  }
   // Returns whether the thread was still suspended (i.e. this call is what started it).
-  bool Resume() { bool was; { std::lock_guard<std::mutex> l(M); was = !Resumed; Resumed = true; } StartCV.notify_all(); return was; }
+  bool Resume() { bool was; { std::lock_guard<std::mutex> l(St->M); was = !St->Resumed; St->Resumed = true; } St->StartCV.notify_all(); return was; }
   bool Wait(DWORD ms) override
   {
-    std::unique_lock<std::mutex> l(M);
-    if (ms == INFINITE) { DoneCV.wait(l, [&]{ return Done; }); return true; }
-    return DoneCV.wait_for(l, std::chrono::milliseconds(ms), [&]{ return Done; });
+    std::shared_ptr<State> st = St;
+    std::unique_lock<std::mutex> l(st->M);
+    if (ms == INFINITE) { st->DoneCV.wait(l, [&]{ return st->Done; }); return true; }
+    return st->DoneCV.wait_for(l, std::chrono::milliseconds(ms), [&]{ return st->Done; });
   }
 };
 
@@ -175,7 +183,7 @@ DWORD __fastcall GetCurrentThreadId()
 }
 HANDLE __fastcall GetCurrentThread()          { return (HANDLE)(NativeInt)-2; }
 BOOL  __fastcall GetExitCodeThread(HANDLE Thread, DWORD * ExitCode)
-{ WaitObjectPtr sp = Lookup(Thread); auto * t = dynamic_cast<ThreadObject *>(sp.get()); if (t && ExitCode) *ExitCode = t->ExitCode; return t != nullptr; }
+{ WaitObjectPtr sp = Lookup(Thread); auto * t = dynamic_cast<ThreadObject *>(sp.get()); if (t && ExitCode) *ExitCode = t->St->ExitCode; return t != nullptr; }
 BOOL  __fastcall TerminateThread(HANDLE, DWORD) { return FALSE; }  // unsafe on POSIX; no-op
 
 // CloseHandle for our objects (overrides the SysExtra stub via the linker? No — defined once

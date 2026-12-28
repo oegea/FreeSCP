@@ -65,8 +65,8 @@ commands work on the **focused file** when nothing is selected · refresh keeps 
 - 🟡 Transfer settings: done globally; **presets** and per-site / per-transfer settings still to do.
 - 🟡 Resume: automatic via `.filepart` (verified on SFTP); no explicit "Resume / Append" choice in the overwrite prompt; FTP REST untested.
 - 🟡 Speed limit: global setting done; no per-queue-item change while running.
-- ⬜ Queue: pause/resume per item, reorder, persist across restart.
-- ⬜ Background transfers + completion notification.
+- ✅ Queue (2026-12-28): WinSCP's own, in the background; suspend / resume, order, cancel, execute now per file.
+  Not there: speed limit per item, "once empty" actions, a completion notification (nor kept across a restart, as in WinSCP).
 - ⬜ Remote↔remote (site-to-site) transfer.
 
 ## Navigation / panels
@@ -122,7 +122,8 @@ portable INI mode.
 - File names are transferred verbatim: no `%XX` replacement of the characters Windows forbids.
 - Transfer Settings are one global set (no presets); a file excluded by the mask shows "done".
 - Sync browsing mirror is relative + no-ops if the subdir doesn't exist (WinSCP is similar).
-- Parallel transfers gated to serial for FTP (single-connection backend).
+- Every selected file is a queue item of its own, and all transfers go to the queue. WinSCP makes one item of
+  the selection, and transfers in the foreground unless told otherwise.
 - SCP: "Set permissions recursively" with "Add X to directories" runs `find ... -exec chmod` (directories
   first). WinSCP runs `chmod -R <mode>` and then fixes the top directory only, which fails as soon as
   the mode has no x (e.g. 644).

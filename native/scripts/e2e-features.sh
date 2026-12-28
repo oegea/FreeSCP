@@ -47,6 +47,8 @@
 #   custom   custom commands: remote ones (SCP's shell, the separate shell session of SFTP, none on FTP),
 #            local ones on local files and on copies of remote files, prompts, results, the menus,
 #            file names a shell would take for something else, Preferences > Commands
+#   queue    the transfer queue: suspend, resume, order, cancel, execute now, moves with all protocols;
+#            browsing and queueing more meanwhile; tunnels, keys, a cut connection, closing with transfers left
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -61,7 +63,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -2028,6 +2030,83 @@ if want custom; then
   chk "no engine call from inside a dialog the engine is waiting on" "! grep -q REENTRANT $FREESCP_LOG_DIR/freescp.log 2>/dev/null"
   cp "$SH/preferences.png" "$SH/preferences-commands.png" 2>/dev/null
   rm -rf "$CR" "$CL"; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+if want queue; then
+  echo "== queue: WinSCP's transfer queue, all protocols (engine)"
+  QS="$W/qs"; mkdir -p "$QS"; head -c 6000000 /dev/urandom > "$QS/big"; for x in a b c; do head -c 1200000 /dev/urandom > "$QS/$x"; done
+  mkdir -p "$QS/dir/in"; echo deep > "$QS/dir/in/deep.txt"; echo no > "$QS/unreadable"; chmod 000 "$QS/unreadable"
+  for e in "${PROTOS[@]}"; do
+    IFS='|' read -r name opts base hd <<< "$e"; R="$base/e2e-qu"; H="$hd/e2e-qu"; rm -rf "$H"; QL="$W/ql"; rm -rf "$QL"; mkdir -p "$QL"; cp "$QS/a" "$QL/moved"
+    [ $name = s3 ] || { mkdir -p "$H"; chmod 777 "$H"; }
+    # one at a time and slow: "moved" goes first in line, "big" is suspended half way, "a" is started by hand
+    TMO=100 run $opts -- "set|speed=1500" "qlimit|1" "qput|$QS/big|$R" "qput|$QS/a|$R" "qput|$QS/b|$R" "qput|$QS/c|$R" "qput|$QL/moved|$R|move" \
+      "qmove|5|up" "qmove|5|up" "qmove|5|up" "qsleep|1500" "qsuspend|1" "qsleep|700" qlist "ls|$base" "qsleep|1200" qlist "qexec|2" "qsleep|2500" qlist \
+      "qcancel|3" "qresume|1" "qwait|50" "qput|$QS/dir|$R" "qput|$QS/unreadable|$R" "qwait|30" qlist
+    chk "$name: suspended, it stands still; the others wait in the new order; the session can be used" \
+        "[ \"\$(grep -a '^Q 1 suspended' $OUT | sort -u | wc -l | tr -d ' ')\" = 1 ] && [ \"\$(grep -a '^Q [25] waiting' $OUT | head -2 | cut -d' ' -f2 | tr '\n' ' ')\" = '5 2 ' ] && has 'OK   ls'"
+    chk "$name: Execute Now starts one past the limit" "[ \"\$(grep -a '^Q 2 ' $OUT | sed -n 3p | cut -d' ' -f3)\" = done ]"
+    chk "$name: resumed and finished; a cancelled one is not sent; a move deletes the source; an error stays with its file" \
+        "has '^Q 1 done' && has '^Q 3 cancelled' && has '^Q 5 done' && [ ! -e $QL/moved ] && has '^Q 6 done' && has '^Q 7 failed.*unreadable'"
+    TMO=60 run $opts -- "ls|$R" "qlimit|3" "qget|big|$QL" "qget|a|$QL" "qget|c|$QL" "qget|dir|$QL" "ls|$R" "qwait|40" "ls|$R" "qget|moved|$QL|move" "qwait|20" "ls|$R" qlist
+    chk "$name: four downloads at once, identical; moved ones leave the server" \
+        "cmp -s $QS/big $QL/big && cmp -s $QS/a $QL/a && cmp -s $QS/c $QL/c && diff -r $QS/dir $QL/dir && cmp -s $QS/a $QL/moved && [ ! -e $H/moved ] && [ \$(grep -ac '^Q . done' $OUT) = 5 ]"
+  done
+  chmod 600 "$QS/unreadable"
+
+  echo "== queue: how the session was opened"
+  H="$DATA/sshhome/e2e-qu"
+  for KY in "key=$K/k_plain" "key=$K/k_enc pass=keypass"; do
+    rm -f "$H/b"; run port=2223 user=winscp agent=0 $KY -- "qput|$QS/b|/config/e2e-qu" "qwait|30" qlist
+    chk "private key ($(basename "${KY%% *}"))" "[ $RC -eq 0 ] && cmp -s $QS/b $H/b"
+  done
+  if [ -n "$IP" ]; then
+    rm -f "$H/a" "$H/b"; sleep 2; run host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 "tunnel=$IP:2224:jumper:jump456" -- "qput|$QS/a|/config/e2e-qu" "qput|$QS/b|/config/e2e-qu" "qwait|40" qlist
+    chk "through an SSH tunnel, two at once" "[ $RC -eq 0 ] && cmp -s $QS/b $H/b && cmp -s $QS/a $H/a"
+  fi
+  head -c 30000000 /dev/urandom > "$QS/cut"
+  for A in "pass=winscp123" "key=$K/k_plain"; do
+    python3 "$(dirname "$0")/e2e/cutfwd.py" 2152 2223 8000000 > "$W/cut.log" 2>&1 & CUT=$!; sleep 1
+    # the first connection is the session's own; the one that is cut must be the queue's
+    rm -f "$H/cut"; run port=2152 user=winscp agent=0 $A -- "qput|$QS/cut|/config/e2e-qu" "qwait|45" qlist
+    chk "the transfer goes on by itself (${A%%=*})" "has '^Q 1 done' && cmp -s $QS/cut $H/cut"
+    { kill $CUT; wait $CUT; } 2>/dev/null
+  done
+  run $SSH -- "set|speed=2000" "qput|$QS/big|/config/e2e-qu" "qsleep|800" drop reconnect "qput|$QS/c|/config/e2e-qu" "qwait|40" qlist "ls|/config"
+  chk "the session is lost and opened again: its transfers go on, new ones are taken" "[ $RC -eq 0 ] && [ \$(grep -ac '^Q . done' $OUT) = 2 ] && cmp -s $QS/big $H/big"
+  C0=$(date +%s); run $SSH -- "set|speed=300" "qput|$QS/cut|/config/e2e-qu" "qsleep|1500" qlist
+  chk "leaving while a transfer runs does not hang" "[ $RC -eq 0 ] && [ \$((\$(date +%s) - C0)) -lt 12 ]"
+
+  echo "== queue: the app (offscreen)"
+  GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  ORG="${WINSCP_SETTINGS_ORG:-WinSCP-native-port-test}"; DOM="com.$(echo "$ORG" | tr 'A-Z' 'a-z').WinSCP"
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
+  AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"; N="nav|left|$QS;nav|right|/config/e2e-qu"
+  qfresh() { rm -rf "$H"; mkdir -p "$H/sub"; chmod 777 "$H"; echo s > "$H/sub/s.txt"; rm -rf "$W/qd"; mkdir -p "$W/qd"; }
+  qfresh; gui $AC WINSCP_UITEST="setxfer|speed=1500;$N;select|left|big;xfer|left;wait|700;nav|right|/config/e2e-qu/sub;print|right;mkdir|right|made;select|left|a;nav|right|/config/e2e-qu;xfer|left;queueprint;waitidle;queueprint;print|right;print|left;setxfer|defaults=1"
+  chk "while a file goes up: other directories open, folders can be made, more files join the queue" \
+      "ghas ' s.txt' && ghas '\\[mkdir\\] ok' && ghas '^\\[queuelist\\] big=active , a=\\(connecting\\|active\\)' && ghas 'a=done , big=done\\|big=done , a=done' && cmp -s $QS/big $H/big && [ -d $H/sub/made ]"
+  chk "the finished files show in the panel" "ghas ' big | 5.7 MiB\\| big | '"
+  qfresh; gui $AC WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="setxfer|speed=1500;queue|process;$N;select|left|a,b,c;xfer|left;wait|800;queueprint;queue|up|c;queueprint;queue|cancel|b;queue|execute|a;wait|2500;queueprint;queue|process;waitidle;queueprint;shot|$SH/queue.png;queue|clear;queueprint;setxfer|defaults=1"
+  chk "Process Queue off: nothing starts by itself; Move Up, Cancel and Execute Now on single files" \
+      "ghas '^\\[queuelist\\] a=queued , b=queued , c=queued\$' && ghas '^\\[queuelist\\] a=queued , c=queued , b=queued\$' && ghas 'a=done.*c=queued\\|c=queued.*a=done'"
+  chk "Process Queue on: the rest goes; Clear finished empties the list" "cmp -s $QS/c $H/c && [ ! -e $H/b ] && [ \"\$(grep -a '^\\[queuelist\\]' $GO | tail -1)\" = '[queuelist] ' ]"
+  qfresh; gui $AC WINSCP_UITEST="setxfer|speed=1500;$N;select|left|big;xfer|left;wait|1200;queue|suspend|big;wait|600;queueprint;queue|suspend|big;queue|resume|big;waitidle;queueprint;setxfer|defaults=1"
+  chk "Suspend and Resume" "ghas '^\\[queuelist\\] big=suspended' && ghas '^\\[queue\\] suspend disabled' && ghas '^\\[queuelist\\] big=done' && cmp -s $QS/big $H/big"
+  qfresh; gui $AC WINSCP_UITEST="setxfer|speed=300;$N;select|left|big;xfer|left;wait|900;closetab|0;queueprint;closewindow;mainstatus"
+  chk "closing the tab or the window with transfers left asks first (Cancel keeps both)" "[ \$(grep -ac 'still some background transfers' $GO) = 2 ] && ghas 'big=active' && ghas '^\\[closewindow\\] stays' && ghas \"protocol='SFTP-\""
+  qfresh; gui $AC WINSCP_UITEST="setxfer|speed=1500;$N;select|left|big;xfer|left;wait|500;connect|127.0.0.1:21:winscp:winscp123:ftp;nav|left|$QS;select|left|c;nav|right|/home/winscp;xfer|left;waitidle;queueprint;setxfer|defaults=1"
+  chk "two sessions, each with its own transfers; the tab can be changed meanwhile" "cmp -s $QS/big $H/big && cmp -s $QS/c $DATA/ftphome/c && ghas 'big=done , c=done\\|c=done , big=done'"
+  rm -f "$DATA/ftphome/c"
+  if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
+    gui WINSCP_AUTOCONNECT=127.0.0.1:2231:twofa:pw-secret:sftp "WINSCP_PROMPT_ANSWERS=pw-secret|246810" WINSCP_UITEST="nav|left|$W/qd;select|right|hello.txt;xfer|right;waitidle;queueprint"
+    chk "a login with a one-time code: transferred over the session itself" "[ -f $W/qd/hello.txt ] && ghas 'hello.txt=done'"
+  else skip "one-time code (asyncssh)"; fi
+  chk "no engine call from inside a dialog the engine is waiting on" "! grep -q REENTRANT $FREESCP_LOG_DIR/freescp.log 2>/dev/null"
+  rm -rf "$H" "$QS" "$W/qd"; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
 #==============================================================================================
