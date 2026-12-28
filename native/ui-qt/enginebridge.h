@@ -327,6 +327,41 @@ enum class Capability { ChangeMode, ChangeOwner, ChangeGroup, SymbolicLink, Hard
                         SpaceAvailable, Rename, AnyCommand };
 bool remoteCapable(Capability capability);
 
+//--- custom commands (WinSCP's patterns: "!" the file, "!&" the selected files, "!/" the remote path, ...) ---
+// What a command works on, which decides when it can be run. `error`: the patterns are not valid.
+struct CommandTraits
+{
+  std::string error;
+  bool file = false;        // "!" or "!&" (local commands: also "!^!")
+  bool fileList = false;    // "!&"
+  bool localFile = false;   // "!^!": the file selected in the local panel
+  bool session = false;     // needs a session ("!@", "!U", "!S", ...)
+};
+CommandTraits commandTraits(const std::string & command, bool local);
+// "!?prompt?default!": what has to be asked before the command runs, in order
+struct CommandPrompt { std::string prompt, value; };
+std::vector<CommandPrompt> commandPrompts(const std::string & command, bool local);
+// A local command as it is run: the command for `/bin/sh -c`, and the variables ("NAME=value") that carry
+// what its patterns stand for. File names are not part of the command, so they cannot add to it.
+struct LocalCommandLine { std::string command; std::vector<std::string> environment; };
+// Puts the answers in, and the output of the "!`local command`" patterns (run by `execute`; false = stop).
+bool answerCommand(const std::string & command, bool local, const std::vector<std::string> & answers,
+                   const std::string & localDir,
+                   const std::function<bool(const LocalCommandLine & command, std::string & output)> & execute,
+                   std::string & result, std::string * error);
+LocalCommandLine completeLocalCommand(const std::string & command, const std::string & file, const std::string & localFile,
+                                      const std::vector<std::string> & files, const std::string & localDir, std::string * error);
+// A remote command needs a shell. SCP has one; an SFTP session opens a second, separate session for it
+// (WinSCP asks first). shellAvailable: a command can run now; shellPossible: ...or after openShellSession.
+bool shellAvailable();
+bool shellPossible();
+bool openShellSession(std::string * error = nullptr);
+// Runs an answered command in the current remote directory on the given entries of it (none: a command
+// that takes no files). `output` gets what it printed, also when it failed. UI thread.
+struct CommandScope { bool directories = false, recursive = false; };
+bool runRemoteCommand(const std::string & command, const std::vector<std::string> & names, const CommandScope & scope,
+                      std::vector<std::string> & output, std::string * error);
+
 // Disk space of the file system holding `path` (SFTP statvfs / space-available extensions, WebDAV quota).
 struct SpaceInfo { std::int64_t total = 0, unused = 0, totalForUser = 0, unusedForUser = 0; };
 bool remoteSpaceAvailable(const std::string & pathUtf8, SpaceInfo & info, std::string * error = nullptr);

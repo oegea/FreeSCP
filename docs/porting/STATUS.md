@@ -1803,3 +1803,21 @@ Our own fixes:
   answer (`FREESCP_LOCALNET`); **macOS's real question was not tested**.
 - Tests: `e2e-features.sh` ftps +2, xfer +7, endurance +3 (macOS); `e2e-adversarial.sh` time zones
   +5 (SCP); rtlcompat `TStringList`.
+
+## Custom commands (2026-12-28)
+WinSCP's custom commands (`ui-qt/customcommands.{h,cpp}`, the engine side in `enginebridge`).
+- **Files > File Custom Commands**, **Commands > Static Custom Commands** and the panels' context menu, with
+  WinSCP's default list (Execute, Touch, Tar/GZip, UnTar/GZip, Grep, Print), Enter..., Last, Customize...;
+  commands that cannot run now are disabled. **Preferences > Commands**: add, edit, remove, order,
+  keyboard shortcut.
+- **Remote**: the engine's own `CustomCommandOnFiles` / `AnyCommand`. SCP uses its shell; SFTP opens a
+  separate shell session after asking (`TTerminal::CommandSession`, pinned to the verified host key);
+  FTP, WebDAV and S3 have none.
+- **Local**: on local files, or on copies of remote ones (those the command changes are uploaded again),
+  or on their remote paths ("Use remote files"); `!^!` pairs the files of both panels.
+- **File names are not code.** A first version quoted the names for the shell; a command like
+  `tr a-z A-Z < "!" > "!.up"` ran the `$(...)` in a file's name. Names now go in environment variables.
+  Known and unchanged, as in WinSCP: in a *remote* command the engine escapes a pattern that is not
+  directly between quotes less strictly (`"!.up"`: not the backtick, nor the quote).
+- Tests: `e2e-features.sh` section **custom** (34 checks). Not tested: pressing a command's keyboard shortcut.
+  Run so far on macOS arm64 only.

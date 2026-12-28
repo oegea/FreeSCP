@@ -76,6 +76,9 @@
 #include <QDir>
 #include <QFile>
 #include <QTemporaryFile>
+#include <QTemporaryDir>
+#include <QDirIterator>
+#include <QDateTime>
 #include <QFileInfo>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -107,6 +110,7 @@
 #include "keepuptodate.h"
 #include "connectwindow.h"
 #include "localnetwork.h"
+#include "customcommands.h"
 #include "launcherenv.h"
 #include "externaleditor.h"
 #include "editor.h"
@@ -1777,6 +1781,231 @@ int main(int argc, char ** argv)
   };
 
   // Right-click context menu on each panel (WinSCP-style).
+  //--- custom commands (customcommands.h) ---
+  static customcommands::List gCommands = customcommands::load();
+  static customcommands::Command lastCommand;    // Enter... / Last
+  static std::function<void()> commandsChanged;  // renews the keyboard shortcuts
+  // A remote command over SFTP needs a shell session of its own: ask first, as WinSCP does.
+  auto ensureShell = [&]() -> bool {
+    if (engine::shellAvailable()) return true;
+    if (!engine::shellPossible()) { appMessage(&window, "Custom Command", "The server does not support this operation."); return false; }
+    if (QSettings().value("prefs/confirmCommandSession", true).toBool())
+    {
+      const QString proto = sessProtocol.section('-', 0, 0);
+      const QString main = "Do you want to open a separate shell session?";
+      const QString text = QString("Current %1 session does not support command you request. A separate shell session may be opened to process the command.\n\n"
+                                   "Note: The server must provide Unix-like shell and the shell must use same path syntax as current %1 session.").arg(proto);
+      if (uiScripted()) fprintf(stderr, "[dialog] %s\n", main.toUtf8().constData());
+      else
+      {
+        QMessageBox box(QMessageBox::Question, "Confirm", main, QMessageBox::Ok | QMessageBox::Cancel, &window);
+        box.setTextFormat(Qt::PlainText); box.setInformativeText(text);
+        auto * never = new QCheckBox("&Never ask me again"); box.setCheckBox(never);
+        if (box.exec() != QMessageBox::Ok) return false;
+        if (never->isChecked()) QSettings().setValue("prefs/confirmCommandSession", false);
+      }
+    }
+    window.statusBar()->showMessage("Opening a separate shell session\xE2\x80\xA6");
+    std::string err;
+    if (engine::openShellSession(&err)) { window.statusBar()->clearMessage(); return true; }
+    window.statusBar()->clearMessage();
+    appMessage(&window, "Custom Command", "The shell session could not be opened.\n\n" + u8(err));
+    return false;
+  };
+  // TCustomScpExplorerForm::CustomCommandState: -1 = not in this menu, 0 = disabled, 1 = enabled.
+  // `files`: the menu of the commands that work on files, else the one of those that do not.
+  auto commandState = [&](const customcommands::Command & c, bool files) -> int {
+    const engine::CommandTraits t = engine::commandTraits(s8(c.command), c.local);
+    if (!t.error.empty()) return files ? 0 : -1;
+    if (t.file != files) return -1;
+    const bool session = right->isRemote() && engine::remoteConnected();
+    if (!c.local)
+    {
+      if (t.file && !active->isRemote()) return -1;
+      return (session && engine::shellPossible() && (!t.file || !active->operandItems().isEmpty())) ? 1 : 0;
+    }
+    if (t.session && !session) return 0;
+    if (t.localFile) return (session && !left->operandItems().isEmpty() && !right->operandItems().isEmpty()) ? 1 : 0;
+    if (t.file && c.remoteFiles && !active->isRemote()) return -1;
+    return (!t.file || !active->operandItems().isEmpty()) ? 1 : 0;
+  };
+  auto runCustomCommand = [&](const customcommands::Command & c) {
+    const QString title = QString(c.name).remove('&');
+    const engine::CommandTraits t = engine::commandTraits(s8(c.command), c.local);
+    if (!t.error.empty()) { appMessage(&window, "Custom Command", u8(t.error)); return; }
+    if (qMax(commandState(c, true), commandState(c, false)) <= 0)
+    {
+      appMessage(&window, "Custom Command", QString("Custom command '%1' cannot be executed right now.\n\nYou may need to select files for the "
+                                                    "command or open a session first.").arg(title));
+      return;
+    }
+    // a local command is given the paths of remote files, or copies of them
+    const bool remoteOperands = t.file && (!c.local || t.localFile || active->isRemote());
+    const bool download = c.local && remoteOperands && !c.remoteFiles;
+    if ((!c.local || remoteOperands) && busy()) return;
+    FilePanel * panel = t.localFile ? right : active;
+    const QStringList names = t.file ? panel->operandItems() : QStringList();
+    const QString localDir = left->path();
+    QString error, command;
+    auto failed = [&](const QString & e) { if (!e.isEmpty()) appMessage(&window, title.isEmpty() ? QString("Custom Command") : title, e); };
+
+    if (!c.local)
+    {
+      if (!ensureShell()) return;
+      if (!customcommands::ask(&window, c, localDir, command, error)) { failed(error); return; }
+      std::vector<std::string> list, output; for (const QString & n : names) list.push_back(s8(n));
+      engine::CommandScope scope; scope.directories = c.directories; scope.recursive = c.recursive;
+      window.statusBar()->showMessage("Executing " + title + "\xE2\x80\xA6");
+      std::string err;
+      const bool ok = engine::runRemoteCommand(s8(command), list, scope, output, &err);
+      log(QString("Custom command '%1': %2").arg(title, ok ? QString("done") : u8(err)));
+      window.statusBar()->showMessage(ok ? title + ": done" : title + ": failed");
+      QStringList lines; for (const std::string & l : output) lines << u8(l);
+      right->refresh();
+      if (!lines.isEmpty())
+      {
+        if (c.copyResults) QApplication::clipboard()->setText(lines.join('\n'));
+        if (c.showResults) customcommands::showResults(&window, title, lines);
+      }
+      if (!ok) failed(u8(err));
+      return;
+    }
+
+    if (!customcommands::ask(&window, c, localDir, command, error)) { failed(error); return; }
+    QString output; const bool capture = c.copyResults;
+    auto run = [&](const QString & file, const QString & localFile, const QStringList & files) -> bool {
+      std::vector<std::string> list; for (const QString & f : files) list.push_back(s8(f));
+      std::string err;
+      const engine::LocalCommandLine line = engine::completeLocalCommand(s8(command), s8(file), s8(localFile), list, s8(localDir), &err);
+      QString out, e = u8(err);
+      if (!err.empty() || !customcommands::runLocal(&window, title, line, localDir, &out, e)) { failed(e); return false; }
+      output += out;
+      return true;
+    };
+    if (!t.file)
+    {
+      // nothing to wait for: it may well be an application that stays open
+      std::string err;
+      const engine::LocalCommandLine line = engine::completeLocalCommand(s8(command), "", "", {}, s8(localDir), &err);
+      if (!err.empty()) { failed(u8(err)); return; }
+      if (capture) { if (!run(QString(), QString(), QStringList())) return; }
+      else if (!customcommands::startLocal(line, localDir)) failed("The command could not be run: " + u8(line.command));
+      if (capture) QApplication::clipboard()->setText(output.endsWith('\n') ? output.chopped(1) : output);
+      return;
+    }
+
+    QTemporaryDir temp;                                   // the copies of the remote files (0700, removed at the end)
+    auto join = [](const QString & dir, const QString & n) { return dir.endsWith('/') ? dir + n : dir + "/" + n; };
+    QStringList top;                                      // what was selected, as the command will see it
+    for (const QString & n : names) top << join(download ? temp.path() : panel->path(), n);
+    if (download)
+    {
+      if (!temp.isValid()) { failed("The files could not be downloaded: " + temp.errorString()); return; }
+      window.statusBar()->showMessage("Downloading\xE2\x80\xA6");
+      for (const QString & n : names)
+      {
+        std::string err;
+        if (!engine::downloadFromRemote(s8(join(panel->path(), n)), s8(temp.path()), &err, true)) { failed(u8(err)); return; }
+      }
+      window.statusBar()->clearMessage();
+    }
+    // the files a directory stands for ("Execute recursively"), as TCustomScpExplorerForm collects them
+    auto expand = [&](const QStringList & from, bool dirs, bool recursive) {
+      QStringList all;
+      for (const QString & p : from)
+      {
+        if (!QFileInfo(p).isDir()) { all << p; continue; }
+        if (dirs) all << p;
+        if (!recursive) continue;
+        QDirIterator it(p, QDir::Files | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot | (dirs ? QDir::Dirs : QDir::Filters()), QDirIterator::Subdirectories);
+        while (it.hasNext()) all << it.next();
+      }
+      return all;
+    };
+    const QStringList files = (c.remoteFiles && remoteOperands) ? top : expand(top, c.directories, c.recursive && !t.fileList);
+    QHash<QString, QPair<qint64, QDateTime>> before;
+    if (download) for (const QString & f : expand(top, false, true)) before.insert(f, { QFileInfo(f).size(), QFileInfo(f).lastModified() });
+    if (files.isEmpty()) return;                          // only directories, and the command is not for them
+
+    QStringList locals;
+    if (t.localFile) for (const QString & n : left->operandItems()) locals << join(left->path(), n);
+    bool ok = true;
+    if (t.fileList)
+    {
+      if (t.localFile && locals.size() != 1) { failed("To use selected custom command only one file must be selected in local panel."); return; }
+      ok = run(QString(), locals.value(0), files);
+    }
+    else if (t.localFile)
+    {
+      if (locals.size() != 1 && files.size() != 1 && locals.size() != files.size())
+      {
+        failed("To use selected custom command only one file must be selected in one panel to execute the command with the file for each selected "
+               "file in an opposite panel. Alternatively same number of files can be selected in both panels to execute the command for file pairs.");
+        return;
+      }
+      for (int i = 0; ok && i < qMax(locals.size(), files.size()); ++i)
+        ok = run(files.value(files.size() == 1 ? 0 : i), locals.value(locals.size() == 1 ? 0 : i), QStringList());
+    }
+    else for (const QString & f : files) if (!(ok = run(f, QString(), QStringList()))) break;
+
+    // copies the command has changed go back to the server
+    if (download)
+    {
+      bool changed = false;
+      for (auto it = before.constBegin(); it != before.constEnd(); ++it)
+      {
+        const QFileInfo f(it.key());
+        if (!f.exists() || (f.size() == it->first && f.lastModified() == it->second)) continue;
+        const QString rel = QDir(temp.path()).relativeFilePath(f.absolutePath());
+        std::string err;
+        if (!engine::uploadToRemote(s8(it.key()), s8(rel == "." ? panel->path() : join(panel->path(), rel)), &err, true)) failed(u8(err));
+        changed = true;
+      }
+      if (changed) right->refresh();
+    }
+    else if (!remoteOperands) panel->refresh();
+    if (ok && capture) QApplication::clipboard()->setText(output.endsWith('\n') ? output.chopped(1) : output);
+    if (ok) window.statusBar()->showMessage(title + ": done");
+  };
+  auto shortcutsInUse = [&]() {
+    QStringList r;
+    for (QAction * a : window.findChildren<QAction *>())
+      if (a->property("customCommand").isNull()) for (const QKeySequence & k : a->shortcuts()) if (!k.isEmpty()) r << k.toString(QKeySequence::PortableText);
+    return r;
+  };
+  auto enterCommand = [&] {
+    customcommands::Command c = lastCommand;
+    if (!customcommands::editDialog(&window, c, customcommands::Mode::AdHoc, gCommands, QStringList())) return;
+    c.name = "Ad Hoc"; lastCommand = c;
+    runCustomCommand(c);
+  };
+  static std::function<void()> customizeCommands;       // Preferences on the Commands page; set below
+  auto fillCommandMenu = [&](QMenu * m, bool files) {
+    m->clear();
+    auto list = [&](QMenu * to, bool f) {
+      int n = 0;
+      for (const customcommands::Command & c : gCommands)
+      {
+        const int state = commandState(c, f);
+        if (state < 0) continue;
+        const QString keys = QKeySequence::fromString(c.shortcut, QKeySequence::PortableText).toString(QKeySequence::NativeText);
+        QAction * a = to->addAction(keys.isEmpty() ? c.name : c.name + "\t" + keys, [&, c] { lastCommand = c; runCustomCommand(c); });
+        a->setEnabled(state > 0); a->setToolTip(c.command); ++n;
+      }
+      return n;
+    };
+    list(m, files);
+    m->addAction("&Enter\xE2\x80\xA6", enterCommand);
+    QAction * last = m->addAction(lastCommand.command.isEmpty() ? QString("&Last") : "&Last: " + QString(lastCommand.name == "Ad Hoc" ? lastCommand.command : lastCommand.name).remove('&'),
+                                  [&] { runCustomCommand(customcommands::Command(lastCommand)); });
+    last->setEnabled(!lastCommand.command.isEmpty() && qMax(commandState(lastCommand, true), commandState(lastCommand, false)) > 0);
+    m->addSeparator();
+    QMenu * other = m->addMenu(files ? "Static &Custom Commands" : "File &Custom Commands");
+    other->setEnabled(list(other, !files) > 0);
+    m->addSeparator();
+    m->addAction(appIcon("settings"), "&Customize\xE2\x80\xA6", [&] { if (customizeCommands) customizeCommands(); });
+  };
+
   std::function<void()> ctxOpen, ctxEdit, ctxMove, ctxNewFile;   // set below, once those operations exist
   auto installContextMenu = [&](FilePanel * panel) {
     panel->view()->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -1806,6 +2035,7 @@ int main(int argc, char ** argv)
       add("copy", "Copy Path to Clipboard\tCtrl+Shift+C", doCopyPath, any);
       add("compare", "Compare Files", [&]{ doCompareFiles(); }, panel->operandFiles().size() == 1);
       add("find", "Calculate Directory Sizes", doCalcSizes);
+      fillCommandMenu(menu.addMenu("File &Custom Commands"), any);
       menu.addSeparator();
       add("properties", "Properties\tF9", doProps, any);
       menu.exec(panel->view()->viewport()->mapToGlobal(pos));
@@ -1892,8 +2122,9 @@ int main(int argc, char ** argv)
   QObject::connect(actHidden, &QAction::toggled, [&](bool on){ gShowHidden = on; left->refresh(); right->refresh();
     QSettings().setValue("prefs/showHidden", on); });
 
+  static bool prefsOnCommands = false;   // Custom Commands > Customize...
   auto showPreferences = [&]{
-    QDialog d(&window); d.setWindowTitle("Preferences"); d.resize(540, 420);
+    QDialog d(&window); d.setWindowTitle("Preferences"); d.resize(660, 420);
     auto * outer = new QVBoxLayout(&d);
     auto * tabs = new QTabWidget; outer->addWidget(tabs, 1);
 
@@ -2069,6 +2300,11 @@ int main(int argc, char ** argv)
     agLay->addLayout(agRow); agLay->addWidget(agHint);
     secLay->addSpacing(10); secLay->addWidget(agBox); secLay->addStretch(1);
     tabs->addTab(secTab, "Security");
+
+    // --- Commands: WinSCP's custom commands ---
+    auto ccItems = std::make_shared<customcommands::List>(gCommands);
+    tabs->addTab(customcommands::preferencesPage(&d, ccItems, shortcutsInUse()), "Commands");
+    if (prefsOnCommands) tabs->setCurrentIndex(tabs->count() - 1);
     { bool okIdx = false; const int forced = qEnvironmentVariable("WINSCP_PREFS_TAB").toInt(&okIdx);   // dev: render a given page
       if (okIdx && forced >= 0 && forced < tabs->count()) tabs->setCurrentIndex(forced); }
 
@@ -2090,6 +2326,7 @@ int main(int argc, char ** argv)
     s.setValue("prefs/altColors", gAltColors);
     s.setValue("prefs/compareByTime", gCompareByTime); s.setValue("prefs/compareBySize", gCompareBySize);
     gEditors = *edItems; saveEditors(gEditors);
+    gCommands = *ccItems; customcommands::save(gCommands); if (commandsChanged) commandsChanged();
     gEndurance.reopenAuto = cbXfer->isChecked() ? spXfer->value() * 1000 : 0;
     gEndurance.reopenAutoStall = cbStall->isChecked() ? spStall->value() * 1000 : 0;
     gReopenAutoIdleMs = cbIdle->isChecked() ? spIdle->value() * 1000 : 0;
@@ -2101,6 +2338,8 @@ int main(int argc, char ** argv)
     left->view()->setAlternatingRowColors(gAltColors); right->view()->setAlternatingRowColors(gAltColors);
     left->refresh(); right->refresh();
   };
+
+  customizeCommands = [&]{ prefsOnCommands = true; showPreferences(); prefsOnCommands = false; };
 
   auto addBookmark = [&]{
     QStringList bm = bookmarkList();
@@ -2192,6 +2431,8 @@ int main(int argc, char ** argv)
     mFiles->addAction(appIcon("rename"), "&Rename\tF2", doRename);
     mFiles->addAction(appIcon("properties"), "&Properties\tF9", doProps);
     mFiles->addSeparator();
+    auto * mCustom = mFiles->addMenu("File &Custom Commands");
+    QObject::connect(mCustom, &QMenu::aboutToShow, [&, mCustom]{ fillCommandMenu(mCustom, true); });
     mFiles->addAction("Copy Pat&h to Clipboard\tCtrl+Shift+C", doCopyPath);
     mFiles->addAction(appIcon("compare"), "Compare F&iles\tCtrl+Shift+D", [&]{ doCompareFiles(); });
     mFiles->addAction("Calculate Directory Si&zes\tShift+Alt+Enter", doCalcSizes);
@@ -2205,6 +2446,8 @@ int main(int argc, char ** argv)
     mCommands->addAction(appIcon("find"), "&Find Files\xE2\x80\xA6\tCtrl+Alt+F", [&]{ doFind(QString()); });
     mCommands->addSeparator();
     mCommands->addAction(appIcon("terminal"), "Open &Terminal\tCtrl+T", doOpenTerminal);
+    auto * mStatic = mCommands->addMenu("Static &Custom Commands");
+    QObject::connect(mStatic, &QMenu::aboutToShow, [&, mStatic]{ fillCommandMenu(mStatic, false); });
 
     auto * mTabs = mb->addMenu("&Tabs");
     mTabs->addAction(appIcon("newtab"), "&New Tab\xE2\x80\xA6\tCtrl+N", doConnect);
@@ -2307,6 +2550,19 @@ int main(int argc, char ** argv)
     auto * a = new QAction(&window); a->setShortcut(k);
     QObject::connect(a, &QAction::triggered, fn); window.addAction(a);
   };
+  // the custom commands' own shortcuts, renewed when the list changes
+  commandsChanged = [&] {
+    for (QAction * a : window.findChildren<QAction *>()) if (!a->property("customCommand").isNull()) { window.removeAction(a); a->deleteLater(); }
+    for (const customcommands::Command & c : gCommands)
+    {
+      const QKeySequence k = QKeySequence::fromString(c.shortcut, QKeySequence::PortableText);
+      if (k.isEmpty()) continue;
+      auto * a = new QAction(&window); a->setShortcut(k); a->setProperty("customCommand", c.name);
+      QObject::connect(a, &QAction::triggered, [&, c] { lastCommand = c; runCustomCommand(c); });
+      window.addAction(a);
+    }
+  };
+  commandsChanged();
   shortcut(Qt::Key_F2, doRename);
   shortcut(Qt::Key_F3, doOpen);
   shortcut(Qt::Key_F4, doEdit);
@@ -2756,6 +3012,34 @@ int main(int argc, char ** argv)
     FilePanel * pn = (a.value(0) == "right" ? right : left);
     pn->view()->clearSelection(); pn->selectByMask(a.value(1, "*"), true);
   };
+  // --- custom commands ---
+  // custom|<side>|<name> : as from the menu   customadd|<name>|<flags: local,dirs,recursive,show,copy,remotefiles,key=...>|<command>
+  auto plainName = [](QString n) { return n.remove('&').remove(QChar(0x2026)); };
+  uiCmd["custom"] = [&](const QStringList & a) {
+    side(a.value(0))->onActivated();
+    for (const customcommands::Command & c : customcommands::List(gCommands)) if (plainName(c.name) == a.value(1)) { lastCommand = c; runCustomCommand(c); return; }
+    fprintf(stdout, "[custom] no command %s\n", a.value(1).toUtf8().constData()); fflush(stdout);
+  };
+  uiCmd["customadd"] = [&](const QStringList & a) {
+    customcommands::Command c; c.name = a.value(0); c.command = QStringList(a.mid(2)).join("|");
+    for (const QString & f : a.value(1).split(','))
+    {
+      if (f == "local") c.local = true; else if (f == "dirs") c.directories = true; else if (f == "recursive") c.recursive = true;
+      else if (f == "show") c.showResults = true; else if (f == "copy") c.copyResults = true; else if (f == "remotefiles") c.remoteFiles = true;
+      else if (f.startsWith("key=")) c.shortcut = f.mid(4);
+    }
+    gCommands.push_back(c); customcommands::save(gCommands); commandsChanged();
+  };
+  uiCmd["customenter"] = [&](const QStringList & a) { side(a.value(0))->onActivated(); enterCommand(); };
+  uiCmd["custommenu"] = [&](const QStringList & a) {   // custommenu|<side>[|static] : what the menu offers ("-" = disabled)
+    side(a.value(0))->onActivated();
+    QMenu m; fillCommandMenu(&m, a.value(1) != "static");
+    QStringList out;
+    for (QAction * x : m.actions()) if (!x->isSeparator()) out << (x->isEnabled() ? "" : "-") + plainName(x->text());
+    fprintf(stdout, "[custommenu] %s\n", out.join(" , ").toUtf8().constData()); fflush(stdout);
+  };
+  uiCmd["customize"] = [&](const QStringList &) { customizeCommands(); };
+  uiCmd["clipboard"] = [&](const QStringList &) { fprintf(stdout, "[clipboard] <%s>\n", QApplication::clipboard()->text().replace('\n', "\\n").toUtf8().constData()); fflush(stdout); };
   uiCmd["focus"] = [&](const QStringList & a) {    // focus|left|a.txt : the focused entry, nothing selected
     FilePanel * pn = side(a.value(0));
     pn->selectNames({ a.value(1) }); pn->clearSelection();

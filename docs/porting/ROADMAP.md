@@ -81,8 +81,10 @@ commands work on the **focused file** when nothing is selected · refresh keeps 
   drop-down of the server's users and groups.
 - ⬜ Edit an existing link's target; touch / set timestamps.
 - 🟡 Duplicate: files everywhere but FTP; a directory only where the server copies trees (SCP, WebDAV).
-  WinSCP falls back to a second shell session or a local temporary copy.
-- ⬜ Custom commands (run a command on the selection, local/remote).
+  WinSCP falls back to a second shell session (we open one for custom commands only) or a local temporary copy.
+- ✅ Custom commands (2026-12-28): remote and local, WinSCP's patterns and default list, prompts, results,
+  Enter... / Last, keyboard shortcuts, Preferences > Commands. Not there: extensions (`.WinSCPextension`),
+  the custom commands toolbar, stopping a remote command while it runs.
 - 🟡 Internal editor: encodings detected (UTF-8 / BOM / UTF-16 / ISO-8859-1), not selectable; no
   "save in another encoding", no colour / font options.
 - ✅ Editor list (0.6.0): Preferences > Editors as in WinSCP - internal editor, an external editor's
@@ -112,6 +114,9 @@ Scripting CLI (.com) + .NET assembly · Finder/Nautilus shell extension · `sftp
 portable INI mode.
 
 ## Known deltas vs WinSCP (intentional/simplifications)
+- Local custom commands run with `/bin/sh`; what a pattern stands for is passed in an environment
+  variable, not written into the command, so a file name is never run as code. The default "Print"
+  command is `lpr`. Results of a remote command open in a plain window, not in a console.
 - Updates: a notice that a newer version exists (0.3.1), with a link to the releases page. No
   in-app download or automatic install (WinSCP has both).
 - File names are transferred verbatim: no `%XX` replacement of the characters Windows forbids.

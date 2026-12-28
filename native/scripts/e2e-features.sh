@@ -44,6 +44,9 @@
 #            an editor that cannot be started, the page rendered
 #   selection a transferred file is no longer selected, a failed one still is (WinSCP); refresh keeps the
 #            selection; with nothing selected a command works on the focused file
+#   custom   custom commands: remote ones (SCP's shell, the separate shell session of SFTP, none on FTP),
+#            local ones on local files and on copies of remote files, prompts, results, the menus,
+#            file names a shell would take for something else, Preferences > Commands
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -58,7 +61,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -1921,6 +1924,85 @@ if want selection; then
   chk "the parent directory is never operated on" "[ -e $SL/a.txt ] && [ -e $SL/dir/d.txt ] && [ -e $SL/other.log ]"
   chmod -R u+rwX "$SL" "$SR" 2>/dev/null; rm -rf "$SL" "$SR" "$SF"
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+if want custom; then
+  echo "== custom: remote custom commands (engine)"
+  CR="$DATA/sshhome/e2e-cc"; CB=/config/e2e-cc; CL="$W/cc"
+  EVIL="q\$(touch pwned)';touch pwned2;x.txt"
+  ccfresh() {
+    rm -rf "$CR" "$CL"; mkdir -p "$CR/d/e" "$CL/d/e"; chmod -R 777 "$CR"
+    for x in "$CR" "$CL"; do echo "a needle" > "$x/a.txt"; echo blank > "$x/b c.txt"; echo deep > "$x/d/e/z.txt"; echo evil > "$x/$EVIL"; done
+  }
+  for P in sftp scp; do
+    ccfresh; run $SSH proto=$P -- "ls|$CB" 'cc|grep "!?Pattern:?!" !&|names=a.txt,b c.txt|answers=needle'
+    chk "$P: a list command with a prompt" "[ $RC -eq 0 ] && has 'OUT a.txt:a needle'"
+    run $SSH proto=$P -- "ls|$CB" 'cc|echo !U !@ !# !/ !!'
+    chk "$P: session patterns, in the panel's directory" "has 'OUT winscp 127.0.0.1 2223 $CB/ !'"
+    run $SSH proto=$P -- "ls|$CB" "cc|cat \"!\"|names=$EVIL" "ls|$CB" "cc|cat !&|names=$EVIL"
+    chk "$P: a file name is a file name, not a command" "[ $RC -eq 0 ] && [ \$(grep -c 'OUT evil' $OUT) = 2 ] && [ ! -e $CR/pwned ] && [ ! -e $CR/pwned2 ]"
+    touch -t 202501010000 "$CR/d" "$CR/d/e" "$CR/d/e/z.txt"
+    run $SSH proto=$P -- "ls|$CB" 'cc|touch "!"|names=d|dirs|recursive'
+    chk "$P: apply to directories, recursively" "[ $RC -eq 0 ] && [ \$(mt $CR/d/e/z.txt) -gt 1760000000 ] && [ \$(mt $CR/d) -gt 1760000000 ]"
+    run $SSH proto=$P -- "ls|$CB" 'cc|cat "!"; ls /e2e-nope|names=a.txt' "ls|$CB"
+    chk "$P: a command that fails: its message, its output, and the session goes on" "has 'FAIL cc' && has 'No such file' && has 'OUT a needle' && [ \$(grep -c 'OK   ls' $OUT) = 2 ]"
+  done
+  run $FTP -- 'cc|pwd'; chk "ftp: no shell, no command" "has 'possible=0' && has 'FAIL cc'"
+  run $SSH -- 'cc|echo !?open'; chk "a pattern that does not end is an error" "has 'FAIL cc'"
+
+  echo "== custom: the app (offscreen)"
+  GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  ORG="${WINSCP_SETTINGS_ORG:-WinSCP-native-port-test}"; DOM="com.$(echo "$ORG" | tr 'A-Z' 'a-z').WinSCP"
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
+  SFTPAC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"; N="nav|left|$CL;nav|right|$CB"
+
+  ccfresh; gui $SFTPAC WINSCP_UITEST="$N;select|right|a.txt;custommenu|right;custommenu|right|static;select|left|a.txt;custommenu|left"
+  chk "menu on remote files: WinSCP's default commands" "ghas '^\\[custommenu\\] Execute , Touch , Tar/GZip , UnTar/GZip , Grep , Print , Enter , -Last , -Static Custom Commands , Customize\$'"
+  chk "menu on local files: only local commands" "ghas '^\\[custommenu\\] Print , Enter , '"
+  gui WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp WINSCP_UITEST="nav|right|/home/winscp;select|right|*;custommenu|right"
+  chk "menu over FTP: the remote commands are disabled" "ghas '^\\[custommenu\\] -Execute , -Touch '"
+  gui $SFTPAC WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="commandparams.param0=needle" WINSCP_DIALOG_ACCEPT=commandparams WINSCP_UITEST="$N;select|right|*.txt;custom|right|Grep"
+  chk "Grep: asks for a shell session and the pattern, shows the result" "ghas 'separate shell session' && ghas '^\\[result\\] a.txt:a needle' && [ -s $SH/commandparams.png ] && [ -s $SH/commandresults.png ]"
+  gui $SFTPAC WINSCP_DIALOG_SET="commandparams.param0=new.tgz" WINSCP_DIALOG_ACCEPT=commandparams WINSCP_UITEST="$N;select|right|a.txt,d;custom|right|Tar/GZip;print|right"
+  chk "Tar/GZip: the archive holds the selection and appears in the panel" "ghas ' new.tgz' && [ \"\$(tar -tzf $CR/new.tgz | sort | tr '\n' ' ')\" = 'a.txt d/ d/e/ d/e/z.txt ' ]"
+  gui $SFTPAC WINSCP_UITEST="$N;select|right|a.txt;custom|right|Grep"
+  chk "cancelling the question runs nothing" "! ghas '\\[result\\]'"
+
+  gui WINSCP_UITEST="customadd|Upper|local|tr a-z A-Z < \"!\" > \"!.up\";nav|left|$CL;select|left|*.txt;custom|left|Upper"
+  chk "local command on each local file, whatever its name" "[ \"\$(cat \"\$CL/\$EVIL.up\")\" = EVIL ] && [ \"\$(cat \"$CL/b c.txt.up\")\" = BLANK ] && [ ! -e $CL/pwned ] && [ ! -e $CL/pwned2 ]"
+  ccfresh; gui WINSCP_UITEST="customadd|Raw|local,recursive|cat ! >> all.out;nav|left|$CL;select|left|d,q*;custom|left|Raw"
+  chk "...also without quotes in the command; recursively" "[ \"\$(sort $CL/all.out | tr '\n' ' ')\" = 'deep evil ' ] && [ ! -e $CL/pwned ] && [ ! -e $CL/pwned2 ]"
+  for Q in "cat '!' >> all.out" 'cat "$(echo "!")" >> all.out' 'cat `echo !` "!" !& "x!" >> all.out' 'cat "a\"b" !; cat "!" >> all.out'; do
+    ccfresh; gui WINSCP_SETTINGS_ORG="$ORG-q" WINSCP_UITEST="customadd|Quote|local|${Q//;/ &&};nav|left|$CL;select|left|q*;custom|left|Quote"
+    defaults delete "$DOM-q" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG-q"
+    chk "...whatever the quotes around it: ${Q//[\"\`\$]/ }" "ghas 'custom|left|Quote' && [ ! -e \$CL/pwned ] && [ ! -e \$CL/pwned2 ] && [ ! -e pwned ]"
+  done
+  rm -f "$CL/all.out"
+  gui $SFTPAC WINSCP_UITEST="customadd|Append|local|echo more >> \"!\";$N;select|right|a.txt,b c.txt;custom|right|Append;wait|300"
+  chk "local command on remote files: works on copies, the changed ones are uploaded" "[ \"\$(tail -1 $CR/a.txt)\" = more ] && [ \"\$(tail -1 \"$CR/b c.txt\")\" = more ]"
+  gui $SFTPAC WINSCP_UITEST="customadd|Nested|local,recursive|echo more >> \"!\";$N;select|right|d;custom|right|Nested;wait|300"
+  chk "...also inside a directory" "[ \"\$(tail -1 $CR/d/e/z.txt)\" = more ]"
+  gui $SFTPAC WINSCP_UITEST="customadd|Names|local,remotefiles,copy|printf '%s ' !&;$N;select|right|a.txt,b c.txt;custom|right|Names;clipboard"
+  chk "'Use remote files' hands over the paths; results to the clipboard" "ghas '^\\[clipboard\\] <$CB/a.txt $CB/b c.txt >'"
+  gui $SFTPAC WINSCP_UITEST="customadd|Diff|local,copy|diff \"!^!\" \"!\";$N;select|left|a.txt;select|right|b c.txt;custom|right|Diff;clipboard"
+  chk "a file of each panel (!^!)" "ghas '< a needle' && ghas '> blank'"
+  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="customadd|Clock|local,copy|echo now-!\`echo 1\`;custommenu|left|static;custom|left|Clock;clipboard"
+  chk "a command without files, with the output of another one in it" "ghas '^\\[custommenu\\] Clock , ' && ghas '^\\[clipboard\\] <now-1' "
+  gui WINSCP_UITEST="customadd|Bad|local|/e2e-no-such-program \"!\";nav|left|$CL;select|left|a.txt;custom|left|Bad"
+  chk "a program that does not exist is reported" "ghas 'e2e-no-such-program'"
+  gui WINSCP_UITEST="nav|left|$CL;focus|left|..;custom|left|Upper"
+  chk "nothing selected: 'cannot be executed right now'" "ghas 'cannot be executed right now'"
+
+  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="customcommand.command=echo hi-!?Who??! ;customcommand.local=1;customcommand.copyResults=1;commandparams.param0=me" WINSCP_DIALOG_ACCEPT=customcommand,commandparams WINSCP_UITEST="customenter|left;clipboard;custommenu|left"
+  chk "Enter...: an ad hoc command; it is offered again as Last" "[ -s $SH/customcommand.png ] && ghas '^\\[clipboard\\] <hi-me' && ghas ' , Last: echo hi-'"
+  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="customize;custommenu|left"
+  chk "Preferences > Commands renders and keeps the list" "[ -s $SH/preferences.png ] && ghas ' -Upper ,'"
+  chk "no engine call from inside a dialog the engine is waiting on" "! grep -q REENTRANT $FREESCP_LOG_DIR/freescp.log 2>/dev/null"
+  cp "$SH/preferences.png" "$SH/preferences-commands.png" 2>/dev/null
+  rm -rf "$CR" "$CL"; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
 #==============================================================================================

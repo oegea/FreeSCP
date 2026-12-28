@@ -11,6 +11,7 @@
 #include "Configuration.h"
 #include "SessionData.h"
 #include "Terminal.h"
+#include <StrUtils.hpp>
 #include "CopyParam.h"
 #include "Interface.h"
 #include "RemoteFiles.h"
@@ -1902,6 +1903,264 @@ bool remoteCapable(Capability capability)
     case Capability::AnyCommand: c = fcAnyCommand; break;
   }
   try { return g_terminal->IsCapable[c]; } catch (...) { return false; }
+}
+
+//--- custom commands ---------------------------------------------------------
+namespace {
+// WinSCP's TLocalCustomCommand (source/windows/GUITools.cpp), for a Unix shell. What a pattern stands
+// for is never written into the command, where a file called "$(rm x)" would be code: it goes into an
+// environment variable and the command gets "${FREESCP_1}". Quoting decides only how the variable is
+// written; judged wrong (nested quotes), a name may be split into words but is still not run.
+class TShellCustomCommand : public TFileCustomCommand
+{
+public:
+  TShellCustomCommand() {}
+  TShellCustomCommand(const TCustomCommandData & Data, const UnicodeString & RemotePath, const UnicodeString & LocalPath,
+                      const UnicodeString & FileName, const UnicodeString & LocalFileName, const std::vector<std::string> & Files,
+                      std::vector<std::string> * Environment) :
+    TFileCustomCommand(Data, RemotePath, FileName, L""), FLocalPath(LocalPath), FLocalFileName(LocalFileName), FFiles(Files), FEnvironment(Environment) {}
+  bool HasLocalFileName(const UnicodeString & Command) { return FindPattern(Command, L'^'); }
+  virtual bool __fastcall IsFileCommand(const UnicodeString & Command)
+  { return TFileCustomCommand::IsFileCommand(Command) || HasLocalFileName(Command); }
+  // To be called before Complete: whether each pattern stands in "..." or '...'
+  void Prepare(const UnicodeString & Command)
+  {
+    FQuotes.clear();
+    wchar_t Quote = NoQuote;
+    for (int Index = 1; Index <= Command.Length(); )
+    {
+      int Len; wchar_t Cmd;
+      GetToken(Command, Index, Len, Cmd);
+      if (Command[Index] != L'!')
+        for (int I = Index; I < Index + Len; I++)
+        {
+          const wchar_t C = Command[I];
+          if ((C == L'\\') && (Quote != L'\'')) I++;
+          else if (((C == L'"') || (C == L'\'')) && ((Quote == NoQuote) || (Quote == C))) Quote = (Quote == C) ? NoQuote : C;
+        }
+      else if (Cmd != L'!') FQuotes.push_back(Quote);
+      Index += Len;
+    }
+  }
+
+protected:
+  virtual int __fastcall PatternLen(const UnicodeString & Command, int Index)
+  {
+    const wchar_t Cmd = (Index < Command.Length()) ? Command[Index + 1] : L'\0';
+    return (Cmd == L'\\') ? 2 : (Cmd == L'^') ? 3 : TFileCustomCommand::PatternLen(Command, Index);
+  }
+  virtual bool __fastcall PatternReplacement(int Index, const UnicodeString & Pattern, UnicodeString & Replacement, bool & Delimit)
+  {
+    const wchar_t Quote = (Index < (int)FQuotes.size()) ? FQuotes[(size_t)Index] : NoQuote;
+    Delimit = false;
+    if (Pattern == L"!&")
+    {
+      Replacement = L"";
+      for (const std::string & File : FFiles)
+        Replacement += UnicodeString(Replacement.IsEmpty() ? L"" : L" ") + Variable(File, NoQuote);
+      return true;
+    }
+    bool Result = true, Ignored = false;
+    if (Pattern == L"!\\") Replacement = FLocalPath;
+    else if (Pattern == L"!^!") Replacement = FLocalFileName;
+    else Result = TFileCustomCommand::PatternReplacement(Index, Pattern, Replacement, Ignored);
+    if (Result) Replacement = Variable(ToU8(Replacement), Quote);
+    return Result;
+  }
+
+private:
+  UnicodeString Variable(const std::string & Value, wchar_t Quote)
+  {
+    if (FEnvironment == nullptr) return UnicodeString();
+    const std::string Name = "FREESCP_" + std::to_string(FEnvironment->size() + 1);
+    FEnvironment->push_back(Name + "=" + Value);
+    const std::string Ref = "${" + Name + "}";
+    return FromU8((Quote == L'"') ? Ref : (Quote == L'\'') ? "'\"" + Ref + "\"'" : "\"" + Ref + "\"");
+  }
+
+  UnicodeString FLocalPath, FLocalFileName;
+  std::vector<std::string> FFiles;
+  std::vector<std::string> * FEnvironment = nullptr;
+  std::vector<wchar_t> FQuotes;
+};
+
+class TAnsweredCustomCommand : public TInteractiveCustomCommand
+{
+public:
+  explicit TAnsweredCustomCommand(TCustomCommand * Child) : TInteractiveCustomCommand(Child) {}
+  std::vector<engine::CommandPrompt> Prompts;
+  const std::vector<std::string> * Answers = nullptr;
+  std::function<bool(const std::string &, std::string &)> OnExecute;
+  // the quoting inside "!`command`" is that command's own
+  virtual bool __fastcall PatternReplacement(int Index, const UnicodeString & Pattern, UnicodeString & Replacement, bool & Delimit)
+  {
+    if (Shell != nullptr && Pattern.Length() >= 3 && Pattern[2] == L'`') Shell->Prepare(Pattern.SubString(3, Pattern.Length() - 3));
+    return TInteractiveCustomCommand::PatternReplacement(Index, Pattern, Replacement, Delimit);
+  }
+  TShellCustomCommand * Shell = nullptr;
+
+protected:
+  virtual void __fastcall Prompt(int, const UnicodeString & Prompt, UnicodeString & Value)
+  {
+    const size_t I = Prompts.size();
+    Prompts.push_back({ ToU8(Prompt), ToU8(Value) });
+    if (Answers != nullptr) Value = (I < Answers->size()) ? FromU8((*Answers)[I]) : UnicodeString();
+  }
+  virtual void __fastcall Execute(const UnicodeString & Command, UnicodeString & Value)
+  {
+    Value = L"";
+    if (!OnExecute) return;
+    std::string Out;
+    if (!OnExecute(ToU8(Command), Out)) Abort();
+    Value = FromU8(Out);
+  }
+};
+
+TCustomCommandData CommandData() { return remoteConnected() ? TCustomCommandData(g_terminal.get()) : TCustomCommandData(); }
+UnicodeString CommandPath() { return remoteConnected() ? g_terminal->CurrentDirectory : UnicodeString(); }
+std::unique_ptr<TFileCustomCommand> FileCommand(bool local, const UnicodeString & localDir = UnicodeString(), std::vector<std::string> * environment = nullptr)
+{
+  if (local) return std::unique_ptr<TFileCustomCommand>(new TShellCustomCommand(CommandData(), CommandPath(), localDir, L"", L"", {}, environment));
+  return std::unique_ptr<TFileCustomCommand>(new TRemoteCustomCommand(CommandData(), CommandPath()));
+}
+} // namespace
+
+CommandTraits commandTraits(const std::string & command, bool local)
+{
+  ENGINE_LOCK;
+  CommandTraits r;
+  try
+  {
+    std::unique_ptr<TFileCustomCommand> file(local ? new TShellCustomCommand() : new TFileCustomCommand());
+    TInteractiveCustomCommand interactive(file.get());
+    UnicodeString cmd = FromU8(command);
+    interactive.Validate(cmd);
+    cmd = interactive.Complete(cmd, false);
+    r.fileList = file->IsFileListCommand(cmd);
+    r.file = file->IsFileCommand(cmd);
+    r.localFile = local && static_cast<TShellCustomCommand *>(file.get())->HasLocalFileName(cmd);
+    r.session = file->IsSessionCommand(cmd);
+    file->Validate(cmd);
+  }
+  catch (Exception & E) { r.error = ExceptionToU8(E); }
+  return r;
+}
+
+std::vector<CommandPrompt> commandPrompts(const std::string & command, bool local)
+{
+  ENGINE_LOCK;
+  try
+  {
+    std::unique_ptr<TFileCustomCommand> file(FileCommand(local));
+    TAnsweredCustomCommand interactive(file.get());
+    interactive.Complete(FromU8(command), false);
+    return interactive.Prompts;
+  }
+  catch (Exception &) { return {}; }
+}
+
+bool answerCommand(const std::string & command, bool local, const std::vector<std::string> & answers, const std::string & localDir,
+                   const std::function<bool(const LocalCommandLine &, std::string &)> & execute, std::string & result, std::string * error)
+{
+  ENGINE_LOCK;
+  try
+  {
+    // "!`command`" runs here, also for a remote command
+    LocalCommandLine line;
+    std::unique_ptr<TFileCustomCommand> file(FileCommand(true, FromU8(localDir), &line.environment));
+    TAnsweredCustomCommand interactive(file.get());
+    interactive.Shell = static_cast<TShellCustomCommand *>(file.get());
+    interactive.Answers = &answers;
+    interactive.OnExecute = [&](const std::string & c, std::string & out)
+    { line.command = c; UiInside Inside; const bool ok = execute(line, out); line.environment.clear(); return ok; };
+    result = ToU8(interactive.Complete(FromU8(command), false));
+    return true;
+  }
+  catch (EAbort &) { if (error) error->clear(); return false; }
+  catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
+}
+
+LocalCommandLine completeLocalCommand(const std::string & command, const std::string & fileName, const std::string & localFile,
+                                      const std::vector<std::string> & files, const std::string & localDir, std::string * error)
+{
+  ENGINE_LOCK;
+  LocalCommandLine line;
+  if (error) error->clear();
+  try
+  {
+    TShellCustomCommand cmd(CommandData(), CommandPath(), FromU8(localDir), FromU8(fileName), FromU8(localFile), files, &line.environment);
+    cmd.Prepare(FromU8(command));
+    line.command = ToU8(cmd.Complete(FromU8(command), true));
+  }
+  catch (Exception & E) { if (error) *error = ExceptionToU8(E); }
+  return line;
+}
+
+bool shellAvailable()
+{
+  ENGINE_LOCK;
+  if (!remoteConnected()) return false;
+  try { return g_terminal->IsCapable[fcShellAnyCommand] || g_terminal->CommandSessionOpened; } catch (...) { return false; }
+}
+bool shellPossible()
+{
+  ENGINE_LOCK;
+  if (!remoteConnected()) return false;
+  try { return g_terminal->IsCapable[fcShellAnyCommand] || g_terminal->IsCapable[fcSecondaryShell]; } catch (...) { return false; }
+}
+
+bool openShellSession(std::string * error)
+{
+  ENGINE_LOCK;
+  if (!remoteConnected()) { if (error) *error = "not connected"; return false; }
+  if (shellAvailable()) return true;
+  if (!shellPossible()) { if (error) *error = "The server does not support this operation."; return false; }
+  try
+  {
+    g_lastTransferError.clear();
+    TTerminal * shell = g_terminal->CommandSession;
+    PinVerifiedKeys(shell->SessionData, AS().params);     // the server verified when the session was opened, and no other
+    // as while connecting: a second factor or a password that was typed is asked for again
+    g_cancelConnect = false; g_connectCancelled = false;
+    g_connecting = true;
+    try { shell->Open(); } catch (...) { g_connecting = false; throw; }
+    g_connecting = false;
+    LogLine("  separate shell session opened");
+    return true;
+  }
+  catch (Exception & E) { if (error) *error = ExceptionToU8(E); LogLine("  separate shell session: " + ExceptionToU8(E)); return false; }
+}
+
+bool runRemoteCommand(const std::string & command, const std::vector<std::string> & names, const CommandScope & scope,
+                      std::vector<std::string> & output, std::string * error)
+{
+  ENGINE_LOCK;
+  output.clear();
+  if (!shellAvailable()) { if (error) *error = "not connected"; return false; }
+  try
+  {
+    g_lastTransferError.clear();
+    const UnicodeString cmd = FromU8(command);
+    TCaptureOutputEvent capture = [&output](const UnicodeString & Line, TCaptureOutputType Type)
+    { if (Type == cotOutput || Type == cotError) output.push_back(ToU8(Line)); };
+    TRemoteCustomCommand remote(CommandData(), CommandPath());
+    if (!remote.IsFileCommand(cmd)) g_terminal->AnyCommand(remote.Complete(cmd, true), capture);
+    else
+    {
+      std::unique_ptr<TStrings> files(new TStringList());
+      for (const std::string & n : names)
+      {
+        TRemoteFile * rf = FindInListing(FromU8(n));
+        if (rf == nullptr) { if (error) *error = "file not in current listing"; return false; }
+        files->AddObject(rf->FileName, rf);
+      }
+      g_terminal->CustomCommandOnFiles(cmd, FLAGMASK(scope.directories, ccApplyToDirectories) | FLAGMASK(scope.recursive, ccRecursive),
+                                       files.get(), capture);
+    }
+    return FinishOp(error);
+  }
+  catch (Exception & E) { if (error) *error = OpError(E); return false; }
+  catch (...) { if (error) *error = g_lastTransferError.empty() ? "unknown error" : g_lastTransferError; return false; }
 }
 
 bool remoteSpaceAvailable(const std::string & pathUtf8, SpaceInfo & info, std::string * error)

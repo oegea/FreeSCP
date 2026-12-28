@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <deque>
 #include <map>
+#include <sstream>
 #include <string>
 #include <chrono>
 #include <thread>
@@ -315,6 +316,24 @@ int main(int argc, char ** argv)
       engine::listRemoteDir(std::string());
       ok = (cmd == "dup") ? engine::remoteDuplicate(arg(a, 1), arg(a, 2), arg(a, 3), &err)
                           : engine::remoteMoveTo(arg(a, 1), arg(a, 2), arg(a, 3), &err);
+    }
+    else if (cmd == "cc")      // cc|<command>[|names=a,b][|answers=x,y][|dirs][|recursive] : a remote custom command
+    {
+      std::vector<std::string> names, answers, out; engine::CommandScope sc; std::string done;
+      auto split = [](const std::string & s) { std::vector<std::string> r; std::stringstream ss(s); std::string x; while (std::getline(ss, x, ',')) r.push_back(x); return r; };
+      for (size_t i = 2; i < a.size(); ++i)
+      {
+        if (a[i].rfind("names=", 0) == 0) names = split(a[i].substr(6));
+        else if (a[i].rfind("answers=", 0) == 0) answers = split(a[i].substr(8));
+        else if (a[i] == "dirs") sc.directories = true;
+        else if (a[i] == "recursive") sc.recursive = true;
+      }
+      engine::listRemoteDir(std::string());
+      std::printf("SHELL now=%d possible=%d\n", engine::shellAvailable() ? 1 : 0, engine::shellPossible() ? 1 : 0);
+      ok = engine::openShellSession(&err) &&
+           engine::answerCommand(arg(a, 1), false, answers, "", [](const engine::LocalCommandLine &, std::string &) { return false; }, done, &err) &&
+           engine::runRemoteCommand(done, names, sc, out, &err);
+      for (const std::string & l : out) std::printf("OUT %s\n", l.c_str());
     }
     else if (cmd == "caps")
     {
