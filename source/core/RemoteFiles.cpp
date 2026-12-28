@@ -920,6 +920,9 @@ TRemoteFile * __fastcall TRemoteFile::Duplicate(bool Standalone) const
     COPY_FP(DisplayName);
     COPY_FP(INodeBlocks);
     COPY_FP(Modification);
+#ifndef _WIN32
+    COPY_FP(ModificationExact);
+#endif
     COPY_FP(LastAccess);
     COPY_FP(Group);
     COPY_FP(IconIndex);
@@ -1085,6 +1088,13 @@ bool __fastcall TRemoteFile::IsTimeShiftingApplicable(TModificationFmt Modificat
 //---------------------------------------------------------------------------
 void __fastcall TRemoteFile::ShiftTimeInSeconds(__int64 Seconds)
 {
+#ifndef _WIN32
+  // The shift makes up for a server time zone we do not know; here the server has told us.
+  if (FModificationExact)
+  {
+    return;
+  }
+#endif
   ShiftTimeInSeconds(FModification, ModificationFmt, Seconds);
   ShiftTimeInSeconds(FLastAccess, ModificationFmt, Seconds);
 }
@@ -1139,6 +1149,31 @@ inline Word StrToWord(const UnicodeString & S)
   return static_cast<Word>(StrToInt(S));
 }
 //---------------------------------------------------------------------------
+#ifndef _WIN32
+// "+0530" or "+05:30", as "ls --full-time" ends the time; the offset is in minutes east of UTC
+static bool ParseUtcOffset(const UnicodeString & Zone, int & Offset)
+{
+  UnicodeString Digits = Zone.SubString(2, Zone.Length() - 1);
+  if ((Digits.Length() == 5) && (Digits[3] == L':'))
+  {
+    Digits.Delete(3, 1);
+  }
+  bool Result = (Digits.Length() == 4) && ((Zone[1] == L'+') || (Zone[1] == L'-'));
+  for (int Index = 1; Result && (Index <= Digits.Length()); Index++)
+  {
+    Result = (Digits[Index] >= L'0') && (Digits[Index] <= L'9');
+  }
+  if (Result)
+  {
+    int Hours = StrToInt(Digits.SubString(1, 2));
+    int Minutes = StrToInt(Digits.SubString(3, 2));
+    Result = (Hours <= 14) && (Minutes < 60);
+    Offset = ((Hours * 60) + Minutes) * ((Zone[1] == L'-') ? -1 : 1);
+  }
+  return Result;
+}
+//---------------------------------------------------------------------------
+#endif
 void __fastcall TRemoteFile::SetListingStr(UnicodeString value)
 {
   // Value stored in 'value' can be used for error message
@@ -1229,6 +1264,10 @@ void __fastcall TRemoteFile::SetListingStr(UnicodeString value)
       bool FullTime = false;
       bool DayMonthFormat = false;
       Word Day, Month, Year, Hour, Min, Sec, P;
+#ifndef _WIN32
+      bool ZoneKnown = false;
+      int ZoneOffset = 0;
+#endif
 
       GETCOL;
       // SSH FS link, see above
@@ -1275,6 +1314,9 @@ void __fastcall TRemoteFile::SetListingStr(UnicodeString value)
           // skip TZ (TODO)
           // do not trim leading space of filename
           GETNCOL;
+#ifndef _WIN32
+          ZoneKnown = ParseUtcOffset(Col, ZoneOffset);
+#endif
         }
         else
         {
@@ -1365,6 +1407,18 @@ void __fastcall TRemoteFile::SetListingStr(UnicodeString value)
         }
 
         FModification = EncodeDateVerbose(Year, Month, Day) + EncodeTimeVerbose(Hour, Min, Sec, 0);
+#ifndef _WIN32
+        if (ZoneKnown)
+        {
+          // An exact moment: shown in the local zone, the same way as the timestamps of SFTP
+          DebugAssert(Terminal != NULL);
+          __int64 Days = Round(double(EncodeDateVerbose(Year, Month, Day)) - double(UnixDateDelta));
+          __int64 Seconds = (((Days * 24) + Hour) * 60 + Min - ZoneOffset) * 60 + Sec;
+          FModification = UnixToDateTime(Seconds, Terminal->SessionData->DSTMode);
+          FModificationExact = true;
+        }
+        else
+#endif
         // adjust only when time is known,
         // adjusting default "midnight" time makes no sense
         if ((FModificationFmt == mfMDHM) ||

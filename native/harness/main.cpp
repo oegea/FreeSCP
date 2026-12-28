@@ -54,6 +54,12 @@ int main(int argc, char ** argv)
       Configuration->SetExplicitIniFileStorageName(UnicodeString(UTF8String(ini ? ini : "/tmp/winscp-harness.ini")));
     }
     Configuration->Default();
+    if (const char * log = ::getenv("WINSCP_LOG"))   // the session log, to this file
+    {
+      Configuration->LogProtocol = 2;
+      Configuration->LogFileName = UnicodeString(UTF8String(log));
+      Configuration->Logging = true;
+    }
     PuttyInitialize();   // sk_init + appname; the engine's CoreInitialize would normally do this    // logging disabled for now
     NeonInitialize();    // ne_sock_init (WebDAV/HTTP); no-op cost for SFTP/SCP runs
     out(L"[harness] Configuration created; PuTTY initialized.");
@@ -85,6 +91,7 @@ int main(int argc, char ** argv)
       Data->Ftps = (::getenv("WINSCP_TLS") != nullptr) ? ftpsImplicit : ftpsNone;   // WINSCP_TLS=1: HTTPS
       Data->S3UrlStyle = s3usPath;   // MinIO needs path-style addressing
       Data->S3DefaultRegion = L"us-east-1";
+      if (const char * token = ::getenv("WINSCP_S3_TOKEN")) Data->S3SessionToken = UnicodeString(UTF8String(token));
     }
     else
     {

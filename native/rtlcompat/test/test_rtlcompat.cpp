@@ -5,6 +5,8 @@
 #include "winscp/UnicodeString.h"
 #include "winscp/Property.h"
 #include "winscp/SysExtra.h"
+#include "Classes.hpp"
+#include "SysUtils.hpp"
 #include <algorithm>
 #include <string>
 #undef NDEBUG   // these tests ARE the asserts: keep them alive in Release builds (they were compiled out)
@@ -100,6 +102,30 @@ int main()
     assert(UTF8String(L"a\x00F1z", 2).Length() == 3);
     // AnsiString/RawByteString keep widening byte-for-byte
     assert(UnicodeString(RawByteString("\xC3\xB1")).Length() == 2);
+  }
+
+  // --- TStringList: positions, sorted lists and duplicates as in Delphi ---
+  {
+    TStringList l;
+    assert(l.Add(L"total 8") == 0 && l.Add(L"x") == 1 && l.Add(L"") == 2);
+    assert(l.Add(L"x") == 3 && l.Add(L"X") == 4 && l.Add(L"") == 5);     // the new item, not the first equal one
+    assert(l.Count == 6 && l.IndexOf(L"X") == 1);                         // (IndexOf ignores the case by default)
+    l.CaseSensitive = true;
+    assert(l.IndexOf(L"X") == 4 && l.IndexOf(L"none") == -1);
+
+    TStringList s; int i = -1;
+    s.Add(L"m"); s.Add(L"c");
+    s.Sorted = true;                                                      // sorts what is there
+    assert(s.Strings[0] == L"c" && s.Strings[1] == L"m");
+    assert(s.Add(L"d") == 1 && s.Add(L"a") == 0 && s.Add(L"z") == 4);
+    assert(s.Add(L"D") == 2 && s.Count == 5);                             // dupIgnore, the default: not added again
+    assert(!s.Find(L"n", i) && i == 4 && s.Find(L"M", i) && i == 3);      // where it is / where it belongs
+    s.Duplicates = System::Types::dupAccept;
+    s.Add(L"d"); assert(s.Count == 6);
+    s.Duplicates = System::Types::dupError;
+    bool refused = false;
+    try { s.Add(L"d"); } catch (Exception &) { refused = true; }
+    assert(refused && s.Count == 6);
   }
 
   std::printf("rtlcompat: all assertions passed\n");

@@ -249,3 +249,16 @@ section. The two new `source/` touches (plus the defs.h `_WIN32` tightening abov
   over HTTP) does not have: with any CertificateStorage set - e.g. from an imported WinSCP.ini -
   such a connection crashed. Found when the first version of the fallback above was put in
   `GetCertificateStorageExpanded`. Upstream has the same latent crash.
+
+## Listing times and temporary credentials (2026-12-28)
+
+All `#ifndef _WIN32`; upstream behaves the same as we did.
+
+- **source/core/RemoteFiles.cpp / .h** — `SetListingStr` skipped the time zone of `ls --full-time`
+  (upstream: "skip TZ (TODO)") and took the server's clock for local time, so SCP listings, and
+  every decision by time (synchronize, "newer only"), were off by the difference between the zones.
+  `ParseUtcOffset` reads the zone and the moment goes through `UnixToDateTime`, as SFTP timestamps
+  do. `FModificationExact` marks such a file: the session's "time zone offset" is not added to it.
+- **source/core/SessionInfo.cpp**, **S3FileSystem.cpp**, **NeonIntf.cpp** — S3 session tokens were
+  written to the session log: in the session's description, when an IMDSv2 token is created, and
+  in the logged request headers. They are hidden unless passwords are to be logged (`LogSensitive`).

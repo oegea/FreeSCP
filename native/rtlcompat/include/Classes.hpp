@@ -163,7 +163,21 @@ public:
   void __fastcall Sort();
   bool __fastcall Find(const UnicodeString & S, int & Index);
 
-  bool Sorted = false;
+  // Assigning true sorts what the list already holds, as the Delphi property does; from then on
+  // Add / AddObject insert in order, Find / IndexOf search by halves and Duplicates applies.
+  class TSortedProperty
+  {
+  public:
+    explicit TSortedProperty(TStringList * AOwner) : FOwner(AOwner) {}
+    TSortedProperty(const TSortedProperty &) = delete;
+    TSortedProperty & operator =(const TSortedProperty &) = delete;
+    TSortedProperty & operator =(bool Value) { if (Value && !FValue) FOwner->Sort(); FValue = Value; return *this; }
+    operator bool() const { return FValue; }
+  private:
+    TStringList * FOwner;
+    bool FValue = false;
+  };
+  TSortedProperty Sorted{this};
   bool CaseSensitive = false;
   bool StrictDelimiter = false;
   bool OwnsObjects = false;
@@ -172,6 +186,7 @@ public:
 private:
   struct TItem { UnicodeString FString; TObject * FObject; };
   std::vector<TItem> FList;
+  int CompareStrings(const UnicodeString & S1, const UnicodeString & S2) const;
 };
 
 // Delphi TSeekOrigin + legacy integer constants (engine uses soFromBeginning/soCurrent/soEnd).

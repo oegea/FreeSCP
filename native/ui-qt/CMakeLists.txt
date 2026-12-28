@@ -32,11 +32,12 @@ set(CMAKE_AUTORCC ON)
 # Single source of truth for the app version (shown in About + baked into the bundle).
 set(FREESCP_VERSION "0.7.1")
 add_executable(winscp-qt MACOSX_BUNDLE main.cpp updatecheck.cpp logindialog.cpp transferdialog.cpp finddialog.cpp diffview.cpp
-  icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp keychain.cpp resources.qrc ${WINSCP_ICNS})
+  icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp keychain.cpp localnetwork.cpp resources.qrc ${WINSCP_ICNS})
 target_compile_definitions(winscp-qt PRIVATE FREESCP_VERSION="${FREESCP_VERSION}")
 if(APPLE)
   set_source_files_properties(${WINSCP_ICNS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
   set_target_properties(winscp-qt PROPERTIES
+    MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in   # CMake's, plus the local network text
     MACOSX_BUNDLE_ICON_FILE winscp.icns
     MACOSX_BUNDLE_BUNDLE_NAME "FreeSCP"
     MACOSX_BUNDLE_GUI_IDENTIFIER "org.freescp.app"
@@ -58,7 +59,8 @@ target_link_libraries(winscp-qt PRIVATE
   winscpfilezilla                         # Phase 8: FTP backend
   OpenSSL::SSL OpenSSL::Crypto)
 if(APPLE)
-  target_link_libraries(winscp-qt PRIVATE "-framework Security" "-framework CoreFoundation")   # keychain.cpp
+  target_link_libraries(winscp-qt PRIVATE "-framework Security" "-framework CoreFoundation"   # keychain.cpp
+    "-framework Network")   # localnetwork.cpp
 endif()
 
 # Command-line driver for the engine bridge (no Qt): the end-to-end feature tests

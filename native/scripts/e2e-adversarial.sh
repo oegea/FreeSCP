@@ -51,10 +51,10 @@ for TZN in America/New_York Asia/Kolkata Australia/Sydney UTC Europe/Madrid; do
     # no zone; ONE offset is detected and applied to every file, so a file dated on the other side
     # of a DST change comes back one hour off (and to the minute). SFTP and SCP are exact.
     if [ $name != ftp ]; then chk "$TZN $name: ...and the summer file's" "[ \$(mt $W/dl/s.txt) = \$(mt $W/s.txt) ]"; fi
-    # SFTP carries UTC, so the listing is local wall time in any zone and season. SCP lists the
-    # server's own clock, and FTP without MLSD applies ONE detected offset to all files (a file from
-    # the other side of a DST change shows an hour off) - both as in WinSCP.
-    if [ $name = sftp ]; then chk "$TZN sftp: the listing shows local wall time ('$LW' / '$LS')" "echo '$LW' | grep -q 'Jan 15 12:34:56' && echo '$LS' | grep -q 'Jul 15 12:34:56'"; fi
+    # SFTP carries UTC and SCP lists the server's zone with the time, so the listing is local wall
+    # time in any zone and season. FTP without MLSD applies ONE detected offset to all files (a file from
+    # the other side of a DST change shows an hour off), as in WinSCP.
+    if [ $name != ftp ]; then chk "$TZN $name: the listing shows local wall time ('$LW' / '$LS')" "echo '$LW' | grep -q 'Jan 15 12:34:56' && echo '$LS' | grep -q 'Jul 15 12:34:56'"; fi
   done
 done
 unset TZ

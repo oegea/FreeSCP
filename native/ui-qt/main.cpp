@@ -106,6 +106,7 @@
 #include "localops.h"
 #include "keepuptodate.h"
 #include "connectwindow.h"
+#include "localnetwork.h"
 #include "launcherenv.h"
 #include "externaleditor.h"
 #include "editor.h"
@@ -533,7 +534,34 @@ int main(int argc, char ** argv)
     const int cancelMs = qEnvironmentVariableIntValue("WINSCP_CONNECT_CANCEL_MS");
     if (cancelMs > 0) QTimer::singleShot(cancelMs, &cw, [&cw] { cw.cancel(); });
     QApplication::processEvents();
-    const engine::ConnectResult r = reopen ? engine::reconnect() : engine::connect(o);
+    // FREESCP_LOCALNET (scripted runs, see localnetwork.cpp): the first attempt fails as macOS makes it fail
+    static const bool localNetTest = uiScripted() && !qEnvironmentVariableIsEmpty("FREESCP_LOCALNET");
+    engine::ConnectResult r;
+    if (localNetTest) r.error = "Network error: No route to host.";
+    else r = reopen ? engine::reconnect() : engine::connect(o);
+    if (!r.ok && !r.cancelled && localnetwork::applies())
+    {
+      // Did macOS refuse the local network, or is it still asking? Wait for the answer and connect
+      // then. The way out of this Mac is the proxy, the jump host or the server itself.
+      const bool viaProxy = o.proxyMethod != 0 && !o.proxyHost.empty(), viaTunnel = !o.tunnelHost.empty();
+      const localnetwork::Probe probe(viaProxy ? o.proxyHost : viaTunnel ? o.tunnelHost : o.host,
+                                      viaProxy ? o.proxyPort : viaTunnel ? o.tunnelPort : o.port);
+      auto waitWhile = [&](localnetwork::Access a, int ms) {
+        QElapsedTimer t; t.start();
+        while (probe.access() == a && !cw.cancelled() && t.elapsed() < ms)
+        { QEventLoop l; QTimer::singleShot(50, &l, &QEventLoop::quit); l.exec(); }
+      };
+      waitWhile(localnetwork::Access::Unknown, 1000);
+      if (probe.access() == localnetwork::Access::Denied)
+      {
+        cw.addStep("Waiting for macOS to allow access to the local network\xE2\x80\xA6");
+        waitWhile(localnetwork::Access::Denied, qEnvironmentVariableIsEmpty("FREESCP_LOCALNET_WAIT") ? 30000 : qEnvironmentVariableIntValue("FREESCP_LOCALNET_WAIT"));
+        if (!cw.cancelled() && probe.access() == localnetwork::Access::Allowed) r = reopen ? engine::reconnect() : engine::connect(o);
+        else if (!cw.cancelled()) r.error += "\n\nmacOS does not let FreeSCP access the local network. Turn it on in System Settings > "
+                                             "Privacy & Security > Local Network, then connect again.";
+      }
+      if (!r.ok && cw.cancelled()) r.cancelled = true;
+    }
     const QString shots = qEnvironmentVariable("WINSCP_DIALOG_SHOTS");
     if (!shots.isEmpty()) cw.grab().save(shots + "/connecting.png");
     gConnectWindow = nullptr;

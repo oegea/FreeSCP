@@ -90,6 +90,9 @@ private:
   UnicodeString FDisplayName;
   Integer FINodeBlocks;
   TDateTime FModification;
+#ifndef _WIN32
+  bool FModificationExact = false; // the listing told the time zone too
+#endif
   TDateTime FLastAccess;
   TRemoteToken FGroup;
   Integer FIconIndex;

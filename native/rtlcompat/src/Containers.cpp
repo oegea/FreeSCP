@@ -161,16 +161,26 @@ TObject * __fastcall TStringList::GetObject(int Index) { return FList[static_cas
 void __fastcall TStringList::PutObject(int Index, TObject * AObject) { FList[static_cast<size_t>(Index)].FObject = AObject; }
 int __fastcall TStringList::AddObject(const UnicodeString & S, TObject * AObject)
 {
-  FList.push_back({S, AObject});
-  if (Sorted) Sort();
-  return IndexOf(S);
+  // The result is the position of the new item - not of the first equal one: the engine keeps data
+  // by that index, and lists with repeated lines (command output, logs) are common.
+  int Index = GetCount();
+  if (Sorted && Find(S, Index))
+  {
+    if (Duplicates == System::Types::dupIgnore) return Index;
+    if (Duplicates == System::Types::dupError) throw Exception(L"String list does not allow duplicates");
+  }
+  FList.insert(FList.begin() + Index, {S, AObject});
+  return Index;
 }
 void __fastcall TStringList::Insert(int Index, const UnicodeString & S)
 { FList.insert(FList.begin() + Index, {S, nullptr}); }
 void __fastcall TStringList::Delete(int Index) { FList.erase(FList.begin() + Index); }
 void __fastcall TStringList::Clear() { FList.clear(); }
+int TStringList::CompareStrings(const UnicodeString & S1, const UnicodeString & S2) const
+{ return CaseSensitive ? S1.Compare(S2) : S1.CompareIC(S2); }
 int __fastcall TStringList::IndexOf(const UnicodeString & S)
 {
+  if (Sorted) { int Index; return Find(S, Index) ? Index : -1; }
   for (size_t i = 0; i < FList.size(); ++i)
   {
     bool eq = CaseSensitive ? (FList[i].FString == S) : (FList[i].FString.CompareIC(S) == 0);
@@ -180,9 +190,8 @@ int __fastcall TStringList::IndexOf(const UnicodeString & S)
 }
 void __fastcall TStringList::Sort()
 {
-  bool ci = !CaseSensitive;
-  std::sort(FList.begin(), FList.end(), [ci](const TItem & a, const TItem & b) {
-    return ci ? (a.FString.CompareIC(b.FString) < 0) : (a.FString.Compare(b.FString) < 0); });
+  std::stable_sort(FList.begin(), FList.end(), [this](const TItem & a, const TItem & b) {
+    return CompareStrings(a.FString, b.FString) < 0; });
 }
 
 UnicodeString __fastcall TStrings::GetValueFromIndex(int Index)
@@ -200,7 +209,13 @@ void __fastcall TStrings::Exchange(int I1, int I2)
   Put(I1, Get(I2)); PutObject(I1, GetObject(I2)); Put(I2, s); PutObject(I2, o); }
 
 bool __fastcall TStringList::Find(const UnicodeString & S, int & Index)
-{ Index = IndexOf(S); if (Index >= 0) return true; Index = GetCount(); return false; }
+{
+  // the first item not less than S: where it is, or where it belongs
+  auto i = std::lower_bound(FList.begin(), FList.end(), S, [this](const TItem & a, const UnicodeString & s) {
+    return CompareStrings(a.FString, s) < 0; });
+  Index = static_cast<int>(i - FList.begin());
+  return (i != FList.end()) && (CompareStrings(i->FString, S) == 0);
+}
 
 void __fastcall TStrings::LoadFromFile(const UnicodeString & FileName)
 {

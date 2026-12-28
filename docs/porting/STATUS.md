@@ -1778,3 +1778,28 @@ Same pipeline as 0.7.0 (workflows started by hand on `main`, then the tag).
   downloaded back from GitHub: identical to the signed one, 0.7.1, `spctl` accepted (Notarized
   Developer ID), ticket validated, `codesign --verify --deep --strict` OK.
 - Website (`gh-pages`): version strings.
+
+## WinSCP 6.7.2 and four engine fixes (2026-12-28)
+Merge of `winscp/master` (see UPSTREAM-SYNC.md). What it fixes in FreeSCP, reproduced with 0.7.1:
+- **FTPS: the data connection accepted any certificate** (WinSCP issue 2500). 0.7.1 sent a file to a
+  data connection with another server's certificate (`e2e/ftps_datacert.py`); now it is refused.
+- **SFTP upload to a full disk**: 0.7.1 never came back (killed after 90 s); now the error is
+  reported and the session goes on. Upstream also fixed a write error at the end of an upload
+  being reported as success.
+- OpenSSL 3.5.10 in the macOS bundle, Expat 2.11.0.
+
+Our own fixes:
+- **SCP listings showed the server's clock** as if it were local time: they now use the zone that
+  `ls --full-time` prints.
+- **rtlcompat `TStringList`**: `Add` returned the position of the first equal line instead of the new
+  one, and searched the whole list each time; sorted lists did not keep Delphi's rules (duplicates,
+  `Find`'s insertion point, sorting when `Sorted` is set).
+- **S3 session tokens** are hidden in the session log. The app has no field for them yet, so no
+  released version could log one from its own settings.
+- **macOS 15+, local network permission** (`ui-qt/localnetwork.{h,cpp}`): the first connection to a
+  server on the local network failed while macOS was still asking. The Connecting window now waits
+  for the answer (30 s, Cancel works) and connects; if it is not allowed, the error says where to
+  turn it on. `Info.plist.in` carries the text macOS shows. The waiting is tested with a simulated
+  answer (`FREESCP_LOCALNET`); **macOS's real question was not tested**.
+- Tests: `e2e-features.sh` ftps +2, xfer +7, endurance +3 (macOS); `e2e-adversarial.sh` time zones
+  +5 (SCP); rtlcompat `TStringList`.

@@ -415,6 +415,34 @@ UnicodeString NeonCertificateFailuresErrorStr(int Failures, const UnicodeString 
 static std::unique_ptr<TCriticalSection> DebugSection(TraceInitPtr(new TCriticalSection));
 static std::set<TTerminal *> NeonTerminals;
 //---------------------------------------------------------------------------
+#ifndef _WIN32
+// neon hides the Authorization header of the requests it logs (unless passwords are to be logged),
+// but not the headers that carry a temporary S3 credential
+static UnicodeString HideTokenHeaders(const UnicodeString & Message)
+{
+  UnicodeString Result = Message;
+  const wchar_t * Headers[] = { L"x-amz-security-token:", L"x-aws-ec2-metadata-token:" };
+  for (const wchar_t * Header : Headers)
+  {
+    int Done = 0;
+    int P;
+    while ((P = Result.SubString(Done + 1, Result.Length() - Done).LowerCase().Pos(Header)) > 0)
+    {
+      int Start = Done + P + UnicodeString(Header).Length();
+      int End = Start;
+      while ((End <= Result.Length()) && (Result[End] != L'\r') && (Result[End] != L'\n'))
+      {
+        End++;
+      }
+      Result.Delete(Start, End - Start);
+      Result.Insert(L" ***", Start);
+      Done = Start;
+    }
+  }
+  return Result;
+}
+//---------------------------------------------------------------------------
+#endif
 extern "C"
 {
 
@@ -457,6 +485,12 @@ void ne_debug(void * Context, int Channel, const char * Format, ...)
     va_end(Args);
 
     UnicodeString Message = TrimRight(UTFMessage);
+#ifndef _WIN32
+    if (!Configuration->LogSensitive)
+    {
+      Message = HideTokenHeaders(Message);
+    }
+#endif
 
     if (DoLog)
     {

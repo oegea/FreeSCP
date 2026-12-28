@@ -332,7 +332,11 @@ static UnicodeString GetS3ConfigValue(
           Http->Put(EmptyStr);
           S3SessionToken = Http->Response.Trim();
           S3CredentialsExpiration = TokenExpiration;
+#ifdef _WIN32
           AppLogFmt(L"Created IMDSv2 session token: %s, with expiration: %s", (S3SessionToken, StandardTimestamp(TokenExpiration)));
+#else
+          AppLogFmt(L"Created IMDSv2 session token, with expiration: %s", (StandardTimestamp(TokenExpiration)));
+#endif
         }
         catch (Exception & E)
         {

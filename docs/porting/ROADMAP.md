@@ -48,7 +48,8 @@ commands work on the **focused file** when nothing is selected · refresh keeps 
   Not there: "existing files only", minimising to the tray, beep on change.
 
 ## Auth / connection (fidelity gaps)
-- ⬜ **Time zone offset / DST mode** per site (SCP shows the server's clock; FTP servers without MLSD
+- ⬜ **Time zone offset / DST mode** per site (SCP needs it only for servers whose `ls` has no
+  `--full-time`; FTP servers without MLSD
   need it for files across a DST change).
 - 🟡 Proxy: SOCKS4/5 + HTTP done; Telnet / local-command proxies and "proxy localhost too" not exposed.
 - 🟡 **ssh-agent**: done (keys of the running agent through `SSH_AUTH_SOCK`, per-site switch, socket setting,

@@ -1426,7 +1426,11 @@ void __fastcall TSessionLog::DoAddStartupInfo(TSessionData * Data)
       }
       if (!Data->S3SessionToken.IsEmpty())
       {
+#ifdef _WIN32
         ADF(L"S3: Session token: %s", (Data->S3SessionToken));
+#else
+        ADF(L"S3: Session token: %s", (LogSensitive(Data->S3SessionToken)));
+#endif
       }
       if (!Data->S3RoleArn.IsEmpty())
       {

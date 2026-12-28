@@ -359,6 +359,16 @@ if want ftps; then
   run port=2121 user=winscp pass=winscp123 proto=ftp -- ls
   chk "plain FTP to a TLS-only server -> the server's reason is shown" "[ $RC -eq 1 ] && has 'must use encryption'"
   run $FTP passive=0 -- ls; chk "active mode listing" "[ $RC -eq 0 ]"
+  # The data connection must present the certificate of the control connection (WinSCP issue 2500)
+  DC="python3 $(dirname "$0")/e2e/ftps_datacert.py"; TL="$DATA/tls"; TC="$DATA/tlsca"; DO="port=2141 user=u pass=p proto=ftp tls=1"
+  $DC 2141 "$TL/cert.pem" "$TL/key.pem" "$TL/cert.pem" "$TL/key.pem" > "$W/dc1.log" 2>&1 & DC1=$!
+  $DC 2142 "$TL/cert.pem" "$TL/key.pem" "$TC/cert.pem" "$TC/key.pem" > "$W/dc2.log" 2>&1 & DC2=$!
+  sleep 1
+  TMO=60 run $DO -- "put|$W/ftps.bin|/" ls
+  chk "data connection with the server's certificate: listing and upload" "[ $RC -eq 0 ] && has remote.txt && grep -q 'RECEIVED 2000000' $W/dc1.log"
+  TMO=60 run ${DO/2141/2142} -- "put|$W/ftps.bin|/" ls
+  chk "data connection with another certificate: refused, nothing is sent or listed" "[ $RC -ne 0 ] && ! has remote.txt && ! grep -q 'RECEIVED' $W/dc2.log"
+  { kill $DC1 $DC2; wait $DC1 $DC2; } 2>/dev/null
 fi
 
 #==============================================================================================
@@ -434,6 +444,34 @@ if want xfer; then
   chk "newer only: an older local file does not replace a newer remote one" "grep -q NEWER-ON-SERVER $H/n.txt"
   sleep 2; touch "$X/n.txt"; run $SSH -- "set|newer=1" "put|$X/n.txt|$R"
   chk "newer only: a newer local file does" "grep -q OLD $H/n.txt"
+fi
+
+if want xfer; then
+  echo "== xfer: a disk that fills up"
+  if docker exec freescp-e2e-sshd sh -c 'rm -rf /dev/shm/e2e-full && mkdir -m 777 /dev/shm/e2e-full' 2>/dev/null; then
+    head -c 80000000 /dev/zero > "$W/huge.bin"; echo small > "$W/small.txt"
+    for P in sftp scp; do
+      run $SSH proto=$P -- "put|$W/huge.bin|/dev/shm/e2e-full" "ls|/config"
+      chk "$P: an upload that does not fit is reported as failed, the session goes on" "has 'FAIL put' && has 'OK   ls'"
+      docker exec freescp-e2e-sshd sh -c 'rm -rf /dev/shm/e2e-full/*'
+    done
+    docker exec freescp-e2e-sshd rm -rf /dev/shm/e2e-full; rm -f "$W/huge.bin"
+  else skip "a full disk (docker exec not available)"; fi
+  echo "== xfer: SCP listings of a server in another time zone"
+  # this machine's zone changes, the server's (UTC) does not: the moment is the same one
+  Z="$DATA/sshhome/e2e-tz"; rm -rf "$Z"; mkdir -p "$Z"; echo w > "$Z/w.txt"; echo s > "$Z/s.txt"
+  TZ=UTC touch -t 202601151234.56 "$Z/w.txt"; TZ=UTC touch -t 202607151234.56 "$Z/s.txt"
+  for T in "UTC|12:34:56|12:34:56" "Europe/Madrid|13:34:56|14:34:56" "America/New_York| 7:34:56| 8:34:56" "Asia/Kolkata|18:04:56|18:04:56"; do
+    IFS='|' read -r z w s <<< "$T"
+    TZ=$z run $SSH proto=scp utf8=on -- "ls|/config/e2e-tz"
+    chk "scp, $z: local time, winter $w and summer $s" "grep -a ' w.txt' $OUT | grep -q '$w' && grep -a ' s.txt' $OUT | grep -q '$s'"
+  done
+  rm -rf "$Z"
+  echo "== xfer: temporary S3 credentials stay out of the log"
+  rm -f "$W/s3tok.log"
+  tmo 60 env WINSCP_S3=1 WINSCP_S3_TOKEN=tok-S3CR3T-value "WINSCP_LOG=$W/s3tok.log" "${E2E_HARNESS:-$BUILD/harness/winscp-harness}" 127.0.0.1 9101 minioadmin minioadmin123 > "$OUT" 2>&1
+  chk "S3 session token: sent, but not written to the session log" \
+      "grep -aqi 'x-amz-security-token: \*\*\*' $W/s3tok.log && ! grep -aq 'S3CR3T' $W/s3tok.log && grep -aq 'S3: Session token: Yes' $W/s3tok.log"
 fi
 
 #==============================================================================================
@@ -1745,6 +1783,16 @@ if want endurance; then
   ghas() { grep -aq -- "$1" "$GO"; }
   ORG="${WINSCP_SETTINGS_ORG:-WinSCP-native-port-test}"; DOM="com.$(echo "$ORG" | tr 'A-Z' 'a-z').WinSCP"
   defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
+  if [ "$(uname)" = Darwin ]; then
+    # FREESCP_LOCALNET stands in for macOS 15's question about the local network (see localnetwork.cpp)
+    LN="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"
+    gui $LN FREESCP_LOCALNET=1500 WINSCP_UITEST=mainstatus
+    chk "local network: the login waits for the user's answer to macOS and goes on" "ghas 'Waiting for macOS to allow' && ghas \"protocol='SFTP-\""
+    gui $LN FREESCP_LOCALNET=denied FREESCP_LOCALNET_WAIT=1000 WINSCP_UITEST=mainstatus
+    chk "local network: not allowed - the error says where to turn it on" "ghas 'autoconnect\\] failed' && ghas 'Privacy & Security > Local Network'"
+    gui $LN FREESCP_LOCALNET=denied WINSCP_CONNECT_CANCEL_MS=500 WINSCP_UITEST=mainstatus
+    chk "local network: Cancel ends the wait" "ghas \"^\\[mainstatus\\] protocol=''\" && ! ghas 'Privacy & Security'"
+  else skip "local network permission: macOS only"; fi
   rm -f $LOG
   WINSCP_SESSIONLOG=1 run $SSH timeout=33 ping=2:7 -- ls
   chk "SFTP: the timeout and the keepalive reach the engine" "[ $RC -eq 0 ] && grep -q 'Ping type: Dummy, Ping interval: 7 sec; Timeout: 33 sec' $LOG"
