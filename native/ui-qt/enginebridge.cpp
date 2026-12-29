@@ -11,6 +11,8 @@
 #include "Configuration.h"
 #include "SessionData.h"
 #include "Terminal.h"
+#include "FileSystems.h"
+#include "HelpCore.h"
 #include "Queue.h"
 #include <StrUtils.hpp>
 #include "CopyParam.h"
@@ -269,6 +271,68 @@ std::string WithoutHotkey(const std::string & Label)
 // offered. Without a user (Interactive false or no callback) an identity question is refused and a
 // timed one is answered as WinSCP does when nobody answers (see NoUserTimedAnswer).
 unsigned int NoUserTimedAnswer(unsigned int Answers, const TQueryParams * Params);
+//--- questions of a transfer (engine::TransferQuestion) ---
+static_assert(engine::TransferAnswer::Yes == qaYes && engine::TransferAnswer::No == qaNo && engine::TransferAnswer::Cancel == qaCancel && engine::TransferAnswer::YesToAll == qaYesToAll &&
+              engine::TransferAnswer::NoToAll == qaNoToAll && engine::TransferAnswer::Retry == qaRetry && engine::TransferAnswer::Rename == qaIgnore && engine::TransferAnswer::Newer == qaAll, "the engine's answers");
+std::atomic<bool> g_confirmOverwrite(true);
+std::function<engine::TransferAnswer(const engine::TransferQuestion &)> g_transferQuestions;    // set while no transfer runs
+// What was answered "to all" for transfers started together
+struct TransferGroup { unsigned int overwrite = 0; bool resumeAll = false; };
+TransferGroup g_directGroup;
+std::string g_renameTo;                 // "New name" of the transfer that runs on the session itself
+std::atomic<bool> g_directAppending(false), g_directKept(false), g_directLeft(false), g_directFolder(false);     // kept: perhaps; left: surely ("Newer only" does not say)
+enum class Asks { No, Overwrite, AppendOrResume, Resume };
+Asks TransferQuery(const TQueryParams * Params)
+{
+  if (Params == nullptr) return Asks::No;
+  const UnicodeString & k = Params->HelpKeyword;
+  return k == HELP_OVERWRITE ? Asks::Overwrite : k == HELP_APPEND_OR_RESUME ? Asks::AppendOrResume : k == HELP_RESUME_TRANSFER ? Asks::Resume : Asks::No;
+}
+// The answer that has been given already, or 0
+unsigned int GroupAnswer(const TransferGroup & g, Asks what, unsigned int Answers)
+{
+  if (what == Asks::Overwrite && !g_confirmOverwrite && (Answers & qaYes)) return qaYes;
+  if (what == Asks::Overwrite && g.overwrite != 0 && (Answers & g.overwrite)) return g.overwrite;
+  if (what == Asks::AppendOrResume && g.resumeAll) return qaNoToAll;
+  return 0;
+}
+void RememberAnswer(TransferGroup & g, Asks what, unsigned int Answer)
+{
+  if (what == Asks::Overwrite && (Answer == qaYesToAll || Answer == qaNoToAll || Answer == qaAll)) g.overwrite = Answer;
+  if (what == Asks::AppendOrResume && Answer == qaNoToAll) g.resumeAll = true;
+}
+// Is the file left as it is with this answer (or may it be)?
+bool KeepsFile(Asks what, unsigned int Answer) { return what == Asks::Overwrite && (Answer == qaNo || Answer == qaNoToAll || Answer == qaAll); }
+// An append that breaks off must not be begun again: the engine's second try overwrites the whole file.
+// `before`: the state after the question before it (Retry at the first is "append or resume")
+bool Appends(Asks what, unsigned int Answer, bool before) { return what == Asks::Overwrite ? Answer == qaRetry : what == Asks::AppendOrResume ? Answer == qaYes : before; }
+const char * const kAppendBroken = "The connection was lost while the file was being appended. The target file may have a part of it at its end: check it before you transfer the file again.";
+engine::TransferQuestion MakeQuestion(const UnicodeString & Query, Asks what, unsigned int Answers, const TQueryParams * Params)
+{
+  engine::TransferQuestion q;
+  q.overwrite = (what == Asks::Overwrite); q.neverAsk = FLAGSET(Params->Params, qpNeverAskAgainCheck);
+  std::string text = ToU8(Query);
+  if (text.compare(0, 2, "**") == 0)
+    if (const size_t end = text.find("**", 2); end != std::string::npos)
+    {
+      q.mainInstruction = text.substr(2, end - 2); text = text.substr(end + 2);
+      while (!text.empty() && (text[0] == '\n' || text[0] == '\r')) text.erase(0, 1);
+    }
+  q.message = text;
+  if (const size_t a = q.mainInstruction.find('\''), b = q.mainInstruction.rfind('\''); a != std::string::npos && b > a + 1)
+  { q.file = q.mainInstruction.substr(a + 1, b - a - 1); q.file = q.file.substr(q.file.find_last_of('/') + 1); }
+  struct B { unsigned int answer; const char * label; };
+  static const B order[] = { { qaYes, "Yes" }, { qaYesToAll, "Yes to All" }, { qaAll, "Newer only" }, { qaRetry, "Retry" }, { qaNo, "No" }, { qaNoToAll, "No to All" }, { qaIgnore, "New name" }, { qaCancel, "Cancel" } };
+  for (const B & b : order)
+  {
+    if (!(Answers & b.answer)) continue;
+    std::string label = b.label;
+    for (unsigned int i = 0; i < Params->AliasesCount; i++)
+      if (Params->Aliases[i].Button == b.answer && !Params->Aliases[i].Alias.IsEmpty()) label = WithoutHotkey(ToU8(Params->Aliases[i].Alias));
+    q.buttons.push_back({ b.answer, label });
+  }
+  return q;
+}
 unsigned int AskServerQuery(const UnicodeString & Query, TStrings * MoreMessages, unsigned int Answers,
                             const TQueryParams * Params, TQueryType Type, bool Interactive)
 {
@@ -967,6 +1031,8 @@ std::vector<DirEntry> listLocalDir(const std::string & utf8Path)
       {
         std::error_code ec;
         const std::filesystem::path full = std::filesystem::path(utf8Path) / e.name;
+        struct stat st;
+        if (::stat(full.c_str(), &st) == 0) { TRights r((unsigned short)(st.st_mode & 07777)); e.rights = ToU8(r.Text); }
         if (std::filesystem::is_symlink(std::filesystem::symlink_status(full, ec)))
         {
           e.isLink = true;
@@ -1118,6 +1184,7 @@ ConnectResult connect(const ConnectOptions & requested)
       [self](TTerminal *, TPromptKind Kind, UnicodeString Name, UnicodeString Instructions, TStrings * Prompts, TStrings * Results, bool & Result, void *)
       {
         if (Results == nullptr) { Result = true; return; }
+        if (Kind == pkFileName) { Result = !g_renameTo.empty() && Results->Count == 1; if (Result) Results->Strings[0] = FromU8(g_renameTo); return; }
         const bool forTunnel = IsTunnelPrompt(self->data.get(), Instructions);
         LogLine("  OnPromptUser kind=" + std::to_string((int)Kind) + " prompts=" + std::to_string(Results->Count) + (forTunnel ? " (tunnel)" : ""));
         if (g_promptCb && g_connecting)   // ask the user (connect runs on the UI thread)
@@ -1163,7 +1230,25 @@ ConnectResult connect(const ConnectOptions & requested)
       [](TObject *, const UnicodeString & Query, TStrings * MoreMessages, unsigned int Answers, const TQueryParams * Params, unsigned int & Answer, TQueryType Type, void *)
       {
         LogLine("  OnQueryUser type=" + std::to_string((int)Type) + " answers=" + std::to_string(Answers) + " msg='" + ToU8(Query) + "'");
-        if ((Params != nullptr) && ((Params->Timeout > 0) || (Params->TimerEvent != nullptr)))
+        if (const Asks what = TransferQuery(Params); what != Asks::No && g_transferQuestions && std::this_thread::get_id() != g_queryThread)
+        {
+          Answer = GroupAnswer(g_directGroup, what, Answers);
+          if (Answer == 0)
+          {
+            if (g_directFolder) Answers &= ~qaIgnore;       // see HookQueue
+            const TransferAnswer a = g_transferQuestions(MakeQuestion(Query, what, Answers, Params));
+            Answer = (a.answer & Answers) ? a.answer : qaCancel;
+            if (a.neverAgain && Answer == qaYes && what == Asks::Overwrite) g_confirmOverwrite = false;
+            if (a.neverAgain && Answer == qaYes && what == Asks::Resume) Answer = qaNeverAskAgain;
+            g_renameTo = a.newName;
+            RememberAnswer(g_directGroup, what, Answer);
+          }
+          if (KeepsFile(what, Answer)) { g_directKept = true; if (Answer != qaAll) g_directLeft = true; }
+          g_directAppending = Appends(what, Answer, g_directAppending);
+        }
+        else if (g_directAppending && (Type == qtError) && (Params != nullptr) && (Params->Timeout > 0) && (Answers & qaAbort))
+        { g_lastTransferError = kAppendBroken; Answer = qaAbort; }
+        else if ((Params != nullptr) && ((Params->Timeout > 0) || (Params->TimerEvent != nullptr)))
           // the connection lost ("Reconnect" countdown) or a host not communicating: the user on the
           // UI thread, else as nobody answering WinSCP's dialog
           Answer = AskServerQuery(Query, MoreMessages, Answers, Params, Type, std::this_thread::get_id() == g_pumpThread);
@@ -1347,6 +1432,33 @@ std::string defaultTextMask()
   TCopyParamType cp; cp.Default();
   return ToU8(cp.AsciiFileMask.Masks);
 }
+bool splitFileMask(const std::string & mask, FileMaskParts & parts, std::string * error)
+{
+  try
+  {
+    TFileMasks m; m.Masks = FromU8(mask);
+    auto get = [](TStrings * s) { std::vector<std::string> v; for (int i = 0; i < s->Count; i++) v.push_back(ToU8(s->Strings[i])); return v; };
+    parts.includeFiles = get(m.IncludeFileMasksStr); parts.excludeFiles = get(m.ExcludeFileMasksStr);
+    parts.includeDirectories = get(m.IncludeDirectoryMasksStr); parts.excludeDirectories = get(m.ExcludeDirectoryMasksStr);
+    return true;
+  }
+  catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
+}
+bool composeFileMask(const FileMaskParts & parts, std::string & mask, std::string * error)
+{
+  try
+  {
+    auto put = [](const std::vector<std::string> & v) { std::unique_ptr<TStrings> s(new TStringList()); for (const std::string & x : v) s->Add(FromU8(x)); return s; };
+    const auto a = put(parts.includeFiles), b = put(parts.excludeFiles), c = put(parts.includeDirectories), d = put(parts.excludeDirectories);
+    const UnicodeString r = TFileMasks::ComposeMaskStr(a.get(), b.get(), c.get(), d.get());
+    TFileMasks check; check.Masks = r;
+    mask = ToU8(r);
+    return true;
+  }
+  catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
+}
+void setTransferQuestions(const std::function<TransferAnswer(const TransferQuestion &)> & cb) { g_directGroup = TransferGroup(); g_transferQuestions = cb; }
+void setConfirmations(bool overwrite, bool resume) { ENGINE_LOCK; EnsureEngineInited(); g_confirmOverwrite = overwrite; Configuration->ConfirmResume = resume; }
 bool validateFileMask(const std::string & mask, std::string * error)
 {
   try { TFileMasks m; m.Masks = FromU8(mask); return true; }
@@ -1532,6 +1644,8 @@ void debugDropConnection()
   ENGINE_LOCK;
   try { if (g_terminal && g_terminal->Active) g_terminal->Close(); } catch (...) {}
 }
+bool cachesEmpty() { ENGINE_LOCK; return !remoteConnected() || g_terminal->AreCachesEmpty; }
+void clearCaches() { ENGINE_LOCK; if (remoteConnected()) g_terminal->ClearCaches(); }
 std::string remoteCurrentDir() { ENGINE_LOCK; return remoteConnected() ? ToU8(g_terminal->CurrentDirectory) : std::string(); }
 
 bool remoteResolvesLinks() { ENGINE_LOCK; return !remoteConnected() || g_terminal->ResolvingSymlinks; }
@@ -1757,12 +1871,13 @@ namespace {
 struct WatchSkipped
 {
   TTerminal * term; TFileOperationFinished was;
-  WatchSkipped(TTerminal * t, std::atomic<bool> * skipped) : term(t), was(t->OnFinished)
+  WatchSkipped(TTerminal * t, std::atomic<bool> * skipped, std::atomic<bool> * appending) : term(t), was(t->OnFinished)
   {
-    t->OnFinished = [skipped, before = was](TFileOperation Operation, TOperationSide Side, bool Temp, const UnicodeString & FileName,
+    t->OnFinished = [skipped, appending, before = was](TFileOperation Operation, TOperationSide Side, bool Temp, const UnicodeString & FileName,
                                             bool Success, bool NotCancelled, TOnceDoneOperation & Once)
     {
       if ((Operation == foCopy || Operation == foMove) && !Success) *skipped = true;
+      if (appending != nullptr) *appending = false;
       if (before) before(Operation, Side, Temp, FileName, Success, NotCancelled, Once);
     };
   }
@@ -1771,16 +1886,52 @@ struct WatchSkipped
 bool StillThere(const std::string & path) { std::error_code ec; return std::filesystem::symlink_status(path, ec).type() != std::filesystem::file_type::not_found; }
 bool IsLocalFolder(const std::string & path) { std::error_code ec; return std::filesystem::is_directory(path, ec); }
 
+// The names of the files an item comes to, for the file list
+struct FileLog
+{
+  std::mutex mtx; std::vector<std::string> names; UnicodeString last;
+  void add(const UnicodeString & file)
+  {
+    if (file.IsEmpty() || file == last) return;         // (called some times a second for the same one)
+    last = file;
+    const std::string name = ToU8(file);
+    if (name.back() == '/') return;                     // a directory
+    std::lock_guard<std::mutex> lk(mtx);
+    // so was the one before, if this one is in it
+    if (!names.empty() && name.compare(0, names.back().size() + 1, names.back() + "/") == 0) names.pop_back();
+    if (names.size() < 100000) names.push_back(name);
+  }
+};
+
 // A queue item that says so, too
 template<class T> struct WatchedItem : T
 {
   using T::T;
   std::shared_ptr<std::atomic<bool>> skipped = std::make_shared<std::atomic<bool>>(false);
+  std::shared_ptr<std::atomic<bool>> appending = std::make_shared<std::atomic<bool>>(false), appendBroken = std::make_shared<std::atomic<bool>>(false);   // see Appends
   std::string movedFrom;                 // a move of this local file or directory
+  std::shared_ptr<FileLog> files = std::make_shared<FileLog>();
 protected:
   void __fastcall DoTransferExecute(TTerminal * Terminal, TParallelOperation *) override
   {
-    WatchSkipped watch(Terminal, skipped.get());
+    WatchSkipped watch(Terminal, skipped.get(), appending.get());
+    // The connection has to be opened again while a file is being appended: not to be done (RefreshQueue ends the item)
+    struct Information
+    {
+      TTerminal * term; TInformationEvent was;
+      ~Information() { term->OnInformation = was; }
+    } information{ Terminal, Terminal->OnInformation };
+    Terminal->OnInformation = [appending = appending, broken = appendBroken, was = information.was](TTerminal * t, const UnicodeString & Str, int Phase, const UnicodeString & Additional)
+    {
+      if (*appending && !t->Active) { *broken = true; throw Exception(FromU8(kAppendBroken)); }
+      if (was) was(t, Str, Phase, Additional);
+    };
+    struct Progress { TTerminal * term; TFileOperationProgressEvent was; ~Progress() { term->OnProgress = was; } } progress{ Terminal, Terminal->OnProgress };
+    Terminal->OnProgress = [files = files, was = progress.was](TFileOperationProgressType & P)
+    {
+      if (P.Operation == foCopy || P.Operation == foMove) files->add(P.FullFileName);
+      if (was) was(P);
+    };
     // Not as a parallel operation (which is one item over several connections; ours never are): for a copy the engine
     // then drops what is left out from its list without a word, and the item looked as if it had been transferred.
     T::DoTransferExecute(Terminal, nullptr);
@@ -1810,10 +1961,12 @@ bool uploadToRemote(const std::string & localPathUtf8, const std::string & remot
     TCopyParamType cp; if (plain) FillPlainCopyParam(cp); else FillCopyParam(cp, SettingsInUse(settings));
     UnicodeString target = UnixIncludeTrailingBackslash(FromU8(remoteDirUtf8));
     LogLine("  upload: CopyToRemote ...");
+    g_directFolder = IsLocalFolder(localPathUtf8);
     std::atomic<bool> skipped{ false };
     bool res;
-    { WatchSkipped watch(g_terminal.get(), &skipped); res = g_terminal->CopyToRemote(files.get(), target, &cp, cpNoConfirmation | FLAGMASK(move, cpDelete), nullptr); }
-    if (left != nullptr) { left->folder = IsLocalFolder(localPathUtf8); left->any = skipped || (move && StillThere(localPathUtf8)); }
+    { WatchSkipped watch(g_terminal.get(), &skipped, &g_directAppending); g_directAppending = g_directKept = g_directLeft = false;
+      res = g_terminal->CopyToRemote(files.get(), target, &cp, FLAGMASK(plain || !g_transferQuestions, cpNoConfirmation) | FLAGMASK(move, cpDelete), nullptr); }
+    if (left != nullptr) { left->folder = IsLocalFolder(localPathUtf8); left->any = skipped || g_directLeft || (move && StillThere(localPathUtf8)); left->kept = g_directKept; }
     LogLine("  upload: CopyToRemote returned res=" + std::string(res ? "1" : "0"));
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; LogLine("  upload: failed: " + g_lastTransferError); return false; }  // skipped-on-error
     LogLine("  upload: OK");
@@ -1845,11 +1998,13 @@ bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & 
     UnicodeString target = IncludeTrailingBackslash(FromU8(localDirUtf8));
     g_lastTransferError.clear();
     LogLine("  download: CopyToLocal ...");
+    g_directFolder = rf->IsDirectory;
     std::atomic<bool> skipped{ false };
     if (left != nullptr) left->folder = rf->IsDirectory;       // (rf is gone once a move has deleted it)
     bool res;
-    { WatchSkipped watch(g_terminal.get(), &skipped); res = g_terminal->CopyToLocal(files.get(), target, &cp, cpNoConfirmation | FLAGMASK(move, cpDelete), nullptr); }
-    if (left != nullptr) left->any = skipped;
+    { WatchSkipped watch(g_terminal.get(), &skipped, &g_directAppending); g_directAppending = g_directKept = g_directLeft = false;
+      res = g_terminal->CopyToLocal(files.get(), target, &cp, FLAGMASK(plain || !g_transferQuestions, cpNoConfirmation) | FLAGMASK(move, cpDelete), nullptr); }
+    if (left != nullptr) { left->any = skipped || g_directLeft; left->kept = g_directKept; }
     LogLine("  download: CopyToLocal returned res=" + std::string(res ? "1" : "0"));
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; LogLine("  download: failed: " + g_lastTransferError); return false; }
     LogLine("  download: OK");
@@ -2269,8 +2424,65 @@ bool remoteCreateLink(const std::string & nameUtf8, const std::string & targetUt
   catch (...) { if (error) *error = g_lastTransferError.empty() ? "unknown error" : g_lastTransferError; return false; }
 }
 
+bool remoteEditLink(const std::string & nameUtf8, const std::string & targetUtf8, std::string * error)
+{
+  ENGINE_LOCK;
+  auto fail = [&](const std::string & m) { if (error) *error = m; return false; };
+  if (error) error->clear();
+  if (!remoteConnected()) return fail("not connected");
+  if (targetUtf8.empty()) return fail("The link name and its target cannot be empty.");
+  TRemoteFile * rf = FindInListing(FromU8(nameUtf8));
+  if (rf == nullptr) return fail("file not in current listing");
+  if (!rf->IsSymLink) return fail("It is not a symbolic link.");
+  if (rf->LinkTo == FromU8(targetUtf8)) return true;
+  if (!g_terminal->IsCapable[fcSymbolicLink]) return fail("The server does not support symbolic links.");
+  const UnicodeString name = FromU8(nameUtf8);
+  char tag[32]; unsigned number = 0; (void)getentropy(&number, sizeof(number)); snprintf(tag, sizeof(tag), "%08x", number);
+  const UnicodeString fresh = UnicodeString(L".") + name + FromU8(std::string(".new-") + tag), former = UnicodeString(L".") + name + FromU8(std::string(".old-") + tag);
+  // FREESCP_EDITLINK_BREAK=<step>: the connection is gone at that step (tests)
+  const char * breakAt = getenv("FREESCP_EDITLINK_BREAK");
+  int step = 0;
+  std::string why;
+  auto attempt = [&](const std::function<void()> & f) {
+    ++step;
+    g_lastTransferError.clear(); g_userDeclined = false;
+    try
+    {
+      if (breakAt != nullptr && atoi(breakAt) == step) g_terminal->Close();
+      if (!g_terminal->Active) { why = "The connection to the server was lost."; return false; }
+      f();
+      if (!g_lastTransferError.empty()) { why = g_lastTransferError; return false; }
+      if (g_userDeclined) { why = "The name is in use."; return false; }
+      return true;
+    }
+    catch (Exception & E) { why = OpError(E); }
+    catch (...) { why = "unknown error"; }
+    return false;
+  };
+  // (the engine wants the entry it works on, which is in a listing read after it was made)
+  auto entry = [&](const UnicodeString & n) {
+    g_terminal->ReadDirectory(true);
+    TRemoteFile * f = FindInListing(n);
+    if (f == nullptr || !f->IsSymLink) throw Exception(L"The link is not there.");
+    return f;
+  };
+  auto rename = [&](const UnicodeString & from, const UnicodeString & to) { return attempt([&] { g_terminal->RenameFile(entry(from), to); }); };
+  auto remove = [&](const UnicodeString & n) {
+    return attempt([&] { int params = dfNoRecursive | (deleteRecycles(false) ? dfAlternative : 0); /* our own temporary links do not belong in the recycle bin */ TRemoteFile * f = entry(n); g_terminal->DeleteFile(UnixExcludeTrailingBackslash(f->FullFileName), f, &params); }); };
+  if (!attempt([&] { g_terminal->CreateLink(fresh, FromU8(targetUtf8), true); })) return fail(why);
+  if (!rename(name, former)) { const std::string first = why; remove(fresh); return fail(first); }
+  if (!rename(fresh, name))
+  {
+    const std::string first = why;
+    if (rename(former, name)) { remove(fresh); return fail(first); }
+    return fail(first + "\n\nThe former link is now called \"" + ToU8(former) + "\", the new one \"" + ToU8(fresh) + "\".");
+  }
+  if (!remove(former) && error) *error = "The former link could not be deleted, it is now called \"" + ToU8(former) + "\".\n\n" + why;
+  return true;
+}
+
 namespace {
-bool CopyOrMove(bool move, const std::string & nameUtf8, const std::string & targetDirUtf8, const std::string & newNameUtf8, std::string * error)
+bool CopyOrMove(bool move, const std::string & nameUtf8, const std::string & targetDirUtf8, const std::string & newNameUtf8, std::string * error, TRemoteFile * held = nullptr)
 {
   ENGINE_LOCK;
   if (!engine::remoteConnected()) { if (error) *error = "not connected"; return false; }
@@ -2279,7 +2491,7 @@ bool CopyOrMove(bool move, const std::string & nameUtf8, const std::string & tar
   { if (error) *error = move ? "The server does not support moving files." : "The server does not support duplicating files."; return false; }
   try
   {
-    TRemoteFile * rf = FindInListing(FromU8(nameUtf8));
+    TRemoteFile * rf = held != nullptr ? held : FindInListing(FromU8(nameUtf8));
     if (rf == nullptr) { if (error) *error = "file not in current listing"; return false; }
     const UnicodeString full = UnixExcludeTrailingBackslash(rf->FullFileName);
     const UnicodeString target = UnixIncludeTrailingBackslash(FromU8(targetDirUtf8));
@@ -3004,7 +3216,13 @@ struct QueueEntry
   engine::QueueItem item;
   bool ended = false;           // Done / Failed / Cancelled is final
   bool cancelWanted = false;    // not possible at that moment (it was just starting or ending): tried again
-  std::shared_ptr<std::atomic<bool>> skipped;
+  std::shared_ptr<std::atomic<bool>> skipped, appending, appendBroken;
+  std::shared_ptr<FileLog> files;
+  std::shared_ptr<TransferGroup> group = std::make_shared<TransferGroup>();   // shared by what was added together
+  bool stopped = false;         // ended because of appendBroken
+  bool questionOpen = false, answered = false, cancelled = false;             // questionOpen: `question` waits for the user
+  engine::TransferQuestion question; Asks asks = Asks::No; unsigned int asksAnswers = 0;
+  engine::TransferAnswer answer;
   int prompts = 0;
   RecoverState recover;
   // a timed question being waited out (AnswerTimed)
@@ -3071,6 +3289,38 @@ void HookQueue(SessionQueue * q)
   q->queue->OnQueryUser = [](TObject *, const UnicodeString Query, TStrings *, unsigned int Answers, const TQueryParams * Params, unsigned int & Answer, TQueryType Type, void *)
   {
     QueueEntry * e = g_askingEntry;
+    if (const Asks what = TransferQuery(Params); what != Asks::No && e != nullptr)
+    {
+      // Of a file inside a directory only the name is known here, not where it goes: whether a "New name" is free there
+      // cannot be told, and the engine would overwrite a file that has it.
+      if (e->item.folder) Answers &= ~qaIgnore;
+      Answer = GroupAnswer(*e->group, what, Answers);
+      if (Answer == 0)
+      {
+        if (!e->answered)
+        {
+          if (!e->questionOpen)
+          {
+            e->question = MakeQuestion(Query, what, Answers, Params); e->question.upload = e->item.upload; e->asks = what; e->asksAnswers = Answers; e->questionOpen = true;
+            e->item.state = QueueItem::Question;
+            LogLine("queue: asking: " + e->question.mainInstruction);
+          }
+          throw TQuestionPending();                       // asked again until queueAnswer
+        }
+        const TransferAnswer a = e->answer;
+        e->answered = e->questionOpen = false;
+        Answer = (a.answer & Answers) ? a.answer : qaCancel;
+        LogLine("queue: answered " + std::to_string(Answer));
+        if (a.neverAgain && Answer == qaYes && what == Asks::Overwrite) g_confirmOverwrite = false;
+        RememberAnswer(*e->group, what, Answer);
+        if (Answer == qaCancel) e->cancelled = true;
+        if (a.neverAgain && Answer == qaYes && what == Asks::Resume) Answer = qaNeverAskAgain;
+      }
+      else e->questionOpen = e->answered = false;
+      if (KeepsFile(what, Answer)) { e->item.kept = true; if (Answer != qaAll && e->skipped) *e->skipped = true; }
+      if (e->appending) *e->appending = Appends(what, Answer, *e->appending);
+      return;
+    }
     if (!IsIdentityQuery(Params) && (Params != nullptr) && ((Params->Timeout > 0) || (Params->TimerEvent != nullptr))) { Answer = AnswerTimed(e, Answers, Params); return; }
     if (IsIdentityQuery(Params))
     {
@@ -3084,9 +3334,15 @@ void HookQueue(SessionQueue * q)
     // "OK | Cancel" is the queue's own question after a failed login: OK would try again for ever
     Answer = (Answers & qaSkip) ? qaSkip : (Answers & qaCancel) ? qaCancel : (Answers & qaAbort) ? qaAbort : Answers;
   };
-  q->queue->OnPromptUser = [q](TTerminal *, TPromptKind, UnicodeString, UnicodeString Instructions, TStrings *, TStrings * Results, bool & Result, void *)
+  q->queue->OnPromptUser = [q](TTerminal *, TPromptKind Kind, UnicodeString, UnicodeString Instructions, TStrings *, TStrings * Results, bool & Result, void *)
   {
     QueueEntry * e = g_askingEntry;
+    if (Kind == pkFileName)                                // "New name" in the overwrite question
+    {
+      Result = e != nullptr && !e->answer.newName.empty() && Results->Count == 1;
+      if (Result) Results->Strings[0] = FromU8(e->answer.newName); else if (e != nullptr) e->cancelled = true;
+      return;
+    }
     if (e == nullptr || ++e->prompts > 3) { Result = false; return; }     // a server that keeps asking
     const ConnectOptions & o = q->params.o;
     const bool forTunnel = o.tunnel && (Instructions.Pos(FMTLOAD(TUNNEL_INSTRUCTION2, (FromU8(o.tunnelHost)))) == 1);
@@ -3120,6 +3376,7 @@ void RefreshQueue(SessionQueue * q, const std::vector<int> & added = std::vector
     // is marked as done a moment earlier, and "delete" would then mean "cancel" to a thread that is leaving.
     if (e->ended) { if (i < q->status->DoneCount) finished.push_back(p); continue; }
     if (e->cancelWanted) { e->item.error.clear(); if (p->Delete()) e->cancelWanted = false; }
+    if (e->appendBroken && *e->appendBroken && !e->stopped) { e->stopped = true; if (!p->Delete()) e->cancelWanted = true; }
     if (!TQueueItem::IsUserActionStatus(p->Status)) e->asking = false;
     else
     {
@@ -3137,7 +3394,7 @@ void RefreshQueue(SessionQueue * q, const std::vector<int> & added = std::vector
       case TQueueItem::qsPending: x.state = QueueItem::Waiting; break;
       case TQueueItem::qsConnecting: x.state = QueueItem::Connecting; break;
       case TQueueItem::qsPaused: x.state = QueueItem::Suspended; break;
-      case TQueueItem::qsDone: x.state = !x.error.empty() ? QueueItem::Failed : (e->skipped && *e->skipped) ? QueueItem::Skipped : QueueItem::Done; e->ended = true; break;
+      case TQueueItem::qsDone: x.state = e->cancelled ? QueueItem::Cancelled : !x.error.empty() ? QueueItem::Failed : (e->skipped && *e->skipped) ? QueueItem::Skipped : QueueItem::Done; e->ended = true; break;
       default: x.state = QueueItem::Active; break;
     }
     if (TFileOperationProgressType * d = p->ProgressData)
@@ -3148,13 +3405,14 @@ void RefreshQueue(SessionQueue * q, const std::vector<int> & added = std::vector
       x.percent = std::max(0, std::min(100, d->TotalSizeSet ? d->OverallProgress() : d->TransferProgress()));
       x.secondsLeft = (d->TotalSizeSet && x.cps > 0) ? std::max<std::int64_t>(0, (d->TotalSize - d->TotalTransferred) / x.cps) : 0;
     }
+    if (e->ended && e->stopped && x.state != QueueItem::Done) { x.state = QueueItem::Failed; x.error = kAppendBroken; }
     if (e->ended) { x.cps = x.secondsLeft = 0; if (x.state == QueueItem::Done) x.percent = 100; }
   }
   // what the engine has dropped: cancelled, or given up before it began
   for (const auto & old : q->ids)
     if (now.find(old.first) == now.end())
       if (QueueEntry * e = FindEntry(old.second); e != nullptr && !e->ended)
-      { e->ended = true; e->item.state = e->item.error.empty() ? QueueItem::Cancelled : QueueItem::Failed; e->item.cps = e->item.secondsLeft = 0; }
+      { e->ended = true; if (e->stopped) e->item.error = kAppendBroken; e->item.state = e->item.error.empty() ? QueueItem::Cancelled : QueueItem::Failed; e->item.cps = e->item.secondsLeft = 0; }
   q->ids.swap(now);
   // the items in the engine's order (waiting ones can be moved)
   const std::unordered_set<int> live(order.begin(), order.end());
@@ -3239,38 +3497,51 @@ bool CloseQueues(int timeoutMs)
 
 bool queueSupported() { ENGINE_LOCK; return remoteConnected() && g_lastParams.valid && !g_lastParams.interactive; }
 
+static std::vector<size_t> ConflictsOf(const Sess & session, const std::string & dir, bool upload, const std::vector<std::string> & sources, const std::string & targetDir);
 std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, bool move, std::string * error,
-                          const TransferSettings * settings)
+                          const TransferSettings * settings, int held, bool confirm)
 {
   ENGINE_LOCK;
   std::vector<int> ids;
-  if (!remoteConnected()) { if (error) *error = "not connected"; return ids; }
+  auto h = g_drags.find(held);
+  if (held != 0 && (upload || h == g_drags.end())) { if (error) *error = "The files are no longer known."; return ids; }
+  Sess * s = &AS();
+  if (held != 0) { s = nullptr; for (auto & x : g_sess) if (x->id == h->second.session) s = x.get(); }
+  if (s == nullptr || !s->term || !s->params.valid) { if (error) *error = held != 0 ? "The session has been closed." : "not connected"; return ids; }
+  if (held == 0 && !remoteConnected()) { if (error) *error = "not connected"; return ids; }
+  TTerminal * const term = s->term.get();
   std::vector<TQueueItem *> items; std::vector<std::unique_ptr<QueueEntry>> entries;
   try
   {
-    const int session = AS().id;
-    SessionQueue * q = AcceptingQueue(AS());
+    const int session = s->id;
+    SessionQueue * q = AcceptingQueue(*s);
     TCopyParamType cp;                                    // (the items keep a copy of it)
-    if (upload) FillCopyParam(cp, SettingsInUse(settings)); else FillDownloadCopyParam(cp, SettingsInUse(settings), g_terminal.get());
-    const int params = cpNoConfirmation | FLAGMASK(move, cpDelete);
+    if (upload) FillCopyParam(cp, SettingsInUse(settings)); else FillDownloadCopyParam(cp, SettingsInUse(settings), term);
+    const int params = FLAGMASK(!confirm, cpNoConfirmation) | FLAGMASK(move, cpDelete);
+    const auto group = std::make_shared<TransferGroup>();
     std::unordered_map<std::string, TRemoteFile *> listing;
-    if (!upload && g_terminal->Files != nullptr)
+    if (held != 0) for (auto & f : h->second.files) { f.second->Terminal = term; listing[f.first] = f.second.get(); }
+    else if (!upload && g_terminal->Files != nullptr)
       for (int i = 0; i < g_terminal->Files->Count; i++) listing[ToU8(g_terminal->Files->Files[i]->FileName)] = g_terminal->Files->Files[i];
     if (!upload) for (const std::string & source : sources)       // all or none
       if (listing.count(source) == 0) { if (error) *error = "file not in current listing"; return ids; }
+    if (held != 0 && !sources.empty())
+      if (const std::string from = ToU8(UnixExcludeTrailingBackslash(UnixExtractFilePath(UnixExcludeTrailingBackslash(listing[sources[0]]->FullFileName))));
+          !ConflictsOf(*s, from, false, sources, targetDir).empty()) { if (error) *error = "An unfinished transfer is using the same file or folder."; return ids; }
     for (const std::string & source : sources)
     {
       std::unique_ptr<TStrings> files(new TStringList());
       std::unique_ptr<QueueEntry> e(new QueueEntry());
+      e->group = group;
       e->item.id = g_nextQueueId++; e->item.session = session; e->item.upload = upload; e->item.move = move; e->item.target = targetDir;
       if (upload)
       {
         e->item.source = source;
         files->Add(FromU8(source));
         e->item.folder = IsLocalFolder(source);
-        auto * item = new WatchedItem<TUploadQueueItem>(g_terminal.get(), files.get(), UnixIncludeTrailingBackslash(FromU8(targetDir)), &cp, params, false);
+        auto * item = new WatchedItem<TUploadQueueItem>(term, files.get(), UnixIncludeTrailingBackslash(FromU8(targetDir)), &cp, params, false);
         if (move) item->movedFrom = source;
-        e->skipped = item->skipped; items.push_back(item);
+        e->skipped = item->skipped; e->appending = item->appending; e->appendBroken = item->appendBroken; e->files = item->files; items.push_back(item);
       }
       else
       {
@@ -3279,8 +3550,8 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
         e->item.source = ToU8(full);
         files->AddObject(full, rf->second);
         e->item.folder = rf->second->IsDirectory;
-        auto * item = new WatchedItem<TDownloadQueueItem>(g_terminal.get(), files.get(), IncludeTrailingBackslash(FromU8(targetDir)), &cp, params, false);
-        e->skipped = item->skipped; items.push_back(item);
+        auto * item = new WatchedItem<TDownloadQueueItem>(term, files.get(), IncludeTrailingBackslash(FromU8(targetDir)), &cp, params, false);
+        e->skipped = item->skipped; e->appending = item->appending; e->appendBroken = item->appendBroken; e->files = item->files; items.push_back(item);
       }
       LogLine("queue: " + std::string(upload ? "upload " : "download ") + e->item.source + " -> " + targetDir + (move ? " (move)" : ""));
       entries.push_back(std::move(e));
@@ -3365,6 +3636,19 @@ int dragPrepare(const std::vector<std::string> & names)
 }
 void dragRelease(int drag) { ENGINE_LOCK; g_drags.erase(drag); }
 
+bool heldDuplicate(int held, const std::string & nameUtf8, const std::string & targetDirUtf8, std::string * error)
+{
+  ENGINE_LOCK;
+  auto h = g_drags.find(held);
+  auto fail = [&](const char * m) { if (error) *error = m; return false; };
+  if (h == g_drags.end()) return fail("The files are no longer known.");
+  if (h->second.session != AS().id || !g_terminal) return fail("The files belong to another session.");
+  auto f = h->second.files.find(nameUtf8);
+  if (f == h->second.files.end()) return fail("The files are no longer known.");
+  f->second->Terminal = g_terminal.get();
+  return CopyOrMove(false, nameUtf8, targetDirUtf8, std::string(), error, f->second.get());
+}
+
 int dragDownload(int drag, const std::string & name, const std::string & targetDir, std::string * error)
 {
   ENGINE_LOCK;
@@ -3389,7 +3673,7 @@ int dragDownload(int drag, const std::string & name, const std::string & targetD
     files->AddObject(full, f->second.get());            // (the item makes its own copy)
     item = new WatchedItem<TDownloadQueueItem>(s->term.get(), files.get(), IncludeTrailingBackslash(FromU8(targetDir)), &cp, cpNoConfirmation, false);
     std::unique_ptr<QueueEntry> e(new QueueEntry());
-    e->skipped = item->skipped; e->item.folder = f->second->IsDirectory;
+    e->skipped = item->skipped; e->files = item->files; e->item.folder = f->second->IsDirectory;
     const int id = g_nextQueueId++;
     e->item.id = id; e->item.session = s->id; e->item.source = ToU8(full); e->item.target = targetDir;
     LogLine("queue: dragged out " + e->item.source + " -> " + targetDir);
@@ -3428,6 +3712,31 @@ std::vector<QueueItem> queueItems()
   return r;
 }
 
+std::vector<std::string> queueFiles(int id)
+{
+  QueueEntry * e = FindEntry(id);
+  if (e == nullptr || !e->files) return std::vector<std::string>();
+  std::lock_guard<std::mutex> lk(e->files->mtx);
+  return e->files->names;
+}
+bool queueQuestion(int id, TransferQuestion & question)
+{
+  QueueEntry * e = FindEntry(id);
+  if (e == nullptr || e->ended || !e->questionOpen || e->answered) return false;
+  if (GroupAnswer(*e->group, e->asks, e->asksAnswers) != 0) return false;      // answered with another one of its group meanwhile
+  question = e->question;
+  return true;
+}
+void queueAnswer(int id, const TransferAnswer & answer)
+{
+  QueueEntry * e = FindEntry(id);
+  if (e == nullptr || e->ended || !e->questionOpen) return;
+  e->answer = answer; e->answered = true;
+  if (answer.answer != TransferAnswer::Cancel) return;
+  std::vector<int> others;
+  for (auto & o : g_queueEntries) if (o.get() != e && !o->ended && o->group == e->group) others.push_back(o->item.id);
+  for (int o : others) queueCancel(o);
+}
 bool queueSuspend(int id) { TQueueItemProxy * p; return QueueOf(id, &p) != nullptr && p->Pause(); }
 bool queueResume(int id) { TQueueItemProxy * p; return QueueOf(id, &p) != nullptr && p->Resume(); }
 bool queueExecute(int id) { TQueueItemProxy * p; return QueueOf(id, &p) != nullptr && p->ExecuteNow(); }
@@ -3436,6 +3745,7 @@ bool queueCancel(int id)
   TQueueItemProxy * p;
   QueueEntry * e = FindEntry(id);
   if (e == nullptr || e->ended || QueueOf(id, &p) == nullptr) return false;
+  if (e->questionOpen) e->cancelled = true;               // (it ends as if the question had been answered so)
   e->item.error.clear();                                  // what it says on the way out is not a failure
   if (!p->Delete()) e->cancelWanted = true;
   return true;
@@ -3543,7 +3853,89 @@ void setSiteName(const std::string & name) { ENGINE_LOCK; if (g_active >= 0 && g
 ConnectOptions sessionOptions(int i)
 { ENGINE_LOCK; if (i < 0) i = g_active; return (i >= 0 && i < (int)g_sess.size()) ? g_sess[i]->params.o : ConnectOptions(); }
 
+//--- Generate Session URL/Code, Generate File URL ---
+namespace {
+// The session as its site describes it: without what is only our own way of running it. No secret is left in it unless asked for.
+std::unique_ptr<TSessionData> DataForCode(bool secrets)
+{
+  const ConnectOptions & o = AS().params.o;
+  std::unique_ptr<TSessionData> d(new TSessionData(L""));
+  std::vector<std::string> temps;
+  ConfigureSessionData(d.get(), o, temps);
+  RemoveTempKeys(temps);
+  // (never on the stack: its constructor writes through a pointer it has not set yet, which is only NULL from `new`, see Object.h)
+  const std::unique_ptr<TSessionData> standard(new TSessionData(L""));
+  d->CacheDirectories = standard->CacheDirectories; d->CacheDirectoryChanges = standard->CacheDirectoryChanges; d->PreserveDirectoryChanges = standard->PreserveDirectoryChanges;
+  d->PublicKeyFile = FromU8(o.keyFile); d->TunnelPublicKeyFile = FromU8(o.tunnelKeyFile);      // (they may have been converted)
+  if (g_terminal && g_terminal->Active) { g_terminal->FillSessionDataForCode(d.get()); d->RemoteDirectory = g_terminal->CurrentDirectory; }
+  if (!secrets)
+  {
+    d->Password = L""; d->Passphrase = L""; d->NewPassword = L""; d->ProxyPassword = L""; d->TunnelPassword = L""; d->TunnelPassphrase = L""; d->EncryptKey = L"";
+    // the engine writes these two among the ordinary settings, but they give access as a password does
+    d->S3SessionToken = L""; d->FtpAccount = L"";
+  }
+  return d;
+}
+}
+UrlParts urlParts()
+{
+  ENGINE_LOCK; UrlParts p;
+  if (!remoteConnected()) return p;
+  try
+  {
+    const auto d = DataForCode(true);
+    p.userName = !d->UserName.IsEmpty(); p.password = p.userName && (!d->Password.IsEmpty() || !d->Passphrase.IsEmpty()); p.hostKey = !d->HostKey.IsEmpty(); p.remoteDir = true;
+    p.rawSettings = DataForCode(false)->HasRawSettingsForUrl();
+  }
+  catch (Exception & E) { LogLine("generate URL: " + ExceptionToU8(E)); }
+  catch (...) {}
+  return p;
+}
+std::string generateUrl(const UrlParts & parts, const std::vector<std::string> & paths, std::string * error)
+{
+  ENGINE_LOCK;
+  if (!remoteConnected()) { if (error) *error = "not connected"; return std::string(); }
+  try
+  {
+    const auto d = DataForCode(parts.password);
+    const UnicodeString base = d->GenerateSessionUrl(FLAGMASK(parts.specific, sufSpecific) | FLAGMASK(parts.userName, sufUserName) | FLAGMASK(parts.password, sufPassword) |
+                                                     FLAGMASK(parts.hostKey, sufHostKey) | FLAGMASK(parts.rawSettings, sufRawSettings));
+    auto with = [&](UnicodeString path) { if (StartsStr(L"/", path)) path.Delete(1, 1); return ToU8(base + EncodeUrlPath(path)); };
+    if (paths.empty())
+      return (parts.remoteDir ? with(UnixIncludeTrailingBackslash(d->RemoteDirectory)) : ToU8(base)) + (parts.save ? ";save" : "");
+    std::string r;
+    for (const std::string & p : paths) r += (r.empty() ? "" : "\n") + with(FromU8(p));
+    return r;
+  }
+  catch (Exception & E) { if (error) *error = ExceptionToU8(E); return std::string(); }
+}
+std::string generateScript(bool password, std::string * error)
+{
+  ENGINE_LOCK;
+  if (!remoteConnected()) { if (error) *error = "not connected"; return std::string(); }
+  try { return "open " + ToU8(DataForCode(password)->GenerateOpenCommandArgs(false)) + "\n\n# Your command 1\n# Your command 2\n\nexit\n"; }
+  catch (Exception & E) { if (error) *error = ExceptionToU8(E); return std::string(); }
+}
+
 //--- sites of other programs ---
+namespace { ImportedSite SiteOf(TSessionData * d, bool winScp); }
+bool parseSessionUrl(const std::string & url, ConnectOptions & o)
+{
+  ENGINE_LOCK;
+  try
+  {
+    int info = 0;
+    std::unique_ptr<TSessionData> d(StoredSessions->ParseUrl(FromU8(url), nullptr, info));
+    if (!d || FLAGCLEAR(info, piProtocolDefined) || d->HostName.IsEmpty()) return false;
+    // where and who, nothing else: a URL can also carry raw settings, and it may come from anywhere
+    const ConnectOptions all = SiteOf(d.get(), false).o;
+    o = ConnectOptions();
+    o.host = all.host; o.port = all.port; o.user = all.user; o.password = all.password; o.protocol = all.protocol;
+    o.tls = all.tls; o.ftpExplicitTls = all.ftpExplicitTls; o.remoteDir = all.remoteDir;
+    return true;
+  }
+  catch (...) { return false; }
+}
 namespace {
 
 // The text of a password as WinSCP stores it in its INI file (source/core/Security.cpp: hexadecimal,

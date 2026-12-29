@@ -16,6 +16,7 @@
 #include <QPixmap>
 #include <QTimer>
 #include <QTreeWidget>
+#include <QListWidget>
 #include <QAction>
 #include <QLineEdit>
 #include <QCheckBox>
@@ -26,6 +27,7 @@
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QPlainTextEdit>
 
 inline QString u8(const std::string & s) { return QString::fromUtf8(s.c_str(), static_cast<qsizetype>(s.size())); }
 inline std::string s8(const QString & s) { QByteArray b = s.toUtf8(); return std::string(b.constData(), static_cast<size_t>(b.size())); }
@@ -204,6 +206,7 @@ inline void applyDialogPresets(QDialog & d, const QString & name)
     if (key.section('.', 0, 0) != name) continue;
     const QString obj = key.section('.', 1);
     if (auto * e = d.findChild<QLineEdit *>(obj)) { e->setText(value); continue; }
+    if (auto * e = d.findChild<QPlainTextEdit *>(obj)) { e->setPlainText(QString(value).replace("\\n", "\n")); continue; }
     if (auto * c = d.findChild<QCheckBox *>(obj)) { c->setChecked(value != "0"); continue; }
     if (auto * b = d.findChild<QPushButton *>(obj)) { for (int i = 0; i < qMax(1, value.toInt()); ++i) b->click(); continue; }
     if (auto * l = d.findChild<QListWidget *>(obj)) { l->setCurrentRow(value.toInt()); continue; }
@@ -219,7 +222,13 @@ inline void applyDialogPresets(QDialog & d, const QString & name)
     if (auto * sp = d.findChild<QSpinBox *>(obj)) { sp->setValue(value.toInt()); continue; }
     if (auto * b = d.findChild<QAbstractButton *>(obj)) { b->click(); continue; }           // may open another dialog
     if (auto * a = d.findChild<QAction *>(obj)) { a->trigger(); continue; }                 // an entry of a button's menu
-    if (auto * t = d.findChild<QTreeWidget *>(obj)) { t->setCurrentItem(t->topLevelItem(value.toInt())); continue; }
+    if (auto * t = d.findChild<QTreeWidget *>(obj))        // "2", or "0.1" for the second entry in the first one
+    {
+      auto * it = t->topLevelItem(value.section('.', 0, 0).toInt());
+      if (it != nullptr && value.contains('.')) it = it->child(value.section('.', 1).toInt());
+      t->setCurrentItem(it); continue;
+    }
+    if (auto * l = d.findChild<QListWidget *>(obj)) { l->setCurrentRow(value.toInt()); continue; }
     fprintf(stderr, "[dialog] %s: no field named %s\n", name.toUtf8().constData(), obj.toUtf8().constData());
   }
 }
@@ -246,6 +255,9 @@ inline int execDialog(QDialog & d, const QString & name)
         for (QLineEdit * e : d.findChildren<QLineEdit *>())
           if (!e->objectName().isEmpty() && !e->objectName().startsWith("qt_"))
             fprintf(stdout, "[field] %s.%s=<%s>\n", name.toUtf8().constData(), e->objectName().toUtf8().constData(), e->text().toUtf8().constData());
+        for (QPlainTextEdit * e : d.findChildren<QPlainTextEdit *>())
+          if (!e->objectName().isEmpty())
+            fprintf(stdout, "[field] %s.%s=<%s>\n", name.toUtf8().constData(), e->objectName().toUtf8().constData(), e->toPlainText().replace('\n', "\\n").toUtf8().constData());
         fflush(stdout);
       }
       if (!accept) { d.reject(); return; }

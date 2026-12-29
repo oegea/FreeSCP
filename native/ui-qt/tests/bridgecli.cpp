@@ -363,7 +363,7 @@ int main(int argc, char ** argv)
     else if (cmd == "close") engine::closeSession(engine::activeSession());
     else if (cmd == "qlist")
     {
-      static const char * names[] = { "waiting", "connecting", "active", "suspended", "done", "failed", "cancelled", "skipped" };
+      static const char * names[] = { "waiting", "connecting", "active", "suspended", "question", "done", "failed", "cancelled", "skipped" };
       for (const engine::QueueItem & i : engine::queueItems())
         std::printf("Q %d %s %s %d%% %s -> %s %s\n", i.id, names[i.state], i.upload ? "up" : "down", i.percent, i.source.c_str(), i.target.c_str(), i.error.c_str());
     }

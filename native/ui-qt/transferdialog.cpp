@@ -3,6 +3,7 @@
 // CopyParamCustom.*, Preferences.* (page Transfer) and CopyParamListPopup in source/windows/WinInterface.cpp.
 //---------------------------------------------------------------------------
 #include "transferdialog.h"
+#include "editmask.h"
 #include "uicommon.h"
 
 #include <QCheckBox>
@@ -99,7 +100,7 @@ public:
     FMaskLabel = new QLabel("File &mask:"); FMaskLabel->setBuddy(FMask);
     FNewer = check("&New and updated files only", "newerOnly"); FHidden = check("Exclude h&idden files", "excludeHidden");
     FEmpty = check("E&xclude empty directories", "excludeEmptyDirs");
-    otLay->addWidget(FMaskLabel, 0, 0, 1, 2); otLay->addWidget(FMask, 1, 0, 1, 2);
+    otLay->addWidget(FMaskLabel, 0, 0, 1, 2); { auto * row = new QHBoxLayout; FMaskEdit = editMaskButton(FMask); row->addWidget(FMask, 1); row->addWidget(FMaskEdit); otLay->addLayout(row, 1, 0, 1, 2); }
     otLay->addWidget(FNewer, 2, 0); otLay->addWidget(FHidden, 2, 1); otLay->addWidget(FEmpty, 3, 0);
 
     for (QRadioButton * b : { FText, FBinary, FAuto }) connect(b, &QRadioButton::toggled, this, [this] { updateControls(); });
@@ -151,14 +152,14 @@ private:
     FSize->setEnabled(can(engine::tlNoSize));
     FIgnorePerm->setEnabled((rights || (can(engine::tlNoTime) && FTime->isChecked())) && can(engine::tlNoIgnorePermErrors));
     const bool mask = (FLimits & engine::tlNoMask) == 0 || (FLimits & engine::tlMaskOnly) != 0;
-    FMask->setEnabled(mask); FMaskLabel->setEnabled(mask); FHidden->setEnabled(mask);
+    FMask->setEnabled(mask); FMaskEdit->setEnabled(mask); FMaskLabel->setEnabled(mask); FHidden->setEnabled(mask);
     FNewer->setEnabled(can(engine::tlNoNewerOnly)); FEmpty->setEnabled(can(0));
   }
 
   Settings FRest; int FLimits;
   QGroupBox * FModeBox, * FNameBox, * FUploadBox, * FCommonBox, * FDownloadBox;
   QRadioButton * FText, * FBinary, * FAuto, * FCase[4];
-  QLineEdit * FTextMask, * FRights, * FMask; QLabel * FTextMaskLabel, * FMaskLabel;
+  QLineEdit * FTextMask, * FRights, * FMask; QLabel * FTextMaskLabel, * FMaskLabel; QPushButton * FMaskEdit;
   QCheckBox * FSetRights, * FAddX, * FIgnorePerm, * FBom, * FTime, * FTimeDirs, * FSize, * FReadOnly, * FNewer, * FHidden, * FEmpty;
   QSpinBox * FSpeed;
 };

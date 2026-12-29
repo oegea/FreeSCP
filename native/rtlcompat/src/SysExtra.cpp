@@ -174,11 +174,17 @@ UnicodeString __fastcall FormatDateTime(const UnicodeString & Fmt, const TDateTi
       if (run == 1) out += IntToStr((int)d);
       else if (run == 2) appendNum(out, (int)d, 2);
       else if (run == 3) out += UnicodeString(kDayShort[dow]);
-      else out += UnicodeString(kDayLong[dow]);
+      else if (run == 4) out += UnicodeString(kDayLong[dow]);
+      // the short and the long date of the system's settings, which this layer does not know: ISO, readable everywhere
+      else if (run == 5) { appendNum(out, y, 4); out += L"-"; appendNum(out, (int)m, 2); out += L"-"; appendNum(out, (int)d, 2); }
+      else { out += IntToStr((int)d); out += L" "; out += UnicodeString(kMonLong[(m>=1&&m<=12)?m-1:0]); out += L" "; out += IntToStr((int)y); }
     }
     else if (lc == L'h') { int hv = ampm ? hour12 : h; if (run >= 2) appendNum(out, hv, 2); else out += IntToStr(hv); }
     else if (lc == L'n') { if (run >= 2) appendNum(out, (int)mi, 2); else out += IntToStr((int)mi); }
     else if (lc == L's') { if (run >= 2) appendNum(out, (int)s, 2); else out += IntToStr((int)s); }
+    else if (lc == L't') {   // the system's short / long time
+      appendNum(out, (int)h, 2); out += L":"; appendNum(out, (int)mi, 2); if (run >= 2) { out += L":"; appendNum(out, (int)s, 2); }
+    }
     else if (lc == L'a') {   // am/pm or a/p token
       UnicodeString rest = Fmt.SubString(i, 5).LowerCase();
       if (rest == L"am/pm") { out += UnicodeString(h < 12 ? L"AM" : L"PM"); run = 5; }

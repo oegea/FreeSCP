@@ -742,3 +742,8 @@ the queue stops refreshing the panels), and the pasteboard needs the type `com.t
 replaced nor deleted: "Error deleting file", "Could not create file". A check that prepares a server directory from outside waits two seconds
 on macOS before the application looks at it. On Linux there is no delay. Two runs at once were the other cause of such failures: the
 sections take turns now (`turn` in `e2e-features.sh`).
+
+**o. No `TSessionData` on the stack.** VCL objects are born zero-filled, and the engine relies on it: the constructor of `TSessionData` calls
+`Modify()`, which writes through `FUnsafeSettings`, before it sets that pointer to NULL. `Object.h` gives us zeroed memory for `new`
+only. `TSessionData d(L"");` works as long as the stack happens to hold zeros there: *Generate Session URL* passed its tests in one branch and
+crashed after merging another. Always `std::unique_ptr<TSessionData> d(new TSessionData(L""))`.

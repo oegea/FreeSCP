@@ -307,3 +307,10 @@ All `#ifndef _WIN32`; upstream behaves the same as we did.
 
 - **source/core/SftpFileSystem.cpp**, `TSFTPPacket::GetFile()` (`#ifndef _WIN32`): the signed 32-bit time of SFTP version 3 is read through `long`, which
   has 64 bits here: 1960 became 2096.
+
+## Local paths in the FTP engine
+
+- **source/filezilla/FtpControlSocket.cpp** — local paths (`#ifdef _WIN32` / `#else`): the overwrite question splits the local
+  path at the last `/` instead of `\\`. The whole path was taken for the file's name, and a new name typed there was created in the
+  working directory of the process. `:` is no longer replaced by `_` in local paths: it is allowed here (and the whole path was
+  searched, directories too).

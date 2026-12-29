@@ -156,7 +156,7 @@ private:
 class FilePanel : public QWidget
 {
 public:
-  enum Column { ColName, ColSize, ColType, ColChanged, ColRights, ColOwner, ColGroup };
+  enum Column { ColName, ColSize, ColType, ColChanged, ColRights, ColOwner, ColGroup, ColExt, ColLinkTarget };   // (the numbers are in the settings)
 
   std::function<void()> onActivated;
   std::function<void()> onStatusChanged;
@@ -178,6 +178,8 @@ public:
   // A panel toolbar button: "transfer", "edit", "delete", "props", "newfile", "newdir", "newlink",
   // "selectmask", "unselectmask", "find", "filter", "opendir". The panel is active when it fires.
   std::function<void(const QString &)> onCommand;
+  // The header or the empty part of the list was right-clicked: main.cpp shows WinSCP's menus.
+  std::function<void(int column, const QPoint & global)> onHeaderMenu;
   static inline FilePanel * s_dragSource = nullptr;  // panel a drag originated from
 
   // Mirror operations (used by synchronized browsing; navigate directly, no callbacks -> no loop).
@@ -386,10 +388,11 @@ public:
     });
     QObject::connect(FView->selectionModel(), &QItemSelectionModel::selectionChanged,
                      [this] { updateStatus(); if (onStatusChanged) onStatusChanged(); });
+    QObject::connect(FView->selectionModel(), &QItemSelectionModel::currentChanged, [this] { if (FSearchMoves == 0) endSearch(); });
 
     auto * hh = FView->horizontalHeader();
     hh->setSectionsClickable(true);
-    hh->setSectionsMovable(false);
+    hh->setSectionsMovable(true);                    // WinSCP: columns are dragged to another place
     hh->setStretchLastSection(true);                 // last column fills leftover space
     hh->setHighlightSections(false);
     hh->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);   // WinSCP: plain, left-aligned captions
@@ -398,9 +401,14 @@ public:
     hh->setFixedHeight(qMax(20, hh->fontMetrics().height() + 6));
     QObject::connect(hh, &QHeaderView::sectionClicked, [this](int col) { sortByColumn(col); });
     QObject::connect(hh, &QHeaderView::sectionResized, [this](int col, int, int w) {
-      if (FConfiguring || col < 0 || col >= (int)FColumns.size() || col == (int)FColumns.size() - 1) return;
-      QSettings().setValue(QString("panel/%1/width%2").arg(FRemote ? "remote" : "local").arg((int)FColumns[col]), w);
+      if (FConfiguring || col < 0 || col >= (int)FColumns.size() || FView->horizontalHeader()->visualIndex(col) == (int)FColumns.size() - 1) return;
+      QSettings().setValue(widthKey(FColumns[col]), w);
     });
+    QObject::connect(hh, &QHeaderView::sectionMoved, [this](int, int, int) { if (!FConfiguring) storeColumns(); });
+    hh->setContextMenuPolicy(Qt::CustomContextMenu);
+    QObject::connect(hh, &QWidget::customContextMenuRequested, [this, hh](const QPoint & at) {
+      activateSelf();
+      if (onHeaderMenu) onHeaderMenu(hh->logicalIndexAt(at), hh->mapToGlobal(at)); });
     FRemote = true;      // force the first configuration
     setLocal();
     updateNavButtons();
@@ -415,6 +423,7 @@ public:
     for (const auto & e : FEntries) if (e.name == n) return e.isDir ? FDirSizes.value(name, 0) : (qint64)e.size;
     return 0;
   }
+  const std::vector<engine::DirEntry> & allEntries() const { return FAll; }      // also those hidden or filtered out
   // The current listing (for Compare Directories).
   const std::vector<engine::DirEntry> & entries() const { return FEntries; }
   // A calculated directory size ("Calculate Directory Sizes"): shown in the Size column until the
@@ -423,8 +432,8 @@ public:
     if (forPath != FPath) return;
     FDirSizes.insert(name, bytes);
     for (int r = 0; r < (int)FEntries.size(); ++r)
-      if (FEntries[r].isDir && !FEntries[r].isParent && u8(FEntries[r].name) == name && FModel->item(r, 1))
-        FModel->item(r, 1)->setText(u8(engine::formatPanelSize(bytes)));
+      if (const int c = columnIndex(ColSize); c >= 0 && FEntries[r].isDir && !FEntries[r].isParent && u8(FEntries[r].name) == name && FModel->item(r, c))
+        FModel->item(r, c)->setText(u8(engine::formatPanelSize(bytes)));
     updateStatus();
     if (onStatusChanged) onStatusChanged();
   }
@@ -442,6 +451,22 @@ public:
     if (first >= 0) { sm->setCurrentIndex(FModel->index(first, 0), QItemSelectionModel::NoUpdate); FView->scrollTo(FModel->index(first, 0)); }
     updateStatus();
     if (onStatusChanged) onStatusChanged();
+  }
+  // What was selected when an operation began: Mark > Restore Selection (WinSCP's SaveSelectedNames). Of this directory only.
+  void saveSelection() { FSavedNames = selectedItems(); }
+  bool selectionSaved() const { return !FSavedNames.isEmpty(); }
+  void restoreSelection() { if (selectionSaved()) selectNames(QStringList(FSavedNames)); }
+  // The files with the extension of the focused one (WinSCP: never directories)
+  bool focusedIsFile() const { const int r = FView->currentIndex().row(); return r >= 0 && r < (int)FEntries.size() && !FEntries[(size_t)r].isDir; }
+  void selectSameExtension(bool on)
+  {
+    if (!focusedIsFile()) return;
+    const QString ext = extensionOf(u8(FEntries[(size_t)FView->currentIndex().row()].name));
+    QItemSelection what;
+    for (int r = 0; r < (int)FEntries.size(); ++r)
+      if (!FEntries[(size_t)r].isDir && extensionOf(u8(FEntries[(size_t)r].name)).compare(ext, Qt::CaseInsensitive) == 0)
+        what.select(FModel->index(r, 0), FModel->index(r, FModel->columnCount() - 1));
+    FView->selectionModel()->select(what, on ? QItemSelectionModel::Select : QItemSelectionModel::Deselect);
   }
   // An operation on this entry of `dir` has succeeded: WinSCP takes it out of the selection at once
   // (VisualiseOperationFinished), so what stays selected is what has not been done. Nothing happens
@@ -463,7 +488,7 @@ public:
   // Does the current listing already contain this name (for overwrite confirmation)?
   bool contains(const QString & name) const {
     std::string n = s8(name);
-    for (const auto & e : FEntries) if (!e.isParent && e.name == n) return true;
+    for (const auto & e : FAll) if (!e.isParent && e.name == n) return true;      // (also a hidden one)
     return false;
   }
   void setLocal()
@@ -485,7 +510,7 @@ public:
   // A session that is not connected: nothing to show, `path` is where it will open.
   void showNothing(const QString & path)
   {
-    FPath = path; FCaption->setPath(FPath); FListedPath = FPath; FDirSizes.clear();
+    FPath = path; FCaption->setPath(FPath); FListedPath = FPath; FDirSizes.clear(); FSavedNames.clear();
     FAll.clear(); applyFilters(); updateNavButtons(); updateStatus();
     if (onStatusChanged) onStatusChanged();
   }
@@ -560,6 +585,7 @@ public:
     else FPath = path;
     FCaption->setPath(FPath);
     if (FPath != FListedPath) FDirSizes.clear();   // calculated sizes belong to the directory they were made for
+    if (FPath != FListedPath) FSavedNames.clear();
     FListedPath = FPath;
     FAll = entries;
     applyFilters();
@@ -594,7 +620,7 @@ public:
   // chosen key (WinSCP groups folders), respecting ascending/descending.
   void sortEntries()
   {
-    const Column key = (FSortCol >= 0 && FSortCol < (int)FColumns.size()) ? FColumns[FSortCol] : ColName;
+    const Column key = FSortKey;                                        // (may be a column that is not shown)
     std::stable_sort(FEntries.begin(), FEntries.end(), [this, key](const engine::DirEntry & a, const engine::DirEntry & b) {
       if (a.isParent != b.isParent) return a.isParent > b.isParent;     // ".." first
       if (a.isDir != b.isDir) return a.isDir > b.isDir;                 // dirs before files
@@ -608,7 +634,11 @@ public:
         case ColRights: c = QString::compare(u8(a.rights), u8(b.rights)); break;
         case ColOwner: c = QString::compare(ownerOf(a), ownerOf(b)); break;
         case ColGroup: c = QString::compare(u8(a.groupName), u8(b.groupName)); break;
-        case ColType: c = QString::compare(typeOf(a), typeOf(b), Qt::CaseInsensitive); break;
+        case ColExt: c = a.isDir ? 0 : QString::compare(extensionOf(u8(a.name)), extensionOf(u8(b.name)), Qt::CaseInsensitive); break;
+        case ColLinkTarget: c = QString::compare(u8(a.linkTarget), u8(b.linkTarget), Qt::CaseInsensitive); break;
+        case ColType: c = QString::compare(typeOf(a), typeOf(b), Qt::CaseInsensitive);
+                      if (c == 0 && !a.isDir) c = QString::compare(extensionOf(u8(a.name)), extensionOf(u8(b.name)), Qt::CaseInsensitive);
+                      break;
         default: break;
       }
       if (c == 0) c = QString::compare(u8(a.name), u8(b.name), Qt::CaseInsensitive);   // Name, and the tie-break
@@ -623,7 +653,7 @@ public:
     // widths survive a navigation. Sort arrow goes on the header text via setHeaderData.
     if (FModel->rowCount() > 0) FModel->removeRows(0, FModel->rowCount());
     for (int i = 0; i < (int)FColumns.size(); ++i) {
-      QString h = columnTitle(FColumns[i]); if (i == FSortCol) h += FSortAsc ? "  \xE2\x96\xB4" : "  \xE2\x96\xBE";
+      QString h = columnTitle(FColumns[i]); if (FColumns[i] == FSortKey) h += FSortAsc ? "  \xE2\x96\xB4" : "  \xE2\x96\xBE";
       FModel->setHeaderData(i, Qt::Horizontal, h);
       FModel->setHeaderData(i, Qt::Horizontal, QVariant(int((FColumns[i] == ColSize ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter)), Qt::TextAlignmentRole);
     }
@@ -649,6 +679,8 @@ public:
           case ColRights: it = new QStandardItem(u8(e.rights)); break;
           case ColOwner: it = new QStandardItem(ownerOf(e)); break;
           case ColGroup: it = new QStandardItem(u8(e.groupName)); break;
+          case ColExt: it = new QStandardItem(e.isDir ? QString() : extensionOf(u8(e.name))); break;
+          case ColLinkTarget: it = new QStandardItem(e.isParent ? QString() : u8(e.linkTarget)); break;
         }
         row << it;
       }
@@ -663,14 +695,67 @@ public:
     if (FModel->rowCount() > 0) FView->selectRow(0);
   }
 
-  void sortByColumn(int col)
+  //--- sorting ---
+  void sortByColumn(int col) { if (col >= 0 && col < (int)FColumns.size()) sortBy(FColumns[(size_t)col]); }
+  // As WinSCP: the newest and the largest first; the same column again turns the order round.
+  void sortBy(Column key) { if (key == FSortKey) setSort(key, !FSortAsc); else setSort(key, key != ColSize && key != ColChanged); }
+  void setSort(Column key, bool ascending)
   {
-    if (col == FSortCol) FSortAsc = !FSortAsc; else { FSortCol = col; FSortAsc = true; }
-    sortEntries();
-    renderEntries();
+    FSortKey = key; FSortAsc = ascending;
+    QSettings().setValue(settingsKey() + "sort", QString("%1,%2").arg((int)key).arg(ascending ? 1 : 0));
+    keepingSelection([this] { sortEntries(); renderEntries(); });
     updateStatus();
     if (onStatusChanged) onStatusChanged();
   }
+  Column sortKey() const { return FSortKey; }
+  bool sortAscending() const { return FSortAsc; }
+  static QString extensionOf(const QString & name) { const int dot = name.lastIndexOf('.'); return dot >= 0 ? name.mid(dot) : QString(); }
+
+  //--- columns ---
+  // What this panel can show, in WinSCP's order
+  QList<Column> availableColumns() const
+  {
+    return FRemote ? QList<Column>{ ColName, ColExt, ColSize, ColType, ColChanged, ColRights, ColOwner, ColGroup, ColLinkTarget }
+                   : QList<Column>{ ColName, ColExt, ColSize, ColType, ColChanged, ColRights, ColLinkTarget };
+  }
+  Column columnAt(int col) const { return col >= 0 && col < (int)FColumns.size() ? FColumns[(size_t)col] : ColName; }
+  int columnIndex(Column c) const { for (int i = 0; i < (int)FColumns.size(); ++i) if (FColumns[(size_t)i] == c) return i; return -1; }
+  bool columnShown(Column c) const { return columnIndex(c) >= 0; }
+  int columnCount() const { return (int)FColumns.size(); }
+  void showColumn(Column c, bool on)
+  {
+    if (on == columnShown(c) || (!on && FColumns.size() < 2)) return;      // (one has to be left)
+    std::vector<Column> v = columnOrder();
+    if (!on) v.erase(std::remove(v.begin(), v.end(), c), v.end());
+    else
+    {
+      // behind the column that comes before it by default
+      const QList<Column> all = availableColumns();
+      size_t at = 0;
+      for (int i = (int)all.indexOf(c) - 1; i >= 0 && at == 0; --i)
+        for (size_t k = 0; k < v.size(); ++k) if (v[k] == all[i]) { at = k + 1; break; }
+      v.insert(v.begin() + (long)at, c);
+    }
+    QStringList out; for (Column x : v) out << QString::number((int)x);
+    QSettings().setValue(settingsKey() + "columns", out.join(","));
+    keepingSelection([this] { configureColumns(); renderEntries(); });
+    updateStatus();
+  }
+  void autoSizeColumns()
+  {
+    QHeaderView * hh = FView->horizontalHeader();
+    for (int i = 0; i < (int)FColumns.size(); ++i) if (hh->visualIndex(i) + 1 < (int)FColumns.size()) FView->resizeColumnToContents(i);     // (stored by sectionResized)
+  }
+  // Which columns, their order and widths, and the sorting as at first
+  void resetColumns()
+  {
+    QSettings s;
+    s.remove(settingsKey() + "columns"); s.remove(settingsKey() + "sort");
+    for (int c = ColName; c <= ColLinkTarget; ++c) { s.remove(widthKey((Column)c)); s.remove(oldWidthKey((Column)c)); }
+    keepingSelection([this] { configureColumns(); sortEntries(); renderEntries(); });
+    updateStatus();
+  }
+  void setRightSide() { FRight = true; const bool was = FRemote; FRemote = !was; if (was) setRemote(FLabel); else setLocal(); }   // two local panels: each its own columns
 
   // Per-panel status, as WinSCP words it: "<selected size> of <total size> in <selected> of <total>".
   QString statusText() const
@@ -688,7 +773,44 @@ public:
     if (FHiddenCount > 0) parts << QString("%1 hidden").arg(FHiddenCount);
     return parts.join("   ");
   }
-  void updateStatus() { FStatus->setText(statusText()); FStatusRight->setText(statusRightText()); }
+  void updateStatus() { FStatus->setText(FSearching ? searchText() : statusText()); FStatusRight->setText(statusRightText()); }
+
+  //--- WinSCP's incremental search: typing goes to the next file, the status line says what is searched ---
+  // Settings "panel/search" (WinSCP's PanelSearch): 0 = beginning of name only, 1 = any part of name, 2 = all columns, 3 = off.
+  bool searching() const { return FSearching; }
+  QString searchText() const
+  { return "Search: " + (FSearch.isEmpty() ? QString("(start typing)") : FSearch) + (FSearchNext && !FSearch.isEmpty() ? " (press Tab for next)" : ""); }
+  void startSearch() { FView->setFocus(); if (!FSearching) { FSearching = true; FSearchNext = false; updateStatus(); } }
+  void endSearch() { if (!FSearching) return; FSearching = FSearchNext = false; FSearch.clear(); updateStatus(); }
+  void search(const QString & text, bool skipCurrent, bool backwards)
+  {
+    const int row = searchRow(text, skipCurrent, backwards);
+    if (row < 0) { QApplication::beep(); return; }
+    ++FSearchMoves;
+    FView->selectionModel()->setCurrentIndex(FModel->index(row, 0), QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    --FSearchMoves;
+    FView->scrollTo(FModel->index(row, 0));
+    FSearching = true; FSearch = text;
+    const int next = searchRow(text, true, backwards);
+    FSearchNext = next >= 0 && next != row;
+    updateStatus();
+  }
+  // A key pressed in the list; true = it belongs to the search
+  bool searchKey(int key, const QString & text, Qt::KeyboardModifiers mods)
+  {
+    if (FSearching && key == Qt::Key_Escape) { endSearch(); return true; }
+    if (FSearching && key == Qt::Key_Backspace) { if (FSearch.size() <= 1) endSearch(); else search(FSearch.chopped(1), false, false); return true; }
+    if (!FSearch.isEmpty() && (key == Qt::Key_Tab || key == Qt::Key_Backtab)) { search(FSearch, true, key == Qt::Key_Backtab || (mods & Qt::ShiftModifier)); return true; }
+    if ((mods & (Qt::ControlModifier | Qt::MetaModifier)) || text.isEmpty() || !text[0].isPrint()) return false;
+    // AltGr / Option type characters, Alt alone is for the menus
+#ifndef Q_OS_MACOS
+    if (mods & Qt::AltModifier) return false;
+#endif
+    if (text[0] == ' ' && !FSearching) return false;       // (selects)
+    if (QSettings().value("panel/search", 0).toInt() == 3) return true;     // off: nor the list's own search
+    search(FSearch + text, false, false);
+    return true;
+  }
 
   // Selected real files only (excludes dirs + "..").
   QStringList selectedFiles() const { return selected(false); }
@@ -764,13 +886,13 @@ public:
       if (FEntries[r].isParent) continue;
       out << QString("%1 %2%3 | %4 | %5").arg(sm && sm->isRowSelected(r, QModelIndex()) ? "*" : " ")
                .arg(u8(FEntries[r].name), FEntries[r].isDir ? "/" : "")
-               .arg(FModel->item(r, 1) ? FModel->item(r, 1)->text() : QString())
+               .arg(columnIndex(ColSize) >= 0 && FModel->item(r, columnIndex(ColSize)) ? FModel->item(r, columnIndex(ColSize))->text() : QString())
                .arg(u8(FEntries[r].modified));
     }
     return out;
   }
   // Do the columns fit in the panel? (the last one stretches, so it counts with its default width)
-  int columnsWidth() const { int w = 0; for (int i = 0; i < (int)FColumns.size(); ++i) w += (i + 1 < (int)FColumns.size()) ? FView->columnWidth(i) : defaultWidth(FColumns[i]); return w; }
+  int columnsWidth() const { int w = 0; for (int i = 0; i < (int)FColumns.size(); ++i) w += (FView->horizontalHeader()->visualIndex(i) + 1 < (int)FColumns.size()) ? FView->columnWidth(i) : defaultWidth(FColumns[i]); return w; }
   int viewportWidth() const { return FView->viewport()->width(); }
   int horizontalOverflow() const { return FView->horizontalScrollBar()->maximum(); }
   // Column captions and every cell as shown (for scripted UI checks of the layout).
@@ -836,14 +958,15 @@ public:
     return t;
   }
   // Read the directory again; the selection and the focused entry stay (WinSCP's TCustomDirView.Reload).
-  void refresh() {
+  void refresh() { keepingSelection([this] { FNav = true; navigate(FPath); FNav = false; }); }
+  void keepingSelection(const std::function<void()> & change) {
     const QString dir = FPath;
     QSet<QString> marked;
     QString focused;
     const auto nameAt = [this](int r) { return r >= 0 && r < (int)FEntries.size() ? u8(FEntries[r].name) : QString(); };
     if (FView->selectionModel()) for (const auto & ix : FView->selectionModel()->selectedRows()) marked.insert(nameAt(ix.row()));
     focused = nameAt(FView->currentIndex().row());
-    FNav = true; navigate(FPath); FNav = false;
+    change();
     QItemSelectionModel * sm = FView->selectionModel();
     if (!sm || FPath != dir) return;
     QItemSelection keep;
@@ -876,9 +999,24 @@ protected:
   bool eventFilter(QObject * obj, QEvent * ev) override
   {
     if (ev->type() == QEvent::FocusIn && onActivated) onActivated();
-    if (ev->type() == QEvent::KeyPress)
+    if (ev->type() == QEvent::FocusOut) endSearch();
+    // Escape and Tab are the search's while it goes on, and the numeric keypad selects (WinSCP's Num +, Num -, Num *)
+    if (ev->type() == QEvent::ShortcutOverride && FSearching)
+      if (const int k = static_cast<QKeyEvent *>(ev)->key(); k == Qt::Key_Escape || k == Qt::Key_Tab || k == Qt::Key_Backtab) { ev->accept(); return true; }
+    if (ev->type() == QEvent::KeyPress && obj == FView)
     {
       auto * ke = static_cast<QKeyEvent *>(ev);
+      if ((ke->modifiers() & Qt::KeypadModifier) && !(ke->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::ShiftModifier)) &&
+          (ke->key() == Qt::Key_Plus || ke->key() == Qt::Key_Minus || ke->key() == Qt::Key_Asterisk))
+      {
+        endSearch();
+        const bool alt = ke->modifiers() & Qt::AltModifier;
+        if (ke->key() == Qt::Key_Asterisk) invertSelection();
+        else if (alt) selectSameExtension(ke->key() == Qt::Key_Plus);
+        else if (onCommand) onCommand(ke->key() == Qt::Key_Plus ? "selectmask" : "unselectmask");
+        return true;
+      }
+      if (searchKey(ke->key(), ke->text(), ke->modifiers())) return true;
       if (ke->key() == Qt::Key_Backspace) { goUp(); return true; }
       if (ke->key() == Qt::Key_Tab) { if (onSwitchPanel) onSwitchPanel(); return true; }
       if (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)
@@ -952,6 +1090,29 @@ protected:
   }
 
 private:
+  int searchRow(const QString & text, bool skipCurrent, bool backwards) const
+  {
+    const int n = (int)FEntries.size();
+    if (n == 0) return -1;
+    const int mode = QSettings().value("panel/search", 0).toInt();
+    const Qt::CaseSensitivity cs = text.toLower() == text ? Qt::CaseInsensitive : Qt::CaseSensitive;      // WinSCP: capitals are meant
+    const int current = qBound(0, FView->currentIndex().row(), n - 1);
+    auto next = [&](int r) { return (r + (backwards ? n - 1 : 1)) % n; };
+    int row = skipCurrent ? next(current) : current;
+    do
+    {
+      const QString name = nameAt(row);
+      bool hit = mode == 0 ? name.startsWith(text, cs) : name.contains(text, cs);
+      if (mode == 2) for (int c = 0; c < FModel->columnCount() && !hit; ++c) hit = FModel->item(row, c) != nullptr && FModel->item(row, c)->text().contains(text, cs);
+      if (hit) return row;
+      row = next(row);
+    }
+    while (row != current);
+    return -1;
+  }
+  bool FSearching = false, FSearchNext = false;
+  int FSearchMoves = 0;
+  QString FSearch;
   void activateSelf() { if (onActivated) onActivated(); }
 
   // The folder at this place of the list, "" for none - nor for one of those being dragged.
@@ -993,30 +1154,47 @@ private:
   static QString columnTitle(Column c)
   {
     switch (c) { case ColName: return "Name"; case ColSize: return "Size"; case ColType: return "Type";
-                 case ColChanged: return "Date modified"; case ColRights: return "Rights"; case ColOwner: return "Owner"; case ColGroup: return "Group"; }
+                 case ColChanged: return "Date modified"; case ColRights: return "Rights"; case ColOwner: return "Owner"; case ColGroup: return "Group";
+                 case ColExt: return "Ext"; case ColLinkTarget: return "Link target"; }
     return QString();
   }
   static int defaultWidth(Column c)
   {
     switch (c) { case ColName: return 180; case ColSize: return 72; case ColType: return 118;
-                 case ColChanged: return qMax(132, panelTimeWidth()); case ColRights: return 80; case ColOwner: return 66; case ColGroup: return 60; }
+                 case ColChanged: return qMax(132, panelTimeWidth()); case ColRights: return 80; case ColOwner: return 66; case ColGroup: return 60;
+                 case ColExt: return 50; case ColLinkTarget: return 150; }
     return 80;
   }
+  // Where this panel's columns are kept: per side, as in WinSCP
+  QString settingsKey() const { return QString("panel/%1/").arg(FRemote ? "remote" : FRight ? "otherlocal" : "local"); }
+  QString widthKey(Column c) const { return settingsKey() + QString("width%1").arg((int)c); }
+  QString oldWidthKey(Column c) const { return QString("panel/%1/width%2").arg(FRemote ? "remote" : "local").arg((int)c); }
+  std::vector<Column> columnOrder() const { std::vector<Column> v; for (int i = 0; i < (int)FColumns.size(); ++i) v.push_back(FColumns[(size_t)FView->horizontalHeader()->logicalIndex(i)]); return v; }
+  void storeColumns() { QStringList out; for (Column c : columnOrder()) out << QString::number((int)c); QSettings().setValue(settingsKey() + "columns", out.join(",")); }
   // WinSCP's default columns: local = Name, Size, Type, Changed; remote = Name, Size, Changed, Rights, Owner, Group.
   void configureColumns()
   {
     FConfiguring = true;
-    FColumns = FRemote ? std::vector<Column>{ ColName, ColSize, ColChanged, ColRights, ColOwner, ColGroup }
-                       : std::vector<Column>{ ColName, ColSize, ColType, ColChanged };
-    FModel->removeRows(0, FModel->rowCount());
-    FModel->setColumnCount((int)FColumns.size());
-    if (FSortCol >= (int)FColumns.size()) { FSortCol = 0; FSortAsc = true; }
     QSettings s;
+    FColumns.clear();
+    const QList<Column> all = availableColumns();
+    for (const QString & x : s.value(settingsKey() + "columns").toString().split(',', Qt::SkipEmptyParts))
+    { const Column c = (Column)x.toInt(); if (all.contains(c) && columnIndex(c) < 0) FColumns.push_back(c); }
+    if (FColumns.empty())
+      FColumns = FRemote ? std::vector<Column>{ ColName, ColSize, ColChanged, ColRights, ColOwner, ColGroup }
+                         : std::vector<Column>{ ColName, ColSize, ColType, ColChanged };
+    const QStringList sorted = s.value(settingsKey() + "sort").toString().split(',');
+    bool number = false; const Column key = (Column)sorted.value(0).toInt(&number);
+    FSortKey = number && all.contains(key) ? key : ColName;
+    FSortAsc = !(number && all.contains(key)) || sorted.value(1) != "0";
+    FModel->removeRows(0, FModel->rowCount());
+    FModel->setColumnCount(0);                       // (the places columns were dragged to)
+    FModel->setColumnCount((int)FColumns.size());
     for (int i = 0; i < (int)FColumns.size(); ++i)
     {
       FModel->setHeaderData(i, Qt::Horizontal, columnTitle(FColumns[i]));
       FView->horizontalHeader()->setSectionResizeMode(i, QHeaderView::Interactive);
-      const int w = s.value(QString("panel/%1/width%2").arg(FRemote ? "remote" : "local").arg((int)FColumns[i]), defaultWidth(FColumns[i])).toInt();
+      const int w = s.value(widthKey(FColumns[i]), s.value(oldWidthKey(FColumns[i]), defaultWidth(FColumns[i]))).toInt();
       FView->setColumnWidth(i, qBound(30, w, 1200));
     }
     FConfiguring = false;
@@ -1092,7 +1270,9 @@ private:
   bool FNav = false;
   bool FConfiguring = false;
   int FDirs = 0, FFiles = 0, FHiddenCount = 0, FFilteredCount = 0;
-  int FSortCol = 0; bool FSortAsc = true;
+  Column FSortKey = ColName; bool FSortAsc = true;
+  bool FRight = false;
+  QStringList FSavedNames;
   QPoint FDragStart;
   QStringList FHistory, FRecent;
   int FHistIdx = -1;

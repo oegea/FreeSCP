@@ -59,17 +59,19 @@ public:
   virtual __fastcall ~TCustomIniFile() {}
   UnicodeString __fastcall GetFileName() { return FFileName; }
   __declspec(property(get=GetFileName)) UnicodeString FileName;
-  virtual UnicodeString __fastcall ReadString(const UnicodeString & Section, const UnicodeString & Ident, const UnicodeString & Default);
-  virtual void __fastcall WriteString(const UnicodeString & Section, const UnicodeString & Ident, const UnicodeString & Value);
-  virtual int  __fastcall ReadInteger(const UnicodeString & Section, const UnicodeString & Ident, int Default);
-  virtual void __fastcall WriteInteger(const UnicodeString & Section, const UnicodeString & Ident, int Value);
-  virtual bool __fastcall ReadBool(const UnicodeString & Section, const UnicodeString & Ident, bool Default);
-  virtual void __fastcall WriteBool(const UnicodeString & Section, const UnicodeString & Ident, bool Value);
-  virtual bool __fastcall ValueExists(const UnicodeString & Section, const UnicodeString & Ident);
-  virtual bool __fastcall SectionExists(const UnicodeString & Section);
-  virtual void __fastcall DeleteKey(const UnicodeString & Section, const UnicodeString & Ident);
-  virtual void __fastcall EraseSection(const UnicodeString & Section);
-  virtual void __fastcall ReadSection(const UnicodeString & Section, TStrings * Strings);
+  // by value, as in the Embarcadero RTL: the engine's TOptionsIniFile overrides these (with references it only hid them, and the
+  // settings of a URL or a script's open command were lost)
+  virtual UnicodeString __fastcall ReadString(const UnicodeString Section, const UnicodeString Ident, const UnicodeString Default);
+  virtual void __fastcall WriteString(const UnicodeString Section, const UnicodeString Ident, const UnicodeString Value);
+  virtual int  __fastcall ReadInteger(const UnicodeString Section, const UnicodeString Ident, int Default);
+  virtual void __fastcall WriteInteger(const UnicodeString Section, const UnicodeString Ident, int Value);
+  virtual bool __fastcall ReadBool(const UnicodeString Section, const UnicodeString Ident, bool Default);
+  virtual void __fastcall WriteBool(const UnicodeString Section, const UnicodeString Ident, bool Value);
+  virtual bool __fastcall ValueExists(const UnicodeString Section, const UnicodeString Ident);
+  virtual bool __fastcall SectionExists(const UnicodeString Section);
+  virtual void __fastcall DeleteKey(const UnicodeString Section, const UnicodeString Ident);
+  virtual void __fastcall EraseSection(const UnicodeString Section);
+  virtual void __fastcall ReadSection(const UnicodeString Section, TStrings * Strings);
   virtual void __fastcall ReadSections(TStrings * Strings);
   virtual void __fastcall UpdateFile();   // persist to FFileName (UTF-8 INI)
 protected:
