@@ -30,6 +30,7 @@
 #include <QMouseEvent>
 #include <QDrag>
 #include <QMimeData>
+#include <QFileOpenEvent>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QMessageBox>
@@ -136,6 +137,8 @@
 #include "overwrite.h"
 #include "fileclipboard.h"
 #include "remotetransfer.h"
+#include "sessionurl.h"
+#include "urllogic.h"
 #include "editor.h"
 #include "secrets.h"
 
@@ -169,6 +172,11 @@ int main(int argc, char ** argv)
                                         : qgetenv("QT_QPA_PLATFORM") == "offscreen" ? QString("WinSCP-native-port-test")
                                                                                     : QString("WinSCP-native-port"));
   app.setApplicationName("WinSCP");
+  // A session URL (sftp://user@host/dir/): for the window that is open, if there is one
+  sessionurl::install(&app);
+  std::vector<std::string> arguments; for (const QString & a : QCoreApplication::arguments().mid(1)) arguments.push_back(s8(a));
+  const QString startUrl = u8(urllogic::fromArguments(arguments));
+  if (!startUrl.isEmpty() && urllogic::problem(s8(startUrl)).empty() && sessionurl::handOver(startUrl)) return 0;
   presets::noteSettingsFile();                // before anything else reads the settings
   app.setApplicationVersion(FREESCP_VERSION);
   app.setApplicationDisplayName("FreeSCP");   // stable app-menu name (avoids LaunchServices "FreeSCP 2")
@@ -2165,11 +2173,12 @@ int main(int argc, char ** argv)
   // WinSCP-style Copy/Move dialog: shows the count + an editable target directory. Returns the target
   // (empty = cancelled). If the user changes the target, the dest panel is navigated there first so
   // the transfer + the post-transfer refresh both target it. `xfer`: the transfer settings, of this transfer only.
-  auto showCopyDialog = [&](bool move, const QStringList & files, FilePanel * from, FilePanel * to, engine::TransferSettings & xfer, const QString & dropDir = QString()) -> QString {
+  auto showCopyDialog = [&](bool move, const QStringList & files, FilePanel * from, FilePanel * to, engine::TransferSettings & xfer, const QString & dropDir = QString(), bool always = false) -> QString {
     // dropDir: dropped there (Preferences > Environment > Confirmations has a box of its own for that)
     const bool drop = !dropDir.isEmpty();
     xfer = engine::transferSettings();
-    if (!drop && !QSettings().value("prefs/confirmTransfer", true).toBool()) return to->path();
+    // always: what is to be transferred was not chosen by the user (a URL)
+    if (!drop && !always && !QSettings().value("prefs/confirmTransfer", true).toBool()) return to->path();
     const QString op = to->isRemote() ? "Upload" : from->isRemote() ? "Download" : move ? "Move" : "Copy";
     const bool deletes = move && (to->isRemote() || from->isRemote());
     QDialog d(&window); d.setWindowTitle(deletes ? op + " and Delete" : op); d.setMinimumWidth(520);
@@ -2186,7 +2195,7 @@ int main(int argc, char ** argv)
     if (choice != nullptr) { lay->addWidget(choice->box()); for (QPushButton * b : choice->buttons()) bb->addButton(b, QDialogButtonBox::ResetRole); }
     lay->addWidget(bb);
     auto * never = new QCheckBox("Do not &show this dialog box again"); never->setToolTip("Preferences > Environment > Confirmations shows it again");
-    lay->addWidget(never);
+    lay->addWidget(never); never->setVisible(!always);
     QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
     QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
     edit->setFocus();
@@ -2364,7 +2373,7 @@ int main(int argc, char ** argv)
     if (target.isEmpty()) { window.statusBar()->showMessage("Transfer cancelled"); return; }
     startTransfer(src, dest, files, false, resolveTarget(dest, target), &xfer);
   };
-  auto doCopy = [&] {
+  auto copyActive = [&](bool always) {
     FilePanel * dst = (active == left) ? right : left;
     QStringList files = active->operandItems();
     if (files.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
@@ -2372,7 +2381,7 @@ int main(int argc, char ** argv)
     { appMessage(&window, "Copy", "Remote-to-remote copy is not supported yet."); return; }
     if (busy()) return;
     engine::TransferSettings xfer;
-    QString target = showCopyDialog(false, files, active, dst, xfer);
+    QString target = showCopyDialog(false, files, active, dst, xfer, QString(), always);
     if (target.isEmpty()) return;
     target = resolveTarget(dst, target);
     if (target != dst->path())
@@ -2383,6 +2392,47 @@ int main(int argc, char ** argv)
       if (dst->path() != target) { window.statusBar()->showMessage("Copy cancelled: cannot open " + target); return; }
     }
     startTransfer(active, dst, files, false, QString(), &xfer);
+  };
+  auto doCopy = [&] { copyActive(false); };
+  //--- session URLs (sessionurl.h) ---
+  // From a web page, a mail, another program: nothing in it is trusted. It fills in the Login dialog, where host and user are seen before
+  // anything is connected; the settings of saved sites, their passwords and the keys of known hosts are not touched by it.
+  auto openSessionUrl = [&](const QString & url, bool pasted) {
+    const std::string why = urllogic::problem(s8(url), pasted);
+    engine::ConnectOptions o; std::string file;
+    if (!why.empty() || !engine::parseSessionUrl(s8(url), o, &file))
+    { appMessage(&window, "Login", "The address cannot be opened. " + u8(why.empty() ? std::string("It cannot be understood.") : why)); return; }
+    const LoginParams lp = showLoginDialog(&window, &o);
+    if (!lp.ok) return;
+    if (!lp.folder.isEmpty()) { openSiteFolder(lp.folder); return; }
+    if (!lp.workspace.isEmpty()) { openWorkspace(lp.workspace); return; }
+    if (lp.o.host.empty() || !connectWith(lp.o) || file.empty() || lp.o.host != o.host || lp.o.remoteDir != o.remoteDir) return;
+    // The path does not end with "/". WinSCP downloads what it names. Here a directory is opened; a file is selected, and its download offered.
+    if (!right->isRemote() || right->path() != u8(panellogic::normalizePath(o.remoteDir.empty() ? s8(remoteHome) : o.remoteDir))) return;    // (the error has been shown)
+    const QString name = u8(file);
+    const engine::DirEntry * e = right->entryNamed(name);
+    if (e == nullptr) { appMessage(&window, "Login", QString("File or folder '%1' does not exist.").arg(name)); return; }
+    if (e->isDir) { right->navigate(u8(engine::joinPath(s8(right->path()), file))); return; }
+    right->selectNames({ name }); right->onActivated();
+    copyActive(true);
+  };
+  // One that comes while something else is being done waits for it; of several the last one counts.
+  static QString waitingUrl;
+  static std::function<void()> takeUrl;
+  takeUrl = [&, openSessionUrl] {
+    static bool later = false;
+    if (waitingUrl.isEmpty() || later) return;
+    if (QApplication::activeModalWidget() != nullptr || QApplication::activePopupWidget() != nullptr || engine::insideEngine() || gTransferRunning.load() || reconnecting)
+    { later = true; QTimer::singleShot(200, &window, [] { later = false; takeUrl(); }); return; }
+    const QString url = waitingUrl; waitingUrl.clear();
+    openSessionUrl(url, false);
+  };
+  auto urlArrived = [&](const QString & url) {
+    waitingUrl = url;
+    if (window.isMinimized()) window.showNormal();
+    window.raise(); window.activateWindow();
+    closeBlankLogin();
+    QTimer::singleShot(0, &window, [] { takeUrl(); });
   };
   auto doMove = [&] {
     FilePanel * dst = (active == left) ? right : left;
@@ -2563,13 +2613,7 @@ int main(int argc, char ** argv)
     // WinSCP: a URL opens a session (here: in the Login dialog, to be looked at), anything else is a path
     const QString text = fileclipboard::text();
     if (text.isEmpty()) return;
-    engine::ConnectOptions o;
-    if (engine::parseSessionUrl(s8(text), o))
-    {
-      const LoginParams lp = showLoginDialog(&window, &o);
-      if (lp.ok && lp.folder.isEmpty() && lp.workspace.isEmpty() && !lp.o.host.empty()) connectWith(lp.o);
-      return;
-    }
+    if (engine::ConnectOptions o; engine::parseSessionUrl(s8(text), o)) { openSessionUrl(text, true); return; }
     panel->navigate(resolveTarget(panel, text));
   };
   static QString scriptedRename;   // WINSCP_UITEST "rename|<side>|<new name>": the name typed
@@ -4301,6 +4345,18 @@ int main(int argc, char ** argv)
     if (editEditorDialog(&window, e, true)) { gEditors.insert(gEditors.begin(), e); saveEditors(gEditors); }
   };
   uiCmd["pumpcount"] = [&](const QStringList &) { fprintf(stdout, "[pump] %ld\n", engine::pumpCount()); fflush(stdout); };
+  // openurl[|<url>] : the URL of the command line, or one from the system (macOS's event); waits until it has been dealt with
+  uiCmd["openurl"] = [&](const QStringList & a) {
+    if (a.isEmpty()) takeUrl();
+    else { QFileOpenEvent ev{ QUrl(a.join("|")) }; QApplication::sendEvent(&app, &ev); }
+    QElapsedTimer t; t.start();
+    do { QEventLoop l; QTimer::singleShot(50, &l, &QEventLoop::quit); l.exec(); } while (!waitingUrl.isEmpty() && t.elapsed() < 20000);
+  };
+  // loginurl|<url> : one that comes while the Login dialog is open, as at the start of the application
+  uiCmd["loginurl"] = [&](const QStringList & a) {
+    QTimer::singleShot(120, &window, [&, a] { QFileOpenEvent ev{ QUrl(a.join("|")) }; QApplication::sendEvent(&app, &ev); });
+    doConnect(); uiCmd["openurl"]({});
+  };
   uiCmd["login"] = [&](const QStringList &) { doConnect(); };
   uiCmd["terminal"] = [&](const QStringList &) { doOpenTerminal(); };   // offscreen: writes the script, opens nothing
   // connect|host:port:user:pass:proto[|utf8] : open ANOTHER session (a new tab);  tab|<index> : switch;  closetab|<index>
@@ -4934,6 +4990,9 @@ int main(int argc, char ** argv)
   const bool welcomeDue = !qEnvironmentVariableIsEmpty("WINSCP_WELCOME_SHOT")
                           || (!scripted && !QSettings().value("ui/welcomeShown", false).toBool());
 
+  if (!startUrl.isEmpty()) waitingUrl = startUrl;
+  sessionurl::setHandler(urlArrived);
+  sessionurl::listen();
   // Offer the Login dialog on startup (like WinSCP), unless launched headless for a smoke test.
   QMetaObject::invokeMethod(&window, [&, welcomeDue]{
     if (welcomeDue)
@@ -4947,7 +5006,8 @@ int main(int argc, char ** argv)
       // the workspace saved when the application was closed the last time, else the Login dialog
       QSettings st;
       const QString w = st.value("workspace/autoName").toString();
-      if (st.value("workspace/auto", false).toBool() && st.value("workspace/openAtStart", false).toBool() && !loadWorkspace(w).isEmpty()) openWorkspace(w);
+      if (!waitingUrl.isEmpty()) takeUrl();          // it was started to open a URL
+      else if (st.value("workspace/auto", false).toBool() && st.value("workspace/openAtStart", false).toBool() && !loadWorkspace(w).isEmpty()) openWorkspace(w);
       else doConnect();
     }
   }, Qt::QueuedConnection);

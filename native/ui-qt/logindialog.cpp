@@ -165,6 +165,9 @@ QString routeSummary(const engine::ConnectOptions & o)
 }
 
 //--- the dialog ---------------------------------------------------------------
+static std::function<void()> gCloseBlank;
+void closeBlankLogin() { if (gCloseBlank) gCloseBlank(); }
+
 LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * preset)
 {
   LoginParams p;
@@ -786,6 +789,11 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
   if (!qEnvironmentVariableIsEmpty("WINSCP_LOGIN_OPEN_ADVANCED"))
     QTimer::singleShot(50, &dlg, [&] { startEditing(); advBtn->click(); });
 
+  struct Blank { std::function<void()> was = gCloseBlank; ~Blank() { gCloseBlank = was; } } blank;
+  gCloseBlank = [&] {
+    if (kindOf(sites->currentItem()) == NodeNewSite && host->text().isEmpty() && user->text().isEmpty() && pass->text().isEmpty() && QApplication::activeModalWidget() == &dlg &&
+        QApplication::activePopupWidget() == nullptr) dlg.reject();
+  };
   const int rc = execDialog(dlg, "login");
   if (!qEnvironmentVariableIsEmpty("WINSCP_LOGIN_SAVE_AS"))
   { saveSite(qEnvironmentVariable("WINSCP_LOGIN_SAVE_AS"), getForm()); }

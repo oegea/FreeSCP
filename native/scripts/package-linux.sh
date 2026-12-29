@@ -84,10 +84,12 @@ cat > "$APPDIR/FreeSCP.desktop" <<'EOF'
 Type=Application
 Name=FreeSCP
 Comment=SFTP, FTP, SCP, WebDAV and S3 file manager - a native port of WinSCP
-Exec=winscp-qt
+Exec=winscp-qt %u
 Icon=freescp
 Categories=Network;FileTransfer;
 Terminal=false
+# the same protocols as in ui-qt/urllogic.h
+MimeType=x-scheme-handler/sftp;x-scheme-handler/scp;x-scheme-handler/ftp;x-scheme-handler/ftps;x-scheme-handler/ftpes;x-scheme-handler/dav;x-scheme-handler/davs;x-scheme-handler/s3;x-scheme-handler/winscp-sftp;x-scheme-handler/winscp-scp;x-scheme-handler/winscp-ftp;x-scheme-handler/winscp-ftps;x-scheme-handler/winscp-ftpes;x-scheme-handler/winscp-dav;x-scheme-handler/winscp-davs;x-scheme-handler/winscp-s3;x-scheme-handler/winscp-http;x-scheme-handler/winscp-https;
 X-AppImage-Payload-License=GPL-3.0
 EOF
 

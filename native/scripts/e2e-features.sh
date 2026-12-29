@@ -64,6 +64,7 @@
 #            ways, copying and moving, in directories, with the connection cut off in the middle
 #   between  copying from one server to another (and Duplicate on one): every protocol, what exists, transfer settings, a lost
 #            connection, a full or read-only target, cancel, closed tabs, leaving - always both sides, and no temporary copy left
+#   urls     session URLs from outside: command line, macOS's URL event, a second start; hostile ones; registration
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -78,7 +79,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets commands answers prefs between}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets commands answers prefs between urls}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -4106,7 +4107,7 @@ if want between; then
   chk "s3: a folder, which the server does not duplicate: via the temporary copy" "ghas 'dir=done' && fetch s3 dst && cmp -s $X/f/dir/big.bin $X/now/dir/big.bin && cmp -s \"$X/f/dir/deep/x é.txt\" \"$X/now/dir/deep/x é.txt\" && clean"
   echo star > "$X/a*b?.txt"; run $SSH -- "ls|/tmp" "rm|e2e-star"
   run $SSH -- "ls|/tmp" "mkdir|e2e-star" "ls|/tmp/e2e-star" "mkdir|to" "put|$X/a*b?.txt|/tmp/e2e-star" "ls|/tmp/e2e-star" "dup|a*b?.txt|/tmp/e2e-star/to|" "mv|a*b?.txt|/tmp/e2e-star/to|c*d.txt" "ls|/tmp/e2e-star/to"
-  chk "names with * and ? are names, not masks" "[ $RC -eq 0 ] && has '  a\\*b?.txt  ' && has '  c\\*d.txt  ' && ! has '  a.b?b'"
+  chk "names with * and ? are names, not masks" "[ $RC -eq 0 ] && has ' a\\*b?.txt  ' && has ' c\\*d.txt  ' && ! has ' a.b?b'"
   run $SSH -- "ls|/tmp" "rm|e2e-star"
   for how in "duplicate.temporary=1" "duplicate.session=0"; do
     gui WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:scp $EC "WINSCP_DIALOG_SET=$how;duplicate.target=$B/src/*.*" WINSCP_UITEST="go|right|$B/src;connect|127.0.0.1:2223:winscp:winscp123:sftp;go|right|$B/src;select|right|b.txt, dir;duplicate|right;waitidle;queueprint"
@@ -4187,6 +4188,129 @@ if want between; then
   fi
   for s in sftp jump ftp dav; do side $s; rm -rf "${HD:?}"; done; run $S3 -- "ls|/testbucket" "rm|e2e-between"; rm -rf "$DATA/kbroot/e2e-between"
   sclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+if want urls; then
+  GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 60 env "$@" "$APP" ${ARGS[@]+"${ARGS[@]}"} > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  sclean() { if [ "$(uname)" = Darwin ]; then defaults delete "${DOM:?}" >/dev/null 2>&1; else rm -f "${HOME:?}/.config/${ORG:?}/WinSCP.conf"; fi; true; }
+  sclean; X="${W:?}/urls"; rm -rf "$X"; mkdir -p "$X/here" "$FREESCP_LOG_DIR"; UL="$FREESCP_LOG_DIR/freescp.log"; HU="$DATA/sshhome/e2e-urls"; rm -rf "$HU"; mkdir -p "$HU/dir ñ"; echo url > "$HU/file ñ.txt"; echo in > "$HU/dir ñ/in.txt"
+  [ "$(uname)" != Darwin ] || sleep 2
+  # url <url> <env...> : it comes as the argument of the command line; nothing is accepted unless said so
+  url() { ARGS=("$1"); shift; : > "$UL"; gui "$@" WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SHOTS=$SH "WINSCP_UITEST=${T:-openurl;tabs;print|right;waitidle;queueprint}"; ARGS=(); }
+  connected() { grep -ac ' connect(' "$UL"; }
+  OKL="WINSCP_DIALOG_ACCEPT=login WINSCP_QUERY_ANSWER=Accept"; H=127.0.0.1:2223
+
+  echo "== urls: what is opened"
+  rm -f "$SH/login.png"; url "sftp://winscp:winscp123@$H/config/e2e-urls/"
+  chk "the command line: the Login dialog with host, user and password; nothing is connected before Login is pressed" \
+      "[ -s $SH/login.png ] && ghas '^.field. login.host=<127.0.0.1>' && ghas '^.field. login.user=<winscp>' && ghas '^.field. login.password=<winscp123>' && [ \$(connected) = 0 ] && ghas 'tabs. count=0'"
+  url "sftp://winscp:winscp123@$H/config/e2e-urls/" $OKL; chk "Login: the session in the directory of the URL" "[ \$(connected) = 1 ] && ghas '^.panel right. /config/e2e-urls\$'"
+  chk "the password is in no log" "! grep -rq winscp123 $FREESCP_LOG_DIR"
+  url "sftp://winscp:winscp123@$H/config/e2e-urls/dir%20%C3%B1" $OKL; chk "a directory without the slash at the end is opened" "ghas '^.panel right. /config/e2e-urls/dir ñ\$' && ghas 'in.txt'"
+  rm -f "$SH/copy.png"; T="setting|prefs/confirmTransfer|false;go|left|$X/here;openurl;print|right;waitidle;queueprint"
+  url "sftp://winscp:winscp123@$H/config/e2e-urls/file%20%C3%B1.txt" $OKL
+  chk "a file: its directory, the file selected, its download offered - always, also when Preferences turn that dialog off; refused: nothing" \
+      "ghas '^.panel right. /config/e2e-urls\$' && ghas '^  \\* file ñ.txt' && [ -s $SH/copy.png ] && [ -z \"\$(ls $X/here)\" ] && ghas '^.queuelist. \$'"
+  url "sftp://winscp:winscp123@$H/config/e2e-urls/file%20%C3%B1.txt" WINSCP_DIALOG_ACCEPT=login,copy; chk "...accepted: it is downloaded" "cmp -s '$HU/file ñ.txt' '$X/here/file ñ.txt'"
+  T=""; sclean
+  url "sftp://winscp:winscp123@$H/config/e2e-urls/gone.txt" $OKL;   chk "a file that is not there: said" "ghas \"'gone.txt' does not exist\" && ghas '^.panel right. /config/e2e-urls\$'"
+  url "sftp://winscp:winscp123@$H/config/e2e-urls/..%2F..%2Fetc%2Fpasswd" $OKL; chk "a name with a path in it is no name of a file there" "ghas 'does not exist' && ghas '^.panel right. /config/e2e-urls\$'"
+  # each protocol, as the form has it: saved as a site by the test
+  what() { T="openurl;siteinfo|u;siteopts|u"; url "$1" WINSCP_LOGIN_SAVE_AS=u; T=""; }
+  while IFS='|' read -r u want; do
+    what "$u"; chk "$u" "ghas '^.site. u ok=1 .* $want ' && [ \$(connected) = 0 ]"
+  done << 'URLS'
+sftp://h.example/|proto=0 tls=0 host=h.example:22
+winscp-scp://u@h.example/|proto=1 tls=0 host=h.example:22
+ftp://h.example/|proto=4 tls=0 host=h.example:21
+ftps://h.example/|proto=4 tls=1 host=h.example:990
+ftpes://h.example:2121/|proto=4 tls=1 host=h.example:2121
+dav://h.example/|proto=2 tls=0 host=h.example:80
+winscp-davs://h.example/|proto=2 tls=1 host=h.example:443
+s3://KEY@h.example/bucket/|proto=3 tls=1 host=h.example:443
+SFTP://h.example/|proto=0 tls=0 host=h.example:22
+sftp://[::1]:2222/|proto=0 tls=0 host=::1:2222
+URLS
+
+  echo "== urls: from the system, while the window is open"
+  T="openurl|sftp://winscp:winscp123@$H/config/e2e-urls/;tabs;openurl|sftp://winscp@$H/;tabs;print|right"; url nothing $OKL
+  chk "a URL event opens the Login dialog in the window that is there; each URL a tab of its own" "ghas '^.field. login.host=<127.0.0.1>' && ghas 'tabs. count=1' && ghas '^.panel right. /config/e2e-urls\$'"
+  T="loginurl|sftp://winscp@$H/;tabs"; url nothing; chk "while the empty Login dialog is open: that one makes room" "[ \$(grep -ac '^.field. login.host' $GO) = 1 ] && ghas '^.field. login.host=<127.0.0.1>'"
+  T="loginurl|sftp://winscp@$H/;tabs"; url nothing "WINSCP_DIALOG_SET=login.host=typed.example"; chk "...one in which something has been typed stays, and the URL waits" "[ \$(grep -ac '^.field. login.host' $GO) = 2 ]"
+  T="openurl|file:///etc/passwd;openurl|javascript:alert(1);openurl|http://127.0.0.1/;openurl|ssh://u@h/;openurl|mailto:x@y;tabs"; url nothing $OKL
+  chk "other addresses are not opened" "! ghas '^.field. login' && [ \$(grep -ac 'dialog. Login: The address cannot be opened' $GO) = 4 ] && [ \$(connected) = 0 ]"
+  T="tabs;wait|300;tabs"; for a in "http://h/" "file:///etc/passwd" "--help" "user@h"; do url "$a" $OKL; ghas '^.field. login' && echo "opened: $a" >> "$X/opened"; done
+  chk "nor from the command line" "[ ! -e $X/opened ]"
+  # a second process hands its URL to the first one
+  T=""; SD="$(mktemp -d /tmp/fscpu.XXXXXX)"; chmod 700 "$SD"
+  first() { env FREESCP_URL_SOCKET="$SD" "$@" WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="wait|9000;tabs" "$APP" > "$X/first.out" 2>&1 & FIRST=$!; sleep 3; }
+  first A=1; T0=$SECONDS; tmo 30 env FREESCP_URL_SOCKET="$SD" WINSCP_UITEST="openurl;wait|9000" "$APP" "sftp://winscp@$H/config/" > "$X/second.out" 2>&1; T1=$((SECONDS-T0)); wait $FIRST
+  chk "started again with a URL: the window that is open gets it, the second process ends" "[ $T1 -lt 7 ] && grep -aq '^.field. login.host=<127.0.0.1>' $X/first.out && ! grep -aq uitest $X/second.out"
+  chk "what it listened on is gone afterwards" "[ -z \"\$(ls -A $SD)\" ]"
+  chmod 755 "$SD"; first A=1; url "sftp://winscp@$H/" FREESCP_URL_SOCKET="$SD"; ls -A "$SD" > "$X/socket"; wait $FIRST
+  chk "not through a directory that others can use: it opens a window of its own" "ghas '^.field. login.host=<127.0.0.1>' && [ ! -s $X/socket ] && ! grep -aq 'login.host' $X/first.out"
+  chmod 700 "$SD"; SN="$SD/freescp-url-$(echo "$ORG" | tr 'A-Z' 'a-z')"
+  python3 -c "import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(); time.sleep(12)" "$SN" & MUTE=$!; sleep 1
+  url "sftp://winscp@$H/" FREESCP_URL_SOCKET="$SD"; kill $MUTE 2>/dev/null; wait $MUTE 2>/dev/null; chk "a window that does not answer: it opens its own" "ghas '^.field. login.host=<127.0.0.1>'"
+  first A=1; python3 - "$SN" << 'PY'
+import socket, sys
+for data in (b"", b"\n", b"x" * 100000, b"\xff\xfe\n", b"file:///etc/passwd\n", b"sftp://h%0Ax/\n"):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(2)
+    try: s.connect(sys.argv[1]); s.sendall(data); s.shutdown(socket.SHUT_WR); s.recv(10)
+    except OSError: pass
+    s.close()
+PY
+  wait $FIRST; FRC=$?; chk "nonsense sent there does nothing" "[ $FRC = 0 ] && grep -aq 'tabs. count=0' $X/first.out && ! grep -aq 'login.host' $X/first.out"
+  rm -rf "$SD"
+
+  echo "== urls: hostile ones"
+  i=0; for u in "sftp://u@h%0A.example/" "sftp://u%1B%5B2J@h/" "sftp://u%00@h/" "sftp://h%00.good.example/" "sftp://u@h/a%0Arm" "sftp://good%E2%80%AEmoc.live@h/" "sftp://exam%E2%80%8Bple.com/" "sftp://u@h/%FF" \
+                "sftp:///etc/passwd" "sftp://@/" "sftp://-oProxyCommand=x/" "sftp://a%24%28touch%29/" "sftp://$(printf 'a%.0s' $(seq 1 400))/" "sftp://h/$(printf 'a%.0s' $(seq 1 9000))" \
+                "sftp://$(printf 'u%.0s' $(seq 1 2000))@h/"; do
+    i=$((i+1)); url "$u" $OKL; { [ $RC -eq 0 ] && ghas 'dialog. Login: The address cannot be opened' && ! ghas '^.field. login' && [ $(connected) = 0 ]; } || { echo "        | not refused: $(echo "$u" | cut -c1-80)"; touch "$X/let-through"; }
+  done
+  chk "control and invisible characters, no host, options, what a shell would run, very long ones ($i): refused before anything is shown" "[ ! -e $X/let-through ] && [ ! -e $X/pwned ]"
+  PW="touch%20$(echo "$X/pwned" | sed 's,/,%2F,g')"      # a command that would leave a trace
+  RAW="x-ProxyMethod=5;x-ProxyLocalCommand=$PW;x-Shell=$PW;x-SftpServer=$PW;x-PostLoginCommands=x;x-TunnelHostName=127.0.0.1;x-Tunnel=1;x-LocalDirectory=%2Fetc;x-AgentFwd=1;x-PublicKeyFile=%2Fetc%2Fhosts;x-name=mine"
+  what "sftp://winscp:winscp123;$RAW@$H/config/e2e-urls/;save"
+  chk "raw settings in a URL (a proxy command, a shell, a tunnel, a key file, agent forwarding) are not taken" "ghas '^.siteopts. u ok=1 \$' && ghas '^.site. u .*localdir=<> .*forward=0 .*key=<> proto=0 .*proxy=0 tunnel=<>' && ghas 'login.user=<winscp>' && [ ! -e $X/pwned ]"
+  T="openurl;tabs;sitesmenu"; sclean; url "sftp://winscp:winscp123;$RAW;fingerprint=ssh-ed25519-AAAA@$H/config/e2e-urls/;save" $OKL
+  chk "...nor when the user logs in; \";save\" saves nothing" "ghas 'tabs. count=1' && ! grep -a ' connect(' $UL | grep -q 'proxy=\\|tunnel=\\|key=yes' && [ ! -e $X/pwned ] && ! ghas 'mine\\|sitesmenu.*127.0.0.1'"
+  T=""; cp "$WINSCP_INI" "$X/ini"; rm -f "$WINSCP_INI"
+  FPR="$(ssh-keyscan -p 2223 -t ed25519 127.0.0.1 2>/dev/null | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' | sed 's/SHA256://;s/+/-/g;s,/,_,g')"
+  url "sftp://winscp:winscp123;fingerprint=ssh-ed25519-$FPR@$H/" WINSCP_DIALOG_ACCEPT=login WINSCP_QUERY_ANSWER=Cancel
+  chk "the right fingerprint in a URL does not make an unknown server known: the question comes, refused is refused" "[ -n '$FPR' ] && ghas '^.query. ' && ghas 'tabs. count=0' && ! grep -qs '@2223:127.0.0.1' $WINSCP_INI"
+  cp "$X/ini" "$WINSCP_INI"
+  T="savesite|Bank|$H:winscp:topsecret77;openurl;tabs"; url "sftp://winscp@$H/"
+  chk "the password of a saved site for the same host and user is not filled in" "ghas '^.field. login.password=<>' && ! ghas 'field.*topsecret77'"
+  T="openurl;tabs"; url "sftp://Bank/"; chk "the name of a saved site in a URL is a host name, not that site" "ghas '^.field. login.host=<\\(B\\|b\\)ank>' && ghas '^.field. login.password=<>' && ghas 'login.user=<>'"
+  T="openurl|sftp://one@h1/;openurl|sftp://two@h2/;openurl|sftp://three@h3/;tabs"; url nothing; chk "many of them: one dialog after the other, nothing is connected" "[ \$(grep -ac '^.field. login.host' $GO) = 3 ] && [ \$(connected) = 0 ]"
+  T=""; sclean
+
+  echo "== urls: registration"
+  ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+  { for s in $(grep -o 'r = { "[^}]*' "$ROOT/native/ui-qt/urllogic.h" | grep -o '"[a-z0-9]*"' | tr -d '"'); do echo $s; echo winscp-$s; done; echo winscp-http; echo winscp-https; } | sort > "$X/schemes"
+  sed -n '/CFBundleURLSchemes/,/<\/array>/s/.*<string>\(.*\)<\/string>.*/\1/p' "$ROOT/native/ui-qt/Info.plist.in" | sort > "$X/plist"
+  sed -n 's/^MimeType=//p' "$ROOT/native/scripts/package-linux.sh" | tr ';' '\n' | sed -n 's,x-scheme-handler/,,p' | sort > "$X/desktop"
+  chk "the bundle's Info.plist and the AppImage's .desktop file name the same protocols; it is started with the URL" "cmp $X/schemes $X/plist && cmp $X/schemes $X/desktop && [ \$(wc -l < $X/schemes) = 18 ] && grep -q '^Exec=winscp-qt %u' $ROOT/native/scripts/package-linux.sh"
+  if [ "$(uname)" = Darwin ]; then
+    PL="$(dirname "$APP")/../Info.plist"; [ -f "$PL" ] || PL="$BUILD/ui-qt/winscp-qt.app/Contents/Info.plist"
+    chk "the application's Info.plist is valid; other applications go first" "plutil -lint -s '$PL' && plutil -p '$PL' | grep -q '\"LSHandlerRank\" => \"Alternate\"' && plutil -p '$PL' | grep -q '\"winscp-sftp\"'"
+    gui WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="preferences.urlDefault=1" WINSCP_UITEST="prefs"; chk "Preferences > Integration: asks before it makes FreeSCP the default" "ghas 'dialog. Confirm: Do you want FreeSCP to open all URL' && ghas 'urlhandler. default for sftp,'"
+    gui WINSCP_UITEST="prefs"; chk "...and does nothing by itself" "! ghas urlhandler"
+  else
+    mkdir -p "$X/xdg/applications" "$X/bin"; printf '#!/bin/sh\necho "$@" >> "%s"\n' "$X/xdg-mime.log" > "$X/bin/xdg-mime"; chmod +x "$X/bin/xdg-mime"; DF="$X/xdg/applications/freescp-url-handler.desktop"
+    gui XDG_DATA_HOME="$X/xdg" PATH="$X/bin:$PATH" WINSCP_UITEST="prefs"; chk "nothing is registered by itself" "[ ! -e $DF ] && [ ! -e $X/xdg-mime.log ]"
+    gui XDG_DATA_HOME="$X/xdg" PATH="$X/bin:$PATH" APPIMAGE="$X/My App\$1.AppImage" WINSCP_DIALOG_SET="preferences.urlRegister=1" WINSCP_UITEST="prefs"
+    chk "Register: a .desktop file for the AppImage, no default" "ghas 'Do you want to register FreeSCP' && grep -qF 'Exec=\"$X/My App\\\\\$1.AppImage\" %u' $DF && grep -q '^MimeType=x-scheme-handler/sftp;' $DF && [ ! -e $X/xdg-mime.log ]"
+    if command -v desktop-file-validate >/dev/null; then chk "it is valid" "desktop-file-validate $DF"; fi
+    gui XDG_DATA_HOME="$X/xdg" PATH="$X/bin:$PATH" WINSCP_DIALOG_SET="preferences.urlDefault=1" WINSCP_UITEST="prefs"; chk "Make default" "grep -q '^default freescp-url-handler.desktop x-scheme-handler/sftp ' $X/xdg-mime.log"
+    gui XDG_DATA_HOME="$X/xdg" PATH="$X/bin:$PATH" WINSCP_DIALOG_SET="preferences.urlUnregister=1" WINSCP_UITEST="prefs"; chk "Unregister" "[ ! -e $DF ]"
+  fi
+  rm -rf "$HU"; sclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
 echo

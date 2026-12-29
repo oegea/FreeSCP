@@ -696,7 +696,8 @@ int shownSessionId();
 bool engineFree();                  // nothing holds the engine now: a call would not wait
 int sessionIdAt(int i);             // the id of tab i
 // "sftp://user:password@host:port/dir" -> where that is. False if the text is no URL of a protocol of ours.
-bool parseSessionUrl(const std::string & url, ConnectOptions & o);
+// `file`: as in WinSCP the last part of a path that does not end with "/" is a file, and `o` has the directory it is in.
+bool parseSessionUrl(const std::string & url, ConnectOptions & o, std::string * file = nullptr);
 // The active session as a URL, or as WinSCP's script. What there is of it (urlParts) and what is wanted (generateUrl)
 struct UrlParts { bool userName = false, password = false, hostKey = false, remoteDir = false, specific = false, save = false, rawSettings = false; };
 UrlParts urlParts();

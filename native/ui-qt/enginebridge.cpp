@@ -4406,19 +4406,21 @@ std::string generateScript(bool password, std::string * error)
 
 //--- sites of other programs ---
 namespace { ImportedSite SiteOf(TSessionData * d, bool winScp); }
-bool parseSessionUrl(const std::string & url, ConnectOptions & o)
+bool parseSessionUrl(const std::string & url, ConnectOptions & o, std::string * file)
 {
   ENGINE_LOCK;
   try
   {
     int info = 0;
-    std::unique_ptr<TSessionData> d(StoredSessions->ParseUrl(FromU8(url), nullptr, info));
+    UnicodeString fileName;
+    std::unique_ptr<TSessionData> d(StoredSessions->ParseUrl(FromU8(url), nullptr, info, file != nullptr ? &fileName : nullptr));
     if (!d || FLAGCLEAR(info, piProtocolDefined) || d->HostName.IsEmpty()) return false;
     // where and who, nothing else: a URL can also carry raw settings, and it may come from anywhere
     const ConnectOptions all = SiteOf(d.get(), false).o;
     o = ConnectOptions();
     o.host = all.host; o.port = all.port; o.user = all.user; o.password = all.password; o.protocol = all.protocol;
     o.tls = all.tls; o.ftpExplicitTls = all.ftpExplicitTls; o.remoteDir = all.remoteDir;
+    if (file != nullptr) *file = ToU8(fileName);
     return true;
   }
   catch (...) { return false; }

@@ -83,7 +83,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - 🟡 **Advanced Site Settings**: still missing are the pages Encryption, TLS/SSL, WebDAV and Bugs (SSH); keyboard-interactive options,
   certificate, "Bypass authentication"; single-DES; local tunnel port; VMS options; FTP proxy types. Left out on purpose: GSSAPI (not in the
   port), PuTTY terminal settings.
-- 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Not there: window, languages, drag & drop, network, integration,
+- 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Not there: window, languages, drag & drop, network,
   storage. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
   directories. Not there: *Generate Code...*, the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
@@ -137,8 +137,12 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ✅ Connecting window with Cancel; the window keeps repainting while the engine waits (0.6.0).
 - ⬜ Translations / i18n.
 
+- 🟡 Session URLs from outside (2026-12-29): command line, macOS URL events, the desktop file on Linux; Preferences > Integration. Not there: `ssh://` (WinSCP
+  opens PuTTY), saved sites' names and WinSCP's other switches on the command line. A path without a slash at the end that is a directory is
+  opened; WinSCP offers its download.
+
 ## Out of scope (for now)
-Scripting CLI (.com) + .NET assembly · Finder/Nautilus shell extension · `sftp://` URL handler ·
+Scripting CLI (.com) + .NET assembly · Finder/Nautilus shell extension ·
 portable INI mode.
 
 ## Known deltas vs WinSCP (intentional/simplifications)

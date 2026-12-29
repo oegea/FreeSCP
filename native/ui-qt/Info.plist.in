@@ -26,6 +26,38 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>CFBundleURLName</key>
+			<string>FreeSCP session</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>sftp</string>
+				<string>scp</string>
+				<string>ftp</string>
+				<string>ftps</string>
+				<string>ftpes</string>
+				<string>dav</string>
+				<string>davs</string>
+				<string>s3</string>
+				<string>winscp-sftp</string>
+				<string>winscp-scp</string>
+				<string>winscp-ftp</string>
+				<string>winscp-ftps</string>
+				<string>winscp-ftpes</string>
+				<string>winscp-dav</string>
+				<string>winscp-davs</string>
+				<string>winscp-s3</string>
+				<string>winscp-http</string>
+				<string>winscp-https</string>
+			</array>
+		</dict>
+	</array>
 	<key>CSResourcesFileMapped</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>

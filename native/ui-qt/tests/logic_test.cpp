@@ -17,6 +17,7 @@
 #include "../sitelogic.h"
 #include "../dragfiles.h"
 #include "../queuerun.h"
+#include "../urllogic.h"
 #include <fstream>
 #include <sstream>
 
@@ -641,6 +642,24 @@ int main()
     assert(r.unfinished() == 0 && r.summary() == "1 item transferred, 1 skipped.");
     r.state(1, QueueRun::Cancelled); r.state(2, QueueRun::Cancelled);
     assert(r.summary().empty());
+  }
+
+  // urllogic: session URLs from outside
+  {
+    using namespace urllogic;
+    assert(isSessionUrl("sftp://h") && isSessionUrl("SFTP://h") && isSessionUrl("winscp-s3://h/") && isSessionUrl("winscp-https://h/"));
+    for (const char * no : { "", "sftp:h", "http://h/", "https://h/", "file:///etc/passwd", "javascript:alert(1)//", "ssh://h", "-platform", "x sftp://h", "sftps://h", "://h" }) assert(!isSessionUrl(no));
+    for (const char * ok : { "sftp://u:p%40@h:22/dir/", "ftp://h", "sftp://u@[::1]:22/", "dav://ñ@h/a%20b/%F0%9F%91%A8%E2%80%8D%F0%9F%91%A9.txt", "sftp://u;x-name=1@h/;save", "sftp://dom%5Cu@h" }) assert(problem(ok).empty());
+    // control characters, escaped or not; what is no UTF-8; invisible and right-to-left characters in the names; no host or a strange one
+    for (const char * bad : { "sftp://u@h/a%0Ab", "sftp://u@h/a%00b", "sftp://h%00.example.com/", "sftp://u%1B[2J@h/", "sftp://u@h/\x01", "sftp://u@h/%7F", "sftp://u@h/%C2%85", "sftp://u@h/%FF", "sftp://u@h/%C0%AF",
+                              "sftp://u@h/%E2%82", "sftp://u@h/%ED%A0%80", "sftp://u@h/%E2%80%A8", "sftp://u%E2%80%AE@h/", "sftp://exam%E2%80%8Bple.com/", "sftp://%EF%BB%BFh/", "sftp://", "sftp:///etc", "sftp://u@/x", "sftp://u@:22/",
+                              "sftp://-oProxyCommand=x/", "sftp://a%20b/", "sftp://a%2Fb/", "sftp://a%24(x)/", "sftp://a%60x%60/", "http://h/", "" }) assert(!problem(bad).empty());
+    assert(!problem("sftp://" + std::string(300, 'a') + "/").empty() && !problem("sftp://h/" + std::string(9000, 'a')).empty() && problem("sftp://h/" + std::string(8000, 'a')).empty());
+    assert(problem("https://h/dav/", true).empty() && !problem("https://h%0A/", true).empty() && !problem("text", true).empty());
+    assert(fromArguments({ "--x", "file", "sftp://a", "ftp://b" }) == "sftp://a" && fromArguments({ "a" }).empty() && fromArguments({}).empty());
+    assert(decoded("%41%zz%4") == "A%zz%4");
+    assert(desktopExec("/opt/My App/x") == "\"/opt/My App/x\"" && desktopExec("/a%b$c`d\"e\\f") == "\"/a%%b\\\\$c\\\\`d\\\\\"e\\\\\\\\f\"");
+    assert(desktopMimeTypes().find("x-scheme-handler/sftp;") == 0 && desktopMimeTypes().find("x-scheme-handler/winscp-ftp;") != std::string::npos);
   }
 
   std::printf("ui logic: all assertions passed\n");

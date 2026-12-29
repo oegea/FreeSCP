@@ -37,6 +37,11 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   written, and the source is never changed. As in WinSCP there is no moving from one server to another.
 - *Duplicate* also works where the server cannot do it: for folders over SFTP (in a separate shell session, or via a temporary copy), on FTP and for
   folders on S3; and it takes masks for the new names (`*.bak`).
+- **Links open FreeSCP**: `sftp://`, `scp://`, `ftp://`, `ftps://`, `ftpes://`, `dav://`, `davs://`, `s3://`, and the same with `winscp-` before them, from
+  web pages and other programs or on the command line. They fill in the Login dialog, so you see host and user before anything is connected; settings,
+  fingerprints and `;save` in a link are ignored, and no saved password is used for it. A link to a file selects it and offers the download. If a
+  window is open the link goes there. FreeSCP does not make itself the default for these links: *Preferences > Integration* does, when you ask for it;
+  the Linux AppImage is registered there, too.
 - **Edit With**: one of the configured editors, the internal one, or another one for this time. **Edit Link**: where a symbolic link points to.
 - **File mask editor**: *Edit...* next to the mask in Select, Filter, Find and the transfer settings.
 - **Generate Session URL / Code** and **Generate File URL**. A password is only in them when you tick it.

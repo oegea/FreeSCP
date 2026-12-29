@@ -29,6 +29,7 @@ PrefPage backgroundPage();
 PrefPage internalEditorPage(QDialog * dialog);
 void loadInterface(QSettings & s);           // gUi
 PrefPage loggingPage(QDialog * dialog);
+PrefPage integrationPage();                  // sessionurl.cpp
 void loadLogging(QSettings & s);
 
 // "10M", "500K", "1G", "1048576" -> bytes (WinSCP's TryStrToSize); -1 if it is none
