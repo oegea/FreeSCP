@@ -50,8 +50,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ⬜ **Security**: file encryption (the engine encrypts files on SFTP servers), Install Public Key into Server, Change Password.
 - ✅ **Finding and marking**: same extension, Restore Selection, file mask editor and the search by typing are done. File colors by mask, too.
 - 🟡 **Everyday**: Edit With, Edit Link, Generate URL / Code, files on the clipboard, Path from Other Panel, Explore Directory, Clear Caches are done.
-  Not there: the command line below the panels; remote files pasted in other applications on Linux (drag them); pasting from one server to
-  another; *Generate Code...* of a transfer, and code for batch files, PowerShell and .NET (they need Windows). *Transfer Files in Clipboard* is an
+  Not there: the command line below the panels; remote files pasted in other applications on Linux (drag them); *Generate Code...* of a transfer, and code for batch files, PowerShell and .NET (they need Windows). *Transfer Files in Clipboard* is an
   empty command in WinSCP, too. *Clear Caches* is gray as long as directories are always read again.
 - ✅ **Queue**: Once Empty, Show / Hide when Empty / Hide, file list of an item.
 - 🟡 **Panels**: sort menu and columns are done. Not there: a tab with two local panels.
@@ -98,7 +97,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - 🟡 Speed limit: per preset; no per-queue-item change while running.
 - ✅ Queue (2026-12-28): WinSCP's own, in the background; suspend / resume, order, cancel, execute now per file.
   Progress on the Dock icon / launcher and a notification when it is empty (2026-12-29). Not there: speed limit per item (nor kept across a restart, as in WinSCP).
-- ⬜ Remote↔remote (site-to-site) transfer.
+- ✅ From one server to another (2026-12-29): Duplicate with a target session, drop on a tab, paste; via a temporary copy in the queue, as in
+  WinSCP (which does not move files between servers either). Not there: local files dropped on a tab, the drop-down history of the target path.
 
 ## Navigation / panels
 - ⬜ **Explorer mode** (single pane + tree) — only Commander now.
@@ -110,8 +110,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - 🟡 Owner / group: by name or id (SFTP-3 sends ids only: a name must be one the session has seen); no
   drop-down of the server's users and groups.
 - ⬜ Touch / set timestamps.
-- 🟡 Duplicate: files everywhere but FTP; a directory only where the server copies trees (SCP, WebDAV).
-  WinSCP falls back to a second shell session (we open one for custom commands only) or a local temporary copy.
+- ✅ Duplicate: by the server, in a separate shell session (directories over SFTP) or via a local temporary copy; Move To has still our own
+  dialog with two fields instead of WinSCP's path with a mask.
 - ✅ Custom commands (2026-12-28): remote and local, WinSCP's patterns and default list, prompts, results,
   Enter... / Last, keyboard shortcuts, Preferences > Commands. Not there: extensions (`.WinSCPextension`),
   the custom commands toolbar, stopping a remote command while it runs.
