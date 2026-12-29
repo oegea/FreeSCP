@@ -111,9 +111,9 @@ void Toolbars::apply()
     if (bar == nullptr) row.widget->setVisible(any); else if (any) lines << bar;
   }
   // The rows of the main window, one below the other. Only those shown are in it: a hidden one still counts as a line for the style.
-  if (lines != FLines)
+  if (lines != FLines || !FPlaced)
   {
-    FLines = lines;
+    FLines = lines; FPlaced = true;
     for (const Row & row : FRows)
       if (auto * bar = qobject_cast<QToolBar *>(row.widget.data()))
         if (auto * window = qobject_cast<QMainWindow *>(bar->parentWidget())) { window->removeToolBarBreak(bar); window->removeToolBar(bar); }

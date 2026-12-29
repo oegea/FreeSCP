@@ -64,6 +64,7 @@
 #            ways, copying and moving, in directories, with the connection cut off in the middle
 #   explorer WinSCP's Explorer interface: the one panel, its tree and address bar, without a session, downloads into the directory of the
 #            dialog, what the local panel is not there for, switching
+#   toolbars the toolbars and their buttons shown and hidden, icon sizes, texts, tabs and status bar, the menu of a tab
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -78,7 +79,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets commands answers prefs explorer}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets commands answers prefs explorer toolbars}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -3194,7 +3195,7 @@ if want commands; then
   sclean; cclean; mkdir -p "$X/t/deep/er"; echo 1 > "$X/t/one.txt"; echo 2 > "$X/t/deep/two.txt"; : > "$X/t/deep/er/empty.txt"; head -c 1500000 /dev/urandom > "$X/big.bin"; echo s > "$X/small.txt"
   gui $AC WINSCP_UITEST="$N;queuemenu;select|left|t, small.txt;xfer|left;waitidle;queuefiles|t;menu|Options|Queue|File List;queuefiles|t;queuefiles|small.txt;shot|$SH/queuefiles.png"
   chk "the files of an item, with their directories, also empty ones" "ghas 'queuefiles. visible=0' && [ \"\$(sed -n 's/^.queuefiles. visible=1 <\(.*\)>/\1/p' $GO | head -1 | tr ',' '\n' | sed 's/ //g' | sort | tr '\n' ' ')\" = 't/deep/er/empty.txt t/deep/two.txt t/one.txt ' ] && ghas 'visible=1 <small.txt>' && diff -r $X/t $H/t"
-  chk "Once Empty is gray when nothing is queued" "ghas 'queuemenu. -Once Empty(-\*Stay Idle, -Disconnect Session, -Sleep Computer, -Shut Down Computer), Options(Show, \*Hide when Empty, Hide, File List)'"
+  chk "Once Empty is gray when nothing is queued" "ghas 'queuemenu. -Once Empty(-\*Stay Idle, -Disconnect Session, -Sleep Computer, -Shut Down Computer), Options(Show, \*Hide when Empty, Hide, \*Toolbar, File List, Reset Columns Layout)'"
   gui $AC WINSCP_UITEST="queuefiles|x"; chk "File List is remembered" "ghas 'queuefiles. visible=1'"
   gui $AC WINSCP_UITEST="$N;queueshown;select|left|small.txt;xfer|left;waitidle;queueshown;queue|clear;queueshown;menu|Options|Queue|Show;queueshown;queue|clear;queueshown"
   chk "Hide when Empty: there with the first transfer, gone when cleared; Show: always" "[ \"\$(sed -n 's/^.queueshown. //p' $GO | tr '\n' ' ')\" = '0 1 0 1 1 ' ]"
@@ -3759,6 +3760,76 @@ if want explorer; then
   chk "...then it is the Explorer (with the directory's name alone in the address bar)" "[ \$(grep -ac '^.panels. left=hidden right=shown' $GO) = 2 ] && ghas '^.address. <e2e-exp> panel=<$R>'"
   gui WINSCP_UITEST="panels;whichpanel;menu|Commands"; chk "...and back" "ghas '^.panels. left=shown right=shown' && ghas '^.whichpanel. active=left' && ghas 'Compare Directories'"
   rm -rf "${H:?}"; sclean
+  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+if want toolbars; then
+  GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  names() { awk -v side="$1" '$0 ~ "panel " side {p=1; next} /^\[/{p=0} p { if ($1 == "*") print $2; else print $1 }' "$GO" | tr '\n' ','; }
+  sclean() { if [ "$(uname)" = Darwin ]; then defaults delete "${DOM:?}" >/dev/null 2>&1; else rm -f "${HOME:?}/.config/${ORG:?}/WinSCP.conf"; fi; true; }
+  bars() { awk -v n="${1:-1}" '/^\[bars\]/{c++} c==n && /^  (shown|hidden):/{print} /^\[barsend\]/{if (c==n) exit}' "$GO"; }       # bars <n> : of the n-th "bars"
+  row() { bars "${2:-1}" | sed -n "${1}p" | sed 's/^  *//;s/ *$//'; }
+  X="${W:?}/bars"; PX="${W:?}/barpics"; rm -rf "$X" "$PX"; mkdir -p "$X/d" "$PX"; echo 1 > "$X/a.txt"; echo 333 > "$X/b.txt"; AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"; T="menu|Options|Toolbars"
+  MAIN="CompareDirectories Synchronize FullSynchronize+text | Console | SynchronizeBrowsing | Preferences Queue+text | Label List"
+  FILES="Transfer+text Edit+text Delete Rename Properties+text New+text | Select Unselect SelectAll"
+  sclean
+  echo "== toolbars: shown and hidden"
+  gui WINSCP_UITEST="wait|50;bars;menu|Options;$T|Commands Buttons;bars;menu|Commands;$T|Preferences Buttons;$T|Transfer Settings;bars;menu|Options|Left Panel|File Buttons;menu|Options|Left Panel|Selection Buttons;bars;clashes"
+  chk "at first: as it has always been" "[ \"\$(row 1)\" = 'shown: $MAIN' ] && [ \"\$(bars | grep -c '^  hidden')\" = 5 ] && [ \"\$(row 8)\" = 'shown: $FILES' ]"
+  chk "the menus of WinSCP, what is shown is marked" "ghas 'menu Options. Toolbars(\\*Commands Buttons, Sessions and Tabs Buttons, \\*Preferences Buttons, Sort Buttons, Update Button, \\*Transfer Settings, Custom Command Buttons, Hot Keys Toolbar, \\*Show Selective Text Labels, Toolbar Icons Size(\\*Normal, Large, Very Large)), Left Panel(\\*History Buttons, \\*Navigation Buttons, \\*File Buttons, \\*Selection Buttons, Tree, \\*Status Bar), Right Panel('"
+  chk "one hidden: no separator is left over, its commands stay in the menu" "[ \"\$(row 1 2)\" = 'shown: Preferences Queue+text | Label List' ] && ghas 'menu Commands. .*, Synchronize Browsing, '"
+  chk "all three hidden: the row is gone" "[ \"\$(row 1 3)\" = 'hidden:' ]"
+  chk "a panel's: of that panel only" "[ \"\$(row 8 4)\" = 'hidden:' ] && [ \"\$(row 10 4)\" = 'shown: $FILES' ]"
+  chk "no key is used twice" "ghas '^.clashes. keys=<>'"
+  gui WINSCP_UITEST="wait|50;bars;$T|Commands Buttons;$T|Preferences Buttons;$T|Transfer Settings;bars;menu|Options|Left Panel|File Buttons;menu|Options|Left Panel|Selection Buttons;bars"
+  chk "the next start remembers it; shown again they are where they were" "[ \"\$(row 1)\" = 'hidden:' ] && [ \"\$(row 8)\" = 'hidden:' ] && [ \"\$(row 1 2)\" = 'shown: $MAIN' ] && [ \"\$(row 8 3)\" = 'shown: $FILES' ]"
+  gui WINSCP_UITEST="wait|50;barbutton|commands|Synchronize|0;barbutton|commands|Console|0;barbutton|right/navigation|HomeDirectory|0;barbutton|left/file|New|0;bars;barmenu|Queue;barmenu|left"
+  chk "single buttons hidden" "[ \"\$(row 1)\" = 'shown: CompareDirectories FullSynchronize+text | SynchronizeBrowsing | Preferences Queue+text | Label List' ] && [ \"\$(row 8)\" = 'shown: Transfer+text Edit+text Delete Rename Properties+text | Select Unselect SelectAll' ] && ! row 9 | grep -q HomeDirectory && row 7 | grep -q HomeDirectory"
+  chk "Customize Toolbar lists them, in the menu of the toolbar" "ghas 'barmenu. \\*Commands Buttons, .*Customize Toolbar(\\*Compare, Keep Remote Directory up to Date, \\*Synchronize, Terminal, \\*Synchronize Browsing, \\*Preferences, \\*Queue), \\*Tabs, \\*Status Bar' && ghas 'barmenu. \\*History Buttons.*Customize Toolbar(\\*Copy, \\*Edit, \\*Delete, \\*Rename, \\*Properties, New, \\*Select Files, \\*Unselect Files, \\*Select All)'"
+  gui WINSCP_UITEST="wait|50;bars;barbutton|commands|Synchronize|1;barbutton|commands|Console|1;barbutton|right/navigation|HomeDirectory|1;barbutton|left/file|New|1;bars"
+  chk "...remembered, and back" "row 1 | grep -vq 'Console' && [ \"\$(row 1 2)\" = 'shown: $MAIN' ] && [ \"\$(row 8 2)\" = 'shown: $FILES' ]"
+  sclean; gui WINSCP_UITEST="setting|view/hotKeys|true"; gui WINSCP_UITEST="wait|50;bars;$T|Hot Keys Toolbar"; chk "the Hot Keys Toolbar somebody had switched on stays" "[ \"\$(row 6)\" = 'shown: Rename+text Edit+text Copy+text Move+text CreateDirectory+text Delete+text Properties+text Quit+text' ]"
+  gui WINSCP_UITEST="wait|50;bars"; chk "...and off, once switched off" "[ \"\$(row 6)\" = 'hidden:' ]"
+
+  echo "== toolbars: the size of the icons, texts"
+  sclean; gui WINSCP_UITEST="resize|1280|760;wait|100;shot|$PX/s0.png;$T|Toolbar Icons Size|Large;bars;wait|100;shot|$PX/s1.png;$T|Toolbar Icons Size|Very Large;bars;resize|0|0;wait|100;shot|$PX/s2m.png;resize|1280|760;wait|100;shot|$PX/s2.png;$T|Toolbar Icons Size|Normal;wait|100;shot|$PX/s3.png;$T|Toolbar Icons Size|Very Large"
+  chk "large and very large, and back to exactly what it was" "ghas 'bars. size=20' && ghas 'bars. size=24' && cmp -s $PX/s0.png $PX/s3.png && ! cmp -s $PX/s0.png $PX/s1.png && ! cmp -s $PX/s1.png $PX/s2.png"
+  gui WINSCP_UITEST="wait|50;bars;$T|Show Selective Text Labels;bars;menu|Options"
+  chk "remembered; without the texts beside the icons" "ghas 'bars. size=24 text=1' && ghas 'bars. size=24 text=0' && [ \"\$(row 1 2)\" = 'shown: CompareDirectories Synchronize FullSynchronize | Console | SynchronizeBrowsing | Preferences Queue | List' ] && ! bars 2 | grep -q '+text' && ghas ', Show Selective Text Labels, Toolbar Icons Size(Normal, Large, \\*Very Large)'"
+  sclean
+
+  echo "== toolbars: those that are off at first"
+  gui $AC WINSCP_UITEST="wait|50;go|left|$X;activate|left;bar|sort|1;bar|session|1;bar|updates|1;bar|custom|1;wait|200;bars;barpress|By Size;print|left;barpress|Ascending;wait|50;print|left;select|left|a.txt;barpress|Grep;barpress|Duplicate Tab;waitidle;tabs;barpress|Close Tab;tabs;shot|$SH/toolbars.png"
+  chk "Sort: of the active panel" "[ \"\$(names left | cut -c1-24)\" = 'd/,b.txt,a.txt,d/,a.txt,' ]"
+  chk "Sessions and Tabs: with a session" "ghas 'tabs. count=2' && [ \"\$(grep -a '^.tabs.' $GO | tail -1 | grep -c 'count=1')\" = 1 ] && [ \"\$(row 2)\" = 'shown: NewTab+text SaveCurrentSession | DuplicateTab CloseTab | SavedSessions+text' ]"
+  chk "Custom Commands: what cannot be used now is gray" "ghas 'barpress. Grep disabled'"
+  gui WINSCP_UITEST="wait|50;bars"; chk "without one its buttons are gray" "[ \"\$(row 2)\" = 'shown: NewTab+text SaveCurrentSession- | DuplicateTab- CloseTab- | SavedSessions+text' ]"
+  sclean
+
+  echo "== toolbars: tabs, status bar, the queue's"
+  gui $AC WINSCP_UITEST="wait|50;menu|Options|Tabs;menu|Options|Status Bar;connect|127.0.0.1:2223:winscp:winscp123:sftp;tabs;menu|Options;shot|$PX/bare.png;menu|Options|Right Panel|Status Bar;menu|Options|Queue|Toolbar;queuecolumns|1|99;queuecolumns|3|33;menu|Options|Queue|Reset Columns Layout;queuecolumns"
+  chk "hidden; another session does not bring the tabs back" "ghas 'tabs. count=2' && ghas 'menu Options. .*Right Panel(.*), Tabs, Status Bar, '"
+  chk "the queue's columns: reset" "ghas 'queuecolumns. 80,99,250,90,80,80 toolbar=0' && [ \"\$(grep -a '^.queuecolumns' $GO | tail -1)\" = '[queuecolumns] 80,250,250,90,80,80 toolbar=0' ]"
+  gui WINSCP_UITEST="wait|50;menu|Options;queuecolumns;menu|Options|Tabs;menu|Options"
+  chk "remembered, each for itself" "ghas 'Left Panel(.*\\*Status Bar), Right Panel(.*, Status Bar), Tabs, Status Bar, ' && ghas '), \\*Tabs, Status Bar, ' && ghas 'toolbar=0'"
+  sclean
+
+  echo "== toolbars: each interface its own"
+  gui WINSCP_UITEST="bar|commands|0;bar|sort|1;barbutton|preferences|Preferences|0;setting|interface/explorer|true"
+  gui WINSCP_UITEST="wait|50;bars;menu|View;bar|selection|1;bar|updates|0;barbutton|standard|RemoteRename|0;bars;barmenu|Queue"
+  chk "the Explorer has WinSCP's defaults, whatever the Commander has" "[ \"\$(row 3)\" = 'hidden:' ] && [ \"\$(row 4)\" = 'shown: Preferences | QueueToggleShow+text RemoteTree | Label List | CheckForUpdates' ] && ghas 'menu View. Toolbars(\\*Address, \\*Standard Buttons, Selection Buttons, Sessions and Tabs Buttons, \\*Preferences Buttons, Sort Buttons, \\*Update Button, \\*Transfer Settings, Custom Command Buttons, '"
+  chk "...and its own from then on" "row 3 2 | grep -q '^shown: Select- Unselect-' && [ \"\$(row 4 2)\" = 'shown: Preferences | QueueToggleShow+text RemoteTree | Label List' ] && ! row 2 2 | grep -q RemoteRename"
+  gui WINSCP_UITEST="setting|interface/explorer|false"; gui WINSCP_UITEST="wait|50;bars"; chk "back in the Commander: as it was left" "[ \"\$(row 1)\" = 'shown: Queue+text | Label List' ] && row 3 | grep -q '^shown: SortAscending'"
+  sclean
+
+  echo "== toolbars: the menu of a tab"
+  gui WINSCP_UITEST="savesite|tb1|127.0.0.1:2223:winscp:winscp123"
+  gui WINSCP_UITEST="connectsite|tb1;tabmenu|$SH/tabmenu.png;tabdo|disconnect;tabmenu;menu|Tabs"
+  chk "WinSCP's, in its order" "ghas 'tabmenu. Close Tab, Duplicate Tab, Rename Tab, Color(.*), Disconnect Session, Save Session as Site, Server/Protocol Information, Generate Session URL/Code, New Tab, Sites(tb1), \\*Tabs\$'"
+  chk "...disconnected: Reconnect in its place" "ghas 'Color(.*), Reconnect Session, Save Session as Site, '"
+  sclean
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 

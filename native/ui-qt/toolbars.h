@@ -64,7 +64,7 @@ private:
   void addItem(Item item);
 
   QString FKey;
-  QList<Bar> FBars; QList<Row> FRows; QStringList FHidden; QList<QPointer<QAbstractButton>> FSized; bool FLoaded = false; QList<QToolBar *> FLines;
+  QList<Bar> FBars; QList<Row> FRows; QStringList FHidden; QList<QPointer<QAbstractButton>> FSized; bool FLoaded = false; QList<QToolBar *> FLines; bool FPlaced = false;
 };
 
 #endif

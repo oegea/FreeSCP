@@ -115,7 +115,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   WinSCP falls back to a second shell session (we open one for custom commands only) or a local temporary copy.
 - ✅ Custom commands (2026-12-28): remote and local, WinSCP's patterns and default list, prompts, results,
   Enter... / Last, keyboard shortcuts, Preferences > Commands. Not there: extensions (`.WinSCPextension`),
-  the custom commands toolbar, stopping a remote command while it runs.
+  stopping a remote command while it runs.
 - ✅ Internal editor: encodings detected (UTF-8 / BOM / UTF-16 / ISO-8859-1), and the Encoding button with WinSCP's two (read again and
   saved in it). As in WinSCP, a file is not converted from one to the other.
 - ✅ Editor list (0.6.0): Preferences > Editors as in WinSCP - internal editor, an external editor's
@@ -125,7 +125,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 
 ## UI / polish
 - ✅ Theme (automatic, light, dark), fonts of the panels and the editor (2026-12-29).
-- 🟡 Toolbars: WinSCP's arrangement, own icons; not configurable, no bookmark bar.
+- ✅ Toolbars: WinSCP's arrangement, own icons; shown and hidden with their buttons, three icon sizes, text labels. Not there: dragging them
+  to another place (nor *Lock Toolbars*). WinSCP has no command that resets them, either.
 - 🟡 Free space: in Server and Protocol Information (SFTP, WebDAV); not in the status bar.
 - ⬜ Full Preferences (WinSCP has ~15 pages: Storage, Logging, Integration, Editors list, presets…).
 - ✅ Reconnect (0.6.0): WinSCP's error with "Reconnect" pressed by itself, Preferences > Endurance

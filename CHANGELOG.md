@@ -40,6 +40,10 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - **Queue**: the files of an item (*File List*), *Once Empty* (disconnect, sleep, shut down - with a minute to cancel it), *Show / Hide when
   Empty / Hide*.
 - **Bookmarks of a site** besides the shared ones, and **location profiles**: a local and a remote directory that are opened together.
+- **Toolbars** can be shown and hidden, and so can each of their buttons (Options > Toolbars, Left Panel, Right Panel, or a right-click on a
+  toolbar > Customize Toolbar); *Toolbar Icons Size* (normal, large, very large) and *Show Selective Text Labels*. New ones, off at first:
+  Sessions and Tabs, Sort, Custom Commands, Update. The tabs, the status bars and the queue's toolbar can be hidden, too.
+- Queue > *Reset Columns Layout*.
 - Internal editor: the **Encoding** button reads the file again as UTF-8 or ISO-8859-1 and saves it so. It asks when there are changes, and a file
   that is no text in that encoding stays as it was.
 - **A search box in Preferences** and in Advanced Site Settings, as in WinSCP: it lists where the text is, leaves only those pages in the tree
@@ -87,6 +91,7 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   (Ctrl+Alt+C); for the URL there is *Generate File URL*.
 - Sorting by size or date begins with the largest and the newest, as in WinSCP.
 - The directory tree of a panel follows the panel, lists a folder when it is opened, and takes files dropped on its folders.
+- *Hot Keys Toolbar* is in Options > Toolbars now, as in WinSCP.
 - With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
 
 ### Fixed

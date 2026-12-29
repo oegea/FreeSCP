@@ -445,7 +445,7 @@ int main(int argc, char ** argv)
   auto * queueWidget = new QWidget;
   auto * queueLay = new QVBoxLayout(queueWidget);
   queueLay->setContentsMargins(0, 0, 0, 0); queueLay->setSpacing(2);
-  auto * queueBtns = new QHBoxLayout; queueBtns->setContentsMargins(3, 2, 3, 0);
+  auto * queueBar = new QWidget; auto * queueBtns = new QHBoxLayout(queueBar); queueBtns->setContentsMargins(3, 2, 3, 0); queueBtns->setSpacing(2);
   // icons only, in WinSCP's order
   auto queueButton = [&](const char * icon, const char * text) {
     auto * b = new QToolButton; b->setIcon(appIcon(icon)); b->setIconSize(QSize(16, 16)); b->setText(text); b->setToolTip(text);
@@ -474,12 +474,13 @@ int main(int argc, char ** argv)
   queueView->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
   queueView->setEditTriggers(QAbstractItemView::NoEditTriggers);
   queueView->horizontalHeader()->setStretchLastSection(true);
-  { const int w[] = { 80, 250, 250, 90, 80, 80 }; for (int i = 0; i < 6; ++i) queueView->setColumnWidth(i, w[i]); }
+  auto resetQueueColumns = [queueView] { const int w[] = { 80, 250, 250, 90, 80, 80 }; for (int i = 0; i < 6; ++i) queueView->setColumnWidth(i, w[i]); };
+  resetQueueColumns();
   // WinSCP's File List: the files of the item in focus
   auto * queueFiles = new QTreeWidget; queueFiles->setHeaderHidden(true); queueFiles->setRootIsDecorated(false); queueFiles->setUniformRowHeights(true); queueFiles->setFont(denseFont(queueFiles->font()));
   auto * queueSplit = new QSplitter(Qt::Vertical); queueSplit->addWidget(queueView); queueSplit->addWidget(queueFiles); queueSplit->setSizes({ 160, 90 });
   queueFiles->setVisible(QSettings().value("queue/fileList", false).toBool());
-  queueLay->addLayout(queueBtns); queueLay->addWidget(queueSplit);
+  queueLay->addWidget(queueBar); queueBar->setVisible(QSettings().value("queue/toolbar", true).toBool()); queueLay->addWidget(queueSplit);
   queueDock->setWidget(queueWidget);
   window.addDockWidget(Qt::BottomDockWidgetArea, queueDock);
   queueDock->setVisible(gUi.queueView == UiOptions::QueueShow);
@@ -2018,7 +2019,7 @@ int main(int argc, char ** argv)
     for (int i = OnceIdle; i <= OnceShutDown; ++i)
     { QAction * a = m->addAction(onceNames[i], [i] { onceEmpty = i; }); a->setCheckable(true); a->setChecked(onceEmpty == i); a->setEnabled(anythingQueued()); }
   };
-  auto fillQueueOptions = [&, queueFiles, setQueueFiles, fillOnceEmpty](QMenu * m, bool once) {
+  auto fillQueueOptions = [&, resetQueueColumns, queueBar, queueFiles, setQueueFiles, fillOnceEmpty](QMenu * m, bool once) {
     m->clear();
     static const char * const modes[] = { "&Show", "Hide when &Empty", "&Hide" };
     for (int i = 0; i < 3; ++i)
@@ -2029,7 +2030,9 @@ int main(int argc, char ** argv)
       a->setCheckable(true); a->setChecked(gUi.queueView == i);
     }
     m->addSeparator();
+    QAction * t = m->addAction("&Toolbar", [queueBar] { const bool on = queueBar->isHidden(); queueBar->setVisible(on); QSettings().setValue("queue/toolbar", on); }); t->setCheckable(true); t->setChecked(!queueBar->isHidden());
     QAction * f = m->addAction("&File List", [setQueueFiles, queueFiles] { setQueueFiles(queueFiles->isHidden()); }); f->setCheckable(true); f->setChecked(!queueFiles->isHidden());
+    m->addSeparator(); m->addAction("&Reset Columns Layout", resetQueueColumns);
     if (!once) return;
     m->addSeparator();
     QMenu * o = m->addMenu("Once &Empty"); fillOnceEmpty(o); o->setEnabled(o->actions().value(0)->isEnabled());
@@ -3687,17 +3690,21 @@ int main(int argc, char ** argv)
     a = m->addAction("Status &Bar", [pn, side] { const bool on = pn->statusRow()->isHidden(); pn->statusRow()->setVisible(on); QSettings().setValue("view/commander/" + side + "statusBar", on); });
     a->setCheckable(true); a->setChecked(!pn->statusRow()->isHidden());
   };
+  // WinSCP's SessionsPopup: the menu of a tab
+  auto fillTabPopup = [&](QMenu * m) {
+    fillTabMenu(m);
+    m->addSeparator();
+    m->addAction(appIcon("newtab"), "&New Tab\xE2\x80\xA6\tCtrl+N", doConnect);
+    auto * sites = m->addMenu(appIcon("folder"), "Si&tes"); fillSitesMenu(sites, QString()); sites->setEnabled(!sites->isEmpty());
+    m->addSeparator(); m->addAction(actTabs);
+  };
   tabBar->setContextMenuPolicy(Qt::CustomContextMenu);
   QObject::connect(tabBar, &QWidget::customContextMenuRequested, &window, [&](const QPoint & at) {
     const int i = tabBar->tabAt(at);
     if (i < 0 || busy()) return;
     if (i != tabBar->currentIndex()) tabBar->setCurrentIndex(i);
     if (tabBar->currentIndex() != i || QApplication::activeModalWidget() != nullptr) return;
-    QMenu m; fillTabMenu(&m);
-    m.addSeparator();
-    m.addAction(appIcon("newtab"), "&New Tab\xE2\x80\xA6\tCtrl+N", doConnect);
-    fillSitesMenu(m.addMenu(appIcon("folder"), "Si&tes"), QString());
-    m.addSeparator(); m.addAction(actTabs);
+    QMenu m; fillTabPopup(&m);
     m.exec(tabBar->mapToGlobal(at));
   });
   QAction * actPrefs = nullptr;
@@ -4261,7 +4268,15 @@ int main(int argc, char ** argv)
     for (FilePanel * pn : { left, right }) if (!explorer && (row == pn->navigationRow() || row == pn->fileRow())) { m->clear(); fillPanelBars(m, pn); m->addSeparator(); bars.fillMenu(m, {}); bars.fillButtons(m->addMenu("&Customize Toolbar"), row); return; }
     m->addAction(actTabs); m->addAction(actStatusBar);
   };
-  bars.onChanged = [&] { if (!explorer) window.setMinimumWidth(qMax(960, tb->isHidden() ? 0 : tb->sizeHint().width() + 16)); };
+  bars.onChanged = [&] {
+    if (explorer) return;                       // (what does not fit is behind the arrow at the end of a toolbar)
+    int panels = 0;
+    // with larger icons the buttons above the panels need more room than they had, or their texts are cut off
+    if (gUi.toolbarSize > 0)
+      for (FilePanel * pn : { left, right })
+        panels += qMax(pn->fileRow()->isHidden() ? 0 : pn->fileRow()->sizeHint().width(), pn->navigationRow()->isHidden() ? 0 : pn->navigationRow()->sizeHint().width() - pn->addressBox()->sizeHint().width() + 90) + 4;
+    window.setMinimumWidth(qMax(960, qMax(panels, tb->isHidden() ? 0 : tb->sizeHint().width() + 16)));
+  };
   bars.apply();
   auto refreshButtons = [&] {
     for (const auto & u : usable) u.first->setEnabled(u.second());
@@ -4582,10 +4597,25 @@ int main(int argc, char ** argv)
     QEventLoop l2; QTimer::singleShot(150, &l2, &QEventLoop::quit); l2.exec();   // let the queued completion handlers run
   };
   uiCmd["shot"] = [&](const QStringList & a) { window.grab().save(a.value(0)); };
+  std::function<QString(QMenu *)> menuText = [&](QMenu * m) {      // "*" = marked, "-" = disabled
+    emit m->aboutToShow();
+    QStringList out;
+    for (QAction * x : m->actions()) if (!x->isSeparator())
+      out << (x->isEnabled() ? "" : "-") + QString(x->isChecked() ? "*" : "") + QString(x->text()).section('\t', 0, 0).remove('&').remove(QChar(0x2026)) + (x->menu() ? "(" + menuText(x->menu()) + ")" : QString());
+    return out.join(", ");
+  };
   // bars : the toolbars, their buttons as they can be seen ("-" = disabled)   bar|<toolbar>|0 / 1   barbutton|<toolbar>|<button>|0 / 1   barmenu|left / right : the menu of a panel's toolbar
   uiCmd["bars"] = [&, refreshButtons](const QStringList &) { refreshButtons(); fprintf(stdout, "[bars] %s\n[barsend]\n", bars.describe().toUtf8().constData()); fflush(stdout); };
   uiCmd["bar"] = [&](const QStringList & a) { bars.setShown(a.value(0), a.value(1) != "0"); };
   uiCmd["barbutton"] = [&](const QStringList & a) { bars.setButtonShown(a.value(0), a.value(1), a.value(2) != "0"); };
+  // barmenu|<text of a button> : the context menu of the toolbar it is in
+  uiCmd["barmenu"] = [&](const QStringList & a) {
+    QWidget * row = nullptr;
+    for (QToolBar * t : window.findChildren<QToolBar *>()) for (QAction * x : t->actions()) if (!t->isHidden() && x->text() == a.value(0)) row = t;
+    if (a.value(0) == "left" || a.value(0) == "right") row = (a[0] == "left" ? left : right)->fileRow();
+    if (row == nullptr) { fprintf(stdout, "[barmenu] no\n"); fflush(stdout); return; }
+    QMenu m; bars.fillContextMenu(&m, row); fprintf(stdout, "[barmenu] %s\n", menuText(&m).toUtf8().constData()); fflush(stdout);
+  };
   // barpress|<text of the button> : one of the toolbars' (not of the panels')
   uiCmd["barpress"] = [&, refreshButtons](const QStringList & a) {
     refreshButtons();
@@ -4810,13 +4840,6 @@ int main(int argc, char ** argv)
   // --- commands of the panels' menus ---   sortby|left|size[|asc / desc]   columnset|left|ext|1   columnmenu|left|<column>  : what the menus offer
   static const QHash<QString, FilePanel::Column> columnNames { { "name", FilePanel::ColName }, { "ext", FilePanel::ColExt }, { "size", FilePanel::ColSize }, { "type", FilePanel::ColType }, { "changed", FilePanel::ColChanged },
     { "rights", FilePanel::ColRights }, { "owner", FilePanel::ColOwner }, { "group", FilePanel::ColGroup }, { "link", FilePanel::ColLinkTarget } };
-  std::function<QString(QMenu *)> menuText = [&](QMenu * m) {      // "*" = marked, "-" = disabled
-    emit m->aboutToShow();
-    QStringList out;
-    for (QAction * x : m->actions()) if (!x->isSeparator())
-      out << (x->isEnabled() ? "" : "-") + QString(x->isChecked() ? "*" : "") + QString(x->text()).section('\t', 0, 0).remove('&').remove(QChar(0x2026)) + (x->menu() ? "(" + menuText(x->menu()) + ")" : QString());
-    return out.join(", ");
-  };
   uiCmd["sortby"] = [&](const QStringList & a) {
     const FilePanel::Column c = columnNames.value(a.value(1));
     if (a.size() > 2) side(a.value(0))->setSort(c, a.value(2) != "desc"); else side(a.value(0))->sortBy(c);
@@ -4897,6 +4920,11 @@ int main(int argc, char ** argv)
     showQueueFiles();
     QStringList out; for (int i = 0; i < queueFiles->topLevelItemCount(); ++i) out << queueFiles->topLevelItem(i)->text(0);
     fprintf(stdout, "[queuefiles] visible=%d <%s>\n", queueFiles->isHidden() ? 0 : 1, out.join(" , ").toUtf8().constData()); fflush(stdout); };
+  // queuecolumns[|<column>|<width>]
+  uiCmd["queuecolumns"] = [&, queueBar](const QStringList & a) {
+    if (a.size() > 1) queueView->setColumnWidth(a[0].toInt(), a[1].toInt());
+    QStringList w; for (int i = 0; i < 6; ++i) w << QString::number(queueView->columnWidth(i));
+    fprintf(stdout, "[queuecolumns] %s toolbar=%d\n", w.join(",").toUtf8().constData(), queueBar->isHidden() ? 0 : 1); fflush(stdout); };
   uiCmd["queueshown"] = [&](const QStringList &) { fprintf(stdout, "[queueshown] %d\n", queueDock->isHidden() ? 0 : 1); fflush(stdout); };
   uiCmd["profiles"] = [&](const QStringList & a) {    // profiles[|site] : folder/name=local,remote
     QStringList out; for (const locations::Profile & p : locations::profiles(a.value(0) == "site" ? siteKey() : QString())) out << p.folder + "/" + p.name + "=" + p.local + "," + p.remote;
@@ -5108,6 +5136,10 @@ int main(int argc, char ** argv)
     fprintf(stdout, "[agent] socket=<%s> available=%d\n", engine::agentSocket().c_str(), engine::agentAvailable() ? 1 : 0); fflush(stdout);
   };
   // --- tabs, workspaces ---
+  uiCmd["tabmenu"] = [&](const QStringList & a) {     // tabmenu[|<file>] : the menu of the tab shown
+    QMenu m; fillTabPopup(&m); fprintf(stdout, "[tabmenu] %s\n", menuText(&m).toUtf8().constData()); fflush(stdout);
+    if (!a.isEmpty()) { m.popup(QPoint(0, 0)); QApplication::processEvents(); m.grab().save(a[0]); m.close(); }
+  };
   uiCmd["tabnames"] = [&](const QStringList &) {
     QStringList out;
     for (int i = 0; i < tabBar->count(); ++i)
