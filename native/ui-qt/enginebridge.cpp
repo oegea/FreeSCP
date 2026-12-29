@@ -576,7 +576,18 @@ void ConfigureSiteOptions(TSessionData * d, const engine::ConnectOptions & o)
   d->TimeDifference = TDateTime(double(std::max(-26 * 60, std::min(26 * 60, o.timeOffset))) / (24 * 60));
   d->TimeDifferenceAuto = o.timeOffsetAuto;
   d->DSTMode = o.dstWin ? dstmWin : dstmUnix;
+  d->FtpAccount = FromU8(o.ftpAccount);
+  d->PostLoginCommands = FromU8(o.ftpPostLogin);
+  d->FtpListAll = AutoSwitch(o.ftpListAll);
   d->FtpUseMlsd = AutoSwitch(o.ftpMlsd);
+  d->FtpForcePasvIp = AutoSwitch(o.ftpForcePasvIp);
+  d->FtpHost = AutoSwitch(o.ftpHost);
+  d->AddressFamily = (o.ipVersion == 1) ? afIPv4 : (o.ipVersion == 2) ? afIPv6 : afAuto;
+  if (!o.bufferOpt) { d->SendBuf = 0; d->SshSimple = false; }
+  if (!o.proxyTelnetCommand.empty()) d->ProxyTelnetCommand = FromU8(o.proxyTelnetCommand);
+  d->ProxyLocalCommand = FromU8(o.proxyLocalCommand);
+  d->ProxyLocalhost = o.proxyLocalhost;
+  d->ProxyDNS = AutoSwitch(o.proxyDns);
   d->UpdateDirectories = o.rememberDir; d->SynchronizeBrowsing = o.syncBrowsing;     // (the interface's business)
   // The cache is only ever used for going to another directory (listRemoteDir): a panel refreshed after an
   // upload showed the directory without the file.
@@ -604,6 +615,8 @@ void NoCaches(TSessionData * d)
 void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, std::vector<std::string> & temps)
 {
   using engine::Protocol;
+  // the last line of defence: connect() has asked
+  if (o.commandsUnseen && !engine::siteCommands(o).empty()) throw Exception(L"The commands of this imported site have not been confirmed.");
   d->Default();
   d->HostName = FromU8(o.host);
   d->PortNumber = o.port;
@@ -656,9 +669,9 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
       d->TunnelPassword = FromU8(o.tunnelPassword);
     }
   }
-  if (o.proxyMethod != 0 && !o.proxyHost.empty())
+  if (o.proxyMethod != 0 && (!o.proxyHost.empty() || o.proxyMethod == 5))
   {
-    d->ProxyMethod = (o.proxyMethod == 1) ? pmSocks4 : (o.proxyMethod == 2) ? pmSocks5 : pmHTTP;
+    d->ProxyMethod = (o.proxyMethod == 1) ? pmSocks4 : (o.proxyMethod == 2) ? pmSocks5 : (o.proxyMethod == 4) ? pmTelnet : (o.proxyMethod == 5) ? pmCmd : pmHTTP;
     d->ProxyHost = FromU8(o.proxyHost);
     d->ProxyPort = o.proxyPort;
     d->ProxyUsername = FromU8(o.proxyUser);
@@ -943,8 +956,33 @@ TerminalKey terminalKeyFile(const std::string & keyFile, const std::string & pas
 // Set by reconnect() around its connect(): the keys the lost session had verified.
 const ConnParams * g_reconnectPin = nullptr;
 
-ConnectResult connect(const ConnectOptions & o)
+// The commands an imported site brings along are run only after the user has seen them. False: they are not.
+namespace { bool ConfirmCommands(ConnectOptions & o, ConnectResult & r)
 {
+  const std::vector<std::string> commands = siteCommands(o);
+  if (o.commandsUnseen && !commands.empty())
+  {
+    LogLine("connect: imported site with " + std::to_string(commands.size()) + " command(s) not confirmed yet");
+    if (!g_queryCb || g_uiInside || (std::this_thread::get_id() != g_queryThread))
+    { r.error = "This site was imported with commands that have not been confirmed yet."; return false; }
+    ServerQuery q;
+    q.careful = true;
+    q.mainInstruction = "Do you want to run the commands of this imported site?";
+    q.message = "Connecting to " + o.host + " runs the following. Continue only if you know what it does.\n";
+    for (const std::string & c : commands) q.message += "\n" + c;
+    q.buttons = { "Connect", "Cancel" }; q.cancelIndex = 1;
+    int answer;
+    { UiInside Inside; answer = g_queryCb(q); }
+    LogLine(std::string("  commands: ") + (answer == 0 ? "confirmed" : "refused"));
+    if (answer != 0) { r.cancelled = true; r.error = "The connection was cancelled."; return false; }
+  }
+  o.commandsUnseen = false;
+  return true;
+} }
+
+ConnectResult connect(const ConnectOptions & requested)
+{
+  ConnectOptions o = requested;
   LogLine("connect(" + o.user + "@" + o.host + ":" + std::to_string(o.port) + " proto=" + std::to_string((int)o.protocol) +
           " key=" + (o.keyFile.empty() ? "no" : "yes") + " agent=" + (!o.useAgent ? "off" : agent_exists() ? "yes" : "none") + (o.tunnel ? " tunnel=" + o.tunnelUser + "@" + o.tunnelHost + ":" + std::to_string(o.tunnelPort) : std::string()) +
           (o.proxyMethod ? " proxy=" + std::to_string(o.proxyMethod) + ":" + o.proxyHost + ":" + std::to_string(o.proxyPort) : std::string()) + ") ...");
@@ -952,7 +990,12 @@ ConnectResult connect(const ConnectOptions & o)
   ConnectResult r;
   if (o.host.empty()) { r.error = "Host name is empty."; LogLine("  connect: empty host"); return r; }   // engine produces a garbage message for an empty host
   if (o.tunnel && o.tunnelHost.empty()) { r.error = "SSH tunnel host name is empty."; return r; }
-  if (o.proxyMethod != 0 && o.proxyHost.empty()) { r.error = "Proxy host name is empty."; return r; }
+  if (o.proxyMethod != 0 && o.proxyMethod != 5 && o.proxyHost.empty()) { r.error = "Proxy host name is empty."; return r; }
+  if (o.proxyMethod == 5 && o.proxyLocalCommand.empty()) { r.error = "The local proxy command is empty."; return r; }
+  // (never past the proxy because it cannot be used)
+  if (o.proxyMethod > 3 && !o.tunnel && o.protocol != Protocol::Sftp && o.protocol != Protocol::Scp)
+  { r.error = "Telnet and local proxies are supported for SFTP and SCP only."; return r; }
+  if (!ConfirmCommands(o, r)) return r;
   const int before = g_active;
   try
   {
@@ -1642,6 +1685,44 @@ bool remoteMakeDir(const std::string & nameUtf8, std::string * error)
   // Prefer the message the error-query captured (e.g. "Permission denied") over a bare EAbort.
   catch (Exception & E) { if (error) *error = g_lastTransferError.empty() ? ExceptionToU8(E) : g_lastTransferError; return false; }
   catch (...) { if (error) *error = g_lastTransferError.empty() ? "unknown error" : g_lastTransferError; return false; }
+}
+
+std::string localProxyCommand(const ConnectOptions & o, bool hidePassword)
+{
+  // as PuTTY's format_connection_setup_command
+  const struct { const char * name; std::string value; } patterns[] = {
+    { "host", o.tunnel ? o.tunnelHost : o.host }, { "port", std::to_string(o.tunnel ? o.tunnelPort : o.port) }, { "user", o.proxyUser },
+    { "pass", hidePassword ? "***" : o.proxyPassword }, { "proxyhost", o.proxyHost }, { "proxyport", std::to_string(o.proxyPort) } };
+  const std::string & c = o.proxyLocalCommand;
+  std::string r;
+  for (size_t i = 0; i < c.size(); )
+  {
+    if (c[i] == '%' && i + 1 < c.size())
+    {
+      if (c[i + 1] == '%') { r += '%'; i += 2; continue; }
+      bool found = false;
+      for (const auto & p : patterns)
+        if (strncasecmp(c.c_str() + i + 1, p.name, strlen(p.name)) == 0) { r += p.value; i += 1 + strlen(p.name); found = true; break; }
+      if (found) continue;
+    }
+    else if (c[i] == '\\' && i + 1 < c.size() && strchr("\\%rnt", c[i + 1]) != nullptr)
+    { const char e = c[i + 1]; r += (e == 'r') ? '\r' : (e == 'n') ? '\n' : (e == 't') ? '\t' : e; i += 2; continue; }
+    r += c[i++];
+  }
+  return r;
+}
+
+std::vector<std::string> siteCommands(const ConnectOptions & o)
+{
+  const ConnectOptions defaults;
+  std::vector<std::string> r;
+  if (o.proxyMethod == 5 && !o.proxyLocalCommand.empty()) r.push_back("On this computer (local proxy command): " + localProxyCommand(o, true));
+  if (o.proxyMethod == 4 && o.proxyTelnetCommand != defaults.proxyTelnetCommand) r.push_back("Sent to the proxy (Telnet command): " + o.proxyTelnetCommand);
+  std::string line;
+  for (char ch : o.ftpPostLogin + "\n")
+    if (ch != '\n' && ch != '\r') line += ch;
+    else if (!line.empty()) { r.push_back("On the server (post login command): " + line); line.clear(); }
+  return r;
 }
 
 bool setSiteOption(SiteOptions & o, const std::string & key, const std::string & value)
@@ -3220,7 +3301,10 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
   }
   if (d->ProxyMethod != ::pmNone)
   {
-    o.proxyMethod = (d->ProxyMethod == pmSocks4) ? 1 : (d->ProxyMethod == pmSocks5) ? 2 : (d->ProxyMethod == pmHTTP) ? 3 : 0;
+    o.proxyMethod = (d->ProxyMethod == pmSocks4) ? 1 : (d->ProxyMethod == pmSocks5) ? 2 : (d->ProxyMethod == pmHTTP) ? 3
+                  : (d->ProxyMethod == pmTelnet && ssh) ? 4 : (d->ProxyMethod == pmCmd && ssh) ? 5 : 0;
+    o.proxyTelnetCommand = ToU8(d->ProxyTelnetCommand);
+    if (o.proxyMethod == 5) o.proxyLocalCommand = ToU8(d->ProxyLocalCommand);
     if (o.proxyMethod == 0) warn("Its proxy type is not supported: the proxy was not imported.");
     else
     {
@@ -3228,6 +3312,7 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
       o.proxyPassword = secret([&] { return d->ProxyPassword; }, o.proxyUser + o.proxyHost);
     }
   }
+  if (d->FtpProxyLogonType != 0) warn("Its FTP proxy type is not supported: the proxy was not imported.");
   o.remoteDir = ToU8(d->RemoteDirectory);
   // a Windows path means nothing here
   if (const std::string l = ToU8(d->LocalDirectory); !l.empty() && l[0] == '/') o.localDir = l;
@@ -3239,7 +3324,13 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
   o.timeOffset = TimeToMinutes(d->TimeDifference);
   o.timeOffsetAuto = d->TimeDifferenceAuto;
   o.dstWin = (d->DSTMode == dstmWin);
-  o.ftpMlsd = FromAutoSwitch(d->FtpUseMlsd);
+  o.ftpAccount = ToU8(d->FtpAccount); o.ftpPostLogin = ToU8(d->PostLoginCommands);
+  while (!o.ftpPostLogin.empty() && (o.ftpPostLogin.back() == '\n' || o.ftpPostLogin.back() == '\r')) o.ftpPostLogin.pop_back();
+  o.ftpListAll = FromAutoSwitch(d->FtpListAll); o.ftpMlsd = FromAutoSwitch(d->FtpUseMlsd);
+  o.ftpForcePasvIp = FromAutoSwitch(d->FtpForcePasvIp); o.ftpHost = FromAutoSwitch(d->FtpHost);
+  o.ipVersion = (d->AddressFamily == afIPv4) ? 1 : (d->AddressFamily == afIPv6) ? 2 : 0;
+  o.bufferOpt = (d->SendBuf > 0) && d->SshSimple;
+  o.proxyLocalhost = d->ProxyLocalhost; o.proxyDns = FromAutoSwitch(d->ProxyDNS);
   o.rememberDir = d->UpdateDirectories; o.syncBrowsing = d->SynchronizeBrowsing;
   o.cacheDirs = d->CacheDirectories; o.cacheDirChanges = d->CacheDirectoryChanges; o.cachePermanent = d->PreserveDirectoryChanges;
   o.resolveLinks = d->ResolveSymlinks; o.followLinks = d->FollowDirectorySymlinks;
@@ -3280,9 +3371,15 @@ std::vector<ImportedSite> PuttySites(const std::string & dir)
     o.useAgent = num("TryAgent", 1) != 0;
     o.agentForward = num("AgentFwd", 0) != 0;
     const int proxy = num("ProxyMethod", 0);
-    if (proxy >= 1 && proxy <= 3)
-    { o.proxyMethod = proxy; o.proxyHost = v["ProxyHost"]; o.proxyPort = num("ProxyPort", 80); o.proxyUser = v["ProxyUsername"]; o.proxyPassword = v["ProxyPassword"]; }
+    if (proxy >= 1 && proxy <= 5)
+    {
+      if (proxy == 4 && !v["ProxyTelnetCommand"].empty()) o.proxyTelnetCommand = v["ProxyTelnetCommand"];
+      if (proxy == 5) o.proxyLocalCommand = v["ProxyTelnetCommand"];
+      if (const int dns = num("ProxyDNS", 1); dns != 1) o.proxyDns = (dns == 2) ? 1 : 2;          // 0 = no, 1 = auto, 2 = yes
+      o.proxyLocalhost = num("ProxyLocalhost", 0) != 0;
+      o.proxyMethod = proxy; o.proxyHost = v["ProxyHost"]; o.proxyPort = num("ProxyPort", 80); o.proxyUser = v["ProxyUsername"]; o.proxyPassword = v["ProxyPassword"]; }
     else if (proxy != 0) s.warning += std::string(s.warning.empty() ? "" : "\n") + "Its proxy type is not supported: the proxy was not imported.";
+    if (const int family = num("AddressFamily", 0); family == 1 || family == 2) o.ipVersion = family;
     if (const int secs = num("PingIntervalSecs", 0) + 60 * num("PingInterval", 0); secs > 0) { o.pingType = 1; o.pingInterval = std::min(3600, secs); }
     r.push_back(s);
   }
@@ -3338,6 +3435,13 @@ std::vector<ImportedSite> importSites(SiteSource source, const std::string & fil
   }
   catch (Exception & E) { r.clear(); Error = FromU8(ExceptionToU8(E)); }
   catch (...) { r.clear(); Error = L"The sites could not be read."; }
+  for (ImportedSite & s : r)
+    if (const std::vector<std::string> commands = siteCommands(s.o); !commands.empty())
+    {
+      s.o.commandsUnseen = true;
+      s.warning += std::string(s.warning.empty() ? "" : "\n") + "It runs commands when it connects (you are asked before the first time):";
+      for (const std::string & c : commands) s.warning += "\n  " + c;
+    }
   std::sort(r.begin(), r.end(), [](const ImportedSite & a, const ImportedSite & b) { return a.name < b.name; });
   if (error) *error = r.empty() ? ToU8(RemoveMainInstructionsTag(Error)) : std::string();
   return r;

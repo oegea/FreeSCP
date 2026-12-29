@@ -30,7 +30,7 @@
 namespace {
 
 bool isSsh(engine::Protocol p) { return p == engine::Protocol::Sftp || p == engine::Protocol::Scp; }
-int defaultProxyPort(int method) { return (method == 3) ? 80 : 1080; }
+int defaultProxyPort(int method) { return (method == 3) ? 80 : (method == 4) ? 23 : 1080; }
 
 // A small "file path + browse" row.
 QWidget * keyRow(QWidget * dlg, QLineEdit * edit)
@@ -142,7 +142,10 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
                               "be transferred (typically SCP, or FTP servers that do not announce UTF-8).");
   utfHint->setWordWrap(true); utfHint->setStyleSheet("color: gray;");
   auto * conBox = new QGroupBox("Connection"); auto * conBoxLay = new QVBoxLayout(conBox);
+  auto * cbBuffer = new QCheckBox("Optimize connection &buffer size"); cbBuffer->setObjectName("bufferOpt"); cbBuffer->setChecked(o.bufferOpt);
+  cbBuffer->setEnabled(o.protocol != engine::Protocol::WebDav);
   conBoxLay->addWidget(cbPassive); conHint->hide(); cbPassive->setToolTip(conHint->text()); conHint->setParent(conBox);
+  conBoxLay->addWidget(cbBuffer);
   conLay->addWidget(conBox);
   // WinSCP: these two on the page Environment
   auto * envBox = new QGroupBox("Server environment"); auto * envGrid = new QGridLayout(envBox);
@@ -192,7 +195,16 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   syncKa();
   QObject::connect(kaOff, &QRadioButton::toggled, &d, syncKa);
   kaBox->setVisible(keepalives);
-  conLay->addSpacing(8); conLay->addWidget(toBox); conLay->addWidget(kaBox); conLay->addStretch(1);
+  auto * ipBox = new QGroupBox("Internet protocol version"); auto * ipRow = new QHBoxLayout(ipBox);
+  static const struct { const char * text, * name; } kVersions[] = { { "A&uto", "ipAuto" }, { "IPv&4", "ipv4" }, { "IPv&6", "ipv6" } };
+  QRadioButton * ipBtn[3];
+  for (int i = 0; i < 3; ++i) { ipBtn[i] = new QRadioButton(kVersions[i].text); ipBtn[i]->setObjectName(kVersions[i].name); ipRow->addWidget(ipBtn[i]); }
+  ipRow->addStretch(1);
+  ipBtn[qBound(0, o.ipVersion, 2)]->setChecked(true);
+  ipBox->setEnabled(isSsh(o.protocol) || o.protocol == engine::Protocol::Ftp);
+  if (ftp)      // (WinSCP turns off Auto instead: the engine makes no difference between the two)
+  { ipBtn[2]->setEnabled(false); ipBtn[2]->setToolTip("With FTP, Auto uses IPv6 where the server has it."); }
+  conLay->addSpacing(8); conLay->addWidget(toBox); conLay->addWidget(kaBox); conLay->addWidget(ipBox); conLay->addStretch(1);
   tabs->addPage(conTab, "Connection");
 
   //--- Proxy ---
@@ -205,28 +217,55 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
     g->addWidget(u, row + 3, 0, 1, 2); g->addWidget(pw, row + 3, 2, 1, 2);
     for (int c = 0; c < 4; ++c) g->setColumnStretch(c, 1);
   };
+  auto * tnOn = new QCheckBox("&Connect through SSH tunnel"); tnOn->setObjectName("tunnel");
+  tnOn->setChecked(o.tunnel);
+  auto tnIsOn = [tnOn] { return tnOn->isChecked(); };
   auto * pxTab = new QWidget; auto * pxLay = new QVBoxLayout(pxTab);
   auto * pxBox = new QGroupBox("Proxy"); auto * pxGrid = new QGridLayout(pxBox); pxLay->addWidget(pxBox);
-  auto * pxType = new QComboBox; pxType->addItems({ "None", "SOCKS4", "SOCKS5", "HTTP" });
-  pxType->setCurrentIndex(qBound(0, o.proxyMethod, 3));
-  auto * pxHost = new QLineEdit(u8(o.proxyHost));
-  auto * pxPort = new QSpinBox; pxPort->setRange(1, 65535);
+  auto * pxType = new QComboBox; pxType->setObjectName("proxyType");
+  // Telnet and Local for SSH connections only: SFTP, SCP and the tunnel of any session
+  pxType->addItems({ "None", "SOCKS4", "SOCKS5", "HTTP" });
+  if (isSsh(o.protocol) || o.tunnel || o.proxyMethod > 3) pxType->addItems({ "Telnet", "Local" });
+  pxType->setCurrentIndex(qBound(0, o.proxyMethod, pxType->count() - 1));
+  auto * pxHost = new QLineEdit(u8(o.proxyHost)); pxHost->setObjectName("proxyHost");
+  auto * pxPort = new QSpinBox; pxPort->setObjectName("proxyPort"); pxPort->setRange(1, 65535);
   pxPort->setValue(o.proxyPort > 0 ? o.proxyPort : defaultProxyPort(o.proxyMethod));
-  auto * pxUser = new QLineEdit(u8(o.proxyUser));
+  auto * pxUser = new QLineEdit(u8(o.proxyUser)); pxUser->setObjectName("proxyUser");
   auto * pxPass = new QLineEdit(u8(o.proxyPassword)); pxPass->setEchoMode(QLineEdit::Password);
   auto * pxTypeLabel = new QLabel("Proxy &type:"); pxTypeLabel->setBuddy(pxType);
   pxGrid->addWidget(pxTypeLabel, 0, 0); pxGrid->addWidget(pxType, 0, 1);
   serverGrid(pxGrid, 1, "Proxy &hostname:", pxHost, pxPort, pxUser, pxPass);
-  auto * pxHint = new QLabel("SFTP and SCP connections to this computer (localhost) are never sent through the proxy.");
-  pxHint->setWordWrap(true); pxHint->setStyleSheet("color: gray;");
-  pxLay->addWidget(pxHint); pxLay->addStretch(1);
+  auto * psBox = new QGroupBox("Proxy settings"); auto * psGrid = new QGridLayout(psBox); psGrid->setColumnStretch(0, 1);
+  const QString patterns = "Patterns:\n\\n for new line\n\\r for carriage return\n\\t for tab\n\\xXX for any hex ascii code\n\\\\ for backslash\n%host expands to hostname\n"
+                           "%port expands to port number\n%user expands to proxy username\n%pass expands to proxy password\n%% for percent sign";
+  auto * psTelnetLabel = new QLabel("Telnet co&mmand:"); auto * psTelnet = new QLineEdit(u8(o.proxyTelnetCommand)); psTelnet->setObjectName("proxyTelnetCommand");
+  auto * psLocalLabel = new QLabel("Local proxy co&mmand:"); auto * psLocal = new QLineEdit(u8(o.proxyLocalCommand)); psLocal->setObjectName("proxyLocalCommand");
+  psTelnetLabel->setBuddy(psTelnet); psLocalLabel->setBuddy(psLocal);
+  psTelnet->setToolTip(patterns); psLocal->setToolTip(patterns + "\n%proxyhost, %proxyport expand to the proxy's hostname and port\n\nRun by /bin/sh; its standard input and output are the connection.");
+  psLocal->setPlaceholderText("nc -X 5 -x %proxyhost:%proxyport %host %port");
+  auto * psLocalhost = new QCheckBox("Co&nsider proxying local host connections"); psLocalhost->setObjectName("proxyLocalhost"); psLocalhost->setChecked(o.proxyLocalhost);
+  auto * psDns = new QComboBox; psDns->setObjectName("proxyDns"); psDns->addItems({ "Auto", "No", "Yes" });
+  psDns->setCurrentIndex(o.proxyDns == 1 ? 2 : o.proxyDns == 2 ? 1 : 0);
+  auto * psDnsLabel = new QLabel("Do &DNS name lookup at proxy end:"); psDnsLabel->setBuddy(psDns);
+  psGrid->addWidget(psTelnetLabel, 0, 0, 1, 2); psGrid->addWidget(psTelnet, 1, 0, 1, 2);
+  psGrid->addWidget(psLocalLabel, 2, 0, 1, 2); psGrid->addWidget(psLocal, 3, 0, 1, 2);
+  psGrid->addWidget(psLocalhost, 4, 0, 1, 2); psGrid->addWidget(psDnsLabel, 5, 0); psGrid->addWidget(psDns, 5, 1);
+  pxLay->addWidget(psBox); pxLay->addStretch(1);
   auto syncProxy = [=] {
-    bool on = pxType->currentIndex() != 0;
-    for (QWidget * w : { (QWidget *)pxHost, (QWidget *)pxPort, (QWidget *)pxUser, (QWidget *)pxPass }) w->setEnabled(on);
+    const int m = pxType->currentIndex();
+    const bool sshWay = isSsh(o.protocol) || tnIsOn();
+    const QString cmd = (m == 5) ? psLocal->text() : psTelnet->text();
+    auto uses = [&](const char * p) { return m > 3 && cmd.contains(p, Qt::CaseInsensitive); };
+    pxHost->setEnabled((m >= 1 && m <= 4) || uses("%proxyhost")); pxPort->setEnabled((m >= 1 && m <= 4) || uses("%proxyport"));
+    pxUser->setEnabled((m == 1 && !ftp) || m == 2 || m == 3 || uses("%user")); pxPass->setEnabled(m == 2 || m == 3 || uses("%pass"));
+    psBox->setVisible(sshWay); psBox->setEnabled(m != 0);
+    psLocal->setVisible(m == 5); psLocalLabel->setVisible(m == 5); psTelnet->setVisible(m != 5); psTelnetLabel->setVisible(m != 5);
+    psTelnet->setEnabled(m == 4); psTelnetLabel->setEnabled(m == 4);
   };
+  QObject::connect(psLocal, &QLineEdit::textChanged, &d, [=] { syncProxy(); }); QObject::connect(psTelnet, &QLineEdit::textChanged, &d, [=] { syncProxy(); });
   QObject::connect(pxType, &QComboBox::currentIndexChanged, &d, [=](int i) {
     // follow the type's usual port unless the user chose their own
-    if (pxPort->value() == 1080 || pxPort->value() == 80) pxPort->setValue(defaultProxyPort(i));
+    if (pxPort->value() == 1080 || pxPort->value() == 80 || pxPort->value() == 23) pxPort->setValue(defaultProxyPort(i));
     syncProxy();
   });
   syncProxy();
@@ -234,8 +273,10 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
 
   //--- SSH tunnel ---
   auto * tnTab = new QWidget; auto * tnLay = new QVBoxLayout(tnTab);
-  auto * tnOn = new QCheckBox("&Connect through SSH tunnel");
-  tnOn->setChecked(o.tunnel);
+  QObject::connect(tnOn, &QCheckBox::toggled, &d, [=](bool on) {
+    if (on && pxType->count() == 4) pxType->addItems({ "Telnet", "Local" });
+    syncProxy();
+  });
   auto * tnHost = new QLineEdit(u8(o.tunnelHost));
   auto * tnPort = new QSpinBox; tnPort->setRange(1, 65535); tnPort->setValue(o.tunnelPort > 0 ? o.tunnelPort : 22);
   auto * tnUser = new QLineEdit(u8(o.tunnelUser));
@@ -380,7 +421,19 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   //--- FTP ---
   Page fp(&onSave);
   auto fpG = fp.group("Protocol options");
+  fpG.edit("&Account:", "ftpAccount", o.ftpAccount, false)->setMinimumWidth(230);
+  auto * fpPost = new QPlainTextEdit(u8(o.ftpPostLogin)); fpPost->setMaximumHeight(90); fpPost->setLineWrapMode(QPlainTextEdit::NoWrap);
+  fpG.field("Post login &commands:", "ftpPostLogin", fpPost, true);
+  onSave << [&o, fpPost] { o.ftpPostLogin = s8(fpPost->toPlainText().trimmed()); };
+  auto * fpList = fpG.autoSwitch("&Support for listing of hidden files:", "ftpListAll", o.ftpListAll);
   auto * fpMlsd = fpG.autoSwitch("Use &MLSD command for directory listing", "ftpMlsd", o.ftpMlsd);
+  auto * fpPasv = fpG.autoSwitch("&Force IP address for passive mode connections:", "ftpForcePasvIp", o.ftpForcePasvIp);
+  fpG.autoSwitch("Use &HOST command to select host on the server", "ftpHost", o.ftpHost);
+  auto syncFtp = [=] {
+    enable(fpList, fpMlsd->currentIndex() == 2);
+    enable(fpPasv, cbPassive->isChecked() && !ipBtn[2]->isChecked()); };
+  QObject::connect(fpMlsd, &QComboBox::currentIndexChanged, &d, syncFtp); QObject::connect(cbPassive, &QCheckBox::toggled, &d, syncFtp);
+  QObject::connect(ipBtn[2], &QRadioButton::toggled, &d, syncFtp); syncFtp();
   fp.lay->addStretch(1);
   tabs->addPage(fp.w, "FTP");
 
@@ -410,7 +463,11 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   outer->addLayout(bottom);
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
-    if (pxType->currentIndex() != 0 && pxHost->text().trimmed().isEmpty())
+    if (pxType->currentIndex() > 3 && !isSsh(o.protocol) && !tnOn->isChecked())
+    { tabs->setCurrentIndex(1); appMessage(&d, "Proxy", "Telnet and local proxies are supported for SFTP and SCP only."); return; }
+    if (pxType->currentIndex() == 5 && psLocal->text().trimmed().isEmpty())
+    { tabs->setCurrentIndex(1); appMessage(&d, "Proxy", "Please enter the local proxy command."); return; }
+    if (pxType->currentIndex() != 0 && pxHost->isEnabled() && pxHost->text().trimmed().isEmpty())
     { tabs->setCurrentIndex(1); appMessage(&d, "Proxy", "Please enter the proxy host name."); return; }
     if (tnOn->isChecked() && tnHost->text().trimmed().isEmpty())
     { tabs->setCurrentIndex(2); appMessage(&d, "Tunnel", "Please enter the host name of the SSH server to tunnel through."); return; }
@@ -424,6 +481,11 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   o.timeOffset = tzHours->value() * 60 + tzMinutes->value();
   o.timeOffsetAuto = tzAuto->isChecked();
   o.dstWin = dstWin->isChecked();
+  o.bufferOpt = cbBuffer->isChecked();
+  o.ipVersion = ipBtn[1]->isChecked() ? 1 : ipBtn[2]->isChecked() ? 2 : 0;
+  o.proxyTelnetCommand = s8(psTelnet->text()); o.proxyLocalCommand = s8(psLocal->text().trimmed());
+  o.proxyLocalhost = psLocalhost->isChecked();
+  o.proxyDns = psDns->currentIndex() == 2 ? 1 : psDns->currentIndex() == 1 ? 2 : 0;
   o.rememberDir = drRemember->isChecked();
   o.syncBrowsing = drSync->isChecked();
   if (o.recyclePath == engine::kDefaultRecyclePath) o.recyclePath.clear();

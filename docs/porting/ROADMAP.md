@@ -55,7 +55,8 @@ brought in line (see ../history/status-log-2026.md).
 
 ## Auth / connection (fidelity gaps)
 - ✅ Time zone offset / DST mode per site.
-- 🟡 Proxy: SOCKS4/5 + HTTP done; Telnet / local-command proxies and "proxy localhost too" not exposed.
+- 🟡 Proxy: SOCKS4/5, HTTP, Telnet and local command (SSH) done. Not there: the FTP proxy types (`USER %user@%host`...), Autodetect; Open Terminal
+  uses the local command only, not the other proxies.
 - 🟡 **ssh-agent**: done (keys of the running agent through `SSH_AUTH_SOCK`, per-site switch, socket setting,
   a `.pub` file picks one key). Agent forwarding per site. Not there: choosing among the agent's keys in a list.
 - ⬜ GSSAPI/Kerberos (engine has it stubbed: NO_GSSAPI).

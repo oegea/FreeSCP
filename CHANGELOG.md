@@ -17,6 +17,12 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - Advanced > Environment > Directories: *Remember last used directory*, *Synchronize browsing* for a site, caches of visited directories and
   directory changes, *Resolve symbolic links* and *Follow symbolic links to directories* (in transfers; deleting a link never touches what
   it points to).
+- Advanced > Connection: Internet protocol version (Auto, IPv4, IPv6) and *Optimize connection buffer size*.
+- Proxies of type Telnet and **Local** (a command, as OpenSSH's ProxyCommand) for SFTP, SCP and the SSH tunnel; proxies for connections to this
+  computer; where host names are resolved.
+- FTP: account, post login commands, listing of hidden files, the address for passive mode, the HOST command.
+- Import Sites takes all of these over. Commands that come with an imported site (a local proxy command, post login commands) are shown, and only
+  run after you have confirmed them.
 
 ### Fixed
 - A site whose second password the Keychain refused was not saved, but its first password had been changed already.

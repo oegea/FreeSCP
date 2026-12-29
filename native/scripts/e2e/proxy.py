@@ -6,6 +6,9 @@
                                                       HTTP CONNECT + plain-HTTP forwarding (optional Basic
                                                       auth; "close" = drop the connection after a 407, so
                                                       the client has to reconnect to retry with credentials)
+  proxy.py telnet <port> <logfile>                    a line "connect <host> <port> [...]", then the connection
+  proxy.py fwd    <port> <logfile> <target port>      everything to that port of 127.0.0.1; listens on 127.0.0.1 and
+                                                      on ::1 and logs which one was used ("fwd IPv4" / "fwd IPv6")
 
 Every accepted request appends one line to <logfile>: "<kind> <host>:<port> auth=<user|->", so a
 test can prove the connection really went through the proxy. Listens on 127.0.0.1 only.
@@ -176,12 +179,53 @@ def http(client, logfile, cred, close_on_407=False):
         return
 
 
+def telnet(client, logfile, cred):
+    line = b""
+    while not line.endswith(b"\n"):
+        line += recv_exact(client, 1)
+    words = line.decode().split()
+    log(logfile, "telnet " + " ".join(words))
+    if len(words) < 3 or words[0] != "connect":
+        return
+    pump(client, socket.create_connection((words[1], int(words[2])), 15))
+
+
+def forward(port, logfile, target):
+    def serve(srv, name):
+        while True:
+            c, _ = srv.accept()
+            log(logfile, "fwd " + name)
+            threading.Thread(target=pump, args=(c, socket.create_connection(("127.0.0.1", target), 15)), daemon=True).start()
+
+    threads = []
+    for fam, addr, name in ((socket.AF_INET, "127.0.0.1", "IPv4"), (socket.AF_INET6, "::1", "IPv6")):
+        try:
+            s = socket.socket(fam, socket.SOCK_STREAM)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if fam == socket.AF_INET6:
+                s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            s.bind((addr, port))
+            s.listen(32)
+        except OSError as e:
+            log(logfile, "no %s: %s" % (name, e))
+            continue
+        threads.append(threading.Thread(target=serve, args=(s, name), daemon=True))
+        threads[-1].start()
+    log(logfile, "ready")
+    for t in threads:
+        t.join()
+
+
 def main():
     kind, port, logfile = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+    if kind == "fwd":
+        return forward(port, logfile, int(sys.argv[4]))
     cred = (sys.argv[4], sys.argv[5]) if len(sys.argv) > 5 else None
     close_on_407 = len(sys.argv) > 6 and sys.argv[6] == "close"
     if kind == "socks":
         handler = socks
+    elif kind == "telnet":
+        handler = telnet
     else:
         def handler(c, logfile, cred):
             http(c, logfile, cred, close_on_407)

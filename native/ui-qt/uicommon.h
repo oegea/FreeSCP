@@ -21,6 +21,7 @@
 #include <QComboBox>
 #include <QSpinBox>
 #include <QAbstractButton>
+#include <QPlainTextEdit>
 #include <QPushButton>
 
 inline QString u8(const std::string & s) { return QString::fromUtf8(s.c_str(), static_cast<qsizetype>(s.size())); }
@@ -208,6 +209,7 @@ inline void applyDialogPresets(QDialog & d, const QString & name)
       if (isNum && !c->isEditable()) c->setCurrentIndex(ix); else c->setCurrentText(value);
       continue;
     }
+    if (auto * t = d.findChild<QPlainTextEdit *>(obj)) { t->setPlainText(QString(value).replace("\\n", "\n")); continue; }
     if (auto * sp = d.findChild<QSpinBox *>(obj)) { sp->setValue(value.toInt()); continue; }
     fprintf(stderr, "[dialog] %s: no field named %s\n", name.toUtf8().constData(), obj.toUtf8().constData());
   }

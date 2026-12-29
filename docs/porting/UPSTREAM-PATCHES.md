@@ -294,3 +294,11 @@ All `#ifndef _WIN32`; upstream behaves the same as we did.
   was itself moved to the bin and the rest written into a new file: the result lacked its beginning.
 - **source/core/Terminal.cpp**, `DeleteContentsIfDirectory()`: with "Follow symbolic links to directories", deleting a link to a directory
   deleted what is in that directory. Links are now only followed by transfers.
+
+## Internet protocol version and buffers with a tunnel
+
+`#ifndef _WIN32`; upstream behaves the same as we did.
+
+- **source/core/SessionData.cpp**, `CreateTunnelData()`: the tunnel's session takes `AddressFamily` and `SendBuf` from the session, as the proxy and
+  the ciphers already. **source/core/SecureShell.cpp**, `StoreToConfig()`: the session that goes through the tunnel connects to 127.0.0.1 whatever the
+  version is (with "IPv6" it could not).

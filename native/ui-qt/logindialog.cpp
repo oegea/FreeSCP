@@ -150,10 +150,11 @@ QString routeSummary(const engine::ConnectOptions & o)
   QStringList parts;
   if (o.tunnel && !o.tunnelHost.empty())
     parts << QString("SSH tunnel via %1%2").arg(o.tunnelUser.empty() ? QString() : u8(o.tunnelUser) + "@", u8(o.tunnelHost));
-  if (o.proxyMethod != 0 && !o.proxyHost.empty())
+  if (o.proxyMethod == 5) parts << "local proxy command";
+  else if (o.proxyMethod != 0 && !o.proxyHost.empty())
   {
-    static const char * names[] = { "", "SOCKS4", "SOCKS5", "HTTP" };
-    parts << QString("%1 proxy %2:%3").arg(names[qBound(0, o.proxyMethod, 3)], u8(o.proxyHost)).arg(o.proxyPort);
+    static const char * names[] = { "", "SOCKS4", "SOCKS5", "HTTP", "Telnet" };
+    parts << QString("%1 proxy %2:%3").arg(names[qBound(0, o.proxyMethod, 4)], u8(o.proxyHost)).arg(o.proxyPort);
   }
   if (o.protocol == engine::Protocol::Ftp && !o.ftpPassive) parts << "active mode";
   if (o.utf8Names == 1) parts << "UTF-8 names";
@@ -786,6 +787,7 @@ int askServerQuery(QWidget * parent, const engine::ServerQuery & q)
   v.message = u8(q.message);
   for (const std::string & b : q.buttons) v.buttons << u8(b);
   v.cancelIndex = q.cancelIndex;
+  if (q.careful) v.defaultIndex = q.cancelIndex;
   v.timeoutMs = q.timeoutMs; v.timeoutIndex = q.timeoutIndex;
   v.pollMs = q.pollMs; v.poll = q.poll;
   return askQuery(parent, v);

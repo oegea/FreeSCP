@@ -2808,6 +2808,121 @@ if want advanced; then
       "[ \"\$(grep -a '^.paths' $GO | sed 's|$L|L|; s|/config/e2e-adv|R|' | cut -d' ' -f2- | tr '\n' '/')\" = 'left=<L/br> right=<R/br> sync=1/left=<L/br/sub> right=<R/br/sub> sync=1/left=<L/br> right=<R/br> sync=0/left=<L/br> right=<R/br/sub> sync=0/left=<L/br/sub> right=<R/br/sub> sync=1/' ]"
   gui WINSCP_UITEST="paths|1;connectsite|v0;paths;tabdo|close|0;paths"; chk "switched on by hand it stays on for the tabs of sites without the option, as before" "[ \$(grep -ac 'sync=1' $GO) = 3 ]"
   gui WINSCP_UITEST="connectsite|d3;nav|right|/config/e2e-adv/ln/dir;enter|right|todir;paths"; chk "links not resolved: a double click still opens the directory behind one" "ghas 'right=</config/e2e-adv/ln/dir/todir>'"
+  echo "== advanced: connection - Internet protocol version, buffers"
+  E2E="$(cd "$(dirname "$0")" && pwd)/e2e"; ADVPIDS=""
+  trap 'kill $ADVPIDS 2>/dev/null' EXIT
+  helper() { : > "$1"; shift; python3 "$@" >/dev/null 2>&1 & ADVPIDS="$ADVPIDS $!"; }        # helper <log> <script> <args>
+  ready() { local i; for i in $(seq 1 50); do grep -q ready "$1" && return; sleep 0.1; done; }
+  helper "$L/f1.log" "$E2E/proxy.py" fwd 2191 "$L/f1.log" 2223; helper "$L/f2.log" "$E2E/proxy.py" fwd 2192 "$L/f2.log" 2224; ready "$L/f1.log"; ready "$L/f2.log"
+  LH="host=localhost port=2191 user=winscp pass=winscp123"
+  fam() { grep -o 'IPv[46]' "$1" | sort -u | tr -d '\n'; }
+  if grep -q '^no IPv6' "$L/f1.log"; then skip "IPv6: this machine has none"; else
+    : > "$L/f1.log"; run $LH x.ipVersion=1 -- "ls" parallel; A4="$(fam "$L/f1.log")"; : > "$L/f1.log"; run $LH x.ipVersion=2 -- "ls" parallel; A6="$(fam "$L/f1.log")"
+    chk "SFTP: IPv4 and IPv6 as chosen, also for parallel connections ($A4, $A6)" "[ '$A4' = IPv4 ] && [ '$A6' = IPv6 ]"
+    T="host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 tunnel=localhost:2192:jumper:jump456"
+    : > "$L/f2.log"; run $T x.ipVersion=1 -- ls; A4="$(fam "$L/f2.log")"; R4=$RC; : > "$L/f2.log"; run $T x.ipVersion=2 -- ls; A6="$(fam "$L/f2.log")"
+    chk "with a tunnel it is the way to the tunnel's host ($A4, $A6)" "[ $R4 = 0 ] && [ $RC = 0 ] && [ '$A4' = IPv4 ] && [ '$A6' = IPv6 ]"
+  fi
+  run $SSH x.ipVersion=2 -- ls;  chk "IPv6 only, and the host has an IPv4 address: no connection" "[ $RC -eq 1 ]"
+  export WINSCP_SESSIONLOG=1
+  : > "$LOG"; run $SSH x.bufferOpt=0 -- "put|$L/big.bin|/config/e2e-adv/off" "get|/config/e2e-adv/off/big.bin|$L/empty"
+  chk "without \"Optimize connection buffer size\": the system's buffers and SSH's flow control, and transfers are complete" "[ $RC -eq 0 ] && cmp -s $L/big.bin $L/empty/big.bin && grep -aq 'Send buffer: 0' $LOG && grep -aq 'Simple channel: No' $LOG"
+  rm -f "$L/empty/big.bin"
+  unset WINSCP_SESSIONLOG
+
+  echo "== advanced: FTP options (a server of our own that writes down what it is told)"
+  mkdir -p "$L/froot/pub"; echo vis > "$L/froot/pub/seen.txt"; echo hid > "$L/froot/pub/.hidden"
+  i=0; for o in "" "acct" "mlsd" "badpasv" "host refuse"; do p=$((2194+i)); helper "$L/m$i.log" "$E2E/miniftp.py" $p "$L/m$i.log" "$L/froot" $o; ready "$L/m$i.log"; i=$((i+1)); done
+  mf() { : > "$L/m$1.log"; run port=$((2194+$1)) user=u pass=p proto=ftp "${@:2}"; }
+  told() { grep -q -- "$2" "$L/m$1.log"; }
+  mf 1 -- "ls|/pub";                         chk "a server that wants an account: refused without one" "[ $RC -eq 1 ]"
+  mf 1 x.ftpAccount=billing -- "ls|/pub";    chk "Account: sent, and logged in" "[ $RC -eq 0 ] && told 1 '^ACCT billing' && has ' seen.txt '"
+  mf 0 -- "ls|/pub";                         chk "without options nothing but the usual is sent" "[ $RC -eq 0 ] && ! told 0 'SITE\|HOST\|ACCT'"
+  NL=$'\n'; mf 0 "x.ftpPostLogin=SITE UMASK 022${NL}SITE TWO" -- "ls|/pub" "qget|seen.txt|$L/empty" qwait drop reconnect "ls|/pub"
+  chk "post login commands: in order, in every connection of the session (queue, reconnect)" "[ $RC -eq 0 ] && [ -f $L/empty/seen.txt ] && [ \"\$(grep -a '^SITE' $L/m0.log | tr '\n' ';')\" = 'SITE UMASK 022;SITE TWO;SITE UMASK 022;SITE TWO;SITE UMASK 022;SITE TWO;' ]"
+  rm -f "$L/empty/seen.txt"
+  mf 4 "x.ftpPostLogin=SITE REFUSED" -- "ls|/pub"; chk "a post login command the server refuses is said" "has 'Refused'"
+  mf 0 x.ftpMlsd=2 x.ftpListAll=1 -- "ls|/pub";    chk "hidden files: LIST -a" "told 0 '^LIST -a' && has ' .hidden '"
+  mf 0 x.ftpMlsd=2 x.ftpListAll=2 -- "ls|/pub";    chk "hidden files off: plain LIST" "told 0 '^LIST' && ! told 0 '^LIST -a' && ! has ' .hidden '"
+  mf 2 -- "ls|/pub";                         chk "MLSD is used where it is offered" "told 2 '^MLSD' && has ' seen.txt.mlsd '"
+  mf 2 x.ftpMlsd=2 -- "ls|/pub";             chk "MLSD off: LIST" "! told 2 '^MLSD' && has ' seen.txt '"
+  mf 3 x.ftpForcePasvIp=2 timeout=5 -- "ls|/pub";    chk "Force IP address off: the (wrong) address the server names is used" "[ $RC -ne 0 ] || ! has ' seen.txt '"
+  mf 3 x.ftpForcePasvIp=1 -- "ls|/pub";      chk "Force IP address on: the server's own" "[ $RC -eq 0 ] && has ' seen.txt '"
+  mf 4 -- "ls|/pub";                         chk "HOST is not sent by itself" "[ $RC -eq 0 ] && ! told 4 '^HOST'"
+  mf 4 x.ftpHost=1 -- "ls|/pub";             chk "Use HOST command: sent before the login" "[ $RC -eq 0 ] && [ \"\$(grep -an '^HOST' $L/m4.log | cut -d: -f1)\" -lt \"\$(grep -an '^USER' $L/m4.log | cut -d: -f1)\" ]"
+  if ! grep -q 'no IPv6' "$L/m0.log"; then
+    mf 0 host=localhost x.ipVersion=1 -- "ls|/pub"; chk "FTP: IPv4, also for a host name" "[ $RC -eq 0 ] && told 0 'over IPv4' && ! told 0 'over IPv6'"
+  fi
+
+  echo "== advanced: proxies - localhost, DNS, Telnet, a local command"
+  proxylog socks; run $SSH proxy=socks5:127.0.0.1:11080 -- ls;     chk "this computer is not reached through the proxy" "[ $RC -eq 0 ] && ! inlog socks 2223"
+  proxylog socks; run $SSH proxy=socks5:127.0.0.1:11080 x.proxyLocalhost=1 -- ls;     chk "unless \"Consider proxying local host connections\"" "[ $RC -eq 0 ] && inlog socks 'socks5 127.0.0.1:2223'"
+  S5="host=localhost port=2223 user=winscp pass=winscp123 proxy=socks5:127.0.0.1:11080 x.proxyLocalhost=1"
+  proxylog socks; run $S5 x.proxyDns=1 -- ls;          chk "DNS at the proxy end: the proxy gets the name" "[ $RC -eq 0 ] && inlog socks 'socks5 localhost:2223'"
+  proxylog socks; run $S5 x.proxyDns=2 x.ipVersion=1 -- ls;  chk "not at the proxy: it gets the address" "[ $RC -eq 0 ] && inlog socks 'socks5 127.0.0.1:2223'"
+  helper "$L/t.log" "$E2E/proxy.py" telnet 2199 "$L/t.log"; sleep 1
+  run $SSH proxy=telnet:127.0.0.1:2199:pu:pp x.proxyLocalhost=1 -- ls parallel;     chk "Telnet proxy" "[ $RC -eq 0 ] && has 'PARALLEL supported=1' && [ \$(grep -c '^telnet connect 127.0.0.1 2223$' $L/t.log) = 2 ]"
+  run $SSH proxy=telnet:127.0.0.1:2199:pu:pp x.proxyLocalhost=1 "x.proxyTelnetCommand=connect %host %port as %user with %pass\\n" -- ls;     chk "with a command of its own" "[ $RC -eq 0 ] && grep -q '^telnet connect 127.0.0.1 2223 as pu with pp$' $L/t.log"
+  cat > "$L/pump.py" <<'PY'
+# a proxy command: standard input and output <-> host:port; writes down its arguments
+import os, select, socket, sys
+open(sys.argv[1], "a").write(" ".join(sys.argv[2:]) + "\n")
+s = socket.create_connection((sys.argv[2], int(sys.argv[3])))
+while True:
+    r, _, _ = select.select([0, s], [], [])
+    if 0 in r:
+        d = os.read(0, 65536)
+        if not d: break
+        s.sendall(d)
+    if s in r:
+        d = s.recv(65536)
+        if not d: break
+        os.write(1, d)
+PY
+  LC="proxy=local:ph:77:pu:p-secret x.proxyLocalhost=1"; PUMP="python3 $L/pump.py $L/pump.log"
+  left() { sleep 1; ps ax -o command | grep -v grep | grep -c -- "$1"; }
+  export WINSCP_SESSIONLOG=1; : > "$LOG"; rm -f "$L/pump.log"
+  run $SSH $LC "x.proxyLocalCommand=$PUMP %host %port %user %proxyhost %proxyport 100%% %pass" -- "put|$L/big.bin|/config/e2e-adv/off" "get|/config/e2e-adv/off/big.bin|$L/empty" parallel "qput|$L/a.txt|/config/e2e-adv/off" qwait drop reconnect ls
+  chk "local proxy command: patterns, a transfer, the parallel connection, the queue's and the reconnect go through it" \
+      "[ $RC -eq 0 ] && cmp -s $L/big.bin $L/empty/big.bin && [ \$(grep -c '^127.0.0.1 2223 pu ph 77 100% p-secret$' $L/pump.log) = 4 ]"
+  chk "its password is in no log, and nothing of it is left running" "! grep -aq p-secret $LOG && ! grep -aq p-secret $FREESCP_LOG_DIR/freescp.log && [ \$(left pump.py) = 0 ]"
+  unset WINSCP_SESSIONLOG
+  rm -f "$L/pump.log"; run host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 "tunnel=127.0.0.1:2224:jumper:jump456" $LC "x.proxyLocalCommand=$PUMP %host %port" -- ls
+  chk "with a tunnel the command connects to the tunnel's host" "[ $RC -eq 0 ] && [ \"\$(cat $L/pump.log)\" = '127.0.0.1 2224' ]"
+  run $SSH $LC "x.proxyLocalCommand=echo no route today >&2; exit 3" -- ls;  chk "a command that fails: what it said is in the message" "[ $RC -eq 1 ] && has 'no route today'"
+  run $SSH $LC "x.proxyLocalCommand=e2e-no-such-program %host" -- ls;        chk "a command that does not exist" "[ $RC -eq 1 ] && has 'e2e-no-such-program'"
+  run $SSH $LC timeout=5 "x.proxyLocalCommand=sleep 987" -- ls;              chk "a command that never answers: given up, and ended" "[ $RC -eq 1 ] && [ \$(left 'sleep 987') = 0 ]"
+  run $SSH proxy=local:ph:77 x.proxyLocalhost=1 "answers=u2|p2" "x.proxyLocalCommand=$PUMP %host %port %user %pass" -- ls;    chk "%user and %pass that are not known are asked for" "[ $RC -eq 0 ] && has PROMPT && grep -q '2223 u2 p2$' $L/pump.log"
+  run $FTP $LC "x.proxyLocalCommand=$PUMP %host %port" -- ls;                chk "FTP cannot use one: an error, not a connection past the proxy" "[ $RC -eq 1 ] && has 'SFTP and SCP only'"
+
+  echo "== advanced: commands of an imported site"
+  M="$L/ran"; cm() { rm -f "$M"; run $SSH $LC x.commandsUnseen=1 "x.proxyLocalCommand=touch $M; $PUMP %host %port" "$@" -- ls; }
+  cm noquery=1;                          chk "nobody to ask: not run, not connected" "[ $RC -eq 1 ] && [ ! -e $M ]"
+  cm;                                    chk "asked, with the command as it would run; Enter refuses" "[ $RC -eq 1 ] && [ ! -e $M ] && has 'On this computer (local proxy command): touch .*pump.log 127.0.0.1 2223'"
+  WINSCP_QUERY_ANSWER=Connect cm;        chk "\"Connect\": it runs" "[ $RC -eq 0 ] && [ -e $M ]"
+  mf 0 x.commandsUnseen=1 "x.ftpPostLogin=SITE DANGER" -- "ls|/pub";  chk "the same for post login commands: the server is not even connected to" "[ $RC -eq 1 ] && ! told 0 'connection'"
+  mf 0 x.commandsUnseen=1 -- "ls|/pub";  chk "without any command there is no question" "[ $RC -eq 0 ] && ! has CONFIRM"
+  { printf '[Sessions\\cmdsite]\r\nHostName=127.0.0.1\r\nPortNumber=2223\r\nUserName=winscp\r\nPasswordPlain=winscp123\r\nFSProtocol=2\r\nProxyMethod=5\r\nProxyLocalhost=1\r\n'
+    printf '%s\r\n' "ProxyTelnetCommand=touch $M; $PUMP %host %port"
+    printf '[Sessions\\opts]\r\nHostName=ftp.example.com\r\nPortNumber=21\r\nUserName=u\r\nFSProtocol=5\r\nAddressFamily=1\r\nFtpAccount=acc\r\nPostLoginCommands=SITE%%20A%%0ASITE%%20B\r\nFtpListAll=1\r\nFtpUseMlsd=1\r\nDeleteToRecycleBin=1\r\nRecycleBinPath=/bin2\r\nTimeDifference=0.125\r\nTimeDifferenceAuto=0\r\nConsiderDST=1\r\nCacheDirectories=0\r\nUpdateDirectories=0\r\nCacheDirectoryChanges=0\r\nPreserveDirectoryChanges=0\r\nResolveSymlinks=0\r\n'; } > "$L/WinSCP.ini"
+  rm -f "$M"
+  gui WINSCP_DIALOG_ACCEPT=importsites WINSCP_DIALOG_SET="importsites.importSource=WinSCP INI file;importsites.importFile=$L/WinSCP.ini" WINSCP_LOGIN_ACTIONS="import" WINSCP_UITEST="login;siteopts|cmdsite;siteopts|opts;connectsite|cmdsite;mainstatus;workspace|folder|"
+  chk "Import Sites: the options are taken over" "ghas 'opts ok=1 commandsUnseen=true ftpAccount=acc ftpListAll=2 ftpMlsd=2 ftpPostLogin=SITE A.nSITE B ipVersion=1 recycleDeleted=true recyclePath=/bin2 resolveLinks=false timeOffset=180 timeOffsetAuto=false'"
+  chk "the import says which commands come along, and connecting asks: refused, nothing has run" "ghas 'cmdsite.*It runs commands when it connects' && ghas 'query. Do you want to run the commands.* -> Cancel' && ghas \"mainstatus\\] protocol=''\" && [ ! -e $M ]"
+  gui WINSCP_UITEST="connectsite|cmdsite;siteopts|cmdsite"; chk "it asks again as long as the answer is no" "ghas ' -> Cancel' && ghas 'commandsUnseen=true' && [ ! -e $M ]"
+  gui WINSCP_QUERY_ANSWER=Connect WINSCP_UITEST="connectsite|cmdsite;mainstatus;siteopts|cmdsite"; chk "\"Connect\": it runs, and is not asked again" "ghas \"protocol='SFTP-\" && ! ghas 'commandsUnseen' && [ -e $M ]"
+  rm -f "$M"; gui WINSCP_UITEST="connectsite|cmdsite;mainstatus"; chk "the next time there is no question" "! ghas 'query' && ghas \"protocol='SFTP-\" && [ -e $M ]"
+
+  gui WINSCP_UITEST="siteopts|cmdsite|ipVersion=1;connectsite|cmdsite;terminal"; X="$(sed -n 's/^\[terminal\] //p' "$GO")"
+  chk "Open Terminal goes through the same command and protocol version" "grep -q \"^ssh -4 -o 'ProxyCommand=touch .*pump.log 127.0.0.1 2223' -p 2223 -- 'winscp@127.0.0.1'\" '$X'"; rm -f "$X"
+
+  echo "== advanced: the dialog (Connection, Proxy, FTP)"
+  advset n1 v0 "advanced.ipv6=1;advanced.bufferOpt=0;advanced.proxyType=5;advanced.proxyLocalCommand=nc %host %port;advanced.proxyLocalhost=1;advanced.proxyDns=2"
+  chk "SFTP: stored" "ghas 'n1 ok=1 bufferOpt=false ipVersion=2 proxyDns=1 proxyLocalCommand=nc %host %port proxyLocalhost=true\$'"
+  advset n2 v0 "advanced.proxyType=5"; chk "a local proxy without a command is refused" "ghas 'enter the local proxy command' && ghas '^\[siteopts\] n2 ok=1 \$'"
+  advset n3 f0 "advanced.ftpAccount=acc;advanced.ftpPostLogin=SITE A\nSITE B;advanced.ftpMlsd=2;advanced.ftpListAll=1;advanced.ftpForcePasvIp=1;advanced.ftpHost=1;advanced.ipv4=1"
+  chk "FTP: stored" "ghas 'n3 ok=1 ftpAccount=acc ftpForcePasvIp=1 ftpHost=1 ftpListAll=1 ftpMlsd=2 ftpPostLogin=SITE A.nSITE B ipVersion=1\$'"
+  kill $ADVPIDS 2>/dev/null; ADVPIDS=""; trap - EXIT
   #ADVANCED-END
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi

@@ -8,7 +8,7 @@
 //
 // Options:  host= port= user= pass= proto=sftp|scp|ftp|dav|s3  key=<file>  tls=0|1|implicit
 //           passive=0|1  tunnel=host:port:user:pass  tunnelkey=<file>
-//           proxy=socks4|socks5|http:host:port[:user:pass]
+//           proxy=socks4|socks5|http|telnet|local:host:port[:user:pass]
 //           x.<key>=<value>   (an option of Advanced Site Settings: engine::eachSiteOption)
 //           answers=a|b|c   (queue of answers for authentication prompts; unset = no prompt callback)
 //           reopen=<ms>     (Preferences > Endurance: keep reconnecting for; default unlimited)
@@ -109,7 +109,7 @@ int main(int argc, char ** argv)
   if (opt.count("proxy"))
   {
     auto p = split(opt["proxy"], ':');
-    o.proxyMethod = arg(p, 0) == "socks4" ? 1 : arg(p, 0) == "socks5" ? 2 : 3;
+    o.proxyMethod = arg(p, 0) == "socks4" ? 1 : arg(p, 0) == "socks5" ? 2 : arg(p, 0) == "telnet" ? 4 : arg(p, 0) == "local" ? 5 : 3;
     o.proxyHost = arg(p, 1); o.proxyPort = std::atoi(arg(p, 2, "0").c_str());
     o.proxyUser = arg(p, 3); o.proxyPassword = arg(p, 4);
   }
@@ -134,13 +134,14 @@ int main(int argc, char ** argv)
   // "Accept" / "Yes"; Cancel for a changed key)
   // noquery=1: no one to ask (as a headless run): an unknown server is refused
   if (opt["noquery"] != "1") engine::setQueryCallback([](const engine::ServerQuery & q) -> int {
-    int chosen = (q.changed && q.cancelIndex >= 0) ? q.cancelIndex : (q.buttons.empty() ? -1 : 0);
+    int chosen = ((q.changed || q.careful) && q.cancelIndex >= 0) ? q.cancelIndex : (q.buttons.empty() ? -1 : 0);
     if (const char * want = std::getenv("WINSCP_QUERY_ANSWER"))
     {
       chosen = q.cancelIndex;
       for (size_t i = 0; i < q.buttons.size(); i++) if (strcasecmp(q.buttons[i].c_str(), want) == 0) chosen = (int)i;
     }
     std::string bl; for (const std::string & b : q.buttons) bl += (bl.empty() ? "" : "|") + b;
+    if (q.careful) std::printf("COMMANDS %s\n", q.message.c_str());
     std::printf("CONFIRM %s%.60s... [%s] -> %s\n", q.changed ? "CHANGED " : "", q.mainInstruction.c_str(), bl.c_str(),
                 chosen >= 0 ? q.buttons[chosen].c_str() : "(none)");
     return chosen;

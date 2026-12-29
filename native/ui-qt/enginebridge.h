@@ -92,7 +92,6 @@ struct SiteOptions
   int timeOffset = 0;             // server time zone offset in minutes: SCP (listings without a zone), FTP without MLSD
   bool timeOffsetAuto = true;     // FTP: "Detect automatically"
   bool dstWin = false;            // SFTP/SCP: "Adjust remote timestamp with DST" instead of "to local conventions"
-  int ftpMlsd = 0;                // automatic switch: "Use MLSD command for directory listing"
   // Environment > Recycle bin
   bool recycleDeleted = false, recycleOverwritten = false;
   std::string recyclePath;        // empty = /tmp (WinSCP)
@@ -102,6 +101,19 @@ struct SiteOptions
   bool cacheDirs = false, cacheDirChanges = false, cachePermanent = false;   // (WinSCP: all on)
   bool resolveLinks = true;
   bool followLinks = false;       // transfers go into links to directories
+  // Environment > FTP (automatic switches, but for the first two)
+  std::string ftpAccount, ftpPostLogin;            // post login commands: one per line
+  int ftpListAll = 0, ftpMlsd = 0, ftpForcePasvIp = 0, ftpHost = 0;
+  // Connection
+  int ipVersion = 0;              // 0 = auto, 1 = IPv4, 2 = IPv6: SSH (also to the tunnel's host), FTP
+  bool bufferOpt = true;          // "Optimize connection buffer size"
+  // Connection > Proxy (SSH, also the tunnel's connection)
+  std::string proxyTelnetCommand = "connect %host %port\\n", proxyLocalCommand;
+  bool proxyLocalhost = false;
+  int proxyDns = 0;               // automatic switch
+  // The site was imported (or is part of something imported) and has commands - siteCommands() - that the user has
+  // not confirmed: connect() asks before anything of it runs.
+  bool commandsUnseen = false;
 };
 // f(key, member) for a switch or a text, f(key, member, min, max) for a number.
 template <class O, class F> void eachSiteOption(O & o, F f)
@@ -120,6 +132,18 @@ template <class O, class F> void eachSiteOption(O & o, F f)
   f("cachePermanent", o.cachePermanent);
   f("resolveLinks", o.resolveLinks);
   f("followLinks", o.followLinks);
+  f("ftpAccount", o.ftpAccount);
+  f("ftpPostLogin", o.ftpPostLogin);
+  f("ftpListAll", o.ftpListAll, 0, 2);
+  f("ftpForcePasvIp", o.ftpForcePasvIp, 0, 2);
+  f("ftpHost", o.ftpHost, 0, 2);
+  f("ipVersion", o.ipVersion, 0, 2);
+  f("bufferOpt", o.bufferOpt);
+  f("proxyTelnetCommand", o.proxyTelnetCommand);
+  f("proxyLocalCommand", o.proxyLocalCommand);
+  f("proxyLocalhost", o.proxyLocalhost);
+  f("proxyDns", o.proxyDns, 0, 2);
+  f("commandsUnseen", o.commandsUnseen);
 }
 // Sets the member `key` from a text (test tools). False: there is no such member.
 bool setSiteOption(SiteOptions & o, const std::string & key, const std::string & value);
@@ -147,7 +171,8 @@ struct ConnectOptions : SiteOptions
   bool tunnel = false;
   std::string tunnelHost; int tunnelPort = 22;
   std::string tunnelUser, tunnelPassword, tunnelKeyFile;   // tunnelPassword = key passphrase if a key is set
-  // Proxy. method: 0 = none, 1 = SOCKS4, 2 = SOCKS5, 3 = HTTP (CONNECT).
+  // Proxy. method: 0 = none, 1 = SOCKS4, 2 = SOCKS5, 3 = HTTP (CONNECT); for SSH connections (SFTP, SCP and
+  // the tunnel) also 4 = Telnet, 5 = a local command.
   int proxyMethod = 0;
   std::string proxyHost; int proxyPort = 0;
   std::string proxyUser, proxyPassword;
@@ -167,6 +192,12 @@ struct ConnectOptions : SiteOptions
   std::string siteName, note;
   int color = 0;
 };
+
+// What a site has run without further ado, one line each: a local proxy command (on this computer!), the Telnet
+// proxy's command, post login commands, the SFTP server, the shell, the listing command.
+std::vector<std::string> siteCommands(const ConnectOptions & o);
+// The local proxy command with its patterns (%host, %port, %user, %pass, %proxyhost, %proxyport) filled in.
+std::string localProxyCommand(const ConnectOptions & o, bool hidePassword);
 
 // Sites of other programs (WinSCP's Import Sites, with its own readers). `file`: empty = where that
 // program keeps them. Passwords come along where the program stores them readably; `warning` says what
@@ -270,6 +301,7 @@ struct ServerQuery
   Kind kind = Warning;
   bool identity = false;              // host key / certificate verification
   bool changed = false;               // ... and the cached key does not match (possible attack)
+  bool careful = false;               // Enter refuses (the commands of an imported site)
   std::string mainInstruction;        // the first, bold line
   std::string message;                // the rest
   std::vector<std::string> buttons;   // labels, without '&'

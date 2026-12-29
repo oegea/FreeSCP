@@ -734,6 +734,7 @@ int main(int argc, char ** argv)
       }
       if (!r.ok && cw.cancelled()) r.cancelled = true;
     }
+    if (r.ok && o.commandsUnseen && !o.siteName.empty()) confirmSiteCommands(u8(o.siteName), o);     // the user has said yes to them
     const QString shots = qEnvironmentVariable("WINSCP_DIALOG_SHOTS");
     if (!shots.isEmpty()) cw.grab().save(shots + "/connecting.png");
     gConnectWindow = nullptr;
@@ -1638,6 +1639,10 @@ int main(int argc, char ** argv)
     tg.host = s8(connHost); tg.user = s8(connUser); tg.port = connPort; tg.key = s8(key);
     tg.tunnel = connOpts.tunnel; tg.tunnelHost = connOpts.tunnelHost; tg.tunnelUser = connOpts.tunnelUser;
     tg.agentForward = connOpts.useAgent && connOpts.agentForward; tg.tunnelPort = connOpts.tunnelPort; tg.tunnelKey = s8(tunnelKey);
+    tg.ipVersion = connOpts.ipVersion == 1 ? 4 : connOpts.ipVersion == 2 ? 6 : 0;
+    // (WinSCP opens PuTTY, which has the proxies built in)
+    if (connOpts.proxyMethod == 5 && !connOpts.tunnel) tg.proxyCommand = engine::localProxyCommand(connOpts, false);
+    else if (connOpts.proxyMethod != 0) log("Open Terminal: the site's proxy is not used by ssh.");
     const QString sshCmd = u8(terminallogic::sshCommand(tg));
     if (sshCmd.isEmpty())   // a name that would be an ssh option or a shell command (the site may not be the user's own)
     {
@@ -1672,8 +1677,10 @@ int main(int argc, char ** argv)
       if (QStandardPaths::findExecutable(term).size())
       { QProcess::startDetached(term, term == "gnome-terminal" ? QStringList{ "--", "bash", script.fileName() } : QStringList{ "-e", "bash", script.fileName() }); break; }
 #endif
-    log("Opened terminal: " + sshCmd);
-    window.statusBar()->showMessage("Opened terminal: " + sshCmd);
+    if (!tg.proxyCommand.empty()) tg.proxyCommand = engine::localProxyCommand(connOpts, true);   // no password in the log
+    const QString shown = u8(terminallogic::sshCommand(tg));
+    log("Opened terminal: " + shown);
+    window.statusBar()->showMessage("Opened terminal: " + shown);
   };
 
   // Transfer settings (WinSCP's Transfer Settings dialog): they apply to every transfer and
@@ -3424,7 +3431,7 @@ int main(int argc, char ** argv)
     if (t.size() >= 3) { o.tunnel = true; o.tunnelHost = s8(t[0]); o.tunnelPort = t[1].toInt(); o.tunnelUser = s8(t[2]);
                          o.tunnelPassword = s8(t.value(3)); o.tunnelKeyFile = s8(t.value(4)); }
     QStringList x = qEnvironmentVariable("WINSCP_AC_PROXY").split(':', Qt::SkipEmptyParts);
-    if (x.size() >= 3) { o.proxyMethod = x[0]=="socks4" ? 1 : x[0]=="socks5" ? 2 : 3; o.proxyHost = s8(x[1]); o.proxyPort = x[2].toInt();
+    if (x.size() >= 3) { o.proxyMethod = x[0]=="socks4" ? 1 : x[0]=="socks5" ? 2 : x[0]=="telnet" ? 4 : 3; o.proxyHost = s8(x[1]); o.proxyPort = x[2].toInt();
                          o.proxyUser = s8(x.value(3)); o.proxyPassword = s8(x.value(4)); }
     if (!qEnvironmentVariableIsEmpty("WINSCP_AC_TLS")) { o.tls = true; o.ftpExplicitTls = qEnvironmentVariable("WINSCP_AC_TLS") != "implicit"; }
     if (qEnvironmentVariable("WINSCP_AC_PASSIVE") == "0") o.ftpPassive = false;

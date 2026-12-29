@@ -168,7 +168,12 @@ Conf * __fastcall TSecureShell::StoreToConfig(TSessionData * Data, bool Simple)
   conf_set_bool(conf, CONF_compression, Data->Compression);
   conf_set_bool(conf, CONF_tryagent, Data->TryAgent);
   conf_set_bool(conf, CONF_agentfwd, Data->AgentFwd);
+#ifdef _WIN32
   conf_set_int(conf, CONF_addressfamily, Data->AddressFamily);
+#else
+  // through a tunnel the session itself connects to its local end, 127.0.0.1 (UPSTREAM-PATCHES.md)
+  conf_set_int(conf, CONF_addressfamily, Data->Tunnel ? afAuto : Data->AddressFamily);
+#endif
   conf_set_str(conf, CONF_ssh_rekey_data, AnsiString(Data->RekeyData).c_str());
   conf_set_int(conf, CONF_ssh_rekey_time, Data->RekeyTime);
 
