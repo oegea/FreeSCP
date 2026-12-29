@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""TCP forwarder that cuts the first connection once, in the middle of a transfer.
+"""TCP forwarder that cuts one connection once, in the middle of a transfer.
 
-    cutfwd.py <port> <target port> <bytes>
+    cutfwd.py <port> <target port> <bytes> [<which connection>, 1 = the first]
 
-Everything goes to 127.0.0.1:<target port>. The first connection is closed after the client has sent
-<bytes>; the following ones are left alone, so a client that logs in again can finish.
+Everything goes to 127.0.0.1:<target port>. That connection is closed after the client has sent
+<bytes>; the others are left alone, so a client that logs in again can finish.
 """
 import socket, sys, threading
 
-port, target, limit = map(int, sys.argv[1:4])
+port, target, limit = map(int, sys.argv[1:4]); which = int(sys.argv[4]) if len(sys.argv) > 4 else 1
 
 def pump(a, b, most):
     sent = 0
@@ -23,9 +23,8 @@ def pump(a, b, most):
         try: s.shutdown(socket.SHUT_RDWR)
         except OSError: pass
 
-server = socket.create_server(("127.0.0.1", port)); first = True
+server = socket.create_server(("127.0.0.1", port)); number = 0
 while True:
-    client, _ = server.accept(); up = socket.create_connection(("127.0.0.1", target))
-    threading.Thread(target=pump, args=(client, up, limit if first else 0), daemon=True).start()
+    client, _ = server.accept(); number += 1; up = socket.create_connection(("127.0.0.1", target))
+    threading.Thread(target=pump, args=(client, up, limit if number == which else 0), daemon=True).start()
     threading.Thread(target=pump, args=(up, client, 0), daemon=True).start()
-    first = False

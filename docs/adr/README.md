@@ -19,3 +19,4 @@ An accepted record is not rewritten. When a decision changes, a new record repla
 | 9 | [Test against real servers, on every pull request](0009-test-against-real-servers-in-ci.md) | 2026-12-29 |
 | 10 | [Collect changes in `next`, release when asked](0010-collect-changes-in-next.md) | 2026-12-29 |
 | 11 | [Updates are installed by the application, when the user asks](0011-updates-in-the-application.md) | 2026-12-29 |
+| 12 | [The key for encrypted files is kept like a password, and nothing goes out without it](0012-file-encryption-key.md) | 2026-12-29 |

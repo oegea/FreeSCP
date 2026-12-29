@@ -147,6 +147,7 @@ bool loadSite(const QString & name, engine::ConnectOptions & o)
   o.proxyPassword = s8(secrets::fromStored(key, "proxyPass", s.value("proxyPass").toString(), top, nullptr));
   o.tunnelPassword = s8(secrets::fromStored(key, "tunnelPass", s.value("tunnelPass").toString(), top, nullptr));
   o.s3Token = s8(secrets::fromStored(key, "s3Token", s.value("s3Token").toString(), top, nullptr));
+  o.encryptKey = s8(secrets::fromStored(key, "encryptKey", s.value("encryptKey").toString(), top, nullptr));
   s.endGroup();
   return true;
 }
@@ -208,7 +209,10 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
     // Not unlocked (master password not given / keychain refused): the form was filled without the
     // protected passwords. An empty one means "could not be read", and saving must not wipe it.
     const QString stored = s.value("sites/" + from + "/" + key).toString();
-    if (!secrets::unlocked() && plain.empty() && secrets::isProtected(stored))
+    // Neither must one value that cannot be read although the others can (damaged, or the keychain refuses that item). Only the
+    // encryption key is known to be there: a site that encrypts has one. And it cannot be typed again, as a password can.
+    const bool lostKey = plain.empty() && o.encryptFiles && qstrcmp(key, "encryptKey") == 0;
+    if ((lostKey || !secrets::unlocked()) && plain.empty() && secrets::isProtected(stored))
     {
       if (secrets::isInKeychain(stored) && (from != to)) return false;   // cannot move an item it cannot read
       value = stored;
@@ -218,11 +222,12 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
     value = secrets::toStored(to, key, u8(plain), whoText, top, &ok, &undo);
     return ok;
   };
-  QString pass, proxyPass, tunnelPass, s3Token;
+  QString pass, proxyPass, tunnelPass, s3Token, encryptKey;
   if (!store("pass", o.password, who(o.user, o.host), pass)
       || !store("proxyPass", o.proxyPassword, who(o.proxyUser, o.proxyHost), proxyPass)
       || !store("tunnelPass", o.tunnelPassword, who(o.tunnelUser, o.tunnelHost), tunnelPass)
-      || !store("s3Token", o.s3Token, who(o.user, o.host), s3Token))
+      || !store("s3Token", o.s3Token, who(o.user, o.host), s3Token)
+      || !store("encryptKey", o.encryptFiles ? o.encryptKey : std::string(), who(o.user, o.host), encryptKey))
   {
     secrets::undoStored(undo);               // not saved means none of it, also in the keychain
     return false;
@@ -234,6 +239,7 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
   s.setValue("proxyPass", proxyPass);
   s.setValue("tunnelPass", tunnelPass);
   if (!s3Token.isEmpty()) s.setValue("s3Token", s3Token);
+  if (!encryptKey.isEmpty()) s.setValue("encryptKey", encryptKey);
   s.endGroup();
   s.sync();                                  // persist immediately (survives an abrupt close)
   return true;
@@ -289,7 +295,29 @@ void confirmSiteCommands(const QString & name, const engine::ConnectOptions & o)
   s.sync();
 }
 
+PasswordUpdate updateSitePassword(const engine::ConnectOptions & o, const std::string & password)
+{
+  const QString name = u8(o.siteName);
+  if (name.isEmpty() || !savedSiteNames().contains(name) || !o.keyFile.empty()) return PasswordUpdate::NotStored;
+  const QString key = siteKey(name);
+  QSettings s;
+  s.beginGroup("sites/" + key);
+  engine::ConnectOptions stored; readFields(s, stored);
+  const bool has = !s.value("pass").toString().isEmpty();
+  s.endGroup();
+  // (the tab may have been opened with another user or host than the site has by now; no password stored: the user's choice)
+  if (!has || stored.host != o.host || stored.port != o.port || stored.user != o.user || !stored.keyFile.empty()) return PasswordUpdate::NotStored;
+  secrets::askAgain();
+  bool ok = true;
+  const QString value = secrets::toStored(key, "pass", u8(password), u8(o.user) + "@" + u8(o.host), QApplication::activeWindow(), &ok);
+  if (!ok) return PasswordUpdate::Failed;
+  s.setValue("sites/" + key + "/pass", value);
+  s.sync();
+  return s.status() == QSettings::NoError ? PasswordUpdate::Stored : PasswordUpdate::Failed;
+}
+
 int siteColor(const QString & name) { return QSettings().value("sites/" + siteKey(name) + "/color", 0).toInt() & 0xFFFFFF; }
+bool siteEncrypts(const QString & name) { return !QSettings().value("sites/" + siteKey(name) + "/encryptKey").toString().isEmpty(); }
 QString siteSearchText(const QString & name)
 { QSettings s; s.beginGroup("sites/" + siteKey(name)); return s.value("host").toString() + "\n" + s.value("user").toString() + "\n" + s.value("note").toString(); }
 QString siteFolder(const QString & name) { return u8(sitelogic::folderOf(s8(name))); }

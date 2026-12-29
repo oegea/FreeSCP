@@ -547,6 +547,9 @@ protected:
   TStrings * ProcessFeatures(TStrings * Features);
 
   UnicodeString __fastcall EncryptFileName(const UnicodeString & Path, bool EncryptNewFiles);
+#ifndef _WIN32
+  void DecryptFileList(TRemoteFileList * FileList, const UnicodeString & Directory);
+#endif
   UnicodeString __fastcall DecryptFileName(const UnicodeString & Path, bool DecryptFullPath, bool DontCache);
   TEncryptedFileNames::const_iterator __fastcall GetEncryptedFileName(const UnicodeString & Path);
   bool __fastcall IsFileEncrypted(const UnicodeString & Path, bool EncryptNewFiles = false);

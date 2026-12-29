@@ -132,7 +132,8 @@ public:
     // the remote directory must exist and be readable before anything is deleted or uploaded on its account
     if (!FCtx.acquire || !FCtx.acquire()) { appMessage(this, windowTitle(), "Another operation is running. Try again when it has finished."); return; }
     std::string err;
-    engine::listRemoteDir(s8(FRemoteRoot), &err);
+    for (const engine::DirEntry & e : engine::listRemoteDir(s8(FRemoteRoot), &err))
+      if (e.undecryptable && err.empty()) err = "There are names in it that cannot be decrypted with the encryption key of this session.";
     if (FCtx.release) FCtx.release();
     if (!err.empty()) { appMessage(this, windowTitle(), QString("The remote directory \"%1\" cannot be opened:\n\n%2").arg(FRemoteRoot, u8(err))); return; }
 

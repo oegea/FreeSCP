@@ -3660,6 +3660,7 @@ void __fastcall TSFTPFileSystem::ReadDirectory(TRemoteFileList * FileList)
           TRemoteFile * File = AFile.get();
           if (FTerminal->IsValidFile(File) && FileList->AddFile(AFile.release()))
           {
+#ifdef _WIN32 // the whole listing at once, below
             if (FTerminal->IsEncryptingFiles() && // optimization
                 IsRealFile(File->FileName))
             {
@@ -3671,6 +3672,7 @@ void __fastcall TSFTPFileSystem::ReadDirectory(TRemoteFileList * FileList)
               }
               File->FileName = FileName;
             }
+#endif
             if (FTerminal->Configuration->ActualLogProtocol >= 1)
             {
               FTerminal->LogEvent(FORMAT(L"Read file '%s' from listing", (File->FileName)));
@@ -3723,6 +3725,13 @@ void __fastcall TSFTPFileSystem::ReadDirectory(TRemoteFileList * FileList)
       }
     }
     while (!isEOF);
+
+#ifndef _WIN32
+    if (FTerminal->IsEncryptingFiles())
+    {
+      FTerminal->DecryptFileList(FileList, Directory);
+    }
+#endif
 
     if (Total == 0)
     {
