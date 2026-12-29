@@ -51,6 +51,7 @@ namespace theme {
 // One of UiOptions::Theme...; at once, in all windows.
 void apply(int theme);
 void renew();             // after the colors have changed
+QString outlines();       // for scripted checks: the contrast of the controls' outlines, and whether they are drawn as by Qt
 }
 
 #endif

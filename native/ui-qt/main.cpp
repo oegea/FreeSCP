@@ -5259,6 +5259,8 @@ int main(int argc, char ** argv)
   uiCmd["whichpanel"] = [&](const QStringList &) {      // the active one, and the one with the keyboard
     QWidget * f = window.focusWidget();
     fprintf(stdout, "[whichpanel] active=%s keyboard=%s\n", active == left ? "left" : "right", f == left->view() ? "left" : f == right->view() ? "right" : "none"); fflush(stdout); };
+  // outlines : how well the outline of each control can be told from what is around it (theme.cpp)
+  uiCmd["outlines"] = [&](const QStringList &) { fprintf(stdout, "%s", theme::outlines().toUtf8().constData()); fflush(stdout); };
   uiCmd["dark"] = [&](const QStringList &) {            // the system's dark mode, for screenshots
     theme::apply(UiOptions::ThemeDark);
   };

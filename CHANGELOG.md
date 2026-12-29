@@ -105,6 +105,7 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 
 ### Fixed
 - Ctrl+R (Cmd+R) did not refresh the panel on macOS and some Linux desktops, and F5 did not copy on others: the key was taken twice.
+- Dark theme on Linux: the outlines of check boxes, radio buttons and input fields could hardly be seen.
 - The directory tree kept showing the folders of the former server after changing the tab.
 - With the keyboard in the directory tree, Delete was for the file the list stood on.
 - Internal editor: Unicode paragraph separators in a file became line ends when it was saved. Such a file is not opened anymore.

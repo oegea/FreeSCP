@@ -3843,6 +3843,13 @@ if want toolbars; then
   gui WINSCP_UITEST="setting|interface/explorer|false"; gui WINSCP_UITEST="wait|50;bars"; chk "back in the Commander: as it was left" "[ \"\$(row 1)\" = 'shown: Queue+text | Label List' ] && row 3 | grep -q '^shown: SortAscending'"
   sclean
 
+  echo "== toolbars: outlines of the controls"
+  gui WINSCP_UITEST="setting|interface/theme|1"; gui WINSCP_UITEST="outlines"
+  chk "light: drawn exactly as by Qt" "[ \$(grep -c '^.outline. .* qt=same' $GO) = 16 ] && ! ghas 'qt=other'"
+  gui WINSCP_UITEST="dark;outlines"; LOW="$(awk -F'[ =]' '/^.outline./ { if ($5 < ($3 == "enabled" ? 3 : 1.9)) printf "%s ", $0; if ($3 == "disabled" && $2 != "ticked" && $5 > 3) printf "%s ", $0 }' "$GO")"
+  chk "dark: check boxes, radio buttons and input fields can be told from the window (3:1), disabled ones less, but still [$LOW]" "[ \$(grep -c '^.outline.' $GO) = 16 ] && [ -z '$LOW' ]"
+  sclean
+
   echo "== toolbars: the menu of a tab"
   gui WINSCP_UITEST="savesite|tb1|127.0.0.1:2223:winscp:winscp123"
   gui WINSCP_UITEST="connectsite|tb1;tabpopup|$SH/tabpopup.png;tabdo|disconnect;tabpopup;menu|Tabs;clashes"
