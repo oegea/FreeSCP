@@ -14,8 +14,8 @@ two weeks, please ask again.
 - the end of the diagnostics log: **Options > Open Diagnostics Log File**. Host and user names appear in it: remove
   what you do not want to publish.
 
-If a bug could expose passwords, keys or files, please do not describe it in public: open an issue that only says you
-have found a security problem, and we will agree on a private way.
+If a bug could expose passwords, keys or files, please [report it privately](https://github.com/oegea/FreeSCP/security/advisories/new)
+instead ([SECURITY.md](SECURITY.md)).
 
 ## Propose a feature
 

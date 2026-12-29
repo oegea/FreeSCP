@@ -24,12 +24,10 @@ server directories. Do not edit the script while it runs.
 
 Every pull request (documentation only: not):
 
-- **Linux**: build, unit tests, `e2e-ssh.sh` and an AppImage on x86-64 and ARM64; then `e2e-features.sh` in eight parallel
-  jobs on x86-64. A failed check fails the job; its summary lists it.
+- **Linux**, x86-64 and ARM64: build, unit tests, `e2e-ssh.sh`, an AppImage; then all of `e2e-features.sh` and `e2e-adversarial.sh` in
+  parallel jobs. A failed check fails the job; its summary lists the failed and the skipped ones.
 - **macOS**: the universal app, unit tests for both architectures, a start of the packaged app. GitHub's Macs have no Docker,
-  so the feature suite runs on a developer's Mac.
-
-What CI does not cover: the feature suite on macOS, macOS Intel, the signed app, Linux ARM64 beyond SSH, how things look.
+  so the suites run on a developer's Mac before merging. What has to pass when: [AGENTS.md](../AGENTS.md#what-has-to-pass).
 
 `native/scripts/linux-docker.sh <arm64|amd64> build|ssh|features` reproduces a Linux failure on a Mac. The other
 architecture is emulated and slow.
@@ -37,4 +35,4 @@ architecture is emulated and slow.
 ## Writing a check
 
 `chk "<what holds>" "<shell condition>"`. The text says the expected behaviour, so that a failure reads like a report. A new
-section goes into the default list of the script and into a group in `.github/workflows/linux.yml`.
+section goes into the default list of its script and into a group in `.github/workflows/linux.yml`.

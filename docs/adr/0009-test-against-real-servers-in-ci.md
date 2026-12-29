@@ -11,11 +11,11 @@ failed.
 
 ## Decision
 
-CI builds every pull request for macOS and Linux and runs all feature tests on Linux in parallel jobs; a failed
-check fails the run. A developer runs only the sections they touch. Pull requests get a read-only token and no
-secrets.
+Every change goes through a pull request. CI builds it for macOS and Linux and runs all feature and adversarial tests on Linux
+x86-64 and ARM64 in parallel jobs; a failed check fails the run. This comes on top of what a developer tests before pushing, and of the
+macOS suites before merging: no test that was run before is dropped. Pull requests get a read-only token and no secrets.
 
 ## Consequences
 
-Results in minutes, on real Linux machines, also for contributors. The feature suite on macOS and the signed app are
-still tested by hand before a release. A flaky check now blocks, and has to be fixed.
+Results in minutes, on real Linux machines, also for contributors. The suites on macOS and the signed app are still run by hand, before
+merging and before a release. A flaky check now blocks, and has to be fixed.

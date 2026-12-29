@@ -2,10 +2,11 @@
 
 Only when the maintainer asks for it. Signing needs their Developer ID certificate.
 
-1. **Merge.** The pull request of `next` is green in every job, its description is current, the interface has been looked
+1. **Test**: everything in the second column of [What has to pass](../AGENTS.md#what-has-to-pass), on the commit that is going to be
+   merged; `E2E_RUN="arch -x86_64"` with the universal build for macOS Intel.
+2. **Merge.** The pull request of `next` is green in every job, its description is current, the interface has been looked
    at. In `CHANGELOG.md`, *Unreleased* becomes the version; the same number in `native/ui-qt/CMakeLists.txt`
    (`FREESCP_VERSION`). Merge into `main`.
-2. **Test what CI cannot**: `e2e-features.sh` on macOS arm64 and, with `E2E_RUN="arch -x86_64"`, on the universal build.
 3. **Build**: run the workflows on `main`, download the artifact `FreeSCP-macOS-unsigned`, unpack it.
 4. **Sign and notarize**: `native/scripts/release-macos.sh <version> <FreeSCP.app>`.
 5. **Test the signed app**, on both architectures: `e2e-ssh.sh` with `E2E_QPA=native` and `E2E_APP`, a login with a key, a

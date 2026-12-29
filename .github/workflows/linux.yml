@@ -70,12 +70,10 @@ jobs:
         run: native/scripts/e2e-ssh.sh native/build-linux 127.0.0.1 2222 winscp winscp123
 
       - name: Keep the binaries for the feature tests
-        if: matrix.arch == 'x86_64'
         run: |
-          tar -czf binaries.tar.gz -C native/build-linux ui-qt/winscp-qt ui-qt/freescp-bridge-cli harness/winscp-harness
+          tar -czf binaries-${{ matrix.arch }}.tar.gz -C native/build-linux ui-qt/winscp-qt ui-qt/freescp-bridge-cli harness/winscp-harness
       - uses: actions/upload-artifact@v4
-        if: matrix.arch == 'x86_64'
-        with: { name: test-binaries, path: binaries.tar.gz, retention-days: 2 }
+        with: { name: "test-binaries-${{ matrix.arch }}", path: "binaries-${{ matrix.arch }}.tar.gz", retention-days: 2 }
 
       - name: Backtrace (only if the end-to-end tests failed)
         if: failure()
@@ -121,26 +119,29 @@ jobs:
             /tmp/appimage.png
           if-no-files-found: error
 
-  # The feature suite against real servers in Docker. (Their images only exist for x86-64.)
+  # The feature and the adversarial suite against real servers in Docker, on both architectures.
   features:
-    name: Features (${{ matrix.name }})
+    name: ${{ matrix.group.name }} (${{ matrix.arch }})
     needs: appimage
-    runs-on: ubuntu-22.04
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # balanced by how long the sections take (about 2 1/2 minutes each); a new section of
-          # e2e-features.sh has to be added here (checked by the step "Every section is in a group")
-          - { name: endurance,  sections: "endurance auth ftps proxy" }
-          - { name: review,     sections: "review find" }
-          - { name: sync,       sections: "sync ops" }
-          - { name: queue,      sections: "queue custom security selection" }
-          - { name: panels,     sections: "panels editor editors terminal keychain" }
-          - { name: sites,      sections: "sites" }
-          - { name: transfers,  sections: "xfer gui agent" }
-          - { name: sessions,   sections: "conn tunnel resume hostkey" }
+        arch: [x86_64, aarch64]
+        group:
+          # balanced by how long the sections take (about 2 1/2 minutes each); a new section of a suite
+          # has to be added here (checked by the step "Every section is in a group")
+          - { name: endurance,  suite: features,    sections: "endurance auth ftps proxy" }
+          - { name: review,     suite: features,    sections: "review find" }
+          - { name: sync,       suite: features,    sections: "sync ops" }
+          - { name: queue,      suite: features,    sections: "queue custom security selection" }
+          - { name: panels,     suite: features,    sections: "panels editor editors terminal keychain" }
+          - { name: sites,      suite: features,    sections: "sites" }
+          - { name: transfers,  suite: features,    sections: "xfer gui agent" }
+          - { name: sessions,   suite: features,    sections: "conn tunnel resume hostkey" }
+          - { name: content,    suite: adversarial, sections: "content" }
+          - { name: outage,     suite: adversarial, sections: "outage gui" }
     env:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
@@ -148,25 +149,31 @@ jobs:
       - uses: actions/checkout@v4
       - name: Every section is in a group
         run: |
-          have=$(grep -oE '^if want [a-z]+' native/scripts/e2e-features.sh | awk '{print $3}' | sort -u)
-          here=$(grep -E '^ *- \{ name: .* sections: ' .github/workflows/linux.yml | cut -d'"' -f2 | tr ' ' '\n' | sort -u)
-          diff <(echo "$have") <(echo "$here")
+          for suite in features adversarial; do
+            have=$(grep -oE '^if want [a-z]+' native/scripts/e2e-$suite.sh | awk '{print $3}' | sort -u)
+            here=$(grep -E "^ *- \{ name: .* suite: $suite," .github/workflows/linux.yml | cut -d'"' -f2 | tr ' ' '\n' | sort -u)
+            diff <(echo "$have") <(echo "$here")
+          done
       - run: native/scripts/deps-linux.sh xxd time python3-venv
+      # one of the server images (WebDAV) exists for x86-64 only
+      - if: matrix.arch == 'aarch64'
+        uses: docker/setup-qemu-action@v3
+        with: { platforms: amd64 }
       - uses: actions/download-artifact@v4
-        with: { name: test-binaries }
+        with: { name: "test-binaries-${{ matrix.arch }}" }
       - name: Tests
         run: |
-          mkdir -p native/build-linux && tar -xzf binaries.tar.gz -C native/build-linux
+          mkdir -p native/build-linux && tar -xzf binaries-${{ matrix.arch }}.tar.gz -C native/build-linux
           native/scripts/e2e/servers.sh up "$RUNNER_TEMP/e2e-data"
-          native/scripts/e2e-features.sh native/build-linux "$RUNNER_TEMP/e2e-data" ${{ matrix.sections }} 2>&1 | tee features.log
-          grep -E '^passed|  FAIL ' features.log >> "$GITHUB_STEP_SUMMARY" || true
+          native/scripts/e2e-${{ matrix.group.suite }}.sh native/build-linux "$RUNNER_TEMP/e2e-data" ${{ matrix.group.sections }} 2>&1 | tee features.log
+          grep -E '^passed|  FAIL |  skip ' features.log >> "$GITHUB_STEP_SUMMARY" || true
           grep -q '^ALL OK' features.log
       - name: State of the servers and the logs
         if: failure()
         run: |
           docker ps -a --format '{{.Names}}  {{.Status}}'
           for c in $(docker ps -a --format '{{.Names}}' | grep '^freescp-e2e'); do echo "--- $c"; docker logs --tail 25 "$c" 2>&1; done
-          tail -80 /tmp/freescp-e2e/logs/freescp.log 2>/dev/null || true
+          tail -80 /tmp/freescp-e2e/logs/freescp.log /tmp/freescp-adv/logs/freescp.log 2>/dev/null || true
 
   release:
     name: Attach to the release
