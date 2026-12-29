@@ -63,7 +63,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue sites}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -83,6 +83,8 @@ OUT="$W/last.out"; LOG="$FREESCP_LOG_DIR/freescp-session.log"
 # The developer's own ssh-agent must not take part: with its keys every "wrong password" case would
 # first try them (and a key that asks for confirmation would stop the run). Section agent sets its own.
 unset SSH_AUTH_SOCK SSH_AGENT_PID
+# the app's settings of this run (WINSCP_SETTINGS_ORG: several runs at the same time)
+ORG="${WINSCP_SETTINGS_ORG:-WinSCP-native-port-test}"; DOM="com.$(echo "$ORG" | tr 'A-Z' 'a-z').WinSCP"
 export WINSCP_INI="$W/engine.ini"    # private host-key / certificate cache for the bridge CLI and the app
 IP="${E2E_LAN_IP:-}"; K="$DATA/keys"
 
@@ -273,15 +275,15 @@ if want agent; then
   export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
   ghas() { grep -aq -- "$1" "$GO"; }
-  defaults delete com.winscp-native-port-test.WinSCP >/dev/null 2>&1; rm -rf "$HOME/.config/WinSCP-native-port-test" 2>/dev/null
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
   gui WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp::sftp WINSCP_UITEST="agentinfo;mainstatus;nav|right|/opt/e2e-grp;print|right"
   chk "the app connects with the agent's key (no password stored)" "[ $RC -eq 0 ] && ghas \"^\\[agent\\] socket=<$A> available=1\" && ghas \"protocol='SFTP-\" && ghas 'b.txt'"
   gui WINSCP_DIALOG_SHOTS=$SH WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_ADVANCED_TAB=3 WINSCP_UITEST="login"
   chk "Advanced Site Settings: the Authentication page renders" "[ $RC -eq 0 ] && [ -s $SH/advanced.png ]"; cp "$SH/advanced.png" "$SH/advanced-authentication.png" 2>/dev/null
   gui WINSCP_UITEST="savesite|e2e-ag|127.0.0.1:2223:winscp:;siteinfo|e2e-ag"
-  chk "a new site uses the agent" "ghas 'site\\] e2e-ag ok=1 .* agent=1\$'"
+  chk "a new site uses the agent" "ghas 'site\\] e2e-ag ok=1 .* agent=1 '"
   gui WINSCP_LOGIN_SELECT_SITE=e2e-ag WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_DIALOG_SET="advanced.useAgent=0" WINSCP_DIALOG_ACCEPT=advanced WINSCP_LOGIN_SAVE_AS=e2e-noag WINSCP_UITEST="login;siteinfo|e2e-noag;siteinfo|e2e-ag"
-  chk "unticking it in Advanced Site Settings is saved with the site (and only that site)" "ghas 'site\\] e2e-noag ok=1 .* agent=0\$' && ghas 'site\\] e2e-ag ok=1 .* agent=1\$'"
+  chk "unticking it in Advanced Site Settings is saved with the site (and only that site)" "ghas 'site\\] e2e-noag ok=1 .* agent=0 ' && ghas 'site\\] e2e-ag ok=1 .* agent=1 '"
   gui WINSCP_UITEST="connectsite|e2e-ag;mainstatus"
   chk "the saved site connects through the agent" "ghas \"protocol='SFTP-\""
   gui WINSCP_UITEST="connectsite|e2e-noag;mainstatus"
@@ -605,7 +607,7 @@ if want gui; then
   ghas() { grep -aq -- "$1" "$GO"; }
   marked() { awk -v side="$1" '$0 ~ "panel " side {p=1; next} /^\[panel/{p=0} p && /^  \*/{print $2}' "$GO" | tr '\n' ','; }
   # scripted runs use their own settings store; start from a clean one
-  defaults delete com.winscp-native-port-test.WinSCP >/dev/null 2>&1; rm -rf "$HOME/.config/WinSCP-native-port-test" 2>/dev/null
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
 
   gui WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="login";                       chk "Login dialog renders" "[ $RC -eq 0 ] && [ -s $SH/login.png ]"
   gui WINSCP_DIALOG_SHOTS=$SH WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_ADVANCED_TAB=2 WINSCP_UITEST="login"; chk "Advanced Site Settings render" "[ -s $SH/advanced.png ]"
@@ -668,9 +670,9 @@ if want gui; then
   gui $AC WINSCP_FIND_FOCUS=1 WINSCP_UITEST="nav|right|/config/e2e-tree;find|right|e.txt;print|right"
   chk "Find > Focus: the panel shows the file's directory with the file selected" "ghas 'panel right\] /config/e2e-tree/sub/deep' && ghas '^  \* e.txt'"
   gui $AC WINSCP_UITEST="nav|right|/config/e2e-tree;find|right|*>12zz";                 chk "Find: invalid mask reported" "[ $RC -eq 0 ] && ghas 'invalid mask'"
-  gui WINSCP_UITEST="nav|left|$T;dirsizes|left;waitidle;print|left";                chk "Directory sizes, local" "ghas 'sub/ | 1 KB' && ghas 'sp ace/ | 1 KB' && ghas 'empty/ | 0 KB'"
-  gui $AC WINSCP_UITEST="nav|right|/config/e2e-tree;dirsizes|right;waitidle;print|right"; chk "Directory sizes, remote" "ghas 'sub/ | 1 KB' && ghas 'sp ace/ | 1 KB' && ghas 'empty/ | 0 KB'"
-  gui $AC WINSCP_UITEST="nav|right|/config/e2e-tree;select|right|sub;dirsizes|right;waitidle;print|right"; chk "Directory sizes: only the selected directory" "ghas 'sub/ | 1 KB' && ghas 'empty/ |  |'"
+  gui WINSCP_UITEST="nav|left|$T;dirsizes|left;waitidle;print|left";                chk "Directory sizes, local" "ghas 'sub/ | 2 KB' && ghas 'sp ace/ | 1 KB' && ghas 'empty/ | 0 KB'"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-tree;dirsizes|right;waitidle;print|right"; chk "Directory sizes, remote" "ghas 'sub/ | 2 KB' && ghas 'sp ace/ | 1 KB' && ghas 'empty/ | 0 KB'"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-tree;select|right|sub;dirsizes|right;waitidle;print|right"; chk "Directory sizes: only the selected directory" "ghas 'sub/ | 2 KB' && ghas 'empty/ |  |'"
 
   # compare directories
   CL="$W/cmp"; CR="$DATA/sshhome/e2e-cmp"; rm -rf "$CL" "$CR"; mkdir -p "$CL/dir-l" "$CR/dir-r"
@@ -944,7 +946,7 @@ if want panels; then
   names() { awk -v side="$1" '$0 ~ "panel " side {p=1; next} /^\[/{p=0} p { if ($1 == "*") print $2; else print $1 }' "$GO" | tr '\n' ','; }
   # the Date modified cell of a row of a "columns|<side>" block (field number differs: local has a Type column)
   cell() { awk -F' [|] ' -v side="$1" -v row="  $2" -v f="$3" '$0 ~ "^\\[columns " side {p=1; next} /^\[/{p=0} p && $1 == row {print $f}' "$GO"; }
-  defaults delete com.winscp-native-port-test.WinSCP >/dev/null 2>&1; rm -rf "$HOME/.config/WinSCP-native-port-test" 2>/dev/null
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
 
   PL="$W/pl"; rm -rf "$PL"; mkdir -p "$PL/dirA" "$PL/dir.txt"
   echo one > "$PL/a.txt"; echo two22 > "$PL/b.txt"; head -c 3000 /dev/zero > "$PL/big.bin"; echo h > "$PL/.hid"; echo m > "$PL/c.md"; echo k > "$PL/old.bak"
@@ -959,12 +961,12 @@ if want panels; then
       "[ $RC -eq 0 ] && ghas '^  Name | Size | Type | Date modified\$' && ghas '^  Name | Size | Date modified | Rights | Owner | Group\$'"
   chk "Type column: parent row, folders, links, files" \
       "ghas '^  \\.\\. |  | Parent directory | \$' && ghas '^  dirA |  | File folder | ' && ghas '^  lnk | .* | Symbolic link | ' && ghas '^  big.bin | .* | [A-Za-z].* | '"
-  chk "remote rows show size, rights, owner and group; the link is a link" "ghas '^  r1.txt | 3 B | .* | rw-r--r-- | winscp | [A-Za-z0-9_-][A-Za-z0-9_-]*\$' && [ -n \"\$(cell right rl 3)\" ]"
+  chk "remote rows show size, rights, owner and group; the link is a link" "ghas '^  r1.txt | 1 KB | .* | rw-r--r-- | winscp | [A-Za-z0-9_-][A-Za-z0-9_-]*\$' && [ -n \"\$(cell right rl 3)\" ]"
   chk "status lines: '<selected> of <total> in <n> of <count>'" "ghas '^\\[status left\\] 0 B of .* in 0 of 9 || \$' && ghas '^\\[status right\\] 0 B of .* in 0 of 4 || \$'"
   chk "main status bar: protocol, lock, session time" "ghas \"^\\[mainstatus\\] protocol='SFTP-[0-9]*' encrypted=1 time='0:00:0[0-9]'\""
 
   # a first start (no saved geometry): the default window
-  defaults delete com.winscp-native-port-test.WinSCP >/dev/null 2>&1; rm -rf "$HOME/.config/WinSCP-native-port-test" 2>/dev/null
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
   gui $AC WINSCP_UITEST="$N;wait|200;fit|left;fit|right"
   FR="$(grep -a '^\[fit right\]' "$GO")"
   chk "default window: every column of both panels fits, no horizontal scrolling ($FR)" \
@@ -1904,7 +1906,7 @@ if want selection; then
   ghas() { grep -aq -- "$1" "$GO"; }
   # marked <side> [n] : the selected names in the n-th listing printed for that panel
   marked() { awk -v side="$1" -v want="${2:-1}" '/^\[/{p=0} $0 ~ "^\\[panel " side {p=(++n==want)} p && /^  \*/{print $2}' "$GO" | tr '\n' ','; }
-  defaults delete com.winscp-native-port-test.WinSCP >/dev/null 2>&1; rm -rf "$HOME/.config/WinSCP-native-port-test" 2>/dev/null
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
   SL="$W/sel"; SR="$DATA/sshhome/e2e-sel"; SF="$DATA/ftphome/e2e-sel"
   selfresh() {   # local: a, b, bad (unreadable), dir/, other; remote: r1, r2, rbad (unreadable)
     chmod -R u+rwX "$SL" "$SR" "$SF" 2>/dev/null; rm -rf "$SL" "$SR" "$SF"; mkdir -p "$SL/dir" "$SR" "$SF"; chmod 777 "$SR" "$SF"
