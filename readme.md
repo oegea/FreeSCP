@@ -76,7 +76,7 @@ auto-converted) · host-key verification · drag &amp; drop (incl. from Finder) 
 built-in editor · directory **tree** · **session tabs** · synchronized browsing · bookmarks ·
 overwrite confirmation · recursive chmod · file masks · Open Terminal.
 
-Also: saved sites, SSH tunnels, proxies, two-factor logins, ssh-agent, passwords in the macOS Keychain or behind a master
+Also: saved sites, SSH tunnels, proxies, two-factor logins, ssh-agent, passwords in the macOS Keychain, the Linux keyring or behind a master
 password, transfer settings (masks, resume, speed limit), Find Files, Compare Directories and Files, Synchronize, Keep
 Remote Directory up to Date, automatic reconnect and custom commands. The [changelog](CHANGELOG.md) says what came when.
 

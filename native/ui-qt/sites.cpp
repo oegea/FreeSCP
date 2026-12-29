@@ -160,9 +160,9 @@ void writeFields(QSettings & s, const engine::ConnectOptions & o)
 }
 } // namespace
 
-bool saveSite(const QString & name, const engine::ConnectOptions & o, const QString & carryFrom)
+bool saveSite(const QString & name, const engine::ConnectOptions & o, const QString & carryFrom, bool ask)
 {
-  secrets::askAgain();      // saving is something the user asked for: the prompt may come back
+  if (ask) secrets::askAgain();      // saving is something the user asked for: the prompt may come back
   // With a master password the passwords are stored encrypted, with the keychain in its items -
   // never as plain text because the master password was not given or the keychain refused: then
   // the site is not saved at all.
@@ -172,6 +172,7 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
   auto who = [](const std::string & user, const std::string & host) {
     return host.empty() ? u8(user) : user.empty() ? u8(host) : u8(user) + "@" + u8(host);
   };
+  QList<secrets::Undo> undo;
   auto store = [&](const char * key, const std::string & plain, const QString & whoText, QString & value) {
     // Not unlocked (master password not given / keychain refused): the form was filled without the
     // protected passwords. An empty one means "could not be read", and saving must not wipe it.
@@ -183,14 +184,17 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
       return true;
     }
     bool ok = true;
-    value = secrets::toStored(to, key, u8(plain), whoText, top, &ok);
+    value = secrets::toStored(to, key, u8(plain), whoText, top, &ok, &undo);
     return ok;
   };
   QString pass, proxyPass, tunnelPass;
   if (!store("pass", o.password, who(o.user, o.host), pass)
       || !store("proxyPass", o.proxyPassword, who(o.proxyUser, o.proxyHost), proxyPass)
       || !store("tunnelPass", o.tunnelPassword, who(o.tunnelUser, o.tunnelHost), tunnelPass))
+  {
+    secrets::undoStored(undo);               // not saved means none of it, also in the keychain
     return false;
+  }
   s.remove("sites/" + to);                   // no stale keys from an earlier version of the site
   s.beginGroup("sites/" + to);
   writeFields(s, o);
@@ -221,7 +225,7 @@ bool renameSite(const QString & from, const QString & to)
 
 void deleteSite(const QString & name)
 {
-  secrets::forgetSite(siteKey(name));                 // its keychain items
+  secrets::forgetSite(siteKey(name), QApplication::activeWindow());                 // its keychain items
   QSettings s;
   s.remove("sites/" + siteKey(name));
   s.sync();

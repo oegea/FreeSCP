@@ -25,12 +25,15 @@ QString gMaster;            // the master password given in this run
 bool gHaveMaster = false;
 bool gDeclined = false;     // the user cancelled the prompt: do not ask again until askAgain()
 bool gKeychainFailed = false;  // the keychain refused in this run: not tried again until askAgain()
+bool gKeychainRefusedWrite = false;  // ...it did not store or delete: the same, but reading goes on
 bool gKeychainWarned = false;  // ...and the user was told once
+bool gLeftWarned = false;      // the user was told once that an item could not be deleted
 bool gKeychainLost = false;    // a password could not be read in this run (until one is read again):
                                // a form filled now lacks it - saving it must not delete the item
 
 const char * const kVerifierKey = "security/masterVerifier";
 const char * const kUseKeychainKey = "security/useKeychain";
+const char * const kKeychainUsedKey = "security/keychainUsed";   // a password was put in it: see secrets.h
 const char * const kKeychainMarker = "keychain:";
 const QStringList kPasswordKeys = { "pass", "proxyPass", "tunnelPass" };
 
@@ -61,6 +64,22 @@ keychain::Item keychainItem(const QString & site, const QString & key, const QSt
   return item;
 }
 
+bool keychainWrite(const keychain::Item & item, const QString & plain, QString * error)
+{
+  if (!keychain::write(item, plain.toUtf8(), error)) return false;
+  QSettings s;
+  if (!s.value(kKeychainUsedKey, false).toBool()) s.setValue(kKeychainUsedKey, true);
+  return true;
+}
+
+// For a sentence of its own: "The keyring is locked."
+QString sentence(QString text)
+{
+  if (text.isEmpty()) return text;
+  text[0] = text[0].toUpper();
+  return text.endsWith('.') ? text : text + ".";
+}
+
 // "user@host" of a stored site's field, for the item's label.
 QString storedWho(const QSettings & s, const QString & site, const QString & key)
 {
@@ -77,9 +96,24 @@ void keychainRefused(const QString & error, QWidget * parent)
   gKeychainLost = true;
   fprintf(stderr, "[keychain] %s\n", error.toUtf8().constData());
   if (!gKeychainWarned && !uiScripted())
-    appMessage(parent, "Saved passwords", "The saved password could not be read from " + keychain::describe()
-               + ". Type the password when you connect.\n\n" + error);
+    appMessage(parent, "Saved passwords", "The saved password could not be read from "
+               + (keychain::configured() ? keychain::describe() : QString("the keychain"))
+               + ". Type the password when you connect.\n\n" + sentence(error));
   gKeychainWarned = true;
+}
+
+// Delete an item. If the keychain refuses, the password stays in it: said once, not asked for every site.
+void removeItem(const keychain::Item & item, QWidget * parent)
+{
+  QString error;
+  if (gKeychainFailed || gKeychainRefusedWrite) error = "it refused a moment ago";
+  else if (keychain::remove(item, &error)) return;
+  gKeychainRefusedWrite = true;
+  fprintf(stderr, "[keychain] the item \"%s\" was not deleted: %s\n", item.label.toUtf8().constData(), error.toUtf8().constData());
+  if (!gLeftWarned && !uiScripted())
+    appMessage(parent, "Saved passwords", "A password that is not needed any more could not be deleted from " + keychain::describe()
+               + ". You can delete it there (\"" + item.label + "\").\n\n" + sentence(error));
+  gLeftWarned = true;
 }
 
 //--- stored forms -----------------------------------------------------------------
@@ -139,7 +173,10 @@ bool recodeAll(Form to, const QString & newMaster, bool haveOld, const QString &
           if (error) *error = QString("The password of the site \"%1\" cannot be read from %2: %3. Nothing was changed.").arg(QString(site).replace("%2F", "/"), keychain::describe(), err);
           return false;
         }
-        c.plain = QString::fromUtf8(secret);   // an item that is gone: no password (as it already was)
+        // An item that is gone: no password, as it already was. The marker stays: it may be in another
+        // keyring than the one that answers today.
+        if (r == keychain::Result::NotFound) continue;
+        c.plain = QString::fromUtf8(secret);
       }
       changes.append(c);
     }
@@ -156,13 +193,21 @@ bool recodeAll(Form to, const QString & newMaster, bool haveOld, const QString &
     {
       const keychain::Item item = keychainItem(c.site, c.key, c.who);
       QString err;
-      if (!keychain::write(item, c.plain.toUtf8(), &err))
+      bool stored = keychainWrite(item, c.plain, &err);
+      if (stored)
+      {
+        written.append(item);
+        // the only copy from now on: it must come back as it went in
+        QByteArray back;
+        stored = (keychain::read(item, back, &err) == keychain::Result::Found) && (back == c.plain.toUtf8());
+        if (!stored && err.isEmpty()) err = "it does not come back as it was stored";
+      }
+      if (!stored)
       {
         for (const keychain::Item & w : written) keychain::remove(w, nullptr);
         if (error) *error = QString("The password of the site \"%1\" cannot be stored in %2: %3. Nothing was changed.").arg(QString(c.site).replace("%2F", "/"), keychain::describe(), err);
         return false;
       }
-      written.append(item);
       value = kKeychainMarker;
     }
     values.append(qMakePair(c.path, value));
@@ -173,6 +218,11 @@ bool recodeAll(Form to, const QString & newMaster, bool haveOld, const QString &
   }
   s.endGroup();
   s.sync();
+  if (s.status() != QSettings::NoError)      // the keychain may hold the only copy
+  {
+    if (error) *error = "The settings could not be written. Nothing was deleted from " + (keychain::configured() ? keychain::describe() : QString("the keychain")) + ".";
+    return false;
+  }
   if (to != Form::Keychain)
     for (const Change & c : changes)
       if (c.from == Form::Keychain) keychain::remove(keychainItem(c.site, c.key, QString()), nullptr);
@@ -197,28 +247,53 @@ bool anyStoredAs(Form form)
 namespace secrets {
 
 bool masterEnabled() { return !verifier().isEmpty(); }
+bool keychainSupported() { return keychain::configured(); }
 bool keychainAvailable() { return keychain::available(); }
-bool keychainWanted() { return keychain::available() && QSettings().value(kUseKeychainKey, true).toBool(); }
+bool keychainWanted()
+{
+  const QSettings s;
+  return keychain::configured() && s.value(kUseKeychainKey, true).toBool()
+      && (s.value(kKeychainUsedKey, false).toBool() || anyStoredAs(Form::Keychain) || keychain::available());
+}
 bool keychainEnabled() { return keychainWanted() && !masterEnabled(); }
 QString keychainName() { return keychain::describe(); }
 bool unlocked() { return (!masterEnabled() || gHaveMaster) && !gKeychainLost; }
 void lock() { gMaster.clear(); gHaveMaster = false; gDeclined = false; }
-void askAgain() { gDeclined = false; gKeychainFailed = false; }
+void askAgain() { gDeclined = false; gKeychainFailed = false; gKeychainRefusedWrite = false; keychain::retry(); }
 bool isProtected(const QString & stored) { return formOf(stored) != Form::Plain; }
 bool isInKeychain(const QString & stored) { return formOf(stored) == Form::Keychain; }
 
 QString stateText()
 {
   if (masterEnabled()) return "A master password is set: the saved passwords are stored encrypted with it.";
-  if (keychainWanted()) return "The saved passwords are kept in " + keychain::describe() + ", one item per site (see Keychain Access).";
-  return "No master password is set: the saved passwords are stored unprotected, as typed.";
+  QString why;
+  if (keychainWanted())
+  {
+    if (!keychain::available(&why))
+      return "The saved passwords are kept in " + keychain::describe() + ", which cannot be used now. " + sentence(why);
+#ifdef Q_OS_MACOS
+    return "The saved passwords are kept in " + keychain::describe() + ", one item per site (see Keychain Access).";
+#else
+    return "The saved passwords are kept in " + keychain::describe() + ", one item per site."
+           + (anyStoredAs(Form::Plain) ? " Some are still stored unprotected, as typed: they are moved when FreeSCP starts and the keyring is unlocked." : "");
+#endif
+  }
+  const QString plain = "No master password is set: the saved passwords are stored unprotected, as typed.";
+  if (keychain::configured() && !keychain::available(&why))
+    return plain + " " + keychain::describe().replace(0, 1, "T") + " cannot be used. " + sentence(why);
+  return plain;
 }
 
 void startup(QWidget * parent)
 {
   // Passwords saved as typed (an older version, or with the keychain turned off before): into the
   // keychain, once.
-  if (!keychainEnabled() || !anyStoredAs(Form::Plain)) return;
+  if (!anyStoredAs(Form::Plain) || !keychainEnabled()) return;
+  if (!keychain::openNow())
+  {
+    fprintf(stderr, "[keychain] the saved passwords stay as they were: %s is locked or missing\n", keychain::describe().toUtf8().constData());
+    return;                  // Preferences > Security says so; no question at every start
+  }
   QString error;
   if (recodeAll(Form::Keychain, QString(), false, QString(), false, &error))
     fprintf(stderr, "[keychain] the saved passwords were moved to %s\n", keychain::describe().toUtf8().constData());
@@ -228,6 +303,7 @@ void startup(QWidget * parent)
     if (!uiScripted())
       appMessage(parent, "Saved passwords", "The passwords of the saved sites could not be moved to " + keychain::describe()
                  + ", they are stored as before.\n\n" + error);
+    keychain::retry();
   }
 }
 
@@ -260,7 +336,7 @@ bool unlock(QWidget * parent)
 }
 
 QString toStored(const QString & site, const QString & key, const QString & plain, const QString & who,
-                 QWidget * parent, bool * ok)
+                 QWidget * parent, bool * ok, QList<Undo> * undo)
 {
   if (ok) *ok = true;
   if (masterEnabled())
@@ -273,18 +349,39 @@ QString toStored(const QString & site, const QString & key, const QString & plai
   {
     const keychain::Item item = keychainItem(site, key, who);
     QString error;
-    if (plain.isEmpty()) { keychain::remove(item, nullptr); return QString(); }
-    if (keychain::write(item, plain.toUtf8(), &error)) return kKeychainMarker;
+    const bool had = isInKeychain(QSettings().value("sites/" + site + "/" + key).toString());
+    if (plain.isEmpty() && !had) return QString();        // nothing to store or delete: the keychain is not needed
+    const bool refused = gKeychainFailed || gKeychainRefusedWrite;
+    QByteArray old;
+    const keychain::Result before = (undo == nullptr) || !had || refused ? keychain::Result::NotFound : keychain::read(item, old, &error);
+    // only what was changed is put back later: anything else would make a keyring that refused ask again
+    auto changed = [&] { if (undo && !refused && (before != keychain::Result::Failed)) undo->append({ site, key, who, before == keychain::Result::Found, QString::fromUtf8(old) }); };
+    if (plain.isEmpty()) { changed(); removeItem(item, parent); return QString(); }
+    // refused a moment ago (an import saves many sites): not asked again for each
+    if (refused) { if (ok) *ok = false; return QString(); }
+    if ((before != keychain::Result::Failed) && keychainWrite(item, plain, &error)) { changed(); return kKeychainMarker; }
+    gKeychainRefusedWrite = true;
     // never as plain text because the keychain refused: the site is not saved
     fprintf(stderr, "[keychain] %s\n", error.toUtf8().constData());
     if (!uiScripted())
       appMessage(parent, "Saved passwords", "The password could not be stored in " + keychain::describe()
-                 + ", so the site was not saved.\n\n" + error
+                 + ", so the site was not saved.\n\n" + sentence(error)
                  + "\n\nTo store passwords without it, turn it off in Preferences > Security.");
     if (ok) *ok = false;
     return QString();
   }
   return escapePlain(plain);
+}
+
+void undoStored(const QList<Undo> & undo)
+{
+  for (const Undo & u : undo)
+  {
+    const keychain::Item item = keychainItem(u.site, u.key, u.who);
+    QString error;
+    if (!(u.had ? keychain::write(item, u.plain.toUtf8(), &error) : keychain::remove(item, &error)))
+      fprintf(stderr, "[keychain] the item \"%s\" could not be put back: %s\n", item.label.toUtf8().constData(), error.toUtf8().constData());
+  }
 }
 
 QString fromStored(const QString & site, const QString & key, const QString & stored, QWidget * parent, bool * ok)
@@ -304,12 +401,13 @@ QString fromStored(const QString & site, const QString & key, const QString & st
     case Form::Keychain:
     default:
     {
-      if (gKeychainFailed || !keychain::available()) { if (ok) *ok = false; return QString(); }
+      if (gKeychainFailed) { gKeychainLost = true; if (ok) *ok = false; return QString(); }
       QByteArray secret; QString error;
       switch (keychain::read(keychainItem(site, key, QString()), secret, &error))
       {
         case keychain::Result::Found: gKeychainLost = false; return QString::fromUtf8(secret);
         case keychain::Result::NotFound:
+          if (!error.isEmpty()) { keychainRefused(error, parent); if (ok) *ok = false; return QString(); }
           fprintf(stderr, "[keychain] no item for the site \"%s\" (%s): no password\n", site.toUtf8().constData(), key.toUtf8().constData());
           return QString();
         default:
@@ -321,13 +419,13 @@ QString fromStored(const QString & site, const QString & key, const QString & st
   }
 }
 
-void forgetSite(const QString & site)
+void forgetSite(const QString & site, QWidget * parent)
 {
-  if (!keychain::available()) return;
+  if (!keychain::configured()) return;
   QSettings s;
   for (const QString & key : kPasswordKeys)
     if (isInKeychain(s.value("sites/" + site + "/" + key).toString()))
-      keychain::remove(keychainItem(site, key, QString()), nullptr);
+      removeItem(keychainItem(site, key, QString()), parent);
 }
 
 bool setMaster(const QString & current, const QString & newPassword, QString * error)
@@ -352,12 +450,17 @@ bool removeMaster(const QString & current, QString * error)
   return true;
 }
 
-bool setUseKeychain(bool on, QString * error)
+bool setUseKeychain(bool on, QString * error, bool leaveThem)
 {
-  if (!keychain::available()) { if (error) *error = "No keychain is available."; return false; }
   askAgain();
-  if (!masterEnabled() && !recodeAll(on ? Form::Keychain : Form::Plain, QString(), false, QString(), false, error)) return false;
-  QSettings s; s.setValue(kUseKeychainKey, on); s.sync();
+  QString why;
+  if (!keychain::configured() || (on && !keychain::available(&why)))
+  {
+    if (error) *error = "No keychain is available." + (why.isEmpty() ? QString() : " " + sentence(why));
+    return false;
+  }
+  if (!masterEnabled() && !(leaveThem && !on) && !recodeAll(on ? Form::Keychain : Form::Plain, QString(), false, QString(), false, error)) return false;
+  QSettings s; s.setValue(kUseKeychainKey, on); if (!on) s.remove(kKeychainUsedKey); s.sync();
   return true;
 }
 

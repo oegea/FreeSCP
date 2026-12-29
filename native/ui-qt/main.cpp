@@ -2874,28 +2874,46 @@ int main(int argc, char ** argv)
     auto * secTab = new QWidget; auto * secLay = new QVBoxLayout(secTab);
     auto * secState = new QLabel; secState->setWordWrap(true);
     auto * secBtn = new QPushButton; secBtn->setObjectName("masterButton");
-    auto * secHint = new QLabel(QString(secrets::keychainAvailable()
+    secrets::askAgain();      // what the page says is how it is now
+    auto * secHint = new QLabel(QString(secrets::keychainSupported()
                                 ? "Without a master password, the passwords of saved sites (also tunnel and proxy passwords) are kept "
+#ifdef Q_OS_MACOS
                                   "in the macOS Keychain, one item per site (\"FreeSCP: <site>\" in Keychain Access): nothing to type. "
+#else
+                                  "in the desktop's keyring (GNOME Keyring, KWallet, KeePassXC), one item per site (\"FreeSCP: <site>\"). "
+#endif
                                 : "")
                                 + "With a master password they are stored encrypted (AES-256) with a key made from it instead; you are "
                                   "asked for it once per start, when a saved password is first needed.");
     secHint->setWordWrap(true); secHint->setStyleSheet("color: gray;");
-    auto * secKeychain = new QCheckBox("Keep saved passwords in the macOS &Keychain"); secKeychain->setObjectName("useKeychain");
-    secKeychain->setVisible(secrets::keychainAvailable());
+    auto * secKeychain = new QCheckBox(
+#ifdef Q_OS_MACOS
+      "Keep saved passwords in the macOS &Keychain"
+#else
+      "&Keep saved passwords in the desktop's keyring"
+#endif
+      ); secKeychain->setObjectName("useKeychain");
+    secKeychain->setVisible(secrets::keychainSupported());
     auto refreshSec = [secState, secBtn, secKeychain] {
       const bool on = secrets::masterEnabled();
       secState->setText(secrets::stateText());
       secBtn->setText(on ? "Change or remove the &master password\xE2\x80\xA6" : "Set a &master password\xE2\x80\xA6");
       const QSignalBlocker block(secKeychain);
       secKeychain->setChecked(secrets::keychainWanted());
-      secKeychain->setEnabled(!on);
+      secKeychain->setEnabled(!on && (secrets::keychainAvailable() || secrets::keychainWanted()));
     };
     refreshSec();
     QObject::connect(secBtn, &QPushButton::clicked, &d, [&d, refreshSec] { secrets::showMasterPasswordDialog(&d); refreshSec(); });
     QObject::connect(secKeychain, &QCheckBox::toggled, &d, [&d, refreshSec](bool on) {
       QString error;
-      if (!secrets::setUseKeychain(on, &error)) appMessage(&d, "Preferences", error);
+      if (!secrets::setUseKeychain(on, &error))
+      {
+        if (on) appMessage(&d, "Preferences", error);
+        // a keyring that is gone for good must not keep the user from saving sites without it
+        else if (appMessage(&d, "Preferences", error + "\n\nTurn it off all the same? The passwords that are in it stay there; "
+                            "new ones are stored unprotected, as typed.", QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
+          secrets::setUseKeychain(false, &error, true);
+      }
       refreshSec();
     });
     auto * secBtnRow = new QHBoxLayout; secBtnRow->addWidget(secBtn); secBtnRow->addStretch(1);
@@ -3362,7 +3380,7 @@ int main(int argc, char ** argv)
   engine::logLine("[ui] " + engine::banner());
   window.statusBar()->showMessage("Ready");
   window.show();
-  secrets::startup(&window);   // passwords saved as typed -> into the keychain (macOS)
+  secrets::startup(&window);   // passwords saved as typed -> into the keychain
 
   // Dev affordances (scripted runs).
   auto optionsFromEnv = [&](engine::ConnectOptions & o) {
@@ -3679,9 +3697,11 @@ int main(int argc, char ** argv)
             secrets::masterEnabled() ? 1 : 0, secrets::unlocked() ? 1 : 0, err.toUtf8().constData());
     fflush(stdout);
   };
-  uiCmd["keychain"] = [&](const QStringList & a) {    // keychain|on  keychain|off  keychain|state
+  uiCmd["keychain"] = [&](const QStringList & a) {    // keychain|on  keychain|off[|leave]  keychain|state  keychain|text  keychain|again
     QString err; bool ok = true;
-    if (a.value(0) == "on" || a.value(0) == "off") ok = secrets::setUseKeychain(a.value(0) == "on", &err);
+    if (a.value(0) == "on" || a.value(0) == "off") ok = secrets::setUseKeychain(a.value(0) == "on", &err, a.value(1) == "leave");
+    else if (a.value(0) == "text") err = secrets::stateText();
+    else if (a.value(0) == "again") secrets::askAgain();
     fprintf(stdout, "[keychain] %s ok=%d available=%d wanted=%d enabled=%d master=%d unlocked=%d %s\n", a.value(0).toUtf8().constData(), ok ? 1 : 0,
             secrets::keychainAvailable() ? 1 : 0, secrets::keychainWanted() ? 1 : 0, secrets::keychainEnabled() ? 1 : 0,
             secrets::masterEnabled() ? 1 : 0, secrets::unlocked() ? 1 : 0, err.toUtf8().constData());

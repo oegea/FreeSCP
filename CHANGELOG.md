@@ -7,6 +7,12 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 
 ### Added
 - SSH agent forwarding for a site (Advanced > SSH > Authentication > Allow agent forwarding), also in Open Terminal. Off by default.
+- **Linux: saved passwords are kept in the desktop's keyring** (GNOME Keyring, KWallet, KeePassXC), as in the Keychain on macOS. Those stored
+  so far are moved there at start. Without a keyring everything stays as it was; *Preferences > Security* says how passwords are stored
+  and can turn it off.
+
+### Fixed
+- A site whose second password the Keychain refused was not saved, but its first password had been changed already.
 
 ## 0.8.1 - 2026-12-29
 

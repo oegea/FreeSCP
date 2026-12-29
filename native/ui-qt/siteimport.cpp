@@ -141,6 +141,7 @@ QStringList showImportSites(QWidget * parent)
   const QStringList workspaces = workspaceNames();
   std::vector<std::string> original;
   int refused = 0; QStringList warnings;
+  secrets::askAgain();
   for (int i = 0; i < list->topLevelItemCount(); ++i)
   {
     if (list->topLevelItem(i)->checkState(0) != Qt::Checked) continue;
@@ -148,7 +149,7 @@ QStringList showImportSites(QWidget * parent)
     std::string name = sitelogic::clean(x.name);
     if (name.empty()) name = x.o.host;
     name = sitelogic::unique(name, [&](const std::string & n) { return names.contains(u8(n)) || workspaces.contains(u8(n).section('/', 0, 0)); });
-    if (!saveSite(u8(name), x.o)) { ++refused; continue; }
+    if (!saveSite(u8(name), x.o, QString(), false)) { ++refused; continue; }
     names << u8(name); added << u8(name); original.push_back(x.name);
     if (!x.warning.empty()) warnings << u8(name) + ": " + u8(x.warning).replace('\n', ' ');
   }

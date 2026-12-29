@@ -724,3 +724,9 @@ about a keychain they do not know. Read the passwords through the app; `security
 (`gethostbyname` on Linux): two parallel FTP connections read each other's half-written address on macOS, once in some 250 runs.
 The engine's sources get per-thread versions (`winscp/PerThread.h`). When upstream starts to use another one, add it there
 (`nm -u` on the application lists what is imported). Do not rerun a check that fails once in a while: repeat it in a loop, with the session log.
+
+**l. Secret Service: what the specification does not say.** KeePassXC shows a question for every item that is deleted, and 2.6 answers the
+call `Prompt` only after the user did: a normal time limit takes that for a service that hangs. A locked KeePassXC database finds
+nothing instead of "found, but locked"; "no such item" is only true when the default keyring is open. The host's libsecret is
+not an option in the AppImage: its older GLib is loaded first, and a newer libsecret may need more. Tests: never on the session bus (it starts the user's keyring by itself), but on a
+`dbus-daemon` of their own without service directories, and the application gets that address (`FREESCP_KEYCHAIN`).

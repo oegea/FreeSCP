@@ -838,6 +838,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
       : QString("Are you sure you want to delete workspace '%1' with %2 session(s)?").arg(path).arg(loadWorkspace(path).size());
     if (!(kind == NodeFolder && in.isEmpty())
         && appMessage(&dlg, "Confirm", question, QMessageBox::Ok | QMessageBox::Cancel, uiScripted() ? QMessageBox::Ok : QMessageBox::Cancel) != QMessageBox::Ok) return;
+    secrets::askAgain();
     if (kind == NodeSite) deleteSite(path);
     else if (kind == NodeWorkspace) deleteWorkspace(path);
     else

@@ -32,7 +32,7 @@ set(CMAKE_AUTORCC ON)
 # Single source of truth for the app version (shown in About + baked into the bundle).
 set(FREESCP_VERSION "0.8.1")
 add_executable(winscp-qt MACOSX_BUNDLE main.cpp translate.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp finddialog.cpp diffview.cpp
-  icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp keychain.cpp localnetwork.cpp customcommands.cpp resources.qrc ${WINSCP_ICNS})
+  icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp localnetwork.cpp customcommands.cpp resources.qrc ${WINSCP_ICNS})
 target_compile_definitions(winscp-qt PRIVATE FREESCP_VERSION="${FREESCP_VERSION}")
 if(APPLE)
   set_source_files_properties(${WINSCP_ICNS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
@@ -58,9 +58,15 @@ target_link_libraries(winscp-qt PRIVATE
   neon expat libs3                        # Phase 4: WebDAV + S3 deps, on-demand
   winscpfilezilla                         # Phase 8: FTP backend
   OpenSSL::SSL OpenSSL::Crypto)
+# Where saved passwords are kept (keychain.h): the macOS Keychain, or the Secret Service over D-Bus.
 if(APPLE)
+  target_sources(winscp-qt PRIVATE keychain.cpp)
   target_link_libraries(winscp-qt PRIVATE "-framework Security" "-framework CoreFoundation"   # keychain.cpp
     "-framework Network")   # localnetwork.cpp
+else()
+  find_package(Qt6 REQUIRED COMPONENTS DBus)
+  target_sources(winscp-qt PRIVATE keyring.cpp)
+  target_link_libraries(winscp-qt PRIVATE Qt6::DBus)
 endif()
 
 # Command-line driver for the engine bridge (no Qt): the end-to-end feature tests

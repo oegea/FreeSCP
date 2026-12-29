@@ -35,10 +35,11 @@
 #            Connecting window with Cancel, the interface served while the engine waits, sessions
 #            that break while idle / stall / break during a transfer reconnect by themselves
 #            (hostkey and endurance use e2e/switchfwd.py to change the server or cut the network)
-#   keychain (macOS) saved passwords in the Keychain, one item per site, without a master password:
+#   keychain saved passwords in the Keychain / the desktop's keyring, one item per site, without a master password:
 #            in a throw-away keychain file (FREESCP_KEYCHAIN), never the user's; rename / delete move
 #            the items, migration of passwords stored as typed, a locked keychain, an item deleted,
-#            master password on top, turning it off
+#            master password on top, turning it off. Linux: the same with a GNOME Keyring of our own on a
+#            message bus of our own, plus a service that is missing, dies, is mute, refuses or asks
 #   editors  Preferences > Editors: Add Editor, F4 in an external editor (a path with a blank, !.!), the
 #            remote copy uploaded again when the editor saves, masks, the associated application,
 #            an editor that cannot be started, the page rendered
@@ -1475,10 +1476,178 @@ PY
 fi
 
 #==============================================================================================
-# Saved passwords in the macOS Keychain, one item per site (never the user's keychain: a file).
+# Saved passwords in the macOS Keychain (Linux: the desktop's keyring), one item per site. Never the user's
+# own: a keychain file, or a keyring on a message bus of our own.
 if want keychain; then
-  echo "== keychain: saved passwords in the macOS Keychain, one item per site"
-  if [ "$(uname)" != Darwin ]; then skip "keychain: macOS only"
+  echo "== keychain: saved passwords in the macOS Keychain / the desktop's keyring, one item per site"
+  if [ "$(uname)" != Darwin ]; then
+  # Linux: the desktop's keyring (freedesktop Secret Service). Everything is thrown away afterwards: a message
+  # bus of our own (no activation: nothing can start or reach the user's keyring), a GNOME Keyring on it with
+  # its own data directory, and settings of their own. The app gets that bus by its address only.
+  KD="$W/keyring"; rm -rf "$KD"; mkdir -p "$KD/data" "$KD/run" "$KD/config" "$KD/home"; chmod 700 "$KD/run"
+  KORG=freescp-e2e-kr; KCONF="$KD/config/$KORG/WinSCP.conf"; KPY=/usr/bin/python3      # the system's python has the D-Bus modules
+  SVC="FreeSCP [$KORG]"; SVCP="FreeSCP proxy [$KORG]"; SVCT="FreeSCP tunnel [$KORG]"
+  if ! command -v gnome-keyring-daemon >/dev/null || ! command -v secret-tool >/dev/null || ! command -v dbus-daemon >/dev/null || ! $KPY -c 'import dbus, gi' 2>/dev/null; then
+    bad "keychain: needs dbus gnome-keyring libsecret-tools python3-dbus python3-gi (native/scripts/deps-linux.sh)"
+  else
+  cat > "$KD/bus.conf" <<XML
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>session</type><listen>unix:path=$KD/run/bus</listen><policy context="default">
+<allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>
+XML
+  KBUS="unix:path=$KD/run/bus"
+  KBUSPID="$(dbus-daemon --config-file="$KD/bus.conf" --fork --print-pid)"; KRPID=""
+  OWN=(env -u DISPLAY -u WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS="$KBUS" HOME="$KD/home" XDG_DATA_HOME="$KD/data" XDG_RUNTIME_DIR="$KD/run" XDG_CONFIG_HOME="$KD/home"); own() { "${OWN[@]}" "$@"; }
+  owned() { own dbus-send --bus="$KBUS" --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.NameHasOwner string:org.freedesktop.secrets 2>/dev/null | grep -q "boolean $1"; }
+  waitowned() { local i; for i in $(seq 1 50); do owned "$1" && return 0; sleep 0.1; done; echo "the keyring did not start / stop"; return 1; }
+  kr_stop() { [ -z "$KRPID" ] || { kill "$KRPID" 2>/dev/null; wait "$KRPID" 2>/dev/null; KRPID=""; waitowned false; }; }
+  # start it; with a password on its input it opens (the first time: makes) the keyring "login"
+  kr_start() { kr_stop; printf %s "${1-e2e-kr}" > "$KD/pw"; "${OWN[@]}" gnome-keyring-daemon --foreground --components=secrets --unlock < "$KD/pw" > "$KD/daemon.log" 2>&1 & KRPID=$!; waitowned true; }
+  fake() { kr_stop; rm -f "$KD/fake" "$KD/fake.log"; $KPY "$(dirname "$0")/e2e/fakesecrets.py" "$KBUS" "$KD/fake" "$1" > "$KD/fake.out" 2>&1 & KRPID=$!; waitowned true; }
+  lock() { own dbus-send --bus="$KBUS" --print-reply --dest=org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service.Lock array:objpath:/org/freedesktop/secrets/collection/login >/dev/null; }
+  trap 'kill $KRPID $KBUSPID 2>/dev/null' EXIT
+  kg() { tmo 120 env QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_SETTINGS_ORG=$KORG XDG_CONFIG_HOME="$KD/config" FREESCP_KEYCHAIN="$KBUS" "$@" "$APP" > "$OUT" 2>&1; RC=$?; }
+  kval() { sed -n "s/^$(echo "$1" | sed 's/ /%20/g')\\\\${2:-pass}=//p" "$KCONF" 2>/dev/null; }
+  # through libsecret's own tool: what FreeSCP stores is what other programs find
+  kpass() { own secret-tool lookup service "${2:-$SVC}" account "$1" 2>/dev/null; }
+  kitem() { [ -n "$(kpass "$@")" ]; }
+  kcount() { own secret-tool search --all --unlock xdg:schema org.freescp.SavedPassword 2>&1 | grep -c '^label = '; }
+  kclean() { rm -rf "$KD/config"; mkdir -p "$KD/config/$KORG"; }
+  # three passwords as an older version stored them
+  kold() { kclean; printf '%s\n' '[sites]' 'old\host=127.0.0.1' 'old\port=2223' 'old\user=winscp' 'old\pass=winscp123' 'old\tunnelPass="tun ñ pw"' 'tagged\host=h' 'tagged\pass=plain:keychain:x' > "$KCONF"; }
+  kasold() { [ "$(kval old)" = winscp123 ] && kval old tunnelPass | grep -q 'tun .* pw' && [ "$(kval tagged)" = plain:keychain:x ]; }
+
+  kclean
+  kg WINSCP_UITEST="keychain|state;savesite|n1|127.0.0.1:2223:winscp:winscp123;siteinfo|n1;keychain|text"
+  chk "no keyring service (a server, an SSH session): as always, stored as typed in a 0600 file, and Preferences says so" \
+      "has 'available=0 wanted=0 enabled=0' && has 'savesite. n1 ok=1' && [ \"\$(kval n1)\" = winscp123 ] && [ \"\$(perm $KCONF)\" = 600 ] && has 'pass=<winscp123>' && has 'stored unprotected, as typed. The .*keyring cannot be used. No keyring service is running'"
+  kg FREESCP_KEYCHAIN="unix:path=$KD/run/none" WINSCP_UITEST="keychain|state;siteinfo|n1;savesite|n2|h:22:u:pw2"
+  chk "no session bus at all: the same" "has 'available=0 wanted=0' && has 'pass=<winscp123>' && [ \"\$(kval n2)\" = pw2 ]"
+
+  kclean; kr_start
+  kg WINSCP_UITEST="keychain|state"
+  chk "available and in use by default; no item before a password is saved" "has 'available=1 wanted=1 enabled=1' && [ \"\$(kcount)\" = 0 ]"
+  kg WINSCP_UITEST="savesite|kc1|127.0.0.1:2223:winscp:winscp123|px-pw|tun-pw"
+  chk "a saved site: each password is its own item; the settings hold only a marker" \
+      "has 'savesite. kc1 ok=1' && [ \"\$(kval kc1)\" = keychain: ] && [ \"\$(kval kc1 proxyPass)\" = keychain: ] && [ \"\$(kval kc1 tunnelPass)\" = keychain: ] && [ \"\$(kpass kc1)\" = winscp123 ] && [ \"\$(kpass kc1 \"$SVCP\")\" = px-pw ] && [ \"\$(kpass kc1 \"$SVCT\")\" = tun-pw ] && ! grep -rq -e winscp123 -e px-pw -e tun-pw $KD/config"
+  chk "...shown as \"FreeSCP: <site> (user@host)\"" "own secret-tool search service '$SVC' account kc1 2>/dev/null | grep -qx 'label = FreeSCP: kc1 (winscp@127.0.0.1)'"
+  kr_start      # a new login
+  kg WINSCP_UITEST="siteinfo|kc1;keychain|text"
+  chk "after a restart of the keyring and of FreeSCP they are read back" "has 'pass=<winscp123> proxypass=<px-pw> tunnelpass=<tun-pw>' && has 'kept in the desktop.s keyring, one item per site.'"
+  kg WINSCP_AUTOCONNECT_SITE=kc1 WINSCP_UITEST="print|right"
+  chk "...and the saved site connects with it" "has '^\[panel right\] /config'"
+  kg WINSCP_UITEST="renamesite|kc1|kc1 renamed;siteinfo|kc1 renamed"
+  chk "renaming a site moves its items (none left under the old name)" \
+      "has 'renamesite. kc1 -> kc1 renamed ok=1' && has 'pass=<winscp123> proxypass=<px-pw> tunnelpass=<tun-pw>' && kitem 'kc1 renamed' && ! kitem kc1 && ! kitem kc1 \"$SVCP\" && ! kitem kc1 \"$SVCT\" && [ \"\$(kcount)\" = 3 ]"
+  kg WINSCP_UITEST="savesite|kc1 renamed|127.0.0.1:2223:winscp:changed-pw"
+  chk "saving it again: the password changed in its item, the cleared proxy / tunnel passwords' items deleted" \
+      "[ \"\$(kpass 'kc1 renamed')\" = changed-pw ] && ! kitem 'kc1 renamed' \"$SVCP\" && ! kitem 'kc1 renamed' \"$SVCT\" && [ \"\$(kcount)\" = 1 ]"
+  kg WINSCP_UITEST="deletesite|kc1 renamed"
+  chk "deleting a site deletes its items" "[ \"\$(kcount)\" = 0 ] && [ -z \"\$(kval 'kc1 renamed' host)\" ]"
+
+  kold; kg WINSCP_UITEST="siteinfo|old;siteinfo|tagged"
+  chk "passwords stored as typed (older version) are moved into the keyring at start" \
+      "[ \"\$(kval old)\" = keychain: ] && [ \"\$(kval old tunnelPass)\" = keychain: ] && [ \"\$(kpass old)\" = winscp123 ] && [ \"\$(kpass old \"$SVCT\")\" = 'tun ñ pw' ] && has 'pass=<winscp123>' && has 'tunnelpass=<tun ñ pw>'"
+  chk "...also a password that itself looks like a marker" "[ \"\$(kpass tagged)\" = keychain:x ] && has 'site. tagged ok=1 user= pass=<keychain:x>'"
+  kg WINSCP_MASTER_PASSWORD=mpw-1 WINSCP_UITEST="master|set|mpw-1;keychain|state"
+  chk "a master password replaces the keyring: encrypted in the settings, the items deleted" \
+      "has 'master=1' && has 'enabled=0' && [ \"\$(kcount)\" = 0 ] && kval old | grep -q '^enc:' && kval old tunnelPass | grep -q '^enc:'"
+  kg WINSCP_MASTER_PASSWORD=mpw-1 WINSCP_UITEST="siteinfo|old"
+  chk "...and opens with the master password" "has 'pass=<winscp123>' && has 'tunnelpass=<tun ñ pw>'"
+  kr_stop; kg WINSCP_MASTER_PASSWORD=mpw-1 WINSCP_UITEST="master|remove|mpw-1;keychain|state"; kr_start
+  chk "removing the master password while the keyring is missing: refused, nothing becomes plain text" "has 'remove ok=0' && has 'master=1' && kval old | grep -q '^enc:'"
+  kg WINSCP_MASTER_PASSWORD=mpw-1 WINSCP_UITEST="master|remove|mpw-1;keychain|state"
+  chk "removing it with the keyring there moves them back into it" "has 'master=0' && has 'enabled=1' && [ \"\$(kval old)\" = keychain: ] && [ \"\$(kcount)\" = 3 ]"
+
+  # in use, and then the service is missing
+  kr_stop
+  kg WINSCP_UITEST="siteinfo|old;keychain|state;savesite|old|127.0.0.1:2223:winscp:;savesite|new|127.0.0.1:2223:winscp:new-pw;savesite|nopw|h:22:u:;renamesite|old|old2;keychain|off;keychain|text"
+  chk "in use and missing now: no password, nothing is stored as typed because of it, and Preferences says why" \
+      "[ \$RC -eq 0 ] && has 'site. old ok=1.* pass=<> ' && has 'available=0 wanted=1' && has 'savesite. new ok=0' && [ -z \"\$(kval new host)\" ] && ! grep -rq new-pw $KD/config && has 'which cannot be used now. No keyring service is running.'"
+  chk "...a site without a password is saved; saving the form filled without it keeps the marker; rename and turning it off change nothing" \
+      "has 'savesite. nopw ok=1' && has 'savesite. old ok=1' && [ \"\$(kval old)\" = keychain: ] && has 'renamesite. old -> old2 ok=0' && [ -z \"\$(kval old2 host)\" ] && has 'keychain. off ok=0'"
+  rm -rf "$W/kcshots"; mkdir -p "$W/kcshots"
+  kg WINSCP_UITEST="prefs;keychain|state" WINSCP_PREFS_TAB=5 WINSCP_DIALOG_SHOTS="$W/kcshots" WINSCP_DIALOG_SET="preferences.useKeychain=0"
+  chk "...in Preferences: turning it off asks what to do with the passwords that cannot be read; not answered with Yes, it stays on" "has 'Turn it off all the same' && has 'wanted=1' && [ \"\$(kval old)\" = keychain: ] && [ -s $W/kcshots/preferences.png ]"
+  mv "$W/kcshots/preferences.png" "$W/keyring-missing.png"
+  kr_start; kg WINSCP_UITEST="siteinfo|old"
+  chk "...and all of it is there again when the keyring is" "has 'pass=<winscp123>' && has 'tunnelpass=<tun ñ pw>'"
+
+  lock
+  kg WINSCP_UITEST="siteinfo|old;siteinfo|tagged;savesite|old|127.0.0.1:2223:winscp:;siteinfo|old;renamesite|old|old2;keychain|off;savesite|new|127.0.0.1:2223:winscp:new-pw"
+  chk "a locked keyring: no password, tried once and not for every site, and no plain text anywhere" \
+      "[ \$RC -eq 0 ] && has 'pass=<>' && has 'the keyring is locked' && has 'savesite. new ok=0' && [ -z \"\$(kval new host)\" ] && ! grep -rq new-pw $KD/config"
+  chk "...saving the form filled without it keeps the item; rename and turning it off change nothing" \
+      "has 'savesite. old ok=1' && [ \"\$(kval old)\" = keychain: ] && has 'renamesite. old -> old2 ok=0' && has 'keychain. off ok=0' && [ -z \"\$(kval old2 host)\" ]"
+  kr_start; chk "...the items are all still there" "[ \"\$(kpass old)\" = winscp123 ] && [ \"\$(kcount)\" = 3 ]"
+  kg WINSCP_UITEST="deletesite|tagged"; chk "deleting one site leaves the others' items" "[ \"\$(kcount)\" = 2 ] && kitem old"
+
+  # the service goes away while FreeSCP runs, between two saves
+  ( sleep 4; kill "$KRPID" ) & KILLER=$!
+  kg WINSCP_UITEST="savesite|a1|h:22:u:first-pw;wait|7000;savesite|a2|h:22:u:second-pw"; wait $KILLER; kr_start
+  chk "a keyring that goes away between two saves: the second site is refused, not stored as typed" \
+      "has 'savesite. a1 ok=1' && has 'savesite. a2 ok=0' && [ \"\$(kpass a1)\" = first-pw ] && [ -z \"\$(kval a2 host)\" ] && ! grep -rq second-pw $KD/config"
+
+  own secret-tool clear service "$SVC" account old
+  kg WINSCP_UITEST="siteinfo|old;savesite|old|127.0.0.1:2223:winscp:again-pw;siteinfo|old"
+  chk "an item deleted by another program: that site has no password; saving it again works" "[ \$RC -eq 0 ] && has 'site. old ok=1.* pass=<>' && has 'pass=<again-pw>' && [ \"\$(kpass old)\" = again-pw ]"
+  kg WINSCP_UITEST="keychain|off;keychain|state"
+  chk "turned off in Preferences: back in the settings as typed, the items deleted" \
+      "has 'keychain. off ok=1' && has 'wanted=0 enabled=0' && [ \"\$(kval old)\" = again-pw ] && [ \"\$(kval a1)\" = first-pw ] && [ \"\$(kcount)\" = 0 ]"
+  kg WINSCP_UITEST="savesite|kc2|127.0.0.1:2223:winscp:other-pw;keychain|state"
+  chk "...and stays off: a new site is stored as typed" "has 'enabled=0' && [ \"\$(kval kc2)\" = other-pw ] && [ \"\$(kcount)\" = 0 ]"
+  kg WINSCP_UITEST="keychain|on;keychain|state;siteinfo|kc2"
+  chk "turned on again: every password back in its own item" "has 'enabled=1' && [ \"\$(kval kc2)\" = keychain: ] && [ \"\$(kpass kc2)\" = other-pw ] && has 'pass=<other-pw>' && [ \"\$(kcount)\" = 3 ]"
+  kr_stop; kg WINSCP_UITEST="keychain|off|leave;keychain|state;savesite|late|h:22:u:late-pw;siteinfo|kc2"
+  chk "a keyring that is gone for good can be turned off all the same: the markers stay, new sites are stored as typed" \
+      "has 'keychain. off ok=1' && has 'wanted=0' && [ \"\$(kval kc2)\" = keychain: ] && [ \"\$(kval late)\" = late-pw ]"
+  rm -rf "$W/kcshots"; mkdir -p "$W/kcshots"
+  kr_start; kg WINSCP_UITEST="keychain|on;prefs" WINSCP_PREFS_TAB=5 WINSCP_DIALOG_SHOTS="$W/kcshots"
+  chk "Preferences > Security renders with the keyring switch" "[ -s $W/kcshots/preferences.png ]"
+
+  echo "== keychain: a keyring that misbehaves (e2e/fakesecrets.py)"
+  kold; fake refuse:3; kg WINSCP_UITEST="siteinfo|old"
+  chk "moving at start, the last one is refused: none is moved, and none is left in the keyring" "kasold && [ ! -s $KD/fake ] && [ \"\$(grep -c create $KD/fake.log)\" = 3 ] && has 'stay as they were' && has 'pass=<winscp123>'"
+  kold; fake die:2; kg WINSCP_UITEST="siteinfo|old"
+  chk "...the service dies half-way: none is moved, all are readable" "kasold && has 'pass=<winscp123>' && has 'tunnelpass=<tun ñ pw>'"
+  kold; fake garble; kg WINSCP_UITEST="siteinfo|old"
+  chk "...it gives back something else than it was given: none is moved" "kasold && [ ! -s $KD/fake ] && has 'does not come back' && has 'pass=<winscp123>'"
+  kclean; fake refuse:5
+  kg WINSCP_UITEST="savesite|s1|h:22:u:pw-one|px-one|tn-one;savesite|s1|h:22:u:pw-two|px-two|tn-two;siteinfo|s1"
+  chk "saving a site again, its second password is refused: not saved, and the first one can only be put back if the keyring takes it - which is said" \
+      "has 'savesite. s1 ok=1' && has 'savesite. s1 ok=0' && has 'could not be put back'"
+  kclean; fake refuse1:5
+  kg WINSCP_UITEST="savesite|s1|h:22:u:pw-one|px-one|tn-one;savesite|s1|h:22:u:pw-two|px-two|tn-two;siteinfo|s1"
+  chk "...refused once only: not saved, and the site has all its former passwords" "has 'savesite. s1 ok=0' && has 'pass=<pw-one> proxypass=<px-one> tunnelpass=<tn-one>' && ! grep -q two $KD/fake"
+  kclean; fake refuse:2; kg WINSCP_UITEST="savesite|s2|h:22:u:pw-one|px-one"
+  chk "a new site, its second password is refused: the first one does not stay in the keyring" "has 'savesite. s2 ok=0' && [ ! -s $KD/fake ] && [ -z \"\$(kval s2 host)\" ]"
+  kclean; fake mute; T0=$(date +%s)
+  kg WINSCP_UITEST="keychain|state;savesite|m1|h:22:u:pw-m;siteinfo|m1"; T1=$(($(date +%s)-T0))
+  chk "a service that never answers does not hold FreeSCP for long ($T1 s), and is as none" "[ \$RC -eq 0 ] && [ $T1 -lt 20 ] && has 'available=0' && [ \"\$(kval m1)\" = pw-m ]"
+  kold; fake mute; printf '%s\n' '[security]' 'keychainUsed=true' >> "$KCONF"; sed -i 's/^old.pass=.*/old\\pass=keychain:/;s/^tagged.pass=.*/tagged\\pass=keychain:/' "$KCONF"; T0=$(date +%s)
+  kg WINSCP_UITEST="siteinfo|old;siteinfo|tagged;siteinfo|old;siteinfo|tagged"; T1=$(($(date +%s)-T0))
+  chk "...also when it is in use: asked once, not for every site ($T1 s)" "[ \$RC -eq 0 ] && [ $T1 -lt 20 ] && has 'does not answer' && [ \"\$(kval old)\" = keychain: ]"
+  kclean; fake nodefault; kg WINSCP_UITEST="keychain|state;savesite|d1|h:22:u:pw-d"
+  chk "a service without a default keyring is as none" "has 'available=0 wanted=0' && [ \"\$(kval d1)\" = pw-d ]"
+  kold; fake allow; kg FREESCP_KEYCHAIN_PROMPT=1 WINSCP_UITEST="siteinfo|old"
+  chk "locked at start: nobody is asked just because FreeSCP starts, the passwords stay as they were" "kasold && [ ! -e $KD/fake.log ] && has 'pass=<winscp123>'"
+  kclean; fake allow; kg FREESCP_KEYCHAIN_PROMPT=1 WINSCP_UITEST="savesite|p1|h:22:u:pw-p|px-p;siteinfo|p1"
+  chk "locked when a site is saved: the user is asked once, unlocks it, and it is stored" "has 'savesite. p1 ok=1' && grep -q pw-p $KD/fake && [ \"\$(grep -c prompt $KD/fake.log)\" = 1 ] && has 'pass=<pw-p> proxypass=<px-p>'"
+  kclean; fake slow; kg FREESCP_KEYCHAIN_PROMPT=1 WINSCP_UITEST="savesite|p3|h:22:u:pw-p"
+  chk "...the user takes longer than a call may (7 s): it is waited for" "has 'savesite. p3 ok=1' && grep -q pw-p $KD/fake && [ \"\$(grep -c prompt $KD/fake.log)\" = 1 ]"
+  kclean; fake dismiss; kg FREESCP_KEYCHAIN_PROMPT=1 WINSCP_UITEST="savesite|p2|h:22:u:pw-p|px-p"
+  chk "...the user closes the question: not saved, asked only once" "has 'savesite. p2 ok=0' && has 'the keyring is locked' && [ \"\$(grep -c prompt $KD/fake.log)\" = 1 ] && ! grep -rq pw-p $KD/config"
+  kclean; fake dismiss; $KPY "$(dirname "$0")/e2e/importdata.py" "$KD/imp"
+  kg FREESCP_KEYCHAIN_PROMPT=1 WINSCP_UITEST="login" WINSCP_LOGIN_ACTIONS="import;tree" WINSCP_DIALOG_SET="importsites.importSource=0;importsites.importFile=$KD/imp/fz/sitemanager.xml" WINSCP_DIALOG_ACCEPT=importsites
+  chk "...importing two sites with passwords: asked once, not for each; neither is stored as typed" "has '2 site(s) were not imported' && [ \"\$(grep -c prompt $KD/fake.log)\" = 1 ] && ! grep -q -e winscp123 -e pass= $KCONF"
+  kold; fake hidden; sed -i 's/^old.pass=.*/old\\pass=keychain:/' "$KCONF"; kg WINSCP_UITEST="siteinfo|old;renamesite|old|old2;deletesite|x"
+  chk "a locked keyring that does not say what is in it (KeePassXC): not taken for \"no password\", the site is not renamed without it" \
+      "has 'the keyring is locked' && has 'renamesite. old -> old2 ok=0' && [ \"\$(kval old)\" = keychain: ] && [ -z \"\$(kval old2 host)\" ]"
+
+  chk "a scripted run without FREESCP_KEYCHAIN never uses the user's keyring" \
+      "own env -u FREESCP_KEYCHAIN QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_SETTINGS_ORG=$KORG WINSCP_UITEST='keychain|state' \"\$APP\" 2>&1 | grep -q 'available=0'"
+  kr_stop; kill "$KBUSPID" 2>/dev/null; trap - EXIT; rm -rf "$KD"
+  fi
   else
   KC="$W/e2e.keychain-db"; KORG=freescp-e2e-kc; KPL="com.$KORG.WinSCP"
   SVC="FreeSCP [$KORG]"; SVCP="FreeSCP proxy [$KORG]"; SVCT="FreeSCP tunnel [$KORG]"
