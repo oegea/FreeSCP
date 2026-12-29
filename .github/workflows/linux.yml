@@ -213,9 +213,9 @@ jobs:
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/debs
-          key: debs-tests-${{ matrix.arch }}-${{ hashFiles('native/scripts/deps-linux.sh') }}
+          key: debs-tests2-${{ matrix.arch }}-${{ hashFiles('native/scripts/deps-linux.sh') }}
       - name: Install what the tests need
-        run: DEB_CACHE=~/debs native/scripts/deps-linux.sh xxd time python3-venv
+        run: DEB_CACHE=~/debs native/scripts/deps-linux.sh xxd time python3-venv dbus gnome-keyring libsecret-tools python3-dbus python3-gi
       # one of the server images (WebDAV) exists for x86-64 only
       - if: matrix.arch == 'aarch64'
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0

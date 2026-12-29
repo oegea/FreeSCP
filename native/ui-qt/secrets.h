@@ -2,10 +2,15 @@
 // secrets.h — where the passwords of saved sites (also tunnel and proxy passwords) are kept:
 //   master password set   encrypted with a key derived from it, in the settings (the engine's
 //                         AES-256 scheme, as WinSCP)
-//   else, macOS Keychain  (the default on macOS) one keychain item per password - service
-//                         "FreeSCP" / "FreeSCP proxy" / "FreeSCP tunnel", account = the site's name,
-//                         shown as "FreeSCP: <site> (user@host)" in Keychain Access
+//   else, the keychain    (the default where there is one: the macOS Keychain, the desktop's keyring on
+//                         Linux - keychain.h) one item per password - service "FreeSCP" /
+//                         "FreeSCP proxy" / "FreeSCP tunnel", account = the site's name, shown as
+//                         "FreeSCP: <site> (user@host)" in Keychain Access / Passwords and Keys
 //   else                  as typed, in the settings (a 0600 file on Linux)
+//
+// On Linux the keyring may be missing (no desktop, an SSH session). While no password was ever put in
+// one, that means "as typed", as always. Once it is in use ("security/keychainUsed"), a keyring that is
+// missing is one that refuses: nothing is stored as typed because of it, until the user turns it off.
 //
 // Stored forms of a password in the settings:
 //   ""               no password
@@ -19,6 +24,7 @@
 #ifndef WINSCP_UIQT_SECRETS_H
 #define WINSCP_UIQT_SECRETS_H
 
+#include <QList>
 #include <QString>
 
 class QWidget;
@@ -27,17 +33,21 @@ namespace secrets {
 
 // Is a master password set (QSettings "security/masterVerifier")?
 bool masterEnabled();
-// Is there a keychain to use (macOS)?
+// Does this system have a keychain that FreeSCP can use (it may not be running: Linux)?
+bool keychainSupported();
+// Is there a keychain to use?
 bool keychainAvailable();
-// The keychain is there and not turned off ("security/useKeychain", default on).
+// The keychain is there (or in use and missing now) and not turned off ("security/useKeychain", default on).
 bool keychainWanted();
 // New passwords go to the keychain: wanted, and no master password set.
 bool keychainEnabled();
 QString keychainName();
 // Turn the keychain on or off (Preferences > Security). Without a master password every stored
 // password is moved (into the keychain / back into the settings as typed). All or nothing.
-bool setUseKeychain(bool on, QString * error);
-// At start: passwords stored as typed are moved to the keychain when it is enabled.
+// `leaveThem` (off only): for a keychain that cannot be read any more - the passwords in it stay there.
+bool setUseKeychain(bool on, QString * error, bool leaveThem = false);
+// At start: passwords stored as typed are moved to the keychain when it is enabled - and open: nobody
+// is asked to unlock a keyring just because FreeSCP starts.
 void startup(QWidget * parent);
 // One line for Preferences > Security: how the saved passwords are stored.
 QString stateText();
@@ -57,8 +67,12 @@ void askAgain();
 // stored in; with the keychain enabled this writes the item (and an empty password deletes it).
 // `who` ("user@host") is shown in Keychain Access. `ok` = false (and an empty result) if it cannot
 // be protected: the caller must NOT fall back to storing plain text.
+// `undo` collects what the items held before: if a later password of the same site cannot be stored,
+// the site is not saved, and undoStored puts them back.
+struct Undo { QString site, key, who; bool had; QString plain; };
 QString toStored(const QString & site, const QString & key, const QString & plain, const QString & who,
-                 QWidget * parent, bool * ok);
+                 QWidget * parent, bool * ok, QList<Undo> * undo = nullptr);
+void undoStored(const QList<Undo> & undo);
 // The password of a stored value. `ok` = false if it could not be read (master password not given,
 // keychain refused); the result is then empty. A keychain item that is gone gives no password.
 QString fromStored(const QString & site, const QString & key, const QString & stored, QWidget * parent, bool * ok);
@@ -66,7 +80,7 @@ QString fromStored(const QString & site, const QString & key, const QString & st
 bool isProtected(const QString & stored);
 bool isInKeychain(const QString & stored);
 // The site is deleted (or renamed - after the new name was saved): its keychain items go too.
-void forgetSite(const QString & site);
+void forgetSite(const QString & site, QWidget * parent);
 
 // Set, change or remove the master password. Every saved site is rewritten in the new form; if any
 // existing value cannot be read nothing is changed and `error` says so. `current` is checked

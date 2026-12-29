@@ -21,7 +21,9 @@ bool loadSite(const QString & name, engine::ConnectOptions & o);
 // EMPTY password in `o` means "could not be read", not "none": the value stored for that site is
 // kept as it is. Renaming (`carryFrom` != `name`, then deleteSite(carryFrom)) moves the keychain items.
 // deleteSite deletes the site's keychain items too.
-bool saveSite(const QString & name, const engine::ConnectOptions & o, const QString & carryFrom = QString());
+// `ask` = false: one of many (import): a keychain that refused, or a master password that was not given,
+// is not asked for again for each.
+bool saveSite(const QString & name, const engine::ConnectOptions & o, const QString & carryFrom = QString(), bool ask = true);
 void deleteSite(const QString & name);
 // Save under `to`, then delete `from` (Login > Manage > Rename). False: nothing was changed.
 bool renameSite(const QString & from, const QString & to);

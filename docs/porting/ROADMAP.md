@@ -62,9 +62,9 @@ brought in line (see ../history/status-log-2026.md).
   a `.pub` file picks one key). Not there: agent forwarding, choosing among the agent's keys in a list.
 - ⬜ GSSAPI/Kerberos (engine has it stubbed: NO_GSSAPI).
 - ⬜ S3: region/endpoint/session-token/path-style UI; ACLs.
-- 🟡 **Master password**: done, opt-in (Preferences > Security). **macOS**: without it the
-  passwords are kept in the Keychain by default, one item per site (see STATUS, 2026-12-20). **Linux**: still stored as typed (file 0600) - libsecret is next. No "remember the
-  master password".
+- 🟡 **Master password**: done, opt-in (Preferences > Security). Without it the passwords are kept in the Keychain (macOS) or the
+  desktop's keyring (Linux, Secret Service) by default, one item per site. Not there: "remember the master password"; making a
+  keyring on a Linux desktop that has none; tested with GNOME Keyring and KeePassXC, not with KWallet.
 
 ## Compared with WinSCP's screenshots (2026-12-29): settings and buttons still missing
 - ⬜ **Advanced Site Settings**: recycle bin, encryption, SFTP, shell, key exchange, bugs; IPv4 / IPv6; time zone; "Remember last used
