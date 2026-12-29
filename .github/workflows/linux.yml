@@ -69,8 +69,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/cache@v4
+        with:
+          path: ~/debs
+          key: debs-build-${{ matrix.arch }}-${{ hashFiles('native/scripts/deps-linux.sh') }}
       - name: Install build dependencies
-        run: native/scripts/deps-linux.sh
+        run: DEB_CACHE=~/debs native/scripts/deps-linux.sh
 
       - name: Build
         run: native/scripts/build-linux.sh Release
@@ -176,7 +180,12 @@ jobs:
             here=$(grep -E "^ *- \{ name: .* suite: $suite," .github/workflows/linux.yml | cut -d'"' -f2 | tr ' ' '\n' | sort -u)
             diff <(echo "$have") <(echo "$here")
           done
-      - run: native/scripts/deps-linux.sh xxd time python3-venv
+      - uses: actions/cache@v4
+        with:
+          path: ~/debs
+          key: debs-tests-${{ matrix.arch }}-${{ hashFiles('native/scripts/deps-linux.sh') }}
+      - name: Install what the tests need
+        run: DEB_CACHE=~/debs native/scripts/deps-linux.sh xxd time python3-venv
       # one of the server images (WebDAV) exists for x86-64 only
       - if: matrix.arch == 'aarch64'
         uses: docker/setup-qemu-action@v3

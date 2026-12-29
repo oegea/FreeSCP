@@ -7,7 +7,6 @@
 #include "uicommon.h"
 
 #include <QApplication>
-#include <QCollator>
 #include <QSettings>
 
 namespace {
@@ -22,10 +21,31 @@ int protocolIndex(engine::Protocol p)
 }
 
 QString siteKey(const QString & name) { return u8(sitelogic::key(s8(name))); }
+// "Site 2" before "Site 10", upper and lower case alike (WinSCP: CompareLogicalText). Not QCollator's numeric
+// mode: it does nothing in the C / POSIX locale, which programs started from a service or over ssh have.
+int compareNames(const QString & a, const QString & b)
+{
+  int i = 0, k = 0;
+  while (i < a.size() && k < b.size())
+  {
+    const bool digits = a[i].isDigit();
+    if (digits != b[k].isDigit()) return QString::localeAwareCompare(a.mid(i).toCaseFolded(), b.mid(k).toCaseFolded());
+    auto part = [digits](const QString & s, int & at) { const int from = at; while (at < s.size() && s[at].isDigit() == digits) ++at; return s.mid(from, at - from); };
+    QString x = part(a, i), y = part(b, k);
+    if (digits)
+    {
+      while (x.size() > 1 && x[0] == '0') x.remove(0, 1);
+      while (y.size() > 1 && y[0] == '0') y.remove(0, 1);
+      if (x.size() != y.size()) return x.size() < y.size() ? -1 : 1;
+    }
+    const int r = digits ? x.compare(y) : QString::localeAwareCompare(x.toCaseFolded(), y.toCaseFolded());
+    if (r != 0) return r;
+  }
+  return (i < a.size() ? 1 : 0) - (k < b.size() ? 1 : 0);
+}
 void sortNames(QStringList & names)
 {
-  QCollator c; c.setNumericMode(true); c.setCaseSensitivity(Qt::CaseInsensitive);
-  std::sort(names.begin(), names.end(), [&c](const QString & a, const QString & b) { const int r = c.compare(a, b); return r != 0 ? r < 0 : a < b; });
+  std::sort(names.begin(), names.end(), [](const QString & a, const QString & b) { const int r = compareNames(a, b); return r != 0 ? r < 0 : a < b; });
 }
 
 } // namespace

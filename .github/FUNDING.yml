@@ -1,4 +1,2 @@
-# FreeSCP (this port): support its development
+# Support the development of FreeSCP
 ko_fi: oriolegea
-# WinSCP, the original project whose engine FreeSCP runs: please consider supporting it too
-custom: ["https://winscp.net/eng/donate.php"]
