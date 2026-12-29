@@ -12,6 +12,10 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - Transfer settings: timestamps of directories, add X to directories, ignore permission errors, remove BOM and EOF marks, preserve
   read-only, calculate total size, exclude empty directories, lower case 8.3.
 - SSH agent forwarding for a site (Advanced > SSH > Authentication > Allow agent forwarding), also in Open Terminal. Off by default.
+- **Login with Kerberos** (GSSAPI) for SFTP, SCP and the SSH tunnel: with a valid ticket (`kinit`, or the login to your organization) no
+  password is asked for. On by default as in WinSCP (Advanced > SSH > Authentication); without a ticket nothing changes. *Allow GSSAPI
+  credential delegation* and *Attempt GSSAPI key exchange* are off by default. FreeSCP uses the system's Kerberos and never gets or stores a
+  ticket itself.
 - **Linux: saved passwords are kept in the desktop's keyring** (GNOME Keyring, KWallet, KeePassXC), as in the Keychain on macOS. Those stored
   so far are moved there at start. Without a keyring everything stays as it was; *Preferences > Security* says how passwords are stored
   and can turn it off.

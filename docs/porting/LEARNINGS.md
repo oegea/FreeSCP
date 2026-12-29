@@ -772,3 +772,13 @@ through the application, too.
 - A log that cannot be written is reported by the engine through the same handler as a failed operation (`IsLoggingFailure`).
 - Do not reflect logging settings from `Configuration->OnChange`: it runs under the configuration's lock, and a session that writes to its
   log takes the two locks in the other order.
+
+## 27. Kerberos (2026-12-29)
+
+- **`gss_OID_desc` is packed in Apple's library on Intel, and only there** (`#pragma pack(2)` in GSS/gssapi.h, for i386 and x86_64). PuTTY's
+  `pgssapi.h` declares it without: the first call crashed under Rosetta, and works on ARM. `platform.h` corrects it, `uxgss.c` asserts it.
+- The library has no time limit: see `limited_init_sec_context` in `uxgss.c`. Apple's asks by UDP first and needs the KDC's UDP port published by
+  the container; MIT's goes by the krb5.conf of the tests to TCP.
+- Heimdal ignores a ticket cache that others can read, and says "no credentials". `cp` of a 0644 file is such a one.
+- In the AppImage `libgssapi_krb5.so.2` is Ubuntu 22.04's: Qt Network is linked with it, so it was in the bundle before.
+- zsh: `-v $D:$D:ro` mounts something else (`:r` is a modifier). Write `"${D}:${D}:ro"`.

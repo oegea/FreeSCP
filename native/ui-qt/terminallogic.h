@@ -20,6 +20,7 @@ struct SshTarget
   bool agentForward = false;
   int ipVersion = 0;                            // 4 or 6: only that one (to the jump host, if there is one)
   bool compression = false;
+  bool gssapi = false, gssapiDelegate = false;  // Kerberos: log in with the ticket; hand it to the server
   std::string proxyCommand;                     // the site's local proxy command, patterns filled in (not with a jump host)
 };
 
@@ -80,6 +81,8 @@ inline std::string sshCommand(const SshTarget & t)
     cmd += " -o " + shellQuote("ProxyCommand=" + escaped);
   }
   if (t.agentForward) cmd += " -o ForwardAgent=yes";
+  if (t.gssapi) cmd += " -o GSSAPIAuthentication=yes";
+  if (t.gssapi && t.gssapiDelegate) cmd += " -o GSSAPIDelegateCredentials=yes";
   cmd += " -p " + std::to_string(t.port) + " -- " + shellQuote(t.user + "@" + t.host);
   return cmd;
 }

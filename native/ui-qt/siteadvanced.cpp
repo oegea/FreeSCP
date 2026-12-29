@@ -394,7 +394,22 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   auto * opBox = new QGroupBox("Authentication options"); auto * opLay = new QVBoxLayout(opBox);
   opLay->addWidget(cbAgent); opLay->addWidget(auState); opBox->setToolTip(auHint->text());
   auHint->setParent(opBox); auHint->hide();
-  auLay->addWidget(opBox); auLay->addWidget(auBox); auLay->addStretch(1);
+  auto * gsBox = new QGroupBox("GSSAPI"); auto * gsLay = new QVBoxLayout(gsBox);
+  auto * cbGss = new QCheckBox("Attempt &GSSAPI authentication"); cbGss->setObjectName("gssapiAuth"); cbGss->setChecked(o.gssapiAuth);
+  cbGss->setToolTip("Logs in with your Kerberos ticket, if you have one (kinit, or the login to your organization) and the server accepts it.");
+  auto * cbGssFwd = new QCheckBox("Allow GSSAPI c&redential delegation"); cbGssFwd->setObjectName("gssapiDelegate"); cbGssFwd->setChecked(o.gssapiDelegate);
+  cbGssFwd->setToolTip("The server gets your Kerberos ticket, to log in to other servers in your name.\n"
+                       "Only for servers you trust: their administrator can use it until it expires.");
+  auto * gsIndent = new QHBoxLayout; gsIndent->addSpacing(18); gsIndent->addWidget(cbGssFwd);
+  gsLay->addWidget(cbGss); gsLay->addLayout(gsIndent);
+  onSave << [&o, cbGss, cbGssFwd] { o.gssapiAuth = cbGss->isChecked(); o.gssapiDelegate = cbGssFwd->isChecked(); };
+  auto syncGss = [=] { cbGss->setEnabled(isSsh(o.protocol) || tnOn->isChecked()); cbGssFwd->setEnabled(cbGss->isEnabled() && cbGss->isChecked()); };
+  QObject::connect(tnOn, &QCheckBox::toggled, &d, syncGss); QObject::connect(cbGss, &QCheckBox::toggled, &d, syncGss); syncGss();
+  // WinSCP says so when either is clicked
+  auto gssMissing = [&d, cbGss] {
+    if (cbGss->isChecked() && !engine::gssapiAvailable()) appMessage(&d, "GSSAPI", "GSSAPI/SSPI with Kerberos is not supported on this system."); };
+  QObject::connect(cbGss, &QCheckBox::clicked, &d, gssMissing); QObject::connect(cbGssFwd, &QCheckBox::clicked, &d, gssMissing);
+  auLay->addWidget(opBox); auLay->addWidget(auBox); auLay->addWidget(gsBox); auLay->addStretch(1);
   tabs->addPage(auTab, "Authentication");
 
   //--- Directories (WinSCP: Environment > Directories) ---
@@ -546,7 +561,10 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
 
   //--- SSH > Key exchange ---
   Page kx(&onSave);
-  algorithmList(kx.group("Key exchange algorithm options"), "Algorithm selection &policy:", "kexList", kKex, o.kexList);
+  auto kxG = kx.group("Key exchange algorithm options");
+  algorithmList(kxG, "Algorithm selection &policy:", "kexList", kKex, o.kexList);
+  kxG.check("Attempt &GSSAPI key exchange", "gssapiKex", o.gssapiKex)
+    ->setToolTip("The server proves who it is with Kerberos. An unknown host key is then not asked about; one that has changed is.");
   auto kxR = kx.group("Options controlling key re-exchange");
   auto * kxMinutes = new QSpinBox; kxMinutes->setRange(0, 1440); kxMinutes->setValue(o.rekeyMinutes);
   kxR.field("Max &minutes before rekey (0 for no limit):", "rekeyMinutes", kxMinutes);

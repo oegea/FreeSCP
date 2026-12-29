@@ -11,8 +11,10 @@ Windows/C++Builder build is byte-identical.
   `typedef int SOCKET` so the two coexist as a legal redefinition. This keeps the header
   self-contained for the header-parse guard (which omits putty includes) while matching the
   putty backend's fd type. Avoids the engine↔putty SOCKET type clash.
-- **source/core/PuttyIntf.cpp** — `HasGSSAPI()` body guarded with `#ifdef NO_GSSAPI` (returns
-  false); GSSAPI/Kerberos is not yet wired on the native build.
+- **source/putty/ssh/kex2-client.c** — under `#ifndef _WIN32`, `ssh2_gss_confirm_host_key()`: the host key that a session with GSSAPI key
+  exchange learns is compared with the known one; PuTTY does not look at it ([ADR 13](../adr/0013-kerberos.md)).
+- **source/putty/ssh/transport2.c** — under `#ifndef _WIN32`, the GSSAPI key exchange asks for the service of `CONF_loghost`, as
+  WinSCP's change in userauth2-client.c does for the login: through a tunnel it was that of 127.0.0.1.
 - **source/core/Terminal.h** — under `#ifndef _WIN32`, two inline bridges `WinscpToEventEx` /
   `WinscpToEvent` between the 3-arg `TProcessFileEvent` and 4-arg `TProcessFileEventEx`. Delphi
   permits casting between these closures; the ported `std::function` types can't convert, so

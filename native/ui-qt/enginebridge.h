@@ -124,6 +124,9 @@ struct SiteOptions
   bool compression = false;
   std::string cipherList, kexList;
   int rekeyMinutes = 60; std::string rekeyData = "1G";
+  // SSH > Authentication > GSSAPI (Kerberos), also the tunnel's connection. On as in WinSCP: without a ticket nothing
+  // is different. Delegation gives the server the user's ticket, to log in elsewhere with.
+  bool gssapiAuth = true, gssapiDelegate = false, gssapiKex = false;
   // Environment > SFTP
   std::string sftpServer;         // empty = the server's sftp subsystem
   bool scpFallback = false;       // (WinSCP: on)
@@ -179,6 +182,9 @@ template <class O, class F> void eachSiteOption(O & o, F f)
   f("kexList", o.kexList);
   f("rekeyMinutes", o.rekeyMinutes, 0, 1440);
   f("rekeyData", o.rekeyData);
+  f("gssapiAuth", o.gssapiAuth);
+  f("gssapiDelegate", o.gssapiDelegate);
+  f("gssapiKex", o.gssapiKex);
   f("sftpServer", o.sftpServer);
   f("scpFallback", o.scpFallback);
   f("sftpMaxVersion", o.sftpMaxVersion, -1, 6);
@@ -258,6 +264,11 @@ struct ConnectOptions : SiteOptions
   std::string siteName, note;
   int color = 0;
 };
+
+// The system has a GSSAPI (Kerberos) library: "Attempt GSSAPI authentication" can work.
+bool gssapiAvailable();
+// ... and the user has a ticket that has not expired (only the ticket cache is read, nobody is asked).
+bool gssapiTicket();
 
 // The profiles with credentials in the AWS configuration files, and the access key ID that a session with
 // credentials from the AWS environment uses, if it is known without asking anybody.

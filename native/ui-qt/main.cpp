@@ -2172,6 +2172,8 @@ int main(int argc, char ** argv)
     tg.tunnel = connOpts.tunnel; tg.tunnelHost = connOpts.tunnelHost; tg.tunnelUser = connOpts.tunnelUser;
     tg.agentForward = connOpts.useAgent && connOpts.agentForward; tg.tunnelPort = connOpts.tunnelPort; tg.tunnelKey = s8(tunnelKey);
     tg.compression = connOpts.compression;
+    // only with a ticket: an ssh built without GSSAPI (Homebrew's) complains about the option
+    tg.gssapi = connOpts.gssapiAuth && engine::gssapiTicket(); tg.gssapiDelegate = connOpts.gssapiDelegate;
     tg.ipVersion = connOpts.ipVersion == 1 ? 4 : connOpts.ipVersion == 2 ? 6 : 0;
     // (WinSCP opens PuTTY, which has the proxies built in)
     if (connOpts.proxyMethod == 5 && !connOpts.tunnel) tg.proxyCommand = engine::localProxyCommand(connOpts, false);

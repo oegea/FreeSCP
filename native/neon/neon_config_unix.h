@@ -117,7 +117,7 @@
 /* #undef HAVE_GNUTLS_X509_DN_GET_RDN_AVA */
 
 /* Define if GSSAPI support is enabled */
-/* Disabled for the native port (matches the engine's NO_GSSAPI stance; avoids a Kerberos dep). */
+/* Disabled for the native port: Kerberos is there for SSH only (docs/adr/0013-kerberos.md). */
 /* #undef HAVE_GSSAPI */
 
 /* Define to 1 if you have the <gssapi/gssapi_generic.h> header file. */
