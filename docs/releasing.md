@@ -13,8 +13,10 @@ Only when the maintainer asks for it. Signing needs their Developer ID certifica
 5. **Test the signed app**, on both architectures: `e2e-ssh.sh` with `E2E_QPA=native` and `E2E_APP`, a login with a key, a
    transfer.
 6. **Draft release** with the notes and both zip files; then the annotated tag `v<version>`. The workflow of the tag attaches
-   the AppImages.
-7. **Check the files as a user gets them**: download, compare, `spctl`, `stapler validate`, `codesign --verify`.
+   the AppImages and then waits: **approve the environment `release`** on the page of the run, and it adds their signatures (`.sig`).
+   Without them Linux users cannot install the update.
+7. **Check the files as a user gets them**: download, compare, `spctl`, `stapler validate`, `codesign --verify`; all six files are there. Install the
+   update from the previous version on macOS and Linux.
 8. **Publish** the draft, update the website (branch `gh-pages`), open the next pull request.
 
 Versions follow [Semantic Versioning](https://semver.org/) loosely: while it is 0.x, new features raise the second number. There

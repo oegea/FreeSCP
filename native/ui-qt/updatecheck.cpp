@@ -2,6 +2,7 @@
 // updatecheck.cpp — see updatecheck.h.
 //---------------------------------------------------------------------------
 #include "updatecheck.h"
+#include "updateinstall.h"
 #include "versioncmp.h"
 #include "uicommon.h"
 
@@ -23,6 +24,7 @@
 #include <QSettings>
 #include <QTimer>
 #include <QUrl>
+#include <QTextBrowser>
 #include <QVBoxLayout>
 
 namespace {
@@ -52,8 +54,9 @@ QWidget * dialogParent(QWidget * fallback)
   return m ? m : fallback;
 }
 
-void showAvailable(QWidget * parent, const QString & latest)
+void showAvailable(QWidget * parent, const QString & latest, const QString & notes)
 {
+  const QString cannot = updates::cannotInstall();
   QDialog d(dialogParent(parent)); d.setWindowTitle("Update available");
   auto * lay = new QVBoxLayout(&d); lay->setContentsMargins(24, 20, 24, 16); lay->setSpacing(14);
   auto * row = new QHBoxLayout; row->setSpacing(18);
@@ -63,22 +66,35 @@ void showAvailable(QWidget * parent, const QString & latest)
   row->addWidget(icon);
   auto * body = new QLabel(QString(
       "<h3 style='margin:0 0 6px 0'>FreeSCP %1 is available</h3>"
-      "<p style='margin:0'>You are using version %2. The new version is a free download, with its "
-      "release notes, on the FreeSCP website.</p>"
+      "<p style='margin:0'>You are using version %2. %3</p>"
       "<p style='margin:10px 0 0 0;color:gray'>FreeSCP only asked for the latest version number; nothing "
       "about you or this computer was sent. You can turn this check off in Preferences.</p>")
-      .arg(latest.toHtmlEscaped(), QStringLiteral(FREESCP_VERSION)));
+      .arg(latest.toHtmlEscaped(), QStringLiteral(FREESCP_VERSION),
+           cannot.isEmpty() ? QString("It can be downloaded and installed now; you are asked before FreeSCP restarts.")
+                            : QString("It is a free download on the FreeSCP website. (It cannot be installed from here: %1)").arg(cannot.toHtmlEscaped())));
   body->setTextFormat(Qt::RichText); body->setWordWrap(true); body->setMinimumWidth(380); body->setMaximumWidth(440);
   row->addWidget(body, 1);
   lay->addLayout(row);
+  if (!notes.trimmed().isEmpty())
+  {
+    // what the release says about itself: text only, nothing is loaded for it
+    struct Notes : QTextBrowser { QVariant loadResource(int, const QUrl &) override { return QVariant(); } };
+    auto * n = new Notes; n->setOpenLinks(false); n->setMarkdown(notes); n->setMinimumHeight(200);
+    QObject::connect(n, &QTextBrowser::anchorClicked, n, [](const QUrl & u) { if (u.scheme() == "https") QDesktopServices::openUrl(u); });
+    lay->addWidget(n, 1); d.resize(560, 480);
+  }
   auto * bb = new QDialogButtonBox;
   auto * closeBtn = bb->addButton("Close", QDialogButtonBox::RejectRole);
-  auto * update = bb->addButton("Update\xE2\x80\xA6", QDialogButtonBox::AcceptRole);
+  auto * page = bb->addButton("Open &Download Page", QDialogButtonBox::HelpRole); page->setVisible(cannot.isEmpty());
+  bool web = !cannot.isEmpty();
+  QObject::connect(page, &QPushButton::clicked, &d, [&] { web = true; d.accept(); });
+  auto * update = bb->addButton(cannot.isEmpty() ? "&Install" : "Update\xE2\x80\xA6", QDialogButtonBox::AcceptRole);
   update->setDefault(true); (void)closeBtn;
   lay->addWidget(bb);
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   if (execDialog(d, "update") != QDialog::Accepted) return;
+  if (!web) { updates::install(dialogParent(parent), latest); return; }
   if (uiScripted()) { fprintf(stderr, "[update] open %s\n", kReleasesUrl); return; }   // no browser in test runs
   QDesktopServices::openUrl(QUrl(QString::fromLatin1(kReleasesUrl)));
 }
@@ -135,7 +151,7 @@ void check(QWidget * parent, bool manual)
   QObject::connect(reply, &QNetworkReply::finished, qApp, [reply, guard, manual] {
     if (g_reply == reply) g_reply = nullptr;
     reply->deleteLater();
-    QString latest;
+    QString latest, notes;
     if (reply->error() == QNetworkReply::NoError)
     {
       const QByteArray data = reply->read(kMaxReply + 1);
@@ -145,17 +161,21 @@ void check(QWidget * parent, bool manual)
         // only a plain version tag ("v1.2.3") is believed; anything else is treated as no answer
         static const QRegularExpression plain(QStringLiteral("\\Av?[0-9]{1,6}(\\.[0-9]{1,6}){0,3}\\z"));
         if (tag.isString() && plain.match(tag.toString()).hasMatch()) latest = tag.toString();
+        notes = QJsonDocument::fromJson(data).object().value("body").toString().left(40000);
       }
     }
     if (latest.startsWith('v') || latest.startsWith('V')) latest.remove(0, 1);
     const bool known = !versionParts(latest.toStdString()).empty();
-    const bool newer = known && versionIsNewer(latest.toStdString(), FREESCP_VERSION);
+    // (test runs of the installation pretend to be older: updateinstall.cpp)
+    const QString pretended = qEnvironmentVariableIsEmpty("WINSCP_UITEST") ? QString() : qEnvironmentVariable("FREESCP_UPDATE_CURRENT");
+    const QString current = pretended.isEmpty() ? QStringLiteral(FREESCP_VERSION) : pretended;
+    const bool newer = known && versionIsNewer(latest.toStdString(), current.toStdString());
     if (uiScripted())   // test runs assert on this line; a normal run prints nothing
       fprintf(stderr, "[update] latest=%s current=%s newer=%d%s\n", known ? latest.toUtf8().constData() : "?",
               FREESCP_VERSION, newer ? 1 : 0, known ? "" : " (check failed)");
     if (known) QSettings().setValue("updates/lastCheck", QDateTime::currentSecsSinceEpoch());
     if (!guard) return;
-    if (newer) showAvailable(guard, latest);
+    if (newer) showAvailable(guard, latest, notes);
     else if (manual)
       appMessage(dialogParent(guard), "Check for Updates",
                  known ? QString("You have the latest version of FreeSCP (%1).").arg(QStringLiteral(FREESCP_VERSION))

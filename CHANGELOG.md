@@ -11,6 +11,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - Tabs can be renamed, moved, duplicated, colored, disconnected and reconnected, and saved as a site.
 - Import Sites from FileZilla, PuTTY, OpenSSH and WinSCP.ini.
 - Files can be dropped on a folder of a list.
+- **Updates can be installed from FreeSCP**: *Install* in the notice of a new version downloads it, checks that it is genuine and replaces
+  this one when it closes. Only when you ask for it.
 - Synchronize as in WinSCP: mirror and timestamp modes, comparison criteria, existing files only, and a **checklist** where each
   change can be left out or turned round before anything is done.
 - Find: edit, download or delete what was found.

@@ -75,6 +75,7 @@
 #include <QPointer>
 #include <QSaveFile>
 #include "updatecheck.h"
+#include "updateinstall.h"
 #include <QProgressDialog>
 #include <QDesktopServices>
 #include <QUrl>
@@ -119,6 +120,7 @@
 #include "localnetwork.h"
 #include "customcommands.h"
 #include "launcherenv.h"
+#include <cstring>
 #include "externaleditor.h"
 #include "editor.h"
 #include "secrets.h"
@@ -255,6 +257,8 @@ static bool gCompareBySize = false;
 
 int main(int argc, char ** argv)
 {
+  // before anything else: an update tries a new version with it (updateinstall.h)
+  if (argc == 2 && strcmp(argv[1], "--version") == 0) { printf("FreeSCP %s\n", FREESCP_VERSION); return 0; }
   engine::installCrashHandler();   // dump a backtrace to the log on a hard crash (BEFORE anything else)
   QApplication app(argc, argv);
   // QSettings scope. Headless/offscreen test runs use an ISOLATED org so they never read or wipe the
@@ -1325,6 +1329,11 @@ int main(int argc, char ** argv)
   });
   // WinSCP asks before it ends the transfers of a session (0 = of all of them)
   auto mayEndTransfers = [&](int session) -> bool {
+    if (session == 0 && gTransferRunning.load())
+    {
+      if (appMessage(&window, "Confirm", "A transfer is running. Do you want to close FreeSCP anyway?\n\nWarning: Pressing 'OK' will terminate it immediately.",
+                     QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return false;
+    }
     if (!engine::queueBusy(session)) return true;
     return appMessage(&window, "Confirm", "There are still some background transfers in queue. Do you want to disconnect anyway?\n\n"
                       "Warning: Pressing 'OK' will terminate all transfers immediately.", QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Ok;
@@ -2724,7 +2733,7 @@ int main(int argc, char ** argv)
     auto * cbDel = new QCheckBox("&Deleting of files (recommended)"); cbDel->setChecked(gConfirmDelete);
     auto * cbUpd = new QCheckBox("Check for new &versions at startup"); cbUpd->setChecked(updates::enabled());
     auto * updHint = new QLabel("Asks GitHub for the latest version number, at most once a day. Nothing about you "
-                                "or this computer is sent, and nothing is downloaded.");
+                                "or this computer is sent. A new version is only downloaded and installed when you say so.");
     updHint->setWordWrap(true); updHint->setStyleSheet("color: gray; margin-left: 22px;");
     auto * cbWork = new QCheckBox("Automatically save &workspace when closing, and open it at startup"); cbWork->setObjectName("workspaceAuto");
     cbWork->setChecked(QSettings().value("workspace/auto", false).toBool());
@@ -3836,14 +3845,16 @@ int main(int argc, char ** argv)
   }, Qt::QueuedConnection);
 
   // A newer version? (at most once a day, optional - see updatecheck.h). After the first-launch note.
-  if (!welcomeDue) QTimer::singleShot(1200, &window, [&]{ updates::check(&window, false); });
+  if (!welcomeDue) QTimer::singleShot(1200, &window, [&]{ updates::reportLast(&window); updates::check(&window, false); });
 
+  updates::setCloseForUpdate([&] { return window.close(); });
   int rc = app.exec();
   // Close sessions while the engine is alive (see engine::shutdown). If a transfer is still running
   // on the worker thread, skip all destructors rather than pull the engine from under it.
   // A background job (transfer, size calculation, search) still running holds references to the
   // window: leave without running destructors rather than let it touch freed objects.
-  if (gTransferRunning.load()) { fflush(nullptr); std::_Exit(rc); }
-  if (!engine::shutdown(3000)) { fflush(nullptr); std::_Exit(rc); }
+  const bool ended = !gTransferRunning.load() && engine::shutdown(3000);
+  updates::finishInstall();        // after the transfers have been stopped
+  if (!ended) { fflush(nullptr); std::_Exit(rc); }
   return rc;
 }

@@ -63,7 +63,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue sites}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue sites update}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -599,6 +599,7 @@ if want sync; then
   echo "== sync: the app's Synchronize and checklist (offscreen)"
   GO="$W/gui.out"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   ghas() { grep -aq -- "$1" "$GO"; }
+  mtime() { python3 -c "import os,sys; print(int(os.stat(sys.argv[1]).st_mtime))" "$1"; }     # (stat -f means something else on Linux)
   sg() { local set="$1"; shift; tmo 120 env WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp WINSCP_DIALOG_ACCEPT=synchronize,checklist WINSCP_DIALOG_SET="$set" "$@" \
            WINSCP_UITEST="nav|left|$L;nav|right|/config/e2e-sg;sync|left" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
   L="$W/sg"; H="$DATA/sshhome/e2e-sg"
@@ -623,7 +624,7 @@ if want sync; then
   tree2; echo bigger-content > "$H/same.txt"; touch -t 202601010101.01 "$H/same.txt"; sleep 1; sg "synchronize.byTime=0;synchronize.bySize=1;synchronize.preview=0"
   chk "by size, without preview: the file of another size is transferred at once" "[ \"\$(cat $H/same.txt)\" = same ] && ! ghas '^\[checklist\]'"
   tree2; cp "$L/up.txt" "$H/up.txt"; touch -t 202512121212.12 "$H/up.txt"; sleep 1; sg "synchronize.timestamps=1"
-  chk "timestamps only: the time is corrected, no contents are sent, nothing is created" "[ \$(stat -f %m $H/up.txt 2>/dev/null || stat -c %Y $H/up.txt) = \$(stat -f %m $L/up.txt 2>/dev/null || stat -c %Y $L/up.txt) ] && grep -q newer $H/down.txt && [ ! -e $H/sub/only-l.txt ]"
+  chk "timestamps only: the time is corrected, no contents are sent, nothing is created" "[ \$(mtime $H/up.txt) = \$(mtime $L/up.txt) ] && grep -q newer $H/down.txt && [ ! -e $H/sub/only-l.txt ]"
   tree2; rm -rf "$H"; mkdir "$H"; chmod 777 "$H"; cp -Rp "$L/." "$H/"; sleep 1; sg ""; chk "no differences: said so" "ghas 'already synchronized'"
   rm -rf "$L" "$H"; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
@@ -2345,6 +2346,107 @@ if want editors; then
   rm -rf "$HE" "$LE"
   defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+
+#==============================================================================================
+# Updates: install the newer version over this one - and refuse whatever is not a genuine one
+if want update; then
+  echo "== update: install over the running copy (offscreen)"
+  GO="$W/gui.out"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  ghas() { grep -aq -- "$1" "$GO"; }
+  U="$W/upd"; rm -rf "$U"; mkdir -p "$U/apps" "$U/srv"; VER="$("$APP" --version | sed 's/^FreeSCP //')"
+  chk "--version answers without starting the application" "[ -n '$VER' ]"
+  printf '{"tag_name":"v%s","body":"## New\\n- something **better** ![x](https://example.com/x.png)"}' "$VER" > "$U/latest.json"
+  SRC="$BUILD/ui-qt/winscp-qt.app"; MAC=0; [ "$(uname)" = Darwin ] && MAC=1
+  if [ $MAC = 1 ]; then HAVE="$U/apps/FreeSCP.app"; FILE=FreeSCP-macOS-universal.zip; BIN="$HAVE/Contents/MacOS/winscp-qt"
+  else HAVE="$U/apps/FreeSCP.AppImage"; FILE="FreeSCP-Linux-$(uname -m).AppImage"; BIN="$HAVE"
+    openssl genpkey -algorithm ed25519 -out "$U/key.pem" 2>/dev/null; openssl genpkey -algorithm ed25519 -out "$U/other.pem" 2>/dev/null
+    PUB="$(openssl pkey -in "$U/key.pem" -pubout -outform DER | tail -c 32 | xxd -p -c 64)"; fi
+  sign() {   # sign <key.pem> <version> : as the workflow does
+    printf 'FreeSCP update 1\n%s\n%s\n%s\n' "$2" "$FILE" "$(sha256sum "$U/srv/$FILE" | cut -d' ' -f1)" > "$U/msg"
+    openssl pkeyutl -sign -rawin -inkey "$1" -in "$U/msg" | base64 -w0 > "$U/srv/$FILE.sig"; }
+  marker() { if [ $MAC = 1 ]; then cat "$HAVE/Contents/Resources/marker" 2>/dev/null; else tail -c 3 "$HAVE"; fi; }
+  offer() {  # offer [script] : put an installed copy ("old") and a genuine new one ("new") in place
+    rm -rf "$U/apps" "$U/srv" "$U/new"; mkdir -p "$U/apps" "$U/srv" "$U/new"
+    if [ $MAC = 1 ]; then
+      cp -Rp "$SRC" "$HAVE"; echo old > "$HAVE/Contents/Resources/marker"; cp -Rp "$SRC" "$U/new/FreeSCP.app"; echo new > "$U/new/FreeSCP.app/Contents/Resources/marker"
+      [ -n "${1:-}" ] && { printf '%s\n' "$1" > "$U/new/FreeSCP.app/Contents/MacOS/winscp-qt"; chmod +x "$U/new/FreeSCP.app/Contents/MacOS/winscp-qt"; }
+      codesign --force --deep -s - -i "${ID:-org.freescp.app}" "$U/new/FreeSCP.app" 2>/dev/null; ditto -c -k --keepParent "$U/new/FreeSCP.app" "$U/srv/$FILE"
+    else
+      cp "$APPBIN" "$HAVE"; printf old >> "$HAVE"
+      if [ -n "${1:-}" ]; then printf '%s\n' "$1" > "$U/srv/$FILE"; else cp "$APPBIN" "$U/srv/$FILE"; printf new >> "$U/srv/$FILE"; fi
+      sign "$U/key.pem" "$VER"
+    fi; }
+  APPBIN="${E2E_APP:-$BUILD/ui-qt/winscp-qt}"
+  up() { WINSCP_UPDATE_URL="file://$U/latest.json" WINSCP_DIALOG_ACCEPT=update FREESCP_UPDATE_BASE="file://$U/srv/" FREESCP_UPDATE_CURRENT="${CUR:-0.0.1}" FREESCP_UPDATE_KEY="${PUB:-}" \
+         FREESCP_UPDATE_REQUIREMENT='=identifier "org.freescp.app"' APPIMAGE="$HAVE" APPDIR="$(dirname "$HAVE")" tmo 120 env "$@" WINSCP_UITEST="wait|${T:-9000}" "$BIN" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  clean() { [ -z "$(ls -A "$U/apps" | grep freescp-update)" ]; }
+  same() { [ "$(marker)" = old ] && clean && ! ghas '\[update\] installed'; }
+  offer; up FREESCP_UPDATE_ANSWER=now
+  chk "Install: downloaded, checked, exchanged at the end, restarted; nothing is left behind" "[ $RC -eq 0 ] && ghas '\[update\] ready' && ghas '\[update\] installed $VER' && ghas '\[update\] restart' && [ \"\$(marker)\" = new ] && clean"
+  offer; up FREESCP_UPDATE_ANSWER=later; chk "When I Quit: installed at the end, not restarted" "ghas 'installed $VER' && ! ghas '\[update\] restart' && [ \"\$(marker)\" = new ] && clean"
+  offer; up FREESCP_UPDATE_ANSWER=no; chk "Do Not Install: nothing changes" "ghas 'not wanted' && same"
+  offer; CUR=$VER up; chk "the version one has already is not offered" "ghas 'newer=0' && ! ghas 'ready' && same"
+  offer; rm "$U/srv/$FILE"; up; chk "the file is missing: refused" "ghas 'Download failed' && same"
+  if [ $MAC = 1 ]; then
+    ID=com.example.other offer; up; chk "signed by somebody else: refused" "ghas 'is not signed by the FreeSCP project' && same"
+    offer; rm -rf "$U/x"; ditto -x -k "$U/srv/$FILE" "$U/x"; echo changed > "$U/x/FreeSCP.app/Contents/Resources/marker"; rm "$U/srv/$FILE"; ditto -c -k --keepParent "$U/x/FreeSCP.app" "$U/srv/$FILE"
+    up; chk "changed after it was signed: refused" "ghas 'is not signed by the FreeSCP project' && same"
+    offer; up FREESCP_UPDATE_REQUIREMENT=; chk "without Apple's signature and the project's team (what a real run asks for): refused" "ghas 'is not signed by the FreeSCP project' && same"
+  else
+    offer; sign "$U/other.pem" "$VER"; up; chk "signed with another key: refused" "ghas 'is not signed by the FreeSCP project' && same"
+    offer; printf x >> "$U/srv/$FILE"; up; chk "changed after it was signed: refused" "ghas 'is not signed by the FreeSCP project' && same"
+    offer; sign "$U/key.pem" 0.0.9; up; chk "a genuine file of another version: refused" "ghas 'is not signed by the FreeSCP project' && same"
+    offer; rm "$U/srv/$FILE.sig"; up; chk "no signature: refused" "ghas 'signature could not be downloaded' && same"
+    offer; up FREESCP_UPDATE_KEY=; chk "not signed with the project's key (what a real run asks for): refused" "ghas 'is not signed by the FreeSCP project' && same"
+  fi
+  offer '#!/bin/sh
+exit 1'; up; chk "a version that does not start here: refused before anything is exchanged" "ghas 'does not start' && same"
+  offer '#!/bin/sh
+case "$0" in *.freescp-update-*) echo "FreeSCP '"$VER"'";; *) exit 1;; esac'; up
+  chk "it fails only when it is in place: the former version is put back" "ghas 'the former one was put back' && same"
+  # the failure is said at the next start, once
+  gui_next() { WINSCP_UPDATE_URL="file://$U/none.json" tmo 60 env WINSCP_UITEST="wait|2500" "$APP" > "$GO" 2>&1; cp "$GO" "$OUT"; }
+  gui_next; chk "the next start says that the update failed" "ghas 'Update: FreeSCP was not updated' && ghas 'the former one was put back'"
+  gui_next; chk "and says it only once" "! ghas 'FreeSCP was not updated'"
+  # a leftover of a crash is removed; a link of that name, and what it points to, is not touched
+  offer; mkdir -p "$U/apps/.freescp-update-old/x" "$U/precious"; echo keep > "$U/precious/file"; ln -s "$U/precious" "$U/apps/.freescp-update-link"; up
+  chk "leftovers are removed, but nothing through a link" "ghas 'installed $VER' && [ ! -e '$U/apps/.freescp-update-old' ] && [ \"\$(cat $U/precious/file)\" = keep ]"
+  # over HTTP: a redirect as GitHub's, a connection that ends early, Cancel in the middle
+  cat > "$U/websrv.py" <<'PY'
+import http.server, os, sys, time
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        mode, name = self.path.strip('/').split('/')
+        if mode == 'go':
+            self.send_response(302); self.send_header('Location', '/file/' + name); self.end_headers(); return
+        data = open(os.path.join(sys.argv[2], name), 'rb').read()
+        self.send_response(200); self.send_header('Content-Length', str(len(data))); self.end_headers()
+        try:
+            if mode == 'cut': self.wfile.write(data[:len(data) // 2]); return
+            if mode == 'slow':
+                self.wfile.write(data[:1000]); self.wfile.flush(); time.sleep(20); return
+            self.wfile.write(data)
+        except OSError: pass
+http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
+PY
+  python3 "$U/websrv.py" 2159 "$U/srv" & UH=$!; sleep 1
+  offer; up FREESCP_UPDATE_BASE=http://127.0.0.1:2159/go/; chk "over HTTP with a redirect: installed" "ghas 'installed $VER' && [ \"\$(marker)\" = new ] && clean"
+  offer; up FREESCP_UPDATE_BASE=http://127.0.0.1:2159/cut/; chk "the connection ends half-way: refused" "ghas 'Download failed' && ! ghas 'refused' && same"
+  offer; up FREESCP_UPDATE_BASE=http://127.0.0.1:2159/slow/ FREESCP_UPDATE_CANCEL=1500; chk "Cancel while it downloads: nothing changes" "ghas '\[update\] cancelled' && same"
+  kill $UH 2>/dev/null; wait $UH 2>/dev/null
+  # two running copies: the second one leaves the first one's update alone
+  offer; (T=16000 up FREESCP_UPDATE_ANSWER=later; cp "$GO" "$U/first.out") & FIRST=$!; sleep 8
+  GO="$W/gui2.out"; T=3000 up; chk "a second window: refused while the first one has an update ready" "ghas 'installing an update already'"
+  GO="$W/gui.out"; wait $FIRST; chk "and the first one installs its own" "grep -aq 'installed $VER' $U/first.out && [ \"\$(marker)\" = new ] && clean"
+  if [ $MAC = 0 ]; then
+    offer; mkdir -p "$U/elsewhere"; up APPDIR="$U/elsewhere"; chk "APPIMAGE of another program: that program is not touched" "ghas '\[update\] open https://freescp.com' && [ \"\$(marker)\" = old ]"
+    offer; rm -f "$U/again"; up FREESCP_UPDATE_RELAUNCH="$U/again"; sleep 4; chk "Restart Now really starts the new version" "grep -aq 'wait|300' $U/again"
+  fi
+  offer; chmod 555 "$U/apps"; up; chk "a folder that cannot be written: the download page instead" "ghas '\[update\] open https://freescp.com' && [ \"\$(marker)\" = old ]"; chmod 755 "$U/apps"
+  rm -rf "$U"; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
 echo

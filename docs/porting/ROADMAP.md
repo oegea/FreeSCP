@@ -132,8 +132,7 @@ portable INI mode.
 - Local custom commands run with `/bin/sh`; what a pattern stands for is passed in an environment
   variable, not written into the command, so a file name is never run as code. The default "Print"
   command is `lpr`. Results of a remote command open in a plain window, not in a console.
-- Updates: a notice that a newer version exists (0.3.1), with a link to the releases page. No
-  in-app download or automatic install (WinSCP has both).
+- Updates: installed when the user asks for it, never by themselves (WinSCP can, for donors).
 - File names are transferred verbatim: no `%XX` replacement of the characters Windows forbids.
 - Transfer Settings are one global set (no presets); a file excluded by the mask shows "done".
 - Sync browsing mirror is relative + no-ops if the subdir doesn't exist (WinSCP is similar).

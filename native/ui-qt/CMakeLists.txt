@@ -31,7 +31,7 @@ set(WINSCP_ICNS ${CMAKE_CURRENT_SOURCE_DIR}/winscp.icns)
 set(CMAKE_AUTORCC ON)
 # Single source of truth for the app version (shown in About + baked into the bundle).
 set(FREESCP_VERSION "0.8.0")
-add_executable(winscp-qt MACOSX_BUNDLE main.cpp updatecheck.cpp logindialog.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp finddialog.cpp diffview.cpp
+add_executable(winscp-qt MACOSX_BUNDLE main.cpp updatecheck.cpp updateinstall.cpp logindialog.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp finddialog.cpp diffview.cpp
   icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp keychain.cpp localnetwork.cpp customcommands.cpp resources.qrc ${WINSCP_ICNS})
 target_compile_definitions(winscp-qt PRIVATE FREESCP_VERSION="${FREESCP_VERSION}")
 if(APPLE)
@@ -92,4 +92,8 @@ add_executable(test_uilogic tests/logic_test.cpp)
 target_link_libraries(test_uilogic PRIVATE uilogic)
 set_target_properties(test_uilogic PROPERTIES AUTOMOC OFF)
 add_test(NAME uilogic COMMAND test_uilogic)
+add_executable(test_updatesign tests/updatesign_test.cpp)
+target_link_libraries(test_updatesign PRIVATE uilogic OpenSSL::Crypto)
+set_target_properties(test_updatesign PROPERTIES AUTOMOC OFF)
+add_test(NAME updatesign COMMAND test_updatesign)
 target_link_libraries(winscp-qt PRIVATE uilogic)

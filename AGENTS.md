@@ -29,7 +29,7 @@ scope ([ADR 6](docs/adr/0006-replicate-winscp.md)).
    Changes are collected in the branch `next` and its pull request ([ADR 10](docs/adr/0010-collect-changes-in-next.md)).
 3. **Never lose a user's files or send them to the wrong place.** Whatever deletes, overwrites, moves or uploads
    needs a check against a real server, including the case where it fails half-way.
-4. **Never weaken security silently**: host keys, certificates, stored passwords, permissions of files with secrets.
+4. **Never weaken security silently**: the updater and its signatures (`updatesign.h`, the job `sign`, the environment `release`), host keys, certificates, stored passwords, permissions of files with secrets.
    No secrets in logs, tests, commits or CI. Test only with the throw-away servers, never with a user's own
    sites, keychain or agent.
 5. **Say what was tested and what was not.** A run that was green although a check failed is a failure.

@@ -46,16 +46,16 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # Qt and OpenSSL as deps-macos.sh prepares them, and the compiler's results
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             native/build-deps/qt
             native/build-deps/openssl
           key: deps-macos-${{ hashFiles('native/scripts/deps-macos.sh') }}
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/ccache
           key: ccache-macos-${{ github.run_id }}
@@ -92,7 +92,7 @@ jobs:
             grep -q 'does not exist' /tmp/h.txt
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: FreeSCP-macOS-unsigned
           path: native/build-universal/dist/FreeSCP-macOS-unsigned.tar
