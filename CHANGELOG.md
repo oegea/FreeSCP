@@ -22,6 +22,15 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   ready (the status bar says so).
 - While transfers run, the Dock icon (macOS) or the launcher (Linux desktops that support it) shows their progress and how many are left.
 - A notification when the transfer queue is empty and another application is in front (Preferences > Environment turns it off).
+- **File encryption** for SFTP sites, as in WinSCP and compatible with it (Advanced > Environment > Encryption): files and their names are
+  encrypted (AES-256) before they leave the computer. The key is kept as the passwords are; **without it the files cannot be read again, keep a
+  copy**. Encrypted files have a lock on their icon. New files can be left unencrypted with *Encrypt new files* in the transfer settings.
+  Interrupted transfers of encrypted files start again from the beginning, and text mode, links and custom commands on the server are not
+  available for these sites, as in WinSCP. A wrong key is noticed by the names that make no sense; nothing is synchronized then.
+- **Install Public Key into Server** (Tabs menu, Login > Tools, Advanced > SSH > Authentication > Tools): adds a key to `authorized_keys` on
+  the server. The file is only added to, never rewritten. Also there: *Generate New Key Pair* (with `ssh-keygen`) and *Display Public Key*.
+- **Change Password** (Tabs menu) on SSH servers that offer it - not OpenSSH, as in WinSCP. A password that has expired is asked for when you log
+  in. The password stored with the site follows once the server has accepted the new one.
 - **Remote recycle bin** for a site (Advanced > Environment > Recycle bin): deleted files, and with SFTP overwritten ones, are moved to a
   directory of the server. What cannot be moved there is not deleted. Shift+Delete deletes for good.
 - A site's daylight saving time mode and time zone offset (Advanced > Environment), and MLSD on or off (Advanced > Environment > FTP).

@@ -292,6 +292,27 @@ void confirmSiteCommands(const QString & name, const engine::ConnectOptions & o)
   s.sync();
 }
 
+PasswordUpdate updateSitePassword(const engine::ConnectOptions & o, const std::string & password)
+{
+  const QString name = u8(o.siteName);
+  if (name.isEmpty() || !savedSiteNames().contains(name) || !o.keyFile.empty()) return PasswordUpdate::NotStored;
+  const QString key = siteKey(name);
+  QSettings s;
+  s.beginGroup("sites/" + key);
+  engine::ConnectOptions stored; readFields(s, stored);
+  const bool has = !s.value("pass").toString().isEmpty();
+  s.endGroup();
+  // (the tab may have been opened with another user or host than the site has by now; no password stored: the user's choice)
+  if (!has || stored.host != o.host || stored.port != o.port || stored.user != o.user || !stored.keyFile.empty()) return PasswordUpdate::NotStored;
+  secrets::askAgain();
+  bool ok = true;
+  const QString value = secrets::toStored(key, "pass", u8(password), u8(o.user) + "@" + u8(o.host), QApplication::activeWindow(), &ok);
+  if (!ok) return PasswordUpdate::Failed;
+  s.setValue("sites/" + key + "/pass", value);
+  s.sync();
+  return s.status() == QSettings::NoError ? PasswordUpdate::Stored : PasswordUpdate::Failed;
+}
+
 int siteColor(const QString & name) { return QSettings().value("sites/" + siteKey(name) + "/color", 0).toInt() & 0xFFFFFF; }
 bool siteEncrypts(const QString & name) { return !QSettings().value("sites/" + siteKey(name) + "/encryptKey").toString().isEmpty(); }
 QString siteSearchText(const QString & name)

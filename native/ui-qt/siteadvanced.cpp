@@ -3,6 +3,7 @@
 // source/forms/SiteAdvanced.{dfm,cpp} (UpdateControls).
 //---------------------------------------------------------------------------
 #include "siteadvanced.h"
+#include "keytools.h"
 #include "logindialog.h"
 #include "navpages.h"
 #include "uicommon.h"
@@ -377,6 +378,18 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   QObject::connect(cbAgent, &QCheckBox::toggled, &d, syncForward); syncForward();
   auBoxLay->addWidget(cbForward);
   auBoxLay->addWidget(auKeyLabel); auBoxLay->addWidget(auKeyRow);
+  auto * auView = new QPushButton("&Display Public Key"); auView->setObjectName("displayPublicKey"); auView->setAutoDefault(false);
+  auto * auTools = new QPushButton("&Tools"); auTools->setObjectName("keyTools"); auTools->setAutoDefault(false);
+  auto * auMenu = new QMenu(auTools); auTools->setMenu(auMenu);
+  auto * auGenerate = auMenu->addAction("&Generate New Key Pair\xE2\x80\xA6"); auGenerate->setObjectName("generateKeyPair");
+  auto * auInstall = auMenu->addAction("&Install Public Key into Server\xE2\x80\xA6"); auInstall->setObjectName("installPublicKey");
+  auto * auButtons = new QHBoxLayout; auButtons->addWidget(auView); auButtons->addWidget(auTools); auButtons->addStretch(1); auBoxLay->addLayout(auButtons);
+  auto syncKeyTools = [=] {
+    auView->setEnabled(isSsh(o.protocol) && !auKey->text().trimmed().isEmpty()); auTools->setEnabled(isSsh(o.protocol));
+    auGenerate->setEnabled(keytools::canGenerate()); auInstall->setEnabled(sftp && !o.host.empty()); };
+  QObject::connect(auKey, &QLineEdit::textChanged, &d, syncKeyTools); syncKeyTools();
+  QObject::connect(auView, &QPushButton::clicked, &d, [&d, auKey] { keytools::displayPublicKey(&d, auKey->text().trimmed()); });
+  QObject::connect(auGenerate, &QAction::triggered, &d, [&d, auKey] { const QString f = keytools::generateKeyPair(&d); if (!f.isEmpty()) auKey->setText(f); });
   auKeyRow->setEnabled(isSsh(o.protocol)); auKeyLabel->setEnabled(isSsh(o.protocol));
   auto * opBox = new QGroupBox("Authentication options"); auto * opLay = new QVBoxLayout(opBox);
   opLay->addWidget(cbAgent); opLay->addWidget(auState); opBox->setToolTip(auHint->text());
@@ -648,47 +661,55 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
     d.accept();
   });
 
+  auto collect = [&] {       // what the pages say now -> o
+    for (const auto & save : onSave) save();
+    o.timeOffset = tzHours->value() * 60 + tzMinutes->value();
+    o.timeOffsetAuto = tzAuto->isChecked();
+    o.dstWin = dstWin->isChecked();
+    o.bufferOpt = cbBuffer->isChecked();
+    o.ipVersion = ipBtn[1]->isChecked() ? 1 : ipBtn[2]->isChecked() ? 2 : 0;
+    o.proxyTelnetCommand = s8(psTelnet->text()); o.proxyLocalCommand = s8(psLocal->text().trimmed());
+    o.proxyLocalhost = psLocalhost->isChecked();
+    o.proxyDns = psDns->currentIndex() == 2 ? 1 : psDns->currentIndex() == 1 ? 2 : 0;
+    o.rememberDir = drRemember->isChecked();
+    o.syncBrowsing = drSync->isChecked();
+    if (o.recyclePath == engine::kDefaultRecyclePath) o.recyclePath.clear();
+    o.ftpPassive = cbPassive->isChecked();
+    o.serverCrLf = eolCombo->currentIndex() == 1;
+    o.utf8Names = utfCombo->currentIndex();
+    o.timeout = toSpin->value();
+    if (keepalives)
+    {
+      const int t = kaOne->isChecked() ? 1 : kaTwo->isChecked() ? 2 : 0;
+      if (ftp) { o.ftpPingType = t; o.ftpPingInterval = kaSpin->value(); }
+      else { o.pingType = t; o.pingInterval = kaSpin->value(); }
+    }
+    o.proxyMethod = pxType->currentIndex();
+    o.proxyHost = s8(pxHost->text().trimmed());
+    o.proxyPort = pxPort->value();
+    o.proxyUser = s8(pxUser->text());
+    o.proxyPassword = s8(pxPass->text());
+    o.tunnel = tnOn->isChecked();
+    o.tunnelHost = s8(tnHost->text().trimmed());
+    o.tunnelPort = tnPort->value();
+    o.tunnelUser = s8(tnUser->text());
+    o.tunnelPassword = s8(tnPass->text());
+    o.tunnelKeyFile = s8(tnKey->text().trimmed());
+    o.useAgent = cbAgent->isChecked();
+    o.agentForward = cbForward->isChecked();
+    if (isSsh(o.protocol)) o.keyFile = s8(auKey->text().trimmed());
+    o.remoteDir = s8(drRemote->text().trimmed());
+    o.localDir = s8(drLocal->text().trimmed());
+    o.note = s8(ntEdit->toPlainText().trimmed());
+    o.color = color;
+  };
+  QObject::connect(auInstall, &QAction::triggered, &d, [&] {
+    collect();
+    QString key = auKey->text().trimmed();
+    if (keytools::installPublicKey(&d, &o, key)) auKey->setText(key);
+  });
   if (execDialog(d, "advanced") != QDialog::Accepted) return false;
-  for (const auto & save : onSave) save();
-  o.timeOffset = tzHours->value() * 60 + tzMinutes->value();
-  o.timeOffsetAuto = tzAuto->isChecked();
-  o.dstWin = dstWin->isChecked();
-  o.bufferOpt = cbBuffer->isChecked();
-  o.ipVersion = ipBtn[1]->isChecked() ? 1 : ipBtn[2]->isChecked() ? 2 : 0;
-  o.proxyTelnetCommand = s8(psTelnet->text()); o.proxyLocalCommand = s8(psLocal->text().trimmed());
-  o.proxyLocalhost = psLocalhost->isChecked();
-  o.proxyDns = psDns->currentIndex() == 2 ? 1 : psDns->currentIndex() == 1 ? 2 : 0;
-  o.rememberDir = drRemember->isChecked();
-  o.syncBrowsing = drSync->isChecked();
-  if (o.recyclePath == engine::kDefaultRecyclePath) o.recyclePath.clear();
-  o.ftpPassive = cbPassive->isChecked();
-  o.serverCrLf = eolCombo->currentIndex() == 1;
-  o.utf8Names = utfCombo->currentIndex();
-  o.timeout = toSpin->value();
-  if (keepalives)
-  {
-    const int t = kaOne->isChecked() ? 1 : kaTwo->isChecked() ? 2 : 0;
-    if (ftp) { o.ftpPingType = t; o.ftpPingInterval = kaSpin->value(); }
-    else { o.pingType = t; o.pingInterval = kaSpin->value(); }
-  }
-  o.proxyMethod = pxType->currentIndex();
-  o.proxyHost = s8(pxHost->text().trimmed());
-  o.proxyPort = pxPort->value();
-  o.proxyUser = s8(pxUser->text());
-  o.proxyPassword = s8(pxPass->text());
-  o.tunnel = tnOn->isChecked();
-  o.tunnelHost = s8(tnHost->text().trimmed());
-  o.tunnelPort = tnPort->value();
-  o.tunnelUser = s8(tnUser->text());
-  o.tunnelPassword = s8(tnPass->text());
-  o.tunnelKeyFile = s8(tnKey->text().trimmed());
-  o.useAgent = cbAgent->isChecked();
-  o.agentForward = cbForward->isChecked();
-  if (isSsh(o.protocol)) o.keyFile = s8(auKey->text().trimmed());
-  o.remoteDir = s8(drRemote->text().trimmed());
-  o.localDir = s8(drLocal->text().trimmed());
-  o.note = s8(ntEdit->toPlainText().trimmed());
-  o.color = color;
+  collect();
   original = o;
   return true;
 }

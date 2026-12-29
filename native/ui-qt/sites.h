@@ -36,6 +36,9 @@ QMap<QString, QVariant> changedSiteOptions(const engine::ConnectOptions & o);
 void rememberSiteDirectories(const QString & name, const QString & remote, const QString & local, bool syncBrowsing);
 // The user has confirmed the commands of an imported site: it does not ask again, as long as they are these.
 void confirmSiteCommands(const QString & name, const engine::ConnectOptions & o);
+// The account's password was changed on the server: stored with the site, if it is this account's and has one stored.
+enum class PasswordUpdate { NotStored, Stored, Failed };
+PasswordUpdate updateSitePassword(const engine::ConnectOptions & o, const std::string & password);
 int siteColor(const QString & name);             // without reading (and asking for) its passwords
 bool siteEncrypts(const QString & name);         // it has an encryption key (which goes when the site is deleted)
 QString siteSearchText(const QString & name);     // host, user and note

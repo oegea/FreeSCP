@@ -742,3 +742,12 @@ the queue stops refreshing the panels), and the pasteboard needs the type `com.t
 replaced nor deleted: "Error deleting file", "Could not create file". A check that prepares a server directory from outside waits two seconds
 on macOS before the application looks at it. On Linux there is no delay. Two runs at once were the other cause of such failures: the
 sections take turns now (`turn` in `e2e-features.sh`).
+
+**o. `TTerminal::UploadPublicKey` must not be used here.** It ends with `RecursiveDeleteFile(Configuration->TemporaryDir())`, which in WinSCP is a
+directory made for that call and in the bridge is `/tmp`. It also rewrites `authorized_keys` as a whole (a connection cut in the middle locks
+the user out, bytes that are not UTF-8 change). `engine::installPublicKey` appends. Appending with `cpAppend` starts at the size the server
+gives for the path: for a symbolic link that is the size of the link, so the link has to be resolved first; and a session that encrypts files
+cannot append, the engine overwrites instead.
+
+**p. `cmd | grep -q` under `set -o pipefail` can fail although it matches:** `grep -q` ends at the first match and `cmd` dies of SIGPIPE; with a `!` in
+front, a check for a leaked secret then passes. Write to a file first.

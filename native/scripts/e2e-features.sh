@@ -57,6 +57,8 @@
 #   advanced the options of Advanced Site Settings, each by its effect: recycle bin, times (DST, zone offset), ...
 #   encrypt  file encryption: everything written is compared with an independent implementation (e2e/aesctr.py) and the
 #            reverse; wrong and missing keys, mixed directories, cuts, the queue, editors, Synchronize, where the key is kept
+#   authtools Install Public Key into Server (a server of its own, with StrictModes: files without a last line end, links, others'
+#            files, a full disk, a connection cut anywhere), generating and showing keys, Change Password, expired passwords
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -71,7 +73,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced encrypt update presets}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced encrypt authtools update presets}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -1559,6 +1561,11 @@ XML
   chk "a saved site: each password is its own item; the settings hold only a marker" \
       "has 'savesite. kc1 ok=1' && [ \"\$(kval kc1)\" = keychain: ] && [ \"\$(kval kc1 proxyPass)\" = keychain: ] && [ \"\$(kval kc1 tunnelPass)\" = keychain: ] && [ \"\$(kpass kc1)\" = winscp123 ] && [ \"\$(kpass kc1 \"$SVCP\")\" = px-pw ] && [ \"\$(kpass kc1 \"$SVCT\")\" = tun-pw ] && ! grep -rq -e winscp123 -e px-pw -e tun-pw $KD/config"
   chk "...shown as \"FreeSCP: <site> (user@host)\"" "own secret-tool search service '$SVC' account kc1 2>/dev/null | grep -qx 'label = FreeSCP: kc1 (winscp@127.0.0.1)'"
+  KEK=00112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210
+  kg WINSCP_UITEST="savesite|kce|127.0.0.1:2223:winscp:;siteopts|kce|encryptKey=$KEK;siteopts|kce;renamesite|kce|kcf;siteopts|kcf"
+  chk "the key for encrypting files, too: its own item, which follows the site; only a marker in the settings" \
+      "[ \"\$(grep -ac 'encryptKey=$KEK encryptFiles=true' $OUT)\" = 3 ] && [ \"\$(kval kcf encryptKey)\" = keychain: ] && [ \"\$(kpass kcf \"FreeSCP encryption key [$KORG]\")\" = $KEK ] && ! grep -rq $KEK $KD/config"
+  kg WINSCP_UITEST="deletesite|kcf"; chk "...and goes with it" "[ \"\$(kcount)\" = 3 ]"
   kr_start      # a new login
   kg WINSCP_UITEST="siteinfo|kc1;keychain|text"
   chk "after a restart of the keyring and of FreeSCP they are read back" "has 'pass=<winscp123> proxypass=<px-pw> tunnelpass=<tun-pw>' && has 'kept in the desktop.s keyring, one item per site.'"
@@ -1703,6 +1710,11 @@ XML
   chk "a new start reads them back without asking anything" "has 'pass=<winscp123> proxypass=<px-pw> tunnelpass=<tun-pw>' && ! has '\[master\]'"
   kg WINSCP_AUTOCONNECT_SITE=kc1 WINSCP_UITEST="print|right"
   chk "...and the saved site connects with it" "has '^\[panel right\] /config'"
+  KEK=00112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210
+  kg WINSCP_UITEST="savesite|kce|127.0.0.1:2223:winscp:;siteopts|kce|encryptKey=$KEK;siteopts|kce;renamesite|kce|kcf;siteopts|kcf"
+  chk "the key for encrypting files, too: its own item, which follows the site; only a marker in the settings" \
+      "[ \"\$(grep -ac 'encryptKey=$KEK encryptFiles=true' $OUT)\" = 3 ] && [ \"\$(kval kcf encryptKey)\" = keychain: ] && kitem kcf \"FreeSCP encryption key [$KORG]\" && ! kitem kce \"FreeSCP encryption key [$KORG]\" && ! defaults read $KPL | grep -c $KEK >/dev/null"
+  kg WINSCP_UITEST="deletesite|kcf"; chk "...and goes with it" "[ \"\$(kcount)\" = 3 ]"
 
   kg WINSCP_UITEST="renamesite|kc1|kc1 renamed;siteinfo|kc1 renamed"
   chk "renaming a site moves its items (none left under the old name)" \
@@ -3389,6 +3401,8 @@ fi
 #==============================================================================================
 if want encrypt; then
   EH="$DATA/sshhome/e2e-enc"; ER=/config/e2e-enc; L="$W/enc"; mkdir -p "$EH" "$L"
+  # Docker on macOS: each side sees the other's changes up to a second late (LEARNINGS, n)
+  esettle() { [ "$(uname)" != Darwin ] || sleep 2; }
   eclean() { rm -rf "${EH:?}"/*; }                            # the test's directory on the server
   eclean; rm -rf "${L:?}"/*; mkdir -p "$L/src" "$L/back"
   EK=00112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210; EK2=ff112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210
@@ -3399,14 +3413,14 @@ if want encrypt; then
   etree() { EX tree $EK "$1" 2>&1 | sort; }
   hashes() { (cd "$1" && find . -mindepth 1 | sed 's|^\./||' | while IFS= read -r f; do if [ -d "$f" ]; then echo "d $f - - enc"; else echo "f $f $(sz "$f" | tr -d ' ') $( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") | sed 's/^\\//' | cut -d' ' -f1) enc"; fi; done | sort); }
   raw() { EX find $EK "$EH" "$1"; }                           # where a file is on the server's disk
-  same() { sleep 1; local p; p="$(raw "$2")" && EX cat $EK "$p" | cmp -s - "$1"; }         # same <local> <path on the server>
+  same() { esettle; local p; p="$(raw "$2")" && EX cat $EK "$p" | cmp -s - "$1"; }         # same <local> <path on the server>
   ( cd "$L/src"; : > empty; for n in 1 15 16 17 31 32 33 47 48 32735 32736 32752 32767 32768 32769 65536 262144 4000001; do head -c $n /dev/urandom > "s$n"; done
     printf 'hola\n' > "ñandú 日本 é.txt"; printf 'x' > "a"; printf 'y' > "with 'quotes\" & \$(x).txt"; printf 'z' > "%41+=.aesctr.enc"; mkdir -p "carpeta ü/sub/deep" "vacía"; printf 'deep' > "carpeta ü/sub/deep/f" )
 
   echo "== encrypt: what FreeSCP writes, read by an independent implementation, and the reverse"
   if ! EX tree $EK "$EH" > "$OUT" 2>&1; then bad "encrypt: needs python's cryptography (servers.sh)"; fi
   A=(); while IFS= read -r f; do A+=("put|$f|$ER"); done < <(find "$L/src" -mindepth 1 -maxdepth 1)
-  run $E -- "${A[@]}" "ls|$ER"; sleep 1; etree "$EH" > "$L/server"; hashes "$L/src" > "$L/local"
+  run $E -- "${A[@]}" "ls|$ER"; esettle; etree "$EH" > "$L/server"; hashes "$L/src" > "$L/local"
   chk "uploaded: 0, 1, 15 to 48 bytes, around the blocks, 4 MB; non-ASCII and odd names; directories, also empty: all as they were" "[ $RC -eq 0 ] && [ -s $L/local ] && cmp -s $L/local $L/server"
   chk "on the server there is no name and no content one could read; an empty file is empty, others 32 bytes longer" \
       "[ \$(ls $EH | grep -vc '\.aesctr\.enc\$') = 0 ] && ! grep -rqa hola $EH && [ \$(sz \"\$(raw empty)\") = 0 ] && [ \$(sz \"\$(raw s17)\") = 49 ]"
@@ -3414,7 +3428,7 @@ if want encrypt; then
   A=(); for f in "$L/src"/*; do A+=("get|$ER/$(basename "$f")|$L/back"); done
   run $E -- "${A[@]}"; chk "downloaded again: identical" "[ $RC -eq 0 ] && diff -r $L/src $L/back"
   eclean; rm -rf "${L:?}/back"; mkdir "$L/back" "$EH/o"
-  for f in "$L/src"/*; do [ -f "$f" ] && EX put $EK "$f" "$EH/o" > /dev/null; done; sub="$(EX mkdir $EK "$EH/o" "carpeta ü")"; EX put $EK "$L/src/s4000001" "$EH/o/$sub" dentro > /dev/null; sleep 1
+  for f in "$L/src"/*; do [ -f "$f" ] && EX put $EK "$f" "$EH/o" > /dev/null; done; sub="$(EX mkdir $EK "$EH/o" "carpeta ü")"; EX put $EK "$L/src/s4000001" "$EH/o/$sub" dentro > /dev/null; esettle
   run $E -- "get|$ER/o|$L/back"; mkdir "$L/want"; find "$L/src" -maxdepth 1 -type f -exec cp {} "$L/want/" \; ; mkdir "$L/want/carpeta ü"; cp "$L/src/s4000001" "$L/want/carpeta ü/dentro"
   chk "files the other implementation wrote, downloaded with their directory (one with an encrypted name)" "[ $RC -eq 0 ] && diff -r $L/want $L/back/o"
   head -c 700001 /dev/urandom > "$L/lim"
@@ -3431,7 +3445,7 @@ if want encrypt; then
   chk "...and such a file is downloaded as it is there, still encrypted" "[ $RC -eq 0 ] && cmp -s $L/wrong/$big $EH/o/$big && [ \"\$(head -c 16 $L/wrong/$big)\" = 'aesctr..........' ]"
   run $SSH encryptkey=1234 -- ls;                        chk "a key of the wrong length is refused" "[ $RC -eq 1 ] && has 'must have 32 bytes'"
   run $SSH encryptkey=${EK%0}g -- ls;                    chk "one that is not hexadecimal, too" "[ $RC -eq 1 ] && has 'hexadecimal'"
-  run $SSH x.encryptFiles=1 -- "put|$L/lim|$ER/o"; sleep 1; chk "the site encrypts, its key is not there: not connected, nothing uploaded" "[ $RC -eq 1 ] && has 'encryption key is not available' && [ ! -e $EH/o/lim ]"
+  run $SSH x.encryptFiles=1 -- "put|$L/lim|$ER/o"; esettle; chk "the site encrypts, its key is not there: not connected, nothing uploaded" "[ $RC -eq 1 ] && has 'encryption key is not available' && [ ! -e $EH/o/lim ]"
   run $SSH x.encryptFiles=1 "answers=zz|$EK" -- "ls|$ER/o" "drop" reconnect "put|$L/src/a|$ER" "qput|$L/src/s17|$ER" qwait
   chk "with a user it is asked for, until it can be one; reconnecting and the queue use it" "[ $RC -eq 0 ] && [ \$(grep -ac \"name='Encryption key'\" $OUT) = 2 ] && has ' s32768 ' && same $L/src/a a && same $L/src/s17 s17"
   run $SSH proto=scp encryptkey=$EK -- "put|$L/lim|$ER/o"; chk "SCP cannot encrypt: refused instead of uploading readable files" "[ $RC -eq 1 ] && has 'SFTP protocol only' && [ ! -e $EH/o/lim ]"
@@ -3443,41 +3457,41 @@ if want encrypt; then
   else skip "encrypt: SCP fallback (asyncssh not available)"; fi
 
   echo "== encrypt: directories with files that are not encrypted"
-  eclean; mkdir -p "$EH/m/plaindir"; echo plain1 > "$EH/m/p.txt"; echo in > "$EH/m/plaindir/i.txt"; echo raw > "$EH/m/my-own-notes-on-encryption.aesctr.enc"; EX put $EK "$L/src/s48" "$EH/m" e.bin > /dev/null; sleep 1
+  eclean; mkdir -p "$EH/m/plaindir"; echo plain1 > "$EH/m/p.txt"; echo in > "$EH/m/plaindir/i.txt"; echo raw > "$EH/m/my-own-notes-on-encryption.aesctr.enc"; EX put $EK "$L/src/s48" "$EH/m" e.bin > /dev/null; esettle
   echo new > "$L/p.txt"; echo new > "$L/n.txt"
-  run $E -- "ls|$ER/m" "get|$ER/m/p.txt|$L/back" "get|$ER/m/e.bin|$L/back" "get|$ER/m/my-own-notes-on-encryption.aesctr.enc|$L/back" "put|$L/p.txt|$ER/m" "put|$L/n.txt|$ER/m" "put|$L/n.txt|$ER/m/plaindir"; sleep 1
+  run $E -- "ls|$ER/m" "get|$ER/m/p.txt|$L/back" "get|$ER/m/e.bin|$L/back" "get|$ER/m/my-own-notes-on-encryption.aesctr.enc|$L/back" "put|$L/p.txt|$ER/m" "put|$L/n.txt|$ER/m" "put|$L/n.txt|$ER/m/plaindir"; esettle
   chk "both kinds are listed and downloaded, also a file whose name only looks encrypted" \
       "[ $RC -eq 0 ] && has ' e.bin .* encrypted\$' && ! has ' p.txt .* encrypted' && [ \"\$(cat $L/back/p.txt)\" = plain1 ] && cmp -s $L/back/e.bin $L/src/s48 && [ \"\$(cat $L/back/my-own-notes-on-encryption.aesctr.enc)\" = raw ]"
   chk "as WinSCP: what is there and not encrypted stays so when it is overwritten, new files are encrypted" "[ \"\$(cat $EH/m/p.txt)\" = new ] && [ ! -e $EH/m/n.txt ] && same $L/n.txt m/n.txt && same $L/n.txt m/plaindir/n.txt"
-  run $E -- "ls|$ER/m" "rename|p.txt|p2.txt" "put|$L/p.txt|$ER/m" "rm|p2.txt"; sleep 1
+  run $E -- "ls|$ER/m" "rename|p.txt|p2.txt" "put|$L/p.txt|$ER/m" "rm|p2.txt"; esettle
   chk "a new file under the name of one that was renamed is a new one: encrypted" "[ $RC -eq 0 ] && [ ! -e $EH/m/p.txt ] && [ ! -e $EH/m/p2.txt ] && same $L/p.txt m/p.txt"
-  mkdir "$EH/dup"; echo one > "$L/one"; echo two > "$L/two"; EX put $EK "$L/one" "$EH/dup" x.txt > /dev/null; EX put $EK "$L/two" "$EH/dup" x.txt > /dev/null; EX put $EK "$L/one" "$EH/dup" y.txt > /dev/null; echo plainy > "$EH/dup/y.txt"; sleep 1
+  mkdir "$EH/dup"; echo one > "$L/one"; echo two > "$L/two"; EX put $EK "$L/one" "$EH/dup" x.txt > /dev/null; EX put $EK "$L/two" "$EH/dup" x.txt > /dev/null; EX put $EK "$L/one" "$EH/dup" y.txt > /dev/null; echo plainy > "$EH/dup/y.txt"; esettle
   DUPS="$(ls "$EH/dup" | sort)"; run $E -- "ls|$ER/dup"
   chk "two files that decrypt to one name: it is shown once, the other as it is on the server; a readable file keeps its name" "[ \$(grep -ac ' x.txt ' $OUT) = 1 ] && [ \$(grep -ac ' y.txt ' $OUT) = 1 ] && ! has ' y.txt .*encrypted' && [ \$(grep -ac 'undecryptable\$' $OUT) = 2 ]"
   U="$(sed -n 's/^  - *36 \(.*enc\)  \[.*undecryptable$/\1/p' "$OUT" | head -1)"
-  run $E -- "ls|$ER/dup" "rm|$U" "ls|$ER/dup"; sleep 1
+  run $E -- "ls|$ER/dup" "rm|$U" "ls|$ER/dup"; esettle
   chk "...and deleting one deletes that one only" "[ -n '$U' ] && [ $RC -eq 0 ] && [ \"\$(ls $EH/dup | sort)\" = \"\$(echo \"$DUPS\" | grep -vxF -- '$U')\" ]"
   docker exec freescp-e2e-sshd sh -c "rm -rf /tmp/e2e-drop; mkdir /tmp/e2e-drop; chown winscp /tmp/e2e-drop; chmod 333 /tmp/e2e-drop"
   run $E -- "put|$L/one|/tmp/e2e-drop"; DROP="$(docker exec freescp-e2e-sshd ls /tmp/e2e-drop)"
   chk "a directory that cannot be read: nothing goes there readable" "[ -n '$DROP' ] && ! echo '$DROP' | grep -qv 'aesctr.enc\$'"; docker exec freescp-e2e-sshd rm -rf /tmp/e2e-drop
-  run $E -- "set|encrypt=0" "put|$L/one|$ER/m" "qput|$L/two|$ER/m" qwait; sleep 1
+  run $E -- "set|encrypt=0" "put|$L/one|$ER/m" "qput|$L/two|$ER/m" qwait; esettle
   chk "\"Encrypt new files\" off (Transfer settings)" "[ $RC -eq 0 ] && cmp -s $L/one $EH/m/one && cmp -s $L/two $EH/m/two"
-  run $SSH -- "ls|$ER/m" "put|$L/lim|$ER/m"; sleep 1
+  run $SSH -- "ls|$ER/m" "put|$L/lim|$ER/m"; esettle
   chk "the option turned off again: the encrypted files are there under their own names" "[ $RC -eq 0 ] && has 'aesctr.enc' && ! has ' e.bin ' && cmp -s $L/lim $EH/m/lim"
 
   echo "== encrypt: operations on files"
   for px in 0 1; do
-    eclean; mkdir -p "$EH/a" "$EH/b"; sleep 1
+    eclean; mkdir -p "$EH/a" "$EH/b"; esettle
     run $E x.posixRename=$px -- "put|$L/src/s4000001|$ER/a" "put|$L/src/carpeta ü|$ER/a" "ls|$ER/a" "rename|s4000001|r ñ" "rename|carpeta ü|d2" "mv|r ñ|$ER/b" "mv|d2|$ER/b" "mkdir|new dir" "ls|$ER/b" "dup|r ñ|$ER/a|copy" "ls|$ER/a" "get|$ER/a/copy|$L/back"
     chk "renamed, moved, duplicated, a directory made (POSIX rename $px): names and contents stay encrypted and readable with the key" \
         "[ $RC -eq 0 ] && same $L/src/s4000001 'b/r ñ' && same '$L/src/carpeta ü/sub/deep/f' b/d2/sub/deep/f && same $L/src/s4000001 a/copy && cmp -s $L/back/copy $L/src/s4000001 && raw 'a/new dir' >/dev/null && [ \$( (ls $EH/a; ls $EH/b) | grep -vc 'aesctr.enc\$') = 0 ]"
-    echo readable > "$EH/a/over"; EX put $EK "$L/one" "$EH/a" src > /dev/null; EX put $EK "$L/one" "$EH/a" over2 > /dev/null; echo readable2 > "$EH/a/src2"; sleep 1
+    echo readable > "$EH/a/over"; EX put $EK "$L/one" "$EH/a" src > /dev/null; EX put $EK "$L/one" "$EH/a" over2 > /dev/null; echo readable2 > "$EH/a/src2"; esettle
     run $E x.posixRename=$px -- "ls|$ER/a" "rename|src|over" "rename|src2|over2" "get|$ER/a/over|$L/back" "get|$ER/a/over2|$L/back"
     chk "an encrypted file renamed over a readable one, and the reverse (POSIX rename $px): both can be read" "[ $RC -eq 0 ] && cmp -s $L/one $L/back/over && [ \"\$(cat $L/back/over2)\" = readable2 ] && ! grep -aq 'aesctr\.\.\.' $EH/a/over 2>/dev/null"
   done
   printf 'one\ntwo\n' > "$L/t.txt"
   run $E crlf=1 -- "set|mode=text" "put|$L/t.txt|$ER/a" "get|$ER/a/t.txt|$L/back"; chk "text mode (a server with CR/LF): not used, as in WinSCP; nothing is converted" "[ $RC -eq 0 ] && same $L/t.txt a/t.txt && cmp -s $L/t.txt $L/back/t.txt"
-  run $E x.recycleDeleted=1 x.recycleOverwritten=1 x.recyclePath=$ER/b -- "put|$L/two|$ER/a" "ls|$ER/a" "rm|t.txt"; sleep 1; cp "$L/one" "$L/back/two"
+  run $E x.recycleDeleted=1 x.recycleOverwritten=1 x.recyclePath=$ER/b -- "put|$L/two|$ER/a" "ls|$ER/a" "rm|t.txt"; esettle; cp "$L/one" "$L/back/two"
   run $E x.recycleDeleted=1 x.recycleOverwritten=1 x.recyclePath=$ER/b -- "put|$L/back/two|$ER/a" "ls|$ER/b"
   chk "the remote recycle bin: the former files are in it, encrypted" "[ $RC -eq 0 ] && has ' t-20.*txt .*encrypted' && has ' two-20.*encrypted' && same $L/one a/two"
   LONG="$(printf 'n%.0s' $(seq 1 167))"; echo long > "$L/$LONG"; echo long > "$L/${LONG}n"
@@ -3485,12 +3499,12 @@ if want encrypt; then
   chk "the longest name there can be, and one more: an error, and a move keeps the source" "has 'OK   put|$L/$LONG|' && has 'FAIL put|$L/${LONG}n|' && has '^Q 1 failed' && [ -e $L/${LONG}n ] && same $L/$LONG a/$LONG"
   run $E -- "ls|$ER/a" "ln|l|two" "hardln|h|two" "cc|ls" caps "info"
   chk "what would go past the encryption is refused: links, commands in a shell" "has 'FAIL ln|' && has 'FAIL hardln|' && has 'FAIL cc|' && has 'SHELL now=0 possible=0' && has 'symlink=0 hardlink=0'"
-  run $E -- "find|$ER|two" "ls|$ER/a" "du|two" "props|two|rights=600" "lsl|$ER/a"; sleep 1
+  run $E -- "find|$ER|two" "ls|$ER/a" "du|two" "props|two|rights=600" "lsl|$ER/a"; esettle
   chk "find, sizes, permissions" "[ $RC -eq 0 ] && has 'FOUND.* $ER/a/two ' && has 'DU bytes=4 ' && has ' rw------- .*two' && [ \"\$(perm \"\$(raw a/two)\")\" = 600 ]"
 
   echo "== encrypt: files that are not whole"
   EX put $EK "$L/src/s4000001" "$EH/a" cut > /dev/null; EX put $EK "$L/src/s48" "$EH/a" cut20 > /dev/null; EX put $EK "$L/src/s48" "$EH/a" other > /dev/null
-  P1="$(raw a/cut)"; P2="$(raw a/cut20)"; P3="$(raw a/other)"; head -c 1000032 "$P1" > "$L/x" && cat "$L/x" > "$P1"; head -c 20 "$P2" > "$L/x" && cat "$L/x" > "$P2"; head -c 80 /dev/urandom > "$P3"; sleep 1
+  P1="$(raw a/cut)"; P2="$(raw a/cut20)"; P3="$(raw a/other)"; head -c 1000032 "$P1" > "$L/x" && cat "$L/x" > "$P1"; head -c 20 "$P2" > "$L/x" && cat "$L/x" > "$P2"; head -c 80 /dev/urandom > "$P3"; esettle
   rm -f "$L/back/cut" "$L/back/cut20" "$L/back/other"; run $E -- "get|$ER/a/cut|$L/back" "get|$ER/a/cut20|$L/back" "get|$ER/a/other|$L/back" "ls|$ER/a"
   chk "cut short in its header, or not encrypted at all: an error and no file; cut later: what is there" "has 'FAIL get.*cut20' && has 'FAIL get.*other' && has 'known encryption' && [ ! -e $L/back/cut20 ] && [ ! -e $L/back/other ] && [ \$(sz $L/back/cut) = 1000000 ] && head -c 1000000 $L/src/s4000001 | cmp -s - $L/back/cut"
   rm -f "$P1" "$P2" "$P3"; head -c 12000000 /dev/urandom > "$L/big"
@@ -3498,26 +3512,218 @@ if want encrypt; then
     python3 "$(dirname "$0")/e2e/cutfwd.py" 2374 2223 5000000 $([ $how = put ] && echo 1 || echo 2) > "$W/cut.log" 2>&1 & CUT=$!; sleep 1
     TMO=60 run port=2374 user=winscp pass=winscp123 encryptkey=$EK -- "ls|$ER/a" "$how|$L/big|$ER/a" qwait qlist; kill $CUT 2>/dev/null; wait $CUT 2>/dev/null
     chk "$how, the connection cut in the middle: it is sent again from the beginning, once" "grep -q CUT $W/cut.log && [ $RC -eq 0 ] && same $L/big a/big && [ \$(EX tree $EK $EH/a | grep -c ' big ') = 1 ] && [ \$(ls $EH/a | grep -c filepart) = 0 ]"
-    P1="$(raw a/big)"; rm -f "$P1"; sleep 1
+    P1="$(raw a/big)"; rm -f "$P1"; esettle
   done
-  ( "$C" $E -- "set|speed=1500" "put|$L/big|$ER/a" > /dev/null 2>&1 & P=$!; sleep 4; kill -9 $P ) 2>/dev/null; sleep 1
+  ( "$C" $E -- "set|speed=1500" "put|$L/big|$ER/a" > /dev/null 2>&1 & P=$!; sleep 4; kill -9 $P ) 2>/dev/null; esettle
   run $E -- "ls|$ER/a"; PART="$(sed -n 's/^  - *\([0-9]*\) big .*/\1/p' "$OUT")"
   run $E -- "put|$L/big|$ER/a"; chk "ended half-way ($PART bytes there): the next upload replaces it, there is no second one" "[ ${PART:-0} -gt 100000 ] && [ $RC -eq 0 ] && same $L/big a/big && [ \$(EX tree $EK $EH/a | grep -c ' big ') = 1 ]"
 
   echo "== encrypt: the queue, parallel connections, Synchronize"
-  eclean; mkdir "$EH/q" "$L/many" "$L/qback"; for i in $(seq 1 12); do head -c $((i*70001)) /dev/urandom > "$L/many/f$i"; done; sleep 1
+  eclean; mkdir "$EH/q" "$L/many" "$L/qback"; for i in $(seq 1 12); do head -c $((i*70001)) /dev/urandom > "$L/many/f$i"; done; esettle
   A=(); for i in $(seq 1 12); do A+=("qput|$L/many/f$i|$ER/q"); done
-  run $E -- "ls|$ER/q" "qlimit|4" "${A[@]}" qwait "parallel|$L/one|$ER/q" "ls|$ER/q" "put|$L/many/f1|$ER/q" "qput|$L/many/f2|$ER/q" qwait; sleep 1
+  run $E -- "ls|$ER/q" "qlimit|4" "${A[@]}" qwait "parallel|$L/one|$ER/q" "ls|$ER/q" "put|$L/many/f1|$ER/q" "qput|$L/many/f2|$ER/q" qwait; esettle
   hashes "$L/many" > "$L/local"; etree "$EH/q" | grep -v ' one ' > "$L/server"
   chk "12 files over 4 connections, one over a parallel one, some again on each: every file once, all right" "[ $RC -eq 0 ] && cmp -s $L/local $L/server && same $L/one q/one"
   run $E -- "ls|$ER/q" "put|$L/two|$ER/q" "qget|f1|$L/qback" "qget|f12|$L/qback" qwait; chk "downloads by the queue" "[ $RC -eq 0 ] && cmp -s $L/many/f1 $L/qback/f1 && cmp -s $L/many/f12 $L/qback/f12"
-  eclean; mkdir "$EH/s" "$L/sback"; sleep 1
-  run $E -- "sync|$L/src|$ER/s|up" "sync|$L/src|$ER/s|up|delete|dry" "sync|$L/src|$ER/s|both|dry" "sync|$L/sback|$ER/s|down" "sync|$L/sback|$ER/s|down|delete|dry"; sleep 1
+  eclean; mkdir "$EH/s" "$L/sback"; esettle
+  run $E -- "sync|$L/src|$ER/s|up" "sync|$L/src|$ER/s|up|delete|dry" "sync|$L/src|$ER/s|both|dry" "sync|$L/sback|$ER/s|down" "sync|$L/sback|$ER/s|down|delete|dry"; esettle
   hashes "$L/src" > "$L/local"; etree "$EH/s" > "$L/server"
   chk "Synchronize up and down: all there, and nothing left to do afterwards" "[ $RC -eq 0 ] && [ \$(grep -ac 'SYNC 0 change' $OUT) = 3 ] && cmp -s $L/local $L/server && diff -r $L/src $L/sback"
   rm -f "$L/sback/s17"; echo changed > "$L/sback/s1"; touch -t 203001010101 "$L/sback/s1"
   run $E -- "sync|$L/sback|$ER/s|up|delete" "sync|$L/sback|$ER/s|up|delete|dry"; chk "a change and a deletion follow" "[ $RC -eq 0 ] && has 'SYNC 2 change' && has 'SYNC 0 change' && same $L/sback/s1 s/s1 && ! raw s/s17 >/dev/null"
-  #ENCRYPT-GUI
+  run $SSH encryptkey=$EK2 -- "sync|$L/sback|$ER/s|up|delete" "sync|$L/sback|$ER/s|down|delete" "sync|$L/sback|$ER/s|up"; esettle; etree "$EH/s" > "$L/server2"; hashes "$L/sback" > "$L/local"
+  chk "Synchronize with the wrong key would delete everything on one side: refused, nothing is touched" "[ \$(grep -ac 'FAIL sync.*cannot be decrypted' $OUT) = 3 ] && cmp -s $L/local $L/server2"
+
+  echo "== encrypt: the app"
+  # (sites of its own names, which the app itself deletes at the end: the settings of this run are not wiped here)
+  GO="$W/gui.out"; SH="$W/shots"; mkdir -p "$SH"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  conf() { { defaults read "$DOM" 2>/dev/null; cat "$HOME/.config/$ORG"/*.conf 2>/dev/null; } > "$L/conf"; grep -qi -- "$1" "$L/conf"; }     # is it in the settings file?
+  eforget() { gui WINSCP_UITEST="setxfer|defaults=1;$(for s in e0 e1 e2 e3 e9 i1 i2 i3 i4; do printf 'deletesite|%s;' "$s"; done)"; }
+  eforget
+  EKU="$(echo $EK | tr a-f A-F)"
+  eadv() { gui WINSCP_LOGIN_SELECT_SITE="$2" WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_ADVANCED_TAB=14 WINSCP_DIALOG_SET="$3" WINSCP_DIALOG_ACCEPT=advanced WINSCP_LOGIN_SAVE_AS="$1" WINSCP_UITEST="login;siteopts|$1" "${@:4}"; }
+  gui WINSCP_UITEST="savesite|e0|127.0.0.1:2223:winscp:winscp123"
+  eadv e1 e0 "advanced.encryptFiles=1;advanced.encryptKey= ${EK:0:30} ${EK:30} " WINSCP_DIALOG_SHOTS=$SH
+  chk "Advanced > Encryption: a key typed (or pasted with blanks) is stored with the site" "conf $EK && ghas \"^\[siteopts\] e1 ok=1 encryptKey=$EKU encryptFiles=true\$\" && [ -s $SH/advanced.png ]"
+  eadv e2 e0 "advanced.encryptFiles=1;advanced.encryptKey=1234"; chk "one that cannot be a key is refused" "ghas 'must have 32 bytes' && ghas '^\[siteopts\] e2 ok=1 \$'"
+  eadv e2 e0 "advanced.encryptFiles=1";                          chk "none at all, too" "ghas 'must have 32 bytes' && ghas '^\[siteopts\] e2 ok=1 \$'"
+  eadv e2 e0 "advanced.encryptFiles=1;advanced.generateKey=1"
+  chk "Generate Key: 64 digits, with WinSCP's advice to keep a copy" "ghas 'Encryption key was generated. .OK|Copy Key.' && grep -aEq '^\[siteopts\] e2 ok=1 encryptKey=[0-9A-F]{64} encryptFiles=true' $GO"
+  G1="$(sed -n 's/.*encryptKey=\([0-9A-F]*\) .*/\1/p' "$GO")"
+  eadv e3 e2 "advanced.generateKey=1"; chk "the key of a site is not replaced without asking (Cancel is the default)" "ghas 'will be replaced' && ghas \"^\[siteopts\] e3 ok=1 encryptKey=$G1 \""
+  eadv e3 e2 "advanced.encryptFiles=0"; chk "...nor removed" "ghas 'will be removed' && ghas \"^\[siteopts\] e3 ok=1 encryptKey=$G1 \""
+  eadv e3 e2 "advanced.encryptFiles=0" WINSCP_MESSAGE_OK=1; chk "confirmed: it is gone" "ghas '^\[siteopts\] e3 ok=1 \$'"
+  gui WINSCP_LOGIN_ACTIONS="select|e2;delete;tree" WINSCP_UITEST="login"; chk "deleting the site says that its key goes with it" "ghas 'has an encryption key, which is deleted, too'"
+  gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="master|set|mm;siteopts|e1;renamesite|e1|e9;siteopts|e9;renamesite|e9|e1"
+  chk "with a master password the key is stored encrypted, like the passwords" "[ \$(grep -ac 'encryptKey=$EKU' $GO) = 2 ] && conf encryptKey && ! conf $EK"
+  gui WINSCP_AUTOCONNECT_SITE=e1 WINSCP_UITEST="siteopts|e1;print|right"
+  chk "without the master password: the site still says that it encrypts, and does not connect without its key" "ghas '^\[siteopts\] e1 ok=1 encryptFiles=true' && ghas '\[autoconnect\] failed' && ! ghas '^\[panel right\] /config'"
+  gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="master|remove|mm;siteopts|e1"; chk "...and is there again when it is removed" "ghas \"encryptKey=$EKU\""
+
+  eclean; mkdir "$EH/g" "$L/gl"; echo local > "$L/gl/up ñ.txt"; printf 'line\n' > "$L/ed.txt"; EX put $EK "$L/ed.txt" "$EH/g" ed.txt > /dev/null; EX put $EK "$L/ed.txt" "$EH/g" ed.e2eext > /dev/null; echo readable > "$EH/g/plain.txt"; esettle
+  ES="WINSCP_AUTOCONNECT_SITE=e1"; N="nav|left|$L/gl;nav|right|$ER/g"
+  gui $ES WINSCP_UITEST="$N;select|left|*;xfer|left;waitidle;columns|right;shot|$SH/encrypted.png;select|right|up*;xfer|right;waitidle"
+  chk "the panels show names and sizes, a transfer goes up" "same '$L/gl/up ñ.txt' 'g/up ñ.txt' && ghas 'ed.txt' && [ -s $SH/encrypted.png ]"
+  gui $ES WINSCP_UITEST="$N;select|right|ed.txt;edit|right;editinfo;editappend|more\\n;editsave;wait|2500;editclose"; esettle
+  chk "the internal editor: opened readable, saved encrypted, over the same file" "[ \"\$(EX cat $EK \"\$(raw g/ed.txt)\")\" = \"\$(printf 'line\nmore')\" ] && [ \$(ls $EH/g | wc -l) = 4 ]"
+  printf '#!/bin/sh\n( sleep 1; printf "external\\n" >> "$1" ) &\n' > "$L/fake-ed.sh"; chmod +x "$L/fake-ed.sh"
+  gui WINSCP_DIALOG_SET="editorpref.editorCommand=\"$L/fake-ed.sh\" !.!;editorpref.editorMask=*.e2eext" WINSCP_DIALOG_ACCEPT=editorpref WINSCP_UITEST="editoradd"
+  gui $ES WINSCP_UITEST="$N;select|right|ed.e2eext;edit|right;wait|4000"; esettle
+  chk "an external editor, too" "[ \"\$(EX cat $EK \"\$(raw g/ed.e2eext)\")\" = \"\$(printf 'line\nexternal')\" ] && [ \$(ls $EH/g | wc -l) = 4 ]"
+  mkdir -p "$L/drop"; gui $ES WINSCP_UITEST="$N;select|right|*;dragto|$L/drop;waitidle"
+  chk "dragged out to another application: readable" "EX cat $EK \"\$(raw g/ed.txt)\" | cmp -s - $L/drop/ed.txt && [ \"\$(cat $L/drop/plain.txt)\" = readable ] && [ \$(ls $L/drop | wc -l) = 4 ]"
+  gui $ES WINSCP_UITEST="nav|left|$L/drop;nav|right|$ER/g;comparedirs|time|size;print|left;print|right"; chk "Compare Directories: nothing differs" "[ \$(grep -c '^  \*' $GO) = 0 ] && [ \$(grep -c 'ed.txt' $GO) -ge 2 ]"
+  gui $ES WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SET="properties.rights=640" WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="$N;select|right|ed.txt;props|right"; chk "Properties opens for an encrypted file" "[ $RC -eq 0 ] && [ -s $SH/properties.png ]"
+  ( sleep 6; echo kept > "$L/drop/later.txt"; echo again >> "$L/drop/ed.txt" ) & KPID=$!
+  gui $ES WINSCP_KEEP_MS=16000 WINSCP_DIALOG_SET="keepuptodate.delete=1;keepuptodate.initial=1" WINSCP_UITEST="nav|left|$L/drop;nav|right|$ER/g;keepuptodate"; wait $KPID; esettle
+  chk "Keep remote directory up to date: what changes is uploaded once, encrypted" "same $L/drop/later.txt g/later.txt && same $L/drop/ed.txt g/ed.txt && [ \$(ls $EH/g | wc -l) = 5 ] && [ \$(grep -ac '^\[keep\].*later.txt' $GO) = 1 ] && ! ghas '^\[keep\] .*Error'"
+  gui WINSCP_UITEST="siteopts|e1|encryptKey=$EK2;connectsite|e1;$N;wait|300;nav|right|$ER;nav|right|$ER/g;print|right"
+  chk "a wrong key: said once, and what is there is shown under its own name" "[ \$(grep -ac 'dialog. Encryption: The names of' $GO) = 1 ] && ghas 'aesctr.enc' && ! ghas ' ed.txt'"
+  gui WINSCP_KEEP_MS=4000 WINSCP_DIALOG_SET="keepuptodate.delete=1;keepuptodate.initial=1" WINSCP_UITEST="connectsite|e1;nav|left|$L/drop;nav|right|$ER/g;keepuptodate"; esettle
+  chk "...and Keep up to Date does not start" "ghas 'cannot be decrypted' && [ \$(ls $EH/g | wc -l) = 5 ] && same $L/drop/ed.txt g/ed.txt"
+  gui WINSCP_UITEST="siteopts|e1|encryptKey=$EK"
+  "$EPY" - "$L/w.ini" $EK <<'PY'
+import sys
+def scramble(t, key):
+    d = (key + t).encode(); e = lambda b: '%02X' % ((~b & 0xFF) ^ 0xA3)
+    return e(0xFF) + e(0) + e(len(d)) + e(2) + 'ABCD' + ''.join(e(b) for b in d) + 'EF01'
+s = lambda name, key: '[Sessions\\%s]\nHostName=127.0.0.1\nPortNumber=2223\nUserName=winscp\nFSProtocol=2\nPassword=%s\n%s\n' % (name, scramble('winscp123', 'winscp127.0.0.1'), key)
+open(sys.argv[1], 'w').write(s('i1', 'EncryptKey=' + scramble(sys.argv[2], 'winscp127.0.0.1') + '\n') + s('i2', 'EncryptKeyPlain=' + sys.argv[2] + '\n') + s('i3', 'EncryptKey=A35D414243\n') + s('i4', ''))
+PY
+  gui WINSCP_UITEST="login;siteopts|i1;siteopts|i2;siteopts|i3;siteopts|i4;connectsite|i1;nav|right|$ER/g;print|right" WINSCP_LOGIN_ACTIONS="import" WINSCP_DIALOG_SET="importsites.importSource=3;importsites.importFile=$L/w.ini" WINSCP_DIALOG_ACCEPT=importsites
+  chk "import from WinSCP.ini takes the key over, and the site reads its files" "grep -aq \"^\[siteopts\] i1 ok=1 encryptKey=$EK .*encryptFiles=true\" $GO && ghas \"^\[siteopts\] i2 ok=1 encryptKey=$EK \" && ghas ' ed.txt'"
+  chk "...one that a master password protects is not lost silently: the site encrypts, and asks for its key" "ghas '^\[siteopts\] i3 ok=1 .*encryptFiles=true' && ghas 'encryption key is protected' && ghas '^\[siteopts\] i4 ok=1 ' && ! ghas '^\[siteopts\] i4 .*encryptFiles'"
+  rm -f "$LOG"; gui $ES WINSCP_SESSIONLOG=1 WINSCP_UITEST="$N;select|right|ed.txt;xfer|right;waitidle"
+  chk "the key is in no log" "[ -s $LOG ] && ! grep -rqi $EK $W/logs && ! grep -aqi $EK $GO"
+  eforget; chk "deleted sites leave no key behind" "! conf $EK"
+  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+if want authtools; then
+  L="$W/auth"; mkdir -p "$L"; GO="$W/gui.out"; SH="$W/shots"; mkdir -p "$SH"
+  export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  echo "== authtools: key pairs"
+  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_LOGIN_ACTIONS="host|h.example.com;advanced" WINSCP_ADVANCED_TAB=3 WINSCP_UITEST="login" WINSCP_DIALOG_ACCEPT=generatekey \
+      WINSCP_DIALOG_SET="advanced.generateKeyPair=1;generatekey.keyFile=$L/k ed;generatekey.comment=e2e key;generatekey.passphrase=geheim \$1;generatekey.passphrase2=geheim \$1"
+  chk "Generate New Key Pair: made by ssh-keygen, private file 0600, with its passphrase" "ghas '^\[generatekey\] $L/k ed\$' && [ \"\$(perm '$L/k ed')\" = 600 ] && ssh-keygen -y -P 'geheim \$1' -f '$L/k ed' >/dev/null 2>&1 && ! ssh-keygen -y -P '' -f '$L/k ed' >/dev/null 2>&1 && grep -q 'e2e key' '$L/k ed.pub'"
+  cp "$L/k ed" "$L/before"
+  gen() { gui WINSCP_LOGIN_ACTIONS="host|h.example.com;advanced" WINSCP_UITEST="login" WINSCP_DIALOG_ACCEPT=generatekey WINSCP_DIALOG_SET="advanced.generateKeyPair=1;$1"; }
+  gen "generatekey.keyFile=$L/k ed"; chk "a key that is there is never written over" "ghas 'already exists' && ! ghas '^\[generatekey\]' && cmp -s '$L/k ed' $L/before"
+  gen "generatekey.keyFile=$L/k2;generatekey.passphrase=abcdef;generatekey.passphrase2=abcdeg"; chk "two different passphrases are refused" "ghas 'not the same' && [ ! -e $L/k2 ]"
+  gen "generatekey.keyFile=$L/k2;generatekey.keyType=1"; chk "RSA, without a passphrase" "ghas '^\[generatekey\]' && [ \"\$(ssh-keygen -lf $L/k2.pub | cut -d' ' -f1)\" = 4096 ]"
+  "$C" offline=1 -- "toppk|$K/k_enc|$L/k.ppk|keypass" > /dev/null 2>&1; ssh-keygen -q -t rsa -b 2048 -m PEM -N pempass -f "$L/k_pem" -C pem; mv "$L/k_pem.pub" "$L/pem-line"; ssh-keygen -q -t ed25519 -N "" -f "$L/ca" -C ca; ssh-keygen -q -s "$L/ca" -I id -n user "$L/k2.pub"
+  words() { cut -d' ' -f1,2 "$1"; }
+  tmo 60 "$C" offline=1 -- "publine|$L/k ed" "publine|$L/k.ppk" "publine|$L/k2.pub" "publine|$L/k_pem|pempass" "publine|$L/k_pem" "publine|$L/k_pem|wrong" "publine|$L/k2-cert.pub" "publine|$L/before" "publine|$0" "publine|$L/none" > "$OUT" 2>&1
+  chk "the public key of OpenSSH, .ppk, .pub and (with its passphrase) PEM files" \
+      "has \"^PUBLINE \$(words '$L/k ed.pub') e2e key\$\" && has \"^PUBLINE \$(words $K/k_enc.pub) \" && has \"^PUBLINE \$(words $L/k2.pub) \" && has \"^PUBLINE \$(words $L/pem-line) \" && [ \$(grep -c 'needpass=1' $OUT) = 2 ] && has 'cert=1' && [ \$(grep -c '^FAIL' $OUT) = 4 ]"
+  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_LOGIN_ACTIONS="advanced" WINSCP_ADVANCED_TAB=3 WINSCP_UITEST="login;clipboard" WINSCP_DIALOG_SET="advanced.keyFile=$L/k ed;advanced.displayPublicKey=1;publickey.copyKey=1"
+  chk "Display Public Key, and Copy Key" "ghas \"^\[publickey\] \$(words '$L/k ed.pub')\" && ghas \"^\[clipboard\] <\$(words '$L/k ed.pub') e2e key>\" && [ -s $SH/publickey.png ] && [ -s $SH/generatekey.png ]"
+
+  echo "== authtools: Install Public Key into Server"
+  KS="freescp-e2e-keys-$$"
+  dk() { docker exec "$KS" sh -c "$1"; }
+  if ! docker run -d --rm --name "$KS" --tmpfs /small:size=64k,mode=777 -e PASSWORD_ACCESS=true -e USER_NAME=winscp -e USER_PASSWORD=winscp123 -p 127.0.0.1:2377:2222 linuxserver/openssh-server > "$OUT" 2>&1; then bad "authtools: the SSH server did not start"; fi
+  trap 'docker stop -t 1 "$KS" >/dev/null 2>&1' EXIT
+  KP="port=2377 user=winscp"; for i in $(seq 1 40); do run $KP pass=winscp123 agent=0 -- ls; [ $RC -eq 0 ] && break; sleep 1; done
+  # (StrictModes as sshd has it by default; the refused logins below are not punished)
+  dk "grep -q '^PerSourcePenalties' /config/sshd/sshd_config || echo 'PerSourcePenalties no' >> /config/sshd/sshd_config; kill -HUP \$(pgrep -o sshd)"; sleep 1
+  AK=/config/.ssh/authorized_keys; NK="$L/k2"; PUB="$(cat "$NK.pub")"
+  inst() { run $KP pass=winscp123 agent=0 -- "installkey|${1:-$NK}"; }
+  keyworks() { tmo 60 "$C" $KP agent=0 "key=${1:-$NK}" pass= -- ls 2>&1 | grep -q '^CONNECTED'; }
+  # akset <printf text> [more commands] : the file, as the user's
+  akset() { dk "rm -rf /config/.ssh /config/dot; mkdir -m 700 /config/.ssh; printf '$1' > $AK; chmod 600 $AK; chown -R winscp:users /config/.ssh; chown winscp:users /config; chmod 755 /config; ${2:-:}"; }
+  akis() { dk "cat $AK" > "$L/ak"; printf "$1" | cmp -s - "$L/ak"; }                 # is the file exactly this?
+  O1="ssh-ed25519 $(cut -d' ' -f2 "$K/k_plain.pub") other-key"
+  dk "rm -rf /config/.ssh"; chk "(the key is not accepted yet)" "! keyworks"
+  inst; chk "no .ssh directory: made (700) with the file (600), and the server accepts the key" "[ $RC -eq 0 ] && has 'Public key .* was installed' && akis '$PUB\n' && [ \"\$(dk 'stat -c %a:%U /config/.ssh $AK | tr \"\n\" \" \"')\" = '700:winscp 600:winscp ' ] && keyworks"
+  inst; chk "once more: it is there already, nothing is added" "[ $RC -eq 0 ] && has 'already contains public key line' && akis '$PUB\n'"
+  akset "$O1"; inst; chk "no line end after the last key: the new one is on a line of its own, both are accepted" "[ $RC -eq 0 ] && akis '$O1\n$PUB\n' && keyworks && keyworks $K/k_plain"
+  akset "# caf\351 \377\r\n$O1\r\n"; inst
+  chk "Windows line ends and bytes that are not UTF-8 stay as they are" "[ $RC -eq 0 ] && akis '# caf\351 \377\r\n$O1\r\n$PUB\n' && keyworks && keyworks $K/k_plain"
+  akset "from=\"10.0.0.1\",no-pty $PUB\n"; inst; chk "there already with options before it: not added without them" "[ $RC -eq 0 ] && has 'already contains' && akis 'from=\"10.0.0.1\",no-pty $PUB\n'"
+  akset "#$PUB\n"; inst; chk "commented out: added" "[ $RC -eq 0 ] && akis '#$PUB\n$PUB\n' && keyworks"
+  akset "" ; inst; chk "an empty file" "[ $RC -eq 0 ] && akis '$PUB\n' && keyworks"
+  akset "" "mkdir /config/dot; printf '$O1\n%s\n' '# the end of a file much longer than the link to it is' > /config/dot/ak; chmod 600 /config/dot/ak; chown -R winscp:users /config/dot; rm $AK; ln -s ../dot/ak $AK"; inst
+  chk "a symbolic link stays one, and the file it points to gets the key behind what is in it" "[ $RC -eq 0 ] && dk 'test -L $AK' && akis '$O1\n# the end of a file much longer than the link to it is\n$PUB\n' && keyworks && keyworks $K/k_plain"
+  akset "" "rm $AK; ln -s /config/gone $AK"; inst; chk "a link to nowhere: refused" "[ $RC -eq 2 ] && has 'cannot be found' && ! dk 'test -e /config/gone'"
+  akset "$O1\n" "chmod 400 $AK"; inst; chk "read-only: an error, unchanged" "[ $RC -eq 2 ] && has 'ermission denied' && ! has Delete && akis '$O1\n'"
+  akset "$O1\n" "chown root $AK; chmod 644 $AK"; inst; chk "somebody else's file: an error, unchanged" "[ $RC -eq 2 ] && akis '$O1\n'"
+  akset "$O1\n" "chown root $AK; chmod 600 $AK"; inst; chk "...that cannot even be read: the same, no new file in its place" "[ $RC -eq 2 ] && akis '$O1\n' && [ \$(dk 'ls -A /config/.ssh | wc -l') = 1 ]"
+  akset "$O1\n" "chown root /config/.ssh; chmod 755 /config/.ssh; rm $AK"; inst; chk "a .ssh directory nobody may write to: an error" "[ $RC -eq 2 ] && ! dk 'test -e $AK'"
+  akset "$O1\n" "chmod 775 /config/.ssh; chmod 666 $AK"; chk "(sshd refuses keys others could have added)" "! keyworks $K/k_plain"
+  inst; chk "...the permission of the others is taken away, and it says so" "[ $RC -eq 0 ] && has 'Others could write to' && [ \"\$(dk 'stat -c %a /config/.ssh $AK | tr \"\n\" \" \"')\" = '755 644 ' ] && keyworks"
+  akset "$O1\n" "chmod 777 /config"; inst; chk "a home directory others can write to is left alone, with a warning" "[ $RC -eq 0 ] && has 'Others can write to your home directory' && [ \"\$(dk 'stat -c %a /config')\" = 777 ]"
+  # the disk is full: what is there fills its pages exactly
+  akset "" "rm -rf /small/*; yes xxxxxxx | head -c 4096 > /small/ak; chmod 600 /small/ak; chown winscp:users /small/ak; rm $AK; ln -s /small/ak $AK; cp /small/ak /tmp/ak; dd if=/dev/zero of=/small/fill bs=1k 2>/dev/null"; inst
+  chk "a full disk: an error, and what was there still is" "[ $RC -eq 2 ] && dk 'head -c 4096 /small/ak | cmp - /tmp/ak'"
+  dk "rm -f /small/fill"; inst; chk "...with space again it works" "[ $RC -eq 0 ] && [ \"\$(dk 'tail -n 1 /small/ak')\" = \"$PUB\" ] && [ \"\$(dk 'grep -c \"^ssh-rsa\" /small/ak')\" = 1 ]"
+  akset "$O1\n"; run $KP pass=winscp123 agent=0 x.recycleOverwritten=1 x.recyclePath=/tmp x.posixRename=1 -- "set|encrypt=0|resume=on|threshold=0|mask=*.jpg|rights=777" "installkey|$NK"
+  chk "the site's recycle bin and the transfer settings have no say in it" "[ $RC -eq 0 ] && akis '$O1\n$PUB\n' && [ \"\$(dk 'stat -c %a $AK')\" = 600 ] && ! dk 'ls /tmp/authorized_keys*'"
+  BADCUT=""; CUTS=0; SAW=" "
+  for bytes in 3000 4000 5000 5500 6000 6400 6800 7200 7600 8000 8400 8800 9200 9800; do
+    akset "$O1"; python3 "$(dirname "$0")/e2e/cutfwd.py" 2378 2377 $bytes > "$W/cut.log" 2>&1 & CUT=$!; sleep 1
+    TMO=40 run port=2378 user=winscp pass=winscp123 agent=0 -- "installkey|$NK"; { kill $CUT; wait $CUT; } 2>/dev/null
+    grep -q CUT "$W/cut.log" && CUTS=$((CUTS+1))
+    if akis "$O1"; then SAW="${SAW}old "; [ $RC -eq 0 ] && BADCUT="$BADCUT $bytes(said ok)"; elif akis "$O1\n$PUB\n"; then SAW="${SAW}new "; else BADCUT="$BADCUT $bytes"; fi
+    inst; akis "$O1\n$PUB\n" || BADCUT="$BADCUT $bytes(again)"
+  done
+  chk "a connection cut at $CUTS places: the file is as before or complete, never anything else, and doing it again adds the key once [$SAW]$BADCUT" "[ $CUTS -ge 8 ] && [ -z '$BADCUT' ] && echo '$SAW' | grep -q old && echo '$SAW' | grep -q new"
+  akset "$O1\n"; run $KP pass=winscp123 agent=0 proto=scp -- "installkey|$NK"; R1=$RC; run $KP pass=winscp123 agent=0 encryptkey=00112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210 -- "installkey|$NK"
+  chk "SCP, and a session that encrypts files (the server could not read it): refused" "[ $R1 -eq 2 ] && [ $RC -eq 2 ] && akis '$O1\n'"
+  gui WINSCP_UITEST="savesite|a1|127.0.0.1:2377:winscp:winscp123;connectsite|a1;tabmenu;installkey;tabs" WINSCP_KEY_FILE="$NK"
+  chk "from the menu of the session" "ghas ' , Install Public Key into Server' && ghas 'dialog. Install Public Key into Server: Public key .* was installed' && akis '$O1\n$PUB\n'"
+  akset "$O1\n"; gui WINSCP_UITEST="connect|127.0.0.1:2377:winscp:winscp123:sftp;nav|right|/config/sshd;login;print|right;tabs" WINSCP_LOGIN_ACTIONS="select|a1;edit;advanced" WINSCP_KEY_PASSPHRASE= WINSCP_DIALOG_SET="advanced.keyFile=$NK;advanced.installPublicKey=1"
+  chk "from Advanced > Authentication > Tools, with the account's password; the open session stays as it was" "ghas 'Public key .* was installed' && akis '$O1\n$PUB\n' && ghas '^\[panel right\] /config/sshd'"
+  akset "$O1\n"; gui WINSCP_UITEST="login" WINSCP_LOGIN_ACTIONS="select|a1;installkey" WINSCP_KEY_FILE="$NK"; chk "from Login > Tools" "ghas 'Public key .* was installed' && akis '$O1\n$PUB\n'"
+  gui WINSCP_UITEST="deletesite|a1"; docker stop -t 1 "$KS" >/dev/null 2>&1; trap - EXIT
+
+  echo "== authtools: Change Password, expired passwords"
+  if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
+    PD="$L/pw"; mkdir -p "$PD"; PWPID=""
+    pwstart() { [ -z "$PWPID" ] || { kill $PWPID; wait $PWPID; } 2>/dev/null; "$DATA/venv/bin/python" "$(dirname "$0")/e2e/passwd_sshd.py" 2376 "$PD" freescp-e2e-sshd > "$PD/out" 2>&1 & PWPID=$!; for i in $(seq 1 30); do grep -q ready "$PD/out" 2>/dev/null && break; sleep 0.2; done; }
+    pwof() { sed -n "s/^$1 //p" "$PD/passwords"; }
+    trap 'kill $PWPID 2>/dev/null' EXIT
+    for pr in sftp scp; do
+      pwstart; run port=2376 user=normal pass=old-secret proto=$pr "answers=|short|short|old-secret|new-secret-1|new-secret-1" -- caps passwd ls drop reconnect ls
+      chk "$pr: the server's three questions, again for one it refuses with its reason; then the session goes on with the new one" "[ $RC -eq 0 ] && has 'passwd=1' && [ \$(grep -c 'PROMPT.*newpassword' $OUT) = 2 ] && has 'too short' && has 'RECONNECT ok=1' && [ \"\$(pwof normal)\" = new-secret-1 ] && [ \"\$(tail -1 $PD/log)\" = 'login normal ok' ]"
+      run port=2376 user=normal pass=new-secret-1 proto=$pr "answers=not-it|new-secret-2|new-secret-2" -- passwd drop reconnect
+      chk "$pr: a wrong current password: not changed, and it is not taken for success" "[ $RC -eq 2 ] && has 'FAIL passwd : The password was not changed: the server did not accept the current password' && [ \"\$(pwof normal)\" = new-secret-1 ] && has 'RECONNECT ok=1'"
+      run port=2376 user=normal pass=new-secret-1 proto=$pr "answers=" -- passwd; chk "$pr: cancelled: nothing has changed" "[ \"\$(pwof normal)\" = new-secret-1 ]"
+    done
+    run port=2376 user=expired pass=old-secret -- ls; chk "expired, and nobody to ask: no login, and the old password is not \"chosen\" as the new one" "[ $RC -eq 1 ] && [ \"\$(pwof expired)\" = 'old-secret expired' ] && ! grep -q change.expired $PD/log"
+    head -c 100000 /dev/urandom > "$L/f"
+    run port=2376 user=expired pass=old-secret "answers=|new-secret-3|new-secret-3" -- "qput|$L/f|/" "qwait|20" parallel qlist
+    chk "expired: a new one is asked for while logging in; the queue and parallel connections use it" "[ $RC -eq 0 ] && has 'NEWPASSWORD <new-secret-3>' && has 'instructions=.Your password has expired' && has '^Q 1 done' && cmp -s $L/f $PD/root/f && ! grep -q 'expired wrong' $PD/log"
+    run port=2376 user=pam pass=old-secret "answers=old-secret|new-secret-4|new-secret-4" -- ls drop reconnect
+    chk "...asked as OpenSSH with PAM does, one question after the other" "[ $RC -eq 0 ] && has 'NEWPASSWORD <new-secret-4>' && has 'RECONNECT ok=1'"
+    run $SSH "answers=a|b|b" -- caps passwd; chk "OpenSSH cannot do it by SSH's request: not offered, as in WinSCP" "has 'passwd=0' && has 'FAIL passwd : The server does not support'"
+    run $FTP "answers=a|b|b" -- caps passwd; chk "nor FTP" "has 'passwd=0' && has 'FAIL passwd : The server does not support'"
+
+    PS="127.0.0.1:2376"; F0="$(for s in p1 p2 p3 p4; do printf 'deletesite|%s;' $s; done)"; gui WINSCP_UITEST="$F0"
+    pwstart; gui WINSCP_UITEST="savesite|p1|$PS:normal:old-secret;connectsite|p1;tabmenu;changepassword;siteinfo|p1;closetab|0;connectsite|p1;print|right" WINSCP_PROMPT_ANSWERS="old-secret|new-secret-5|new-secret-5"
+    chk "Change Password in the menu: the stored password of the site follows, and the site connects with it" "ghas 'Password has been changed' && ghas ' , Change Password' && ghas 'site. p1 ok=1.*pass=<new-secret-5>' && ghas '^\[panel right\] /' && ! grep -q wrong $PD/log"
+    gui WINSCP_UITEST="connectsite|p1;changepassword;siteinfo|p1" WINSCP_PROMPT_ANSWERS="not-it|new-secret-6|new-secret-6"
+    chk "refused by the server: the site keeps the password that is valid" "ghas 'did not accept the current password' && ghas 'pass=<new-secret-5>' && ! ghas 'has been changed'"
+    gui WINSCP_UITEST="savesite|p2|$PS:expired:old-secret;connectsite|p2;siteinfo|p2" WINSCP_PROMPT_ANSWERS="old-secret|new-secret-7|new-secret-7"
+    chk "expired at login: the site's stored password follows, too" "ghas 'site. p2 ok=1.*pass=<new-secret-7>'"
+    gui WINSCP_UITEST="savesite|p3|$PS:pam:;connectsite|p3;siteinfo|p3" WINSCP_PROMPT_ANSWERS="old-secret|old-secret|new-secret-8|new-secret-8"
+    chk "a site without a stored password gets none" "[ \"\$(pwof pam)\" = new-secret-8 ] && ghas 'site. p3 ok=1.*pass=<>'"
+    pwstart; gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="savesite|p4|$PS:normal:old-secret;master|set|mm;connectsite|p4;master|lock;changepassword;siteinfo|p4;master|remove|mm" WINSCP_PROMPT_ANSWERS="old-secret|new-secret-9|new-secret-9"
+    { defaults read "$DOM" 2>/dev/null; cat "$HOME/.config/$ORG"/*.conf 2>/dev/null; } > "$L/conf"
+    chk "with a master password it is stored encrypted" "ghas 'site. p4 ok=1.*pass=<new-secret-9>' && ghas 'Password has been changed'"
+    gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="master|set|mm"; pwstart
+    gui WINSCP_AUTOCONNECT=$PS:normal:old-secret:sftp WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="authprompt.none=1" WINSCP_UITEST="changepassword"
+    chk "the question looks as WinSCP's" "[ -s $SH/authprompt.png ]"
+    gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="master|remove|mm;$F0"
+    chk "no password in the logs" "! grep -rq -e new-secret -e old-secret $W/logs"
+    { kill $PWPID; wait $PWPID; } 2>/dev/null; trap - EXIT
+  else skip "authtools: Change Password (asyncssh not available)"; fi
+  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
 echo

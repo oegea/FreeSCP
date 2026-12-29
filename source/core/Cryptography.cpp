@@ -15,6 +15,9 @@
 #pragma clang diagnostic pop
 #include <process.h>
 #include <Soap.EncdDecd.hpp>
+#ifndef _WIN32
+#include <exception> // std::uncaught_exceptions
+#endif
 
 /*
  ---------------------------------------------------------------------------

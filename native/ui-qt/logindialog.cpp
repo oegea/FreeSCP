@@ -7,6 +7,7 @@
 // Proxy and SSH Tunnel.
 //---------------------------------------------------------------------------
 #include "logindialog.h"
+#include "keytools.h"
 #include "siteadvanced.h"
 #include "uicommon.h"
 #include <QRadioButton>
@@ -721,6 +722,12 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     m->clear();
     m->addAction("&Import Sites\xE2\x80\xA6", [&] { importInto(); });
     m->addSeparator();
+    const int kind = kindOf(sites->currentItem());
+    m->addAction("Insta&ll Public Key into Server\xE2\x80\xA6", [&] {
+      const engine::ConnectOptions o = getForm(); QString key = u8(o.keyFile);
+      keytools::installPublicKey(&dlg, &o, key); })
+      ->setEnabled((kind == NodeNewSite || kind == NodeSite) && currentProtocol() == engine::Protocol::Sftp && !host->text().trimmed().isEmpty());
+    m->addSeparator();
     if (gLoginTools.checkForUpdates) { m->addAction("Check for &Updates", [&] { gLoginTools.checkForUpdates(&dlg); }); m->addSeparator(); }
     if (gLoginTools.preferences) m->addAction(appIcon("settings"), "&Preferences\xE2\x80\xA6", [] { gLoginTools.preferences(); });
     if (gLoginTools.about) m->addAction("A&bout\xE2\x80\xA6", [] { gLoginTools.about(); });
@@ -773,6 +780,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     else if (what == "delete") deleteCurrent(); else if (what == "clone") cloneCurrent();
     else if (what == "import") importInto(); else if (what == "save") saveBtn->click();
     else if (what == "edit") startEditing(); else if (what == "cancel") cancelEditing(); else if (what == "leave") sites->mayChange();
+    else if (what == "installkey") { QMenu m; fillTools(&m); for (QAction * x : m.actions()) if (x->text().contains("Public Key") && x->isEnabled()) { x->trigger(); break; } }
     else if (what == "advanced") advBtn->click(); else if (what == "host") host->setText(a); else if (what == "searchin") searchIn = a.toInt();
     else if (what == "menu") { QMenu m; fillManage(&m); QStringList o; for (QAction * x : m.actions()) if (!x->isSeparator()) o << QString(x->text()).remove('&'); fprintf(stdout, "[manage] %s\n", o.join(",").toUtf8().constData()); fflush(stdout); }
     else if (what == "form") { fprintf(stdout, "[form] readonly=%d save=%d edit=%d cancel=%d advanced=%d login=%d/%s note=<%s>\n", host->isReadOnly(), !saveBtn->isHidden(), !editBtn->isHidden(), !cancelBtn->isHidden(), advBtn->isEnabled(), loginBtn->isEnabled(), loginBtn->text().toUtf8().constData(), noteBox->isHidden() ? "" : noteText->toPlainText().toUtf8().constData()); fflush(stdout); }
@@ -879,7 +887,15 @@ bool showAuthPrompt(QWidget * parent, const engine::PromptRequest & rq, std::vec
   lay->addLayout(form);
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
   lay->addWidget(bb);
-  QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+  if (rq.newPassword && edits.size() == 3) edits[0]->setPlaceholderText("(blank for previously entered password)");
+  QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
+    if (rq.newPassword && edits.size() == 3)
+    {
+      const QString problem = edits[1]->text().isEmpty() ? QString("Enter the new password.")
+                              : edits[1]->text() != edits[2]->text() ? QString("The two passwords are not the same.") : QString();
+      if (!problem.isEmpty()) { appMessage(&d, d.windowTitle(), problem); edits[1]->setFocus(); return; }
+    }
+    d.accept(); });
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   if (!edits.empty()) edits[0]->setFocus();
 

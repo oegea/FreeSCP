@@ -78,6 +78,7 @@ struct ConnectResult
   std::string error;        // human-readable on failure
   std::string currentDir;   // resolved home directory on success
   bool cancelled = false;   // the user cancelled it (engine::cancelConnect)
+  std::string newPassword;  // the server had the user change an expired password while logging in: the new one
 };
 
 // File-transfer protocol for a remote session.
@@ -286,6 +287,7 @@ struct PromptRequest
   std::string instructions;             // server-supplied text, may be empty
   std::vector<std::string> prompts;     // one label per field
   std::vector<bool> echo;               // per field: false = hide typing (password-style)
+  bool newPassword = false;             // the server wants the password changed: current, new, new again
 };
 // Asked on the thread that called connect() (the UI thread). Fill `answers` (one per prompt) and
 // return true, or return false to cancel the login. If no callback is set, every field is answered
@@ -320,6 +322,27 @@ bool agentAvailable();
 // for a path containing '%' (which ssh cannot take).
 struct TerminalKey { std::string path, error; bool temporary = false, wrongPassphrase = false; };
 TerminalKey terminalKeyFile(const std::string & keyFile, const std::string & passphrase);
+
+//--- public keys on the server (WinSCP's "Install Public Key into Server") ---
+// The line for authorized_keys ("ssh-ed25519 AAAA... comment") of a private key in any format, or of a .pub file.
+struct PublicKeyLine
+{
+  std::string line, comment, error;
+  bool needsPassphrase = false;   // it can only be read with the key's passphrase (`error`: it was a wrong one)
+  bool encrypted = false;         // the private key has a passphrase
+  bool certificate = false;       // an OpenSSH certificate: does not belong in authorized_keys
+};
+PublicKeyLine publicKeyLine(const std::string & keyFile, const std::string & passphrase);
+// Adds the line to ~/.ssh/authorized_keys of the active session's account (SFTP), if it is not there. What is in the file
+// is never rewritten, only added to. `message`: what was done, and what is to be looked at.
+bool installPublicKey(const std::string & line, std::string * message, std::string * error);
+// The server's name for itself ("OpenSSH_9.6"), and whether it uses that file.
+std::string sshImplementation();
+bool sshIsOpenSsh();
+
+// WinSCP's Change Password: logs in once more for it; the server's questions are asked with the prompt callback. Only when
+// the server has accepted it, `newPassword` is set and the session (its later connections) uses it.
+bool changePassword(std::string & newPassword, std::string * error);
 
 // Open a remote session (blocking) and make it the active one (a new tab).
 ConnectResult connect(const ConnectOptions & options);
@@ -527,7 +550,7 @@ bool remoteMoveTo(const std::string & nameUtf8, const std::string & targetDirUtf
 
 // What the active session's protocol/server can do (WinSCP disables what is not available).
 enum class Capability { ChangeMode, ChangeOwner, ChangeGroup, SymbolicLink, HardLink, RemoteCopy, RemoteMove,
-                        SpaceAvailable, Rename, AnyCommand, TimestampChanging, Checksum };
+                        SpaceAvailable, Rename, AnyCommand, TimestampChanging, Checksum, ChangePassword };
 bool remoteCapable(Capability capability);
 bool encryptingFiles();     // the active session encrypts files
 

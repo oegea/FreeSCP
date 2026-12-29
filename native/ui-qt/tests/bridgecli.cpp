@@ -121,8 +121,8 @@ int main(int argc, char ** argv)
   {
     for (const std::string & a : split(opt["answers"], '|')) answers.push_back(a);
     engine::setPromptCallback([&answers](const engine::PromptRequest & rq, std::vector<std::string> & out) -> bool {
-      std::printf("PROMPT kind=%d tunnel=%d fields=%zu name='%s' instructions='%s'\n",
-                  rq.kind, rq.forTunnel ? 1 : 0, rq.prompts.size(), rq.name.c_str(), rq.instructions.c_str());
+      std::printf("PROMPT kind=%d%s tunnel=%d fields=%zu name='%s' instructions='%s'\n",
+                  rq.kind, rq.newPassword ? " newpassword" : "", rq.forTunnel ? 1 : 0, rq.prompts.size(), rq.name.c_str(), rq.instructions.c_str());
       for (size_t i = 0; i < rq.prompts.size(); ++i)
       {
         std::printf("  field[%zu] echo=%d label='%s'\n", i, rq.echo[i] ? 1 : 0, rq.prompts[i].c_str());
@@ -164,6 +164,9 @@ int main(int argc, char ** argv)
       else if (a[0] == "verify") { ok = engine::masterVerify(arg(a, 1), arg(a, 2)); std::printf("VERIFY ok=%d\n", ok ? 1 : 0); }   // verify|master|verifier
       else if (a[0] == "toppk")   // toppk|openssh-key|out.ppk|passphrase : make a .ppk fixture (as puttygen would)
       { int rc = freescp_test_openssh_to_ppk(arg(a, 1).c_str(), arg(a, 2).c_str(), arg(a, 3).c_str()); ok = (rc == 0); std::printf("TOPPK rc=%d\n", rc); }
+      else if (a[0] == "publine")   // publine|key|passphrase : the line for authorized_keys
+      { const engine::PublicKeyLine k = engine::publicKeyLine(arg(a, 1), arg(a, 2)); ok = !k.line.empty();
+        std::printf("PUBLINE %s\nneedpass=%d cert=%d error=%s\n", k.line.c_str(), k.needsPassphrase ? 1 : 0, k.certificate ? 1 : 0, k.error.c_str()); }
       else if (a[0] == "termkey")   // termkey|key|passphrase : the key file Open Terminal hands to ssh
       {
         engine::TerminalKey k = engine::terminalKeyFile(arg(a, 1), arg(a, 2));
@@ -180,6 +183,7 @@ int main(int argc, char ** argv)
   engine::ConnectResult r = engine::connect(o);
   if (!r.ok) { std::printf("CONNECT FAILED: %s\n", r.error.c_str()); engine::shutdown(3000); return 1; }
   std::printf("CONNECTED cwd=%s\n", r.currentDir.c_str());
+  if (!r.newPassword.empty()) std::printf("NEWPASSWORD <%s>\n", r.newPassword.c_str());       // (test data only)
 
   int failed = 0;
   for (const std::string & c : commands)
@@ -387,13 +391,23 @@ int main(int argc, char ** argv)
            engine::runRemoteCommand(done, names, sc, out, &err);
       for (const std::string & l : out) std::printf("OUT %s\n", l.c_str());
     }
+    else if (cmd == "installkey")   // installkey|<key file>[|<passphrase>]
+    {
+      const engine::PublicKeyLine k = engine::publicKeyLine(arg(a, 1), arg(a, 2));
+      std::string message;
+      ok = !k.line.empty() && engine::installPublicKey(k.line, &message, &err);
+      if (k.line.empty()) err = k.error;
+      std::printf("SERVER %s openssh=%d\nINSTALLED %s\n", engine::sshImplementation().c_str(), engine::sshIsOpenSsh() ? 1 : 0, message.c_str());
+    }
+    else if (cmd == "passwd")       // Change Password; answers= has the current one, the new one, and the new one again
+    { std::string now; ok = engine::changePassword(now, &err); std::printf("PASSWD now=<%s>\n", now.c_str()); }
     else if (cmd == "caps")
     {
       using C = engine::Capability;
-      std::printf("CAPS chmod=%d chown=%d chgrp=%d symlink=%d hardlink=%d copy=%d move=%d space=%d\n",
+      std::printf("CAPS chmod=%d chown=%d chgrp=%d symlink=%d hardlink=%d copy=%d move=%d space=%d passwd=%d\n",
                   engine::remoteCapable(C::ChangeMode), engine::remoteCapable(C::ChangeOwner), engine::remoteCapable(C::ChangeGroup),
                   engine::remoteCapable(C::SymbolicLink), engine::remoteCapable(C::HardLink), engine::remoteCapable(C::RemoteCopy),
-                  engine::remoteCapable(C::RemoteMove), engine::remoteCapable(C::SpaceAvailable));
+                  engine::remoteCapable(C::RemoteMove), engine::remoteCapable(C::SpaceAvailable), engine::remoteCapable(C::ChangePassword));
     }
     else if (cmd == "df")   // df[|path]
     {

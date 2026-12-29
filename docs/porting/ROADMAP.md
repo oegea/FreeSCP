@@ -47,7 +47,8 @@ brought in line (see ../history/status-log-2026.md).
 
 ## Commands of WinSCP that are missing (compared with NonVisual.dfm, 2026-12-29)
 Of its 300 commands 154 have the same caption here; most of the others are one command repeated for each panel.
-- ⬜ **Security**: file encryption (the engine encrypts files on SFTP servers), Install Public Key into Server, Change Password.
+- ✅ **Security** (2026-12-29): file encryption ([ADR 12](../adr/0012-file-encryption-key.md)), Install Public Key into Server (also generate and display
+  keys), Change Password (SSH servers other than OpenSSH; not FTP, as in WinSCP).
 - ⬜ **Finding and marking**: file colors by mask, Select / Unselect Files with Same Extension, Restore Selection, file mask editor.
 - ⬜ **Everyday**: Edit With, Generate URL / Code, copy and paste files with the clipboard, Transfer Files in Clipboard, Path from Other Panel, Explore
   Directory (open in Finder), command line below the panels, Edit Link, Clear Caches.
@@ -79,7 +80,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   keyring on a Linux desktop that has none; tested with GNOME Keyring and KeePassXC, not with KWallet.
 
 ## Compared with WinSCP's screenshots (2026-12-29): settings and buttons still missing
-- 🟡 **Advanced Site Settings**: still missing are the pages Encryption, TLS/SSL, WebDAV and Bugs (SSH); keyboard-interactive options,
+- 🟡 **Advanced Site Settings**: still missing are the pages TLS/SSL, WebDAV and Bugs (SSH); keyboard-interactive options,
   certificate, "Bypass authentication"; single-DES; local tunnel port; VMS options; FTP proxy types. Left out on purpose: GSSAPI (not in the
   port), PuTTY terminal settings.
 - ⬜ **Preferences**: search box; interface, window, languages, file colors, internal editor, drag & drop, network, logging, integration,
