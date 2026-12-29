@@ -189,6 +189,9 @@ ConnectResult connectSftp(const std::string & host, int port,
                           const std::string & keyFile = "");   // private key path (SSH); password = its passphrase
 bool remoteConnected();
 std::string remoteCurrentDir();
+// The session's directory caches (WinSCP's Commands > Clear Caches)
+bool cachesEmpty();
+void clearCaches();
 // The active session was open and its connection is gone (dropped by the server, the network, a
 // sleeping laptop): every remote call now fails with "not connected".
 bool sessionLost();

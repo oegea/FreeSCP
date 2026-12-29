@@ -54,6 +54,8 @@
 #            browsing and queueing more meanwhile; tunnels, keys, a cut connection, closing with transfers left
 #   dragout  remote files and directories dragged to other applications (what the drop writes, without a mouse),
 #            the Dock icon / launcher entry and the notification when the queue is empty (none is really shown)
+#   commands the everyday commands of the menus: columns and their order, sorting, Restore Selection, same extension,
+#            incremental search, Explore Directory, Clear Caches
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -68,7 +70,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites update presets}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites update presets commands}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -1095,18 +1097,18 @@ if want panels; then
   chk "select all (never the parent row), invert" "ghas ' in 9 of 9 || \$' && ghas ' in 0 of 9 || \$' && [ \"\$(marked left)\" = 'dir.txt/,dirA/,.hid,big.bin,c.md,lnk,old.bak,' ]"
   gui WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="select.mask=*.md;select.dirs=0" WINSCP_DIALOG_ACCEPT=select WINSCP_UITEST="nav|left|$PL;clearsel|left;selectdialog|left;print|left"
   chk "Select dialog" "[ -s $SH/select.png ] && [ \"\$(marked left)\" = 'c.md,' ]"
-  gui WINSCP_UITEST="nav|left|$PL;sort|left|1;print|left"
+  gui WINSCP_UITEST="nav|left|$PL;sortby|left|name|asc;sort|left|1;print|left"
   S1="$(names left)"
-  gui WINSCP_UITEST="nav|left|$PL;sort|left|1;sort|left|1;print|left"
+  gui WINSCP_UITEST="nav|left|$PL;sortby|left|name|asc;sort|left|1;sort|left|1;print|left"
   S2="$(names left)"
-  chk "sort by size: directories stay first, ascending then descending ($S2)" \
-      "echo \"\$S1\" | grep -q '^dir.txt/,dirA/,.*,big.bin,\$' && echo \"\$S2\" | grep -q '^dirA/,dir.txt/,big.bin,'"
-  gui WINSCP_UITEST="nav|left|$PL;sort|left|3;print|left"
-  chk "sort by the Date modified column (the oldest file first)" "[ \"\$(names left | cut -d, -f3)\" = a.txt ]"
+  chk "sort by size: directories stay first, the largest first, then the smallest (as in WinSCP) ($S1)" \
+      "echo \"\$S2\" | grep -q '^dir.txt/,dirA/,.*,big.bin,\$' && echo \"\$S1\" | grep -q '^dirA/,dir.txt/,big.bin,'"
+  gui WINSCP_UITEST="nav|left|$PL;sortby|left|name|asc;sort|left|3;sort|left|3;print|left;sortby|left|name|asc"
+  chk "sort by the Date modified column (the oldest file first, the second time)" "[ \"\$(names left | cut -d, -f3)\" = a.txt ]"
   # Group column: the fixture servers.sh creates in the sshd container (a.txt, c.txt: group users; b.txt: group root)
-  gui $AC WINSCP_UITEST="nav|right|/opt/e2e-grp;columns|right;sort|right|5;print|right"
+  gui $AC WINSCP_UITEST="nav|right|/opt/e2e-grp;columns|right;sortby|right|name|asc;sort|right|5;print|right"
   G1="$(names right)"; GB="$(cell right b.txt 6)"; GA="$(cell right a.txt 6)"
-  gui $AC WINSCP_UITEST="nav|right|/opt/e2e-grp;sort|right|5;sort|right|5;print|right"
+  gui $AC WINSCP_UITEST="nav|right|/opt/e2e-grp;sortby|right|name|asc;sort|right|5;sort|right|5;print|right;sortby|right|name|asc"
   G2="$(names right)"
   if echo "$G1" | grep -q 'a.txt'; then
     chk "Group column: each file shows its own group ($GA / $GB), and the panel sorts by it both ways ($G1 $G2)" \
@@ -2977,6 +2979,74 @@ if want presets; then
     chk "a settings file that is no settings file: said, no half of it is used, and it is kept" "ghas 'is damaged' && ghas 'settings=<Transfer type: Binary>' && grep -q 'no line of a settings file' '$CONF.damaged' && [ \$(stat -c %a '$CONF.damaged') = 600 ]"; rm -f "$CONF.damaged"
   fi
   sclean; prclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+if want commands; then
+  GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  marked() { awk -v side="$1" '$0 ~ "panel " side {p=1; next} /^\[panel/{p=0} p && /^  \*/{print $2}' "$GO" | tr '\n' ','; }
+  names() { awk -v side="$1" '$0 ~ "panel " side {p=1; next} /^\[/{p=0} p { if ($1 == "*") print $2; else print $1 }' "$GO" | tr '\n' ','; }
+  heads() { grep -aA1 "^\[columns $1\]" "$GO" | sed -n 's/^  //p' | tr '\n' ';'; }
+  sclean() { if [ "$(uname)" = Darwin ]; then defaults delete "${DOM:?}" >/dev/null 2>&1; else rm -f "${HOME:?}/.config/${ORG:?}/WinSCP.conf"; fi; true; }
+  X="${W:?}/cmd"; H="${DATA:?}/sshhome/e2e-cmd"; R=/config/e2e-cmd; AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"
+  cclean() { rm -rf "${X:?}" "${H:?}"; mkdir -p "$X" "$H"; chmod 777 "$H"; }
+  sclean; cclean
+
+  echo "== commands: columns"
+  mkdir "$X/dir.zip"; echo 1 > "$X/a.zip"; echo 22 > "$X/B.txt"; echo 333 > "$X/c.zip"; echo 4444 > "$X/noext"; echo 5 > "$X/d.ZIP"; ln -s a.zip "$X/lnk"; chmod 640 "$X/B.txt"
+  touch -t 202001010101 "$X/c.zip"; touch -t 202401010101 "$X/a.zip"; touch -t 202201010101 "$X/noext"
+  echo r > "$H/r.txt"; echo s > "$H/s.tar.gz"; ln -s r.txt "$H/rl"
+  L="nav|left|$X"; N="$L;nav|right|$R"
+  gui $AC WINSCP_UITEST="$N;columnset|left|ext|1;columnset|left|rights|1;columnset|left|type|0;columnset|right|link|1;columnset|right|owner|0;columns|left;columns|right"
+  chk "columns shown and hidden, each side its own; a new one stands where WinSCP has it" "[ \"\$(heads left)\" = 'Name | Ext | Size | Date modified | Rights;' ] && [ \"\$(heads right)\" = 'Name | Size | Date modified | Rights | Group | Link target;' ]"
+  chk "extension, link target and local permissions" "ghas '^  B.txt | .txt | .* | rw-r-----\$' && ghas '^  noext |  | ' && ghas '^  dir.zip |  | ' && ghas '^  rl | .* | r.txt\$' && ghas '^  r.txt | .* | \$'"
+  gui $AC WINSCP_UITEST="$N;columns|left;columns|right;columnmove|left|1|3;columnset|left|type|1;columns|left"
+  chk "...remembered by the next start" "heads left | grep -q '^Name | Ext | Size | Date modified | Rights;' && [ \"\$(heads right)\" = 'Name | Size | Date modified | Rights | Group | Link target;' ]"
+  gui WINSCP_UITEST="$L;columns|left;columnwidth|left|name|60;columnauto|left;columnwidth|left|name;columnwidth|left|name|333;nav|right|$X;columns|right"
+  chk "...and so is a column dragged to another place; two local panels have their own" "[ \"\$(heads left)\" = 'Name | Size | Type | Date modified | Ext | Rights;' ] && [ \"\$(heads right)\" = 'Name | Size | Type | Date modified;' ]"
+  chk "Size Automatically: as wide as the names need" "[ \$(sed -n 's/^.columnwidth left. name=//p' $GO | sed -n 2p) -gt 60 ] && [ \$(sed -n 's/^.columnwidth left. name=//p' $GO | sed -n 2p) -lt 200 ]"
+  gui WINSCP_UITEST="$L;columnwidth|left|name;sortby|left|size;menu|Local|Columns|Reset Layout;columns|left;columnwidth|left|name;print|left"
+  chk "Reset Layout: columns, widths and sorting" "[ \"\$(heads left)\" = 'Name | Size | Type | Date modified;' ] && [ \"\$(sed -n 's/^.columnwidth left. name=//p' $GO | tr '\n' ' ')\" = '333 180 ' ] && [ \"\$(names left | cut -d, -f2)\" = a.zip ]"
+  gui WINSCP_UITEST="$L;select|left|a.zip, noext;columnset|left|size|0;columnset|left|type|0;columnset|left|changed|0;columnset|left|name|0;columns|left;print|left;headermenu|left|0"
+  chk "the last column stays; what is selected stays selected" "[ \"\$(heads left)\" = 'Name;' ] && [ \"\$(marked left)\" = 'a.zip,noext,' ] && ghas 'headermenu\] \*Sort Ascending, Sort Descending, By Extension, -Hide Column, Columns(\*Name, Extension, Size, '"
+  sclean
+
+  echo "== commands: sorting"
+  gui WINSCP_UITEST="$L;sortby|left|size;print|left"; chk "By Size: the largest first, as in WinSCP" "[ \"\$(names left)\" = 'dir.zip/,noext,c.zip,B.txt,lnk,d.ZIP,a.zip,' ]"
+  gui WINSCP_UITEST="$L;print|left;menu|Local|Sort"; chk "the order is remembered by the next start" "[ \"\$(names left)\" = 'dir.zip/,noext,c.zip,B.txt,lnk,d.ZIP,a.zip,' ]"
+  gui WINSCP_UITEST="menu|Local|Sort|By Extension;$L;print|left;menu|Local"; chk "By Extension, a column that is not shown" "[ \"\$(names left)\" = 'dir.zip/,lnk,noext,B.txt,a.zip,c.zip,d.ZIP,' ] && ghas 'Sort(\*Ascending, By Name, \*By Extension, By Size, By Type, By Date modified, By Permissions)'"
+  gui WINSCP_UITEST="menu|Local|Sort|By Date modified;$L;select|left|c.zip;menu|Local|Sort|Ascending;print|left"
+  chk "By Date modified: the newest first; Ascending turns it round, the selection stays" "[ \"\$(names left | cut -d, -f1-4)\" = 'dir.zip/,c.zip,noext,a.zip' ] && [ \"\$(marked left)\" = 'c.zip,' ]"
+  gui $AC WINSCP_UITEST="$N;menu|Remote|Sort|By Owner;menu|Remote;print|right"; chk "the remote panel has its own" "ghas 'By Permissions, \*By Owner, By Group), Columns('"
+  sclean
+
+  echo "== commands: selection"
+  gui WINSCP_UITEST="$L;focus|left|c.zip;menu|Mark;menu|Mark|Select Files with Same Extension;print|left;menu|Mark|Unselect Files with Same Extension;status|left;focus|left|noext;sameext|left|1;print|left;focus|left|dir.zip;menu|Mark|Select Files with Same Extension"
+  chk "files with the same extension: no matter the case, never directories" "[ \"\$(marked left)\" = 'a.zip,c.zip,d.ZIP,lnk,noext,' ] && ghas 'status left\] 0 B of .* in 0 of 7' && ghas '\[menu\] Mark > Select Files with Same Extension disabled'"
+  chk "Restore Selection has nothing to restore yet" "ghas 'menu Mark\] .*-Restore Selection, Select Files with Same Extension'"
+  gui $AC WINSCP_UITEST="$N;select|left|a.zip, B.txt;xfer|left;waitidle;print|left;menu|Mark|Restore Selection;menu|Local|Refresh;menu|Mark|Clear Selection;activate|left;menu|Mark|Restore Selection;print|left"
+  chk "after an upload nothing is selected; Restore Selection brings it back" "[ \"\$(marked left)\" = 'a.zip,B.txt,' ] && [ -f $H/a.zip ]"
+  gui WINSCP_MESSAGE_OK=1 WINSCP_UITEST="$L;select|left|a.zip, noext;activate|left;select|left|noext;delete|left;menu|Mark|Restore Selection;status|left;nav|left|$X/dir.zip;nav|left|$X;menu|Mark|Restore Selection"
+  chk "what is gone is not selected; another directory forgets it" "[ ! -e $X/noext ] && ghas 'Mark > Restore Selection chosen' && ghas ' in 0 of 6' && ghas 'Mark > Restore Selection disabled'"
+
+  echo "== commands: search by typing"
+  touch "$X/alpha1" "$X/alpha2" "$X/Alpine" "$X/beta"
+  gui WINSCP_UITEST="$L;keys|left|al;keys|left|p;keys|left|<tab>;keys|left|<tab>;keys|left|<tab>;keys|left|<backtab>;keys|left|x;keys|left|<back><back><back>;keys|left|b;keys|left|<esc>;keys|left|c;whichpanel"
+  FO="$(sed -n 's/^.keys. focused=<\([^>]*\)>.*/\1/p' "$GO" | tr '\n' ' ')"
+  chk "goes to the next name that begins so, Tab to the next one, round the end [$FO]" "[ \"\$FO\" = 'alpha1 alpha1 alpha2 Alpine alpha1 Alpine Alpine Alpine B.txt B.txt c.zip ' ]"
+  chk "the status line says it, as in WinSCP; Escape ends it" "ghas 'status=<Search: al (press Tab for next)>' && ghas 'focused=<Alpine> status=<Search: alp (press Tab for next)>' && ghas 'focused=<B.txt> status=<Search: b (press Tab for next)>' && ghas 'focused=<B.txt> status=<>' && ghas 'focused=<c.zip> status=<Search: c>' && ghas 'keyboard=left'"
+  gui WINSCP_UITEST="$L;keys|left|A;keys|left|<esc>B;keys|left|<esc>bz;keys|left|<down>"
+  chk "a capital is meant; what is not there changes nothing; moving ends it" "ghas 'focused=<Alpine> status=<Search: A>' && ghas 'focused=<B.txt> status=<Search: B>' && ghas 'focused=<B.txt> status=<Search: b (press' && [ \"\$(tail -1 $GO | grep -c 'status=<>\$')\" -le 1 ] && grep -a '^.keys' $GO | tail -1 | grep -q 'status=<>'"
+
+  echo "== commands: directories, caches"
+  mkdir -p "$X/other"
+  gui WINSCP_UITEST="nav|left|$X/other;nav|right|$X;menu|Remote|Go To|Path from Other Panel;print|right;menu|Local|Go To|Path from Other Panel;menu|Local|Go To|Explore Directory;menu|Remote|Go To|Explore Directory;activate|left;menu|Local|Copy Path to Clipboard;clipboard"
+  chk "Path from Other Panel; Explore Directory; Copy Path" "ghas '^.panel right. $X/other\$' && ghas 'Local > Go To > Path from Other Panel disabled' && [ \$(grep -ac '^.explore. $X/other\$' $GO) = 2 ] && ghas '^.clipboard. <$X/other>\$'"
+  gui $AC WINSCP_UITEST="$N;menu|Remote;menu|Commands;placemenu|right"
+  chk "with a session: no path of the other side; nothing to clear in Clear Caches, as directories are always read again" "ghas 'menu Remote. Go To(Open Directory/Bookmark, -Explore Directory, .*-Path from Other Panel' && ghas 'menu Commands. .*-Clear Caches, Quit' && ghas 'placemenu. Go To(.*), Refresh, .*New(File, Directory, Link)'"
+  sclean; cclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
 turn

@@ -377,7 +377,7 @@ int main(int argc, char ** argv)
   auto * left = new FilePanel;
   auto * right = new FilePanel;
   left->setLocal();
-  right->setLocal();
+  right->setLocal(); right->setRightSide();
   left->setFindButton(false);
   left->view()->setAlternatingRowColors(gAltColors); right->view()->setAlternatingRowColors(gAltColors);
   splitter->addWidget(left);
@@ -1279,6 +1279,7 @@ int main(int argc, char ** argv)
   // `own`: the transfer settings chosen for this transfer. Whichever they are, they are fixed here: a preset chosen
   // later, by the user or by a rule, is for what is started later.
   auto startTransfer = [&](FilePanel * from, FilePanel * to, QStringList files, bool isMove, const QString & dir = QString(), const engine::TransferSettings * own = nullptr) {
+    from->saveSelection();
     const engine::TransferSettings xfer = own != nullptr ? *own : engine::transferSettings();
     const QString toDir = dir.isEmpty() ? to->path() : dir;
     if (files.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
@@ -2187,6 +2188,7 @@ int main(int argc, char ** argv)
     if (gConfirmDelete && appMessage(&window, "Delete", sel.size() == 1 ? QString("Are you sure you want to delete file '%1'?").arg(sel.first())
                                                                    : QString("Are you sure you want to delete %1 selected files?").arg(sel.size()),
                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+    active->saveSelection();
     engine::logLine("[ui] doDelete: " + std::to_string(sel.size()) + " item(s) remote=" + (active->isRemote() ? "1" : "0") + " in '" + s8(active->path()) + "'");
     int ok = 0; std::string err, lastErr;
     for (const QString & f : sel) {
@@ -2247,6 +2249,7 @@ int main(int argc, char ** argv)
     }
     const PropsResult r = showPropertiesDialog(&window, rq);
     if (!r.accepted || !r.anything()) return;
+    panel->saveSelection();
     int ok = 0; QString lastErr;
     for (const QString & n : sel)
     {
@@ -2306,6 +2309,7 @@ int main(int argc, char ** argv)
   // a remote panel (nothing is downloaded), on this machine for a local one.
   auto copyOrMoveWithin = [&](FilePanel * panel, bool move, const QStringList & names, const QString & targetDir, const QString & newName) -> bool {
     int ok = 0; QString lastErr;
+    panel->saveSelection();
     const QString tdir = resolveTarget(panel, targetDir);      // "archive" = a directory below this one, never "/"
     for (const QString & n : names)
     {
@@ -2794,6 +2798,7 @@ int main(int argc, char ** argv)
     if ((!c.local || remoteOperands) && busy()) return;
     FilePanel * panel = t.localFile ? right : active;
     const QStringList names = t.file ? panel->operandItems() : QStringList();
+    if (t.file) panel->saveSelection();
     const QString localDir = left->path();
     QString error, command;
     auto failed = [&](const QString & e) { if (!e.isEmpty()) appMessage(&window, title.isEmpty() ? QString("Custom Command") : title, e); };
@@ -2955,11 +2960,74 @@ int main(int argc, char ** argv)
     m->addAction(appIcon("settings"), "&Customize\xE2\x80\xA6", [&] { if (customizeCommands) customizeCommands(); });
   };
 
+  //--- panels: sorting, columns, directories (WinSCP's Local / Remote menus) ---
+  auto doOtherPath = [&](FilePanel * panel) {
+    FilePanel * other = (panel == left) ? right : left;
+    if (!panel->isRemote() && !other->isRemote() && panel->path() != other->path()) panel->navigate(other->path());
+  };
+  // Explore Directory: the panel's directory in Finder / the file manager
+  auto doExplore = [&](FilePanel * panel) {
+    if (panel->isRemote()) return;
+    if (uiScripted()) { fprintf(stdout, "[explore] %s\n", panel->path().toUtf8().constData()); fflush(stdout); return; }
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(panel->path()))) appMessage(&window, "Explore Directory", "The directory could not be opened.");
+  };
+  auto doClearCaches = [&] { if (busy() || !engine::remoteConnected()) return; engine::clearCaches(); window.statusBar()->showMessage("Caches cleared"); };
+  auto columnText = [](FilePanel::Column c, bool sorting) -> QString {
+    switch (c)
+    {
+      case FilePanel::ColName: return "&Name"; case FilePanel::ColExt: return "&Extension"; case FilePanel::ColSize: return "&Size";
+      case FilePanel::ColType: return "&Type"; case FilePanel::ColChanged: return sorting ? "Date &modified" : "&Date modified";
+      case FilePanel::ColRights: return "&Permissions"; case FilePanel::ColOwner: return "&Owner"; case FilePanel::ColGroup: return "&Group";
+      case FilePanel::ColLinkTarget: return "&Link Target";
+    }
+    return QString();
+  };
+  // WinSCP's Ctrl+F3...F9
+  static const QHash<int, int> sortKeys { { FilePanel::ColName, Qt::Key_F3 }, { FilePanel::ColExt, Qt::Key_F4 }, { FilePanel::ColChanged, Qt::Key_F5 }, { FilePanel::ColSize, Qt::Key_F6 },
+                                          { FilePanel::ColRights, Qt::Key_F7 }, { FilePanel::ColOwner, Qt::Key_F8 }, { FilePanel::ColGroup, Qt::Key_F9 } };
+  auto fillSortMenu = [&, columnText](QMenu * m, FilePanel * panel) {
+    m->clear();
+    QAction * up = m->addAction("&Ascending", [panel] { panel->setSort(panel->sortKey(), !panel->sortAscending()); }); up->setCheckable(true); up->setChecked(panel->sortAscending());
+    m->addSeparator();
+    for (FilePanel::Column c : panel->availableColumns())
+    {
+      if (c == FilePanel::ColLinkTarget) continue;
+      const QString key = sortKeys.contains(c) ? "\t" + QKeySequence(QKeyCombination(Qt::CTRL, (Qt::Key)sortKeys.value(c))).toString(QKeySequence::NativeText) : QString();
+      QAction * a = m->addAction("By " + columnText(c, true) + key, [panel, c] { panel->sortBy(c); }); a->setCheckable(true); a->setChecked(panel->sortKey() == c);
+    }
+  };
+  auto fillColumnsMenu = [&, columnText](QMenu * m, FilePanel * panel) {
+    m->clear();
+    for (FilePanel::Column c : panel->availableColumns())
+    { QAction * a = m->addAction(columnText(c, false), [panel, c] { panel->showColumn(c, !panel->columnShown(c)); }); a->setCheckable(true); a->setChecked(panel->columnShown(c)); }
+    m->addSeparator();
+    m->addAction("Size &Automatically", [panel] { panel->autoSizeColumns(); });
+    m->addAction("&Reset Layout", [panel] { panel->resetColumns(); });
+  };
+  // The menu of a column's header
+  auto fillHeaderMenu = [&, columnText, fillColumnsMenu](QMenu * m, FilePanel * panel, int column) {
+    if (column >= 0)
+    {
+      const FilePanel::Column c = panel->columnAt(column);
+      QAction * a = m->addAction("Sort &Ascending", [panel, c] { panel->setSort(c, true); }); a->setCheckable(true); a->setChecked(panel->sortKey() == c && panel->sortAscending());
+      a = m->addAction("Sort &Descending", [panel, c] { panel->setSort(c, false); }); a->setCheckable(true); a->setChecked(panel->sortKey() == c && !panel->sortAscending());
+      if (c == FilePanel::ColName) { a = m->addAction("By &Extension", [panel] { panel->sortBy(FilePanel::ColExt); }); a->setCheckable(true); a->setChecked(panel->sortKey() == FilePanel::ColExt); }
+      m->addAction("&Hide Column", [panel, c] { panel->showColumn(c, false); })->setEnabled(panel->columnCount() > 1);
+      m->addSeparator();
+      if (c == FilePanel::ColSize) m->addAction("&Calculate Directory Sizes", doCalcSizes);
+    }
+    fillColumnsMenu(m->addMenu("&Columns"), panel);
+  };
+  for (FilePanel * p : { left, right })
+    p->onHeaderMenu = [&, p, fillHeaderMenu](int column, const QPoint & at) { QMenu m; fillHeaderMenu(&m, p, column); m.exec(at); };
+
   std::function<void()> ctxOpen, ctxEdit, ctxMove, ctxNewFile;   // set below, once those operations exist
+  std::function<void(QMenu *, FilePanel *)> fillPlaceMenu;       // the empty part of a list
   auto installContextMenu = [&](FilePanel * panel) {
     panel->view()->setContextMenuPolicy(Qt::CustomContextMenu);
     QObject::connect(panel->view(), &QWidget::customContextMenuRequested, [&, panel](const QPoint & pos) {
       active = panel; panel->onActivated();
+      if (!panel->view()->indexAt(pos).isValid() && fillPlaceMenu) { QMenu m; fillPlaceMenu(&m, panel); m.exec(panel->view()->viewport()->mapToGlobal(pos)); return; }
       FilePanel * other = (panel == left) ? right : left;
       const bool any = !panel->operandItems().isEmpty();
       QMenu menu;
@@ -3399,30 +3467,43 @@ int main(int argc, char ** argv)
     m.exec(tabBar->mapToGlobal(at));
   });
   QAction * actPrefs = nullptr;
+  QList<std::pair<QKeySequence, std::function<void()>>> shortcutLater;     // of what the menus define
   // Menu bar in WinSCP's Commander order: Local, Mark, Files, Commands, Tabs, Options, Remote, Help.
   // "Local" acts on the left panel and "Remote" on the right one, as in WinSCP.
   {
     auto * mb = window.menuBar();
-    auto sideMenu = [&](const QString & title, FilePanel * pn) {
-      auto * m = mb->addMenu(title);
-      auto on = [&, pn](const std::function<void()> & f) -> std::function<void()> { return [&, pn, f]{ pn->onActivated(); f(); }; };
-      auto * go = m->addMenu("&Go To");
-      go->addAction(appIcon("opendir"), "&Open Directory/Bookmark\xE2\x80\xA6\tCtrl+O", on(doOpenDir));
+    auto on = [&](FilePanel * pn, const std::function<void()> & f) -> std::function<void()> { return [&, pn, f]{ pn->onActivated(); f(); }; };
+    auto fillGoTo = [&, on](QMenu * go, FilePanel * pn) {
+      go->clear();
+      const bool local = !pn->isRemote();
+      FilePanel * other = (pn == left) ? right : left;
+      go->addAction(appIcon("opendir"), "&Open Directory/Bookmark\xE2\x80\xA6\tCtrl+O", on(pn, doOpenDir));
+      go->addAction("&Explore Directory\tCtrl+Alt+E", on(pn, [&, pn]{ doExplore(pn); }))->setEnabled(local);
       go->addSeparator();
-      go->addAction(appIcon("parent"), "&Parent Directory\tBackspace", on([&]{ active->goUp(); }));
-      go->addAction(appIcon("root"), "&Root Directory\tCtrl+\\", on([&]{ active->navigate("/"); }));
+      go->addAction(appIcon("parent"), "&Parent Directory\tBackspace", on(pn, [&]{ active->goUp(); }))->setEnabled(pn->path() != "/");
+      go->addAction(appIcon("root"), "&Root Directory\tCtrl+\\", on(pn, [&]{ active->navigate("/"); }))->setEnabled(pn->path() != "/");
 #ifdef Q_OS_MACOS
-      go->addAction(appIcon("home"), "&Home Directory", on([&]{ if (active->onHome) active->onHome(); }));
+      go->addAction(appIcon("home"), "&Home Directory", on(pn, [&]{ if (active->onHome) active->onHome(); }));
 #else
-      go->addAction(appIcon("home"), "&Home Directory\tCtrl+H", on([&]{ if (active->onHome) active->onHome(); }));
+      go->addAction(appIcon("home"), "&Home Directory\tCtrl+H", on(pn, [&]{ if (active->onHome) active->onHome(); }));
 #endif
+      go->addAction("Path fro&m Other Panel\tCtrl+.", on(pn, [&, pn]{ doOtherPath(pn); }))->setEnabled(local && !other->isRemote() && pn->path() != other->path());
       go->addSeparator();
-      go->addAction(appIcon("back"), "&Back\tAlt+Left", on([&]{ active->goBack(); }));
-      go->addAction(appIcon("forward"), "&Forward\tAlt+Right", on([&]{ active->goForward(); }));
-      m->addAction(appIcon("refresh"), "&Refresh\tCtrl+R", on([&]{ active->refresh(); }));
-      m->addSeparator();
-      m->addAction(appIcon("bookmark"), "&Add Path to Bookmarks\tCtrl+B", on(addBookmark));
-      auto * bm = m->addMenu("&Bookmarks");
+      go->addAction(appIcon("back"), "&Back\tAlt+Left", on(pn, [&]{ active->goBack(); }));
+      go->addAction(appIcon("forward"), "&Forward\tAlt+Right", on(pn, [&]{ active->goForward(); }));
+    };
+    auto copyPanelPath = [&](FilePanel * pn) { QApplication::clipboard()->setText(pn->path()); window.statusBar()->showMessage("Copied " + pn->path()); };
+    // (WinSCP: Ctrl+[ and Ctrl+], the left and the right panel)
+    shortcutLater << std::make_pair(QKeySequence(Qt::CTRL | Qt::Key_BracketLeft), std::function<void()>([&, copyPanelPath]{ copyPanelPath(left); }))
+                  << std::make_pair(QKeySequence(Qt::CTRL | Qt::Key_BracketRight), std::function<void()>([&, copyPanelPath]{ copyPanelPath(right); }));
+    auto sideMenu = [&, on, fillGoTo, copyPanelPath, fillSortMenu, fillColumnsMenu](const QString & title, FilePanel * pn) {
+      auto * m = mb->addMenu(title);
+      auto * go = m->addMenu("&Go To");
+      fillGoTo(go, pn); QObject::connect(go, &QMenu::aboutToShow, [go, pn, fillGoTo]{ fillGoTo(go, pn); });
+      m->addAction(appIcon("refresh"), "&Refresh\tCtrl+R", on(pn, [&]{ active->refresh(); }));
+      m->addAction(appIcon("bookmark"), "&Add Path to Bookmarks\tCtrl+B", on(pn, addBookmark));
+      m->addAction(QString("Copy &Path to Clipboard\tCtrl+%1").arg(pn == left ? "[" : "]"), [&, pn, copyPanelPath]{ copyPanelPath(pn); });
+      auto * bm = m->addMenu("Boo&kmarks");
       QObject::connect(bm, &QMenu::aboutToShow, [&, bm, pn]{
         bm->clear();
         const QStringList list = bookmarkList();
@@ -3435,27 +3516,48 @@ int main(int argc, char ** argv)
         }
       });
       m->addSeparator();
-      m->addAction(appIcon("filter"), "&Filter\xE2\x80\xA6\tCtrl+Alt+I", on(doFilter));
       auto * sort = m->addMenu("&Sort");
-      QObject::connect(sort, &QMenu::aboutToShow, [sort, pn]{
-        sort->clear();
-        const QStringList cols = pn->dumpColumns().value(0).split(" | ");
-        for (int i = 0; i < cols.size(); ++i) sort->addAction("By " + cols[i], [pn, i]{ pn->sortByColumn(i); });
-      });
+      fillSortMenu(sort, pn); QObject::connect(sort, &QMenu::aboutToShow, [sort, pn, fillSortMenu]{ fillSortMenu(sort, pn); });
+      auto * cols = m->addMenu("&Columns");
+      fillColumnsMenu(cols, pn); QObject::connect(cols, &QMenu::aboutToShow, [cols, pn, fillColumnsMenu]{ fillColumnsMenu(cols, pn); });
+      auto * filter = m->addAction(appIcon("filter"), "&Filter\xE2\x80\xA6\tCtrl+Alt+I", on(pn, doFilter)); filter->setCheckable(true);
       auto * tree = m->addAction(appIcon("tree"), "&Tree");
       tree->setCheckable(true);
       QObject::connect(tree, &QAction::triggered, [pn](bool v){ pn->setTreeVisible(v); });
-      QObject::connect(m, &QMenu::aboutToShow, [tree, pn]{ tree->setChecked(pn->treeVisible()); });
+      QObject::connect(m, &QMenu::aboutToShow, [tree, filter, pn]{ tree->setChecked(pn->treeVisible()); filter->setChecked(!pn->filter().isEmpty()); });
+    };
+    // the menu of the empty part of a list
+    fillPlaceMenu = [&, on, fillGoTo, copyPanelPath](QMenu * m, FilePanel * pn) {
+      fillGoTo(m->addMenu("&Go To"), pn);
+      m->addAction(appIcon("refresh"), "&Refresh\tCtrl+R", on(pn, [&]{ active->refresh(); }));
+      m->addAction(appIcon("bookmark"), "&Add Path to Bookmarks\tCtrl+B", on(pn, addBookmark));
+      m->addAction(appIcon("filter"), "&Filter\xE2\x80\xA6\tCtrl+Alt+I", on(pn, doFilter));
+      m->addAction(QString("Copy &Path to Clipboard\tCtrl+%1").arg(pn == left ? "[" : "]"), [&, pn, copyPanelPath]{ copyPanelPath(pn); });
+      m->addSeparator();
+      QMenu * n = m->addMenu(appIcon("newfile"), "&New");
+      n->addAction(appIcon("newfile"), "&File\xE2\x80\xA6\tShift+F4", on(pn, doNewFile));
+      n->addAction(appIcon("newdir"), "&Directory\xE2\x80\xA6\tF7", on(pn, doMkdir));
+      n->addAction(appIcon("link"), "&Link\xE2\x80\xA6\tCtrl+Alt+F6", on(pn, doNewLink));
+      m->addSeparator();
+      fillCommandMenu(m->addMenu("Static &Custom Commands"), false);
     };
 
     sideMenu("&Local", left);
 
     auto * mMark = mb->addMenu("&Mark");
-    mMark->addAction(appIcon("select"), "&Select Files\xE2\x80\xA6\tCtrl++", [&]{ doSelectMask(true); });
+    mMark->addAction("&Select/Unselect\tIns", [&]{ active->toggleSelectAndAdvance(); });
+    mMark->addAction(appIcon("select"), "Sele&ct Files\xE2\x80\xA6\tCtrl++", [&]{ doSelectMask(true); });
     mMark->addAction(appIcon("unselect"), "&Unselect Files\xE2\x80\xA6\tCtrl+-", [&]{ doSelectMask(false); });
     mMark->addAction(appIcon("selectall"), "Select &All\tCtrl+A", [&]{ active->selectAll(); });
+    mMark->addSeparator();
     mMark->addAction("&Invert Selection\tCtrl+*", [&]{ active->invertSelection(); });
-    mMark->addAction("&Clear Selection", [&]{ active->clearSelection(); });
+    mMark->addAction("C&lear Selection\tCtrl+Shift+L", [&]{ active->clearSelection(); });
+    auto * mRestore = mMark->addAction("&Restore Selection\tCtrl+Shift+S", [&]{ active->restoreSelection(); active->view()->setFocus(); });
+    mMark->addSeparator();
+    auto * mSameOn = mMark->addAction("Select Files with Same &Extension\tAlt++", [&]{ active->selectSameExtension(true); });
+    auto * mSameOff = mMark->addAction("Unselect Files with Same E&xtension\tAlt+-", [&]{ active->selectSameExtension(false); });
+    QObject::connect(mMark, &QMenu::aboutToShow, [&, mRestore, mSameOn, mSameOff] {
+      mRestore->setEnabled(active->selectionSaved()); mSameOn->setEnabled(active->focusedIsFile()); mSameOff->setEnabled(active->focusedIsFile()); });
 
     auto * mFiles = mb->addMenu("&Files");
     auto * mNew = mFiles->addMenu(appIcon("newfile"), "&New");
@@ -3491,6 +3593,9 @@ int main(int argc, char ** argv)
     mCommands->addAction(appIcon("terminal"), "Open &Terminal\tCtrl+T", doOpenTerminal);
     auto * mStatic = mCommands->addMenu("Static &Custom Commands");
     QObject::connect(mStatic, &QMenu::aboutToShow, [&, mStatic]{ fillCommandMenu(mStatic, false); });
+    mCommands->addSeparator();
+    auto * mCaches = mCommands->addAction("Clea&r Caches", doClearCaches);
+    QObject::connect(mCommands, &QMenu::aboutToShow, [mCaches]{ mCaches->setEnabled(engine::engineFree() && !engine::cachesEmpty()); });
     mCommands->addSeparator();
     mCommands->addAction(appIcon("quit"), "&Quit\tF10", doQuit);
 
@@ -3620,6 +3725,19 @@ int main(int argc, char ** argv)
     }
   };
   commandsChanged();
+  for (const auto & k : shortcutLater) shortcut(k.first, k.second);
+  shortcut(Qt::CTRL | Qt::Key_Period, [&]{ doOtherPath(active); });
+  shortcut(Qt::CTRL | Qt::ALT | Qt::Key_E, [&]{ doExplore(active); });
+  shortcut(Qt::CTRL | Qt::Key_F, [&]{ active->startSearch(); });
+  shortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_L, [&]{ active->clearSelection(); });
+  shortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_S, [&]{ active->restoreSelection(); });
+  shortcut(Qt::ALT | Qt::Key_Plus, [&]{ active->selectSameExtension(true); });
+  shortcut(Qt::ALT | Qt::Key_Minus, [&]{ active->selectSameExtension(false); });
+  for (auto it = sortKeys.constBegin(); it != sortKeys.constEnd(); ++it)
+#ifdef Q_OS_MACOS
+    if (it.value() != Qt::Key_F5)                                          // (Cmd+F5 is VoiceOver's)
+#endif
+    shortcut(QKeyCombination(Qt::CTRL, (Qt::Key)it.value()), [&, c = (FilePanel::Column)it.key()]{ if (active->availableColumns().contains(c)) active->sortBy(c); });
   shortcut(Qt::Key_F2, doRename);
   shortcut(Qt::Key_F3, doOpen);
   shortcut(Qt::Key_F4, doEdit);
@@ -3969,6 +4087,71 @@ int main(int argc, char ** argv)
     if (!ok) { fprintf(stdout, "[selectmask] invalid mask\n"); fflush(stdout); }
   };
   uiCmd["selectdialog"] = [&](const QStringList & a) { side(a.value(0))->onActivated(); doSelectMask(a.value(1) != "unselect"); };
+  // --- commands of the panels' menus ---   sortby|left|size[|asc / desc]   columnset|left|ext|1   columnmenu|left|<column>  : what the menus offer
+  static const QHash<QString, FilePanel::Column> columnNames { { "name", FilePanel::ColName }, { "ext", FilePanel::ColExt }, { "size", FilePanel::ColSize }, { "type", FilePanel::ColType }, { "changed", FilePanel::ColChanged },
+    { "rights", FilePanel::ColRights }, { "owner", FilePanel::ColOwner }, { "group", FilePanel::ColGroup }, { "link", FilePanel::ColLinkTarget } };
+  std::function<QString(QMenu *)> menuText = [&](QMenu * m) {      // "*" = marked, "-" = disabled
+    emit m->aboutToShow();
+    QStringList out;
+    for (QAction * x : m->actions()) if (!x->isSeparator())
+      out << (x->isEnabled() ? "" : "-") + QString(x->isChecked() ? "*" : "") + QString(x->text()).section('\t', 0, 0).remove('&').remove(QChar(0x2026)) + (x->menu() ? "(" + menuText(x->menu()) + ")" : QString());
+    return out.join(", ");
+  };
+  uiCmd["sortby"] = [&](const QStringList & a) {
+    const FilePanel::Column c = columnNames.value(a.value(1));
+    if (a.size() > 2) side(a.value(0))->setSort(c, a.value(2) != "desc"); else side(a.value(0))->sortBy(c);
+  };
+  uiCmd["columnset"] = [&](const QStringList & a) { side(a.value(0))->showColumn(columnNames.value(a.value(1)), a.value(2) != "0"); };
+  uiCmd["columnmove"] = [&](const QStringList & a) { side(a.value(0))->view()->horizontalHeader()->moveSection(a.value(1).toInt(), a.value(2).toInt()); };   // columnmove|left|<from>|<to>
+  uiCmd["columnauto"] = [&](const QStringList & a) { side(a.value(0))->autoSizeColumns(); };
+  uiCmd["columnreset"] = [&](const QStringList & a) { side(a.value(0))->resetColumns(); };
+  uiCmd["columnwidth"] = [&](const QStringList & a) {     // columnwidth|left|name[|<new>]
+    FilePanel * pn = side(a.value(0)); const int i = pn->columnIndex(columnNames.value(a.value(1)));
+    if (a.size() > 2) pn->view()->setColumnWidth(i, a.value(2).toInt());
+    fprintf(stdout, "[columnwidth %s] %s=%d\n", a.value(0).toUtf8().constData(), a.value(1).toUtf8().constData(), i < 0 ? -1 : pn->view()->columnWidth(i)); fflush(stdout);
+  };
+  uiCmd["headermenu"] = [&, fillHeaderMenu](const QStringList & a) {
+    QMenu m; fillHeaderMenu(&m, side(a.value(0)), a.value(1).toInt()); fprintf(stdout, "[headermenu] %s\n", menuText(&m).toUtf8().constData()); fflush(stdout); };
+  // menu|<title, without &>[|<entry>[|<entry of its submenu>]] : what a menu of the menu bar offers; with an entry: chooses it
+  uiCmd["menu"] = [&](const QStringList & a) {
+    auto plain = [](const QAction * x) { return QString(x->text()).section('\t', 0, 0).remove('&').remove(QChar(0x2026)); };
+    QMenu * m = nullptr;
+    for (QAction * x : window.menuBar()->actions()) if (plain(x) == a.value(0)) m = x->menu();
+    if (m != nullptr && a.size() < 2) { fprintf(stdout, "[menu %s] %s\n", a.value(0).toUtf8().constData(), menuText(m).toUtf8().constData()); fflush(stdout); return; }
+    QAction * hit = nullptr;
+    for (int i = 1; m != nullptr && i < a.size(); ++i)
+    {
+      emit m->aboutToShow(); hit = nullptr;
+      for (QAction * x : m->actions()) if (plain(x) == a[i]) hit = x;
+      m = hit != nullptr ? hit->menu() : nullptr;
+    }
+    const bool can = hit != nullptr && hit->isEnabled();
+    fprintf(stdout, "[menu] %s %s\n", a.join(" > ").toUtf8().constData(), can ? "chosen" : hit ? "disabled" : "not there"); fflush(stdout);
+    if (can) hit->trigger();
+  };
+  uiCmd["menushot"] = [&](const QStringList & a) {        // menushot|<file>|<title>[|<submenu>]
+    QMenu * m = nullptr; const QStringList path = a.mid(1);
+    QList<QAction *> list = window.menuBar()->actions();
+    for (const QString & p : path) { for (QAction * x : list) if (QString(x->text()).section('\t', 0, 0).remove('&') == p) m = x->menu(); if (m != nullptr) { emit m->aboutToShow(); list = m->actions(); } }
+    if (m != nullptr) { m->popup(QPoint(0, 0)); QApplication::processEvents(); m->grab().save(a.value(0)); m->close(); }
+  };
+  uiCmd["placemenu"] = [&](const QStringList & a) { QMenu m; fillPlaceMenu(&m, side(a.value(0))); fprintf(stdout, "[placemenu] %s\n", menuText(&m).toUtf8().constData()); fflush(stdout); };
+  // keys|<side>|<text> : typed in the list ("<tab>", "<backtab>", "<esc>", "<back>"), as real key events
+  uiCmd["keys"] = [&](const QStringList & a) {
+    FilePanel * pn = side(a.value(0)); pn->view()->setFocus();
+    static const QHash<QString, int> special { { "<tab>", Qt::Key_Tab }, { "<backtab>", Qt::Key_Backtab }, { "<esc>", Qt::Key_Escape }, { "<back>", Qt::Key_Backspace }, { "<down>", Qt::Key_Down } };
+    QString t = a.value(1);
+    while (!t.isEmpty())
+    {
+      int key = 0; QString text;
+      for (auto it = special.constBegin(); it != special.constEnd(); ++it) if (t.startsWith(it.key())) { key = it.value(); t.remove(0, it.key().size()); break; }
+      if (key == 0) { text = t.left(1); key = text[0].toUpper().unicode(); t.remove(0, 1); }
+      QKeyEvent press(QEvent::KeyPress, key, key == Qt::Key_Backtab ? Qt::ShiftModifier : Qt::NoModifier, text), release(QEvent::KeyRelease, key, Qt::NoModifier, text);
+      QApplication::sendEvent(pn->view(), &press); QApplication::sendEvent(pn->view(), &release);
+    }
+    fprintf(stdout, "[keys] focused=<%s> status=<%s>\n", pn->operandItems().join(",").toUtf8().constData(), pn->searching() ? pn->searchText().toUtf8().constData() : ""); fflush(stdout);
+  };
+  uiCmd["sameext"] = [&](const QStringList & a) { side(a.value(0))->selectSameExtension(a.value(1) != "0"); };
   uiCmd["sort"] = [&](const QStringList & a) { side(a.value(0))->sortByColumn(a.value(1).toInt()); };   // sort|left|<column index>
   uiCmd["recent"] = [&](const QStringList & a) {      // recent|left : recent directories + the drop-down's paths
     FilePanel * pn = side(a.value(0));

@@ -874,6 +874,8 @@ std::vector<DirEntry> listLocalDir(const std::string & utf8Path)
       {
         std::error_code ec;
         const std::filesystem::path full = std::filesystem::path(utf8Path) / e.name;
+        struct stat st;
+        if (::stat(full.c_str(), &st) == 0) { TRights r((unsigned short)(st.st_mode & 07777)); e.rights = ToU8(r.Text); }
         if (std::filesystem::is_symlink(std::filesystem::symlink_status(full, ec)))
         {
           e.isLink = true;
@@ -1408,6 +1410,8 @@ void debugDropConnection()
   ENGINE_LOCK;
   try { if (g_terminal && g_terminal->Active) g_terminal->Close(); } catch (...) {}
 }
+bool cachesEmpty() { ENGINE_LOCK; return !remoteConnected() || g_terminal->AreCachesEmpty; }
+void clearCaches() { ENGINE_LOCK; if (remoteConnected()) g_terminal->ClearCaches(); }
 std::string remoteCurrentDir() { ENGINE_LOCK; return remoteConnected() ? ToU8(g_terminal->CurrentDirectory) : std::string(); }
 
 std::vector<DirEntry> listRemoteDir(const std::string & utf8Path, std::string * error)
