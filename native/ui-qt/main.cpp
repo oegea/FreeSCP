@@ -3484,6 +3484,20 @@ int main(int argc, char ** argv)
   uiCmd["checkupdate"] = [&](const QStringList &) { updates::check(&window, true); };   // Help > Check for Updates
   uiCmd["prefs"] = [&](const QStringList &) { if (actPrefs) actPrefs->trigger(); };
   // the dialog, on the default settings (render / accept)
+  // searchpage|<text> : Preferences: the search box with real keys - Enter opens the first result, Escape ends the search
+  uiCmd["searchpage"] = [&](const QStringList & a) {
+    QTimer::singleShot(80, &window, [&, a] {
+      QWidget * d = QApplication::activeModalWidget();
+      auto * box = d ? d->findChild<QLineEdit *>("search") : nullptr;
+      if (box == nullptr) return;
+      auto press = [&](int key) { QPointer<QWidget> alive = d; QKeyEvent o(QEvent::ShortcutOverride, key, Qt::NoModifier), e(QEvent::KeyPress, key, Qt::NoModifier);
+                                  QApplication::sendEvent(box, &o); QApplication::sendEvent(box, &e); return alive && alive->isVisible() ? "open" : "closed"; };
+      box->setText(a.value(0));
+      const char * enter = press(Qt::Key_Return), * escape = press(Qt::Key_Escape);
+      fprintf(stdout, "[searchpage] enter: %s escape: %s text=<%s>\n", enter, escape, box->text().toUtf8().constData()); fflush(stdout);
+    });
+    showPreferences();
+  };
   uiCmd["xfersettings"] = [&](const QStringList &) { engine::TransferSettings x = presets::store().standard; if (showTransferSettingsDialog(&window, x)) setDefaultTransferSettings(x); };
   // preset|<name> : chosen in the toolbar's list ("Default", names without '&')
   uiCmd["preset"] = [&](const QStringList & a) {

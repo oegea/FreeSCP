@@ -12,6 +12,9 @@
 #   xfer     Transfer Settings: timestamps, text mode, permissions, name case, masks, speed limit
 #   presets  Transfer settings presets: the toolbar's list, autoselection rules with several tabs, the settings of
 #            one transfer (Upload / Download, Synchronize), queued items, Preferences, old / damaged / newer settings
+#   prefs    Preferences: the search box, logging (no secret in a log unless asked for, files private to the user, a log that
+#            cannot be written), theme, fonts, sizes, colors, double-click, confirmations, queue list, file colors - each
+#            option by its effect, at once and after a restart; Cancel
 #   resume   interrupted uploads/downloads continue from the .filepart
 #   find     Find Files and directory sizes, local and remote                (all protocols)
 #   sync     Synchronize: both directions, mirror with delete (time-based decisions)
@@ -68,7 +71,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites update presets}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites update presets prefs}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -2959,6 +2962,34 @@ if want presets; then
     chk "a settings file that is no settings file" "ghas 'is damaged' && ghas 'settings=<Transfer type: Binary>'"
   fi
   sclean; prclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+if want prefs; then
+  echo "== prefs: the search box of Preferences and of Advanced Site Settings"
+  export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  GO="$W/prefs.out"; PD="$W/prefs"; mkdir -p "$PD/shots"
+  CONF="$HOME/.config/${ORG:?}/WinSCP.conf"        # the settings of this test run only
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  sclean() { if [ "$(uname)" = Darwin ]; then defaults delete "${DOM:?}" >/dev/null 2>&1; else rm -f "${CONF:?}"; fi; true; }
+  # setprefs <field=value;...> [commands] : Preferences, OK, then the commands
+  setprefs() { local s=";$1"; s="${s//;/;preferences.}"
+               gui WINSCP_DIALOG_SET="${s#;}" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs${2:+;$2}"; }
+  sclean
+  gui WINSCP_DIALOG_SET="preferences.search=reconnect" WINSCP_UITEST="prefs"
+  chk "only the pages that have it stay in the tree, with the page above them" "[ $RC -eq 0 ] && ghas '<reconnect> pages=<Transfer,Endurance> '"
+  chk "... and the results say where they are" "ghas 'Endurance › Automatic reconnect/Keep reconnecting for:'"
+  gui WINSCP_DIALOG_SET="preferences.search=Reconn" WINSCP_UITEST="prefs"
+  chk "a capital letter: the case counts (WinSCP)" "ghas '<Reconn>.*Reconnect after:' && ! ghas '<Reconn>.*if it stalls'"
+  gui WINSCP_DIALOG_SET="preferences.search=zzqq" WINSCP_UITEST="prefs"
+  chk "nothing found: no page, no result" "ghas '<zzqq> pages=<> results=<>'"
+  gui WINSCP_UITEST="searchpage|stalls"
+  chk "the page opened from the results: what was found is marked there, and only that" "ghas 'page Endurance marks=1'"
+  chk "... Enter in the search box does not press OK, Escape ends the search and not the dialog" "ghas 'enter: open escape: open text=<>'"
+  gui WINSCP_DIALOG_SET="advanced.search=proxy" WINSCP_DIALOG_SHOTS="$PD/shots" WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_UITEST="login"
+  chk "Advanced Site Settings has it, too" "ghas '<proxy> pages=<[^>]*Proxy'"
+  sclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
 echo

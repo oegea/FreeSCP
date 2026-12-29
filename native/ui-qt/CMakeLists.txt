@@ -57,7 +57,7 @@ if(APPLE)
 else()
   set(DESKTOP_SOURCES dragout.cpp desktopstatus.cpp)
 endif()
-add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp preferences.cpp translate.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp finddialog.cpp diffview.cpp
+add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp preferences.cpp navpages.cpp translate.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp finddialog.cpp diffview.cpp
   icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp localnetwork.cpp customcommands.cpp resources.qrc ${WINSCP_ICNS})
 target_compile_definitions(winscp-qt PRIVATE FREESCP_VERSION="${FREESCP_VERSION}")
 if(APPLE)
