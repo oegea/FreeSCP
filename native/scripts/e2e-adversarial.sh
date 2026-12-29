@@ -157,18 +157,19 @@ if want outage; then
 R=/home/winscp/adv2; H=$D/ftphome/adv2
 rm -rf $H; mkdir -p $H; chmod 777 $H
 head -c 6000000 /dev/urandom > $W/c.bin
-echo "== FTP: a server that stops answering -> timeout error, not an endless wait (reconnecting for 20 s)"
+echo "== FTP: a server that stops answering -> timeout error, not an endless wait (reconnecting for 18 s)"
+# (an attempt takes 15 s + 5 s of waiting: a limit of 20 s was met or missed by milliseconds, 43 or 63 s in all)
 ( sleep 3; docker pause freescp-e2e-ftp >/dev/null 2>&1 ) &
-T0=$(date +%s); TMO=120 run $FTP reopen=20000 -- "ls|$R" "sleep|6" "ls|$R"; T1=$(date +%s); wait; docker unpause freescp-e2e-ftp >/dev/null 2>&1
+T0=$(date +%s); TMO=120 run $FTP reopen=18000 -- "ls|$R" "sleep|6" "ls|$R"; T1=$(date +%s); wait; docker unpause freescp-e2e-ftp >/dev/null 2>&1
 chk "frozen server during a listing: rc=$RC after $((T1-T0)) s: $(grep -a FAIL $OUT | head -1 | cut -c1-110)" "[ $RC -eq 2 ] && [ $((T1-T0)) -lt 60 ]"
 sleep 3
 ( sleep 4; docker pause freescp-e2e-ftp >/dev/null 2>&1 ) &
-T0=$(date +%s); TMO=120 run $FTP reopen=20000 -- "set|speed=300" "put|$W/c.bin|$R"; T1=$(date +%s); wait; docker unpause freescp-e2e-ftp >/dev/null 2>&1
+T0=$(date +%s); TMO=120 run $FTP reopen=18000 -- "set|speed=300" "put|$W/c.bin|$R"; T1=$(date +%s); wait; docker unpause freescp-e2e-ftp >/dev/null 2>&1
 chk "frozen server during an upload: rc=$RC after $((T1-T0)) s: $(grep -a FAIL $OUT | head -1 | cut -c1-110)" "[ $RC -eq 2 ] && [ $((T1-T0)) -lt 80 ]"
 sleep 3
 echo "== SFTP: a server that stops answering -> timeout error"
 ( sleep 3; docker pause freescp-e2e-sshd >/dev/null 2>&1 ) &
-T0=$(date +%s); TMO=120 run port=2223 user=winscp pass=winscp123 reopen=20000 -- "ls" "sleep|6" "ls|/config"; T1=$(date +%s); wait; docker unpause freescp-e2e-sshd >/dev/null 2>&1
+T0=$(date +%s); TMO=120 run port=2223 user=winscp pass=winscp123 reopen=18000 -- "ls" "sleep|6" "ls|/config"; T1=$(date +%s); wait; docker unpause freescp-e2e-sshd >/dev/null 2>&1
 chk "frozen SSH server: rc=$RC after $((T1-T0)) s: $(grep -a 'FAIL' $OUT | head -1 | cut -c1-110)" "[ $RC -eq 2 ] && [ $((T1-T0)) -lt 110 ] && ! grep -aq 'Terminated by user' $OUT"
 
 fi

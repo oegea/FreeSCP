@@ -276,3 +276,9 @@ All `#ifndef _WIN32`; upstream behaves the same as we did.
 - `source/core/HierarchicalStorage.cpp`, `TCustomIniFileStorage::DoKeyExistsInternal` (`#ifndef _WIN32`): a key that
   has only subkeys ("Sessions") was looked for with a backslash; the port's keys are made with '/'. Needed to read
   the sites of a WinSCP.ini. (Sections written on Windows are converted when the file is read: rtlcompat `IniFiles.cpp`.)
+
+## Tunnels opened at the same time
+
+- **source/core/Terminal.cpp**, `#ifndef _WIN32`: `OpenTunnel()` reserves the local port it chooses (`ReserveTunnelPort`) until
+  `CloseTunnel()`. Upstream checks that it is free, but binds it only after the tunnel has authenticated; parallel transfers could choose the
+  same one. `IsListenerFree()` sets `SO_REUSEADDR`: on Unix a port is refused for up to a minute after its last connection.

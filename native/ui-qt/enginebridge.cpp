@@ -496,6 +496,14 @@ void EnsureEngineInited()
     Configuration->SetExplicitIniFileStorageName(IniPath);
   }
   Configuration->Default();
+  // Test runs: FREESCP_TUNNEL_PORTS=<low>-<high> makes the ports for tunnels scarce, so that tunnels opened at
+  // the same time collide if they can.
+  if (const char * ports = getenv("FREESCP_TUNNEL_PORTS"))
+  {
+    int low = 0, high = 0;
+    if (sscanf(ports, "%d-%d", &low, &high) == 2 && low > 1024 && high >= low && high < 65536)
+    { Configuration->TunnelLocalPortNumberLow = low; Configuration->TunnelLocalPortNumberHigh = high; }
+  }
   // CoreInitialize normally creates this; TSessionData::CreateTunnelData reads
   // StoredSessions->DefaultSettings, so an SSH tunnel dereferenced NULL without it.
   if (StoredSessions == nullptr) StoredSessions = new TStoredSessionList();

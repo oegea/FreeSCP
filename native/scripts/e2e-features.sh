@@ -670,9 +670,15 @@ if want gui; then
     gui WINSCP_DIALOG_SHOTS=$SH WINSCP_LOGIN_SAVE_AS=e2e-tunnel WINSCP_AUTOCONNECT=freescp-e2e-sshd:2222:winscp:winscp123:sftp \
         WINSCP_AC_TUNNEL=$IP:2224:jumper:jump456 WINSCP_AC_PROXY=socks5:127.0.0.1:11080 WINSCP_UITEST="loginpreset"
     sleep 2
-    gui WINSCP_AUTOCONNECT_SITE=e2e-tunnel WINSCP_AUTOXFER=gui-a.txt,gui-b.bin,gui-dir WINSCP_UITEST="waitidle;print|left"
+    gui WINSCP_AUTOCONNECT_SITE=e2e-tunnel WINSCP_AUTOXFER=gui-a.txt,gui-b.bin,gui-dir WINSCP_UITEST="waitidle;queueprint;print|left"
     chk "a site saved from the Login form (tunnel + SOCKS5 proxy) connects and downloads 3 items over parallel connections" \
         "[ $RC -eq 0 ] && cmp -s $DATA/sshhome/gui-b.bin /tmp/dlq/gui-b.bin && diff -r $DATA/sshhome/gui-dir /tmp/dlq/gui-dir >/dev/null && [ \$(grep -c 'socks5 $IP:2224' $DATA/run/socks.log) -ge 2 ]"
+    # Tunnels opened at the same time must not choose the same local port, and a port just used is free again: one
+    # port for each of the three connections, four times over.
+    TP=0; for i in 1 2 3 4; do rm -rf /tmp/dlq
+      gui FREESCP_TUNNEL_PORTS=23456-23458 WINSCP_AUTOCONNECT_SITE=e2e-tunnel WINSCP_AUTOXFER=gui-a.txt,gui-b.bin,gui-dir WINSCP_UITEST="waitidle;queueprint"
+      cmp -s $DATA/sshhome/gui-b.bin /tmp/dlq/gui-b.bin && [ -f /tmp/dlq/gui-a.txt ] && diff -r $DATA/sshhome/gui-dir /tmp/dlq/gui-dir >/dev/null || break; TP=$i; done
+    chk "parallel transfers through tunnels never share a local port ($TP of 4 rounds)" "[ $TP = 4 ]"
   else skip "saved site with tunnel + proxy (no non-localhost address)"; fi
   gui WINSCP_AUTOCONNECT_SITE=e2e-nope WINSCP_UITEST="wait|50";            chk "unknown saved site -> reported" "ghas 'no saved site named'"
   gui $AC WINSCP_UITEST="nav|right|/root;print|right;nav|right|/e2e-no-such;print|right"
@@ -2380,7 +2386,7 @@ if want update; then
     fi; }
   APPBIN="${E2E_APP:-$BUILD/ui-qt/winscp-qt}"
   up() { WINSCP_UPDATE_URL="file://$U/latest.json" WINSCP_DIALOG_ACCEPT=update FREESCP_UPDATE_BASE="file://$U/srv/" FREESCP_UPDATE_CURRENT="${CUR:-0.0.1}" FREESCP_UPDATE_KEY="${PUB:-}" \
-         FREESCP_UPDATE_REQUIREMENT='=identifier "org.freescp.app"' APPIMAGE="$HAVE" APPDIR="$(dirname "$HAVE")" tmo 120 env "$@" WINSCP_UITEST="wait|${T:-9000}" "$BIN" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+         FREESCP_UPDATE_REQUIREMENT='=identifier "org.freescp.app"' APPIMAGE="$HAVE" APPDIR="$(dirname "$HAVE")" tmo 120 env "$@" WINSCP_UITEST="wait|${UPWAIT:-9000}" "$BIN" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
   clean() { [ -z "$(ls -A "$U/apps" | grep freescp-update)" ]; }
   same() { [ "$(marker)" = old ] && clean && ! ghas '\[update\] installed'; }
   offer; up FREESCP_UPDATE_ANSWER=now
@@ -2438,8 +2444,8 @@ PY
   offer; up FREESCP_UPDATE_BASE=http://127.0.0.1:2159/slow/ FREESCP_UPDATE_CANCEL=1500; chk "Cancel while it downloads: nothing changes" "ghas '\[update\] cancelled' && same"
   kill $UH 2>/dev/null; wait $UH 2>/dev/null
   # two running copies: the second one leaves the first one's update alone
-  offer; (T=16000 up FREESCP_UPDATE_ANSWER=later; cp "$GO" "$U/first.out") & FIRST=$!; sleep 8
-  GO="$W/gui2.out"; T=3000 up; chk "a second window: refused while the first one has an update ready" "ghas 'installing an update already'"
+  offer; (UPWAIT=16000 up FREESCP_UPDATE_ANSWER=later; cp "$GO" "$U/first.out") & FIRST=$!; sleep 8
+  GO="$W/gui2.out"; UPWAIT=3000 up; chk "a second window: refused while the first one has an update ready" "ghas 'installing an update already'"
   GO="$W/gui.out"; wait $FIRST; chk "and the first one installs its own" "grep -aq 'installed $VER' $U/first.out && [ \"\$(marker)\" = new ] && clean"
   if [ $MAC = 0 ]; then
     offer; mkdir -p "$U/elsewhere"; up APPDIR="$U/elsewhere"; chk "APPIMAGE of another program: that program is not touched" "ghas '\[update\] open https://freescp.com' && [ \"\$(marker)\" = old ]"

@@ -25,6 +25,9 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - Qt 6.9.3 in the macOS app.
 
 ### Fixed
+- Several transfers at once through an SSH tunnel: now and then one failed with "Error while tunneling the connection", or all of them
+  with "Cannot find free local listening port number" after many files.
+- Closing FreeSCP asks when a transfer is running in the foreground, too.
 - **With two tabs open, a third login that failed sent the next commands to the server of another tab.**
 - Open Terminal, Copy Path and Home Directory used the server connected last, not the tab shown.
 - Dropping files on the panel they come from tried to copy them over themselves.
