@@ -3653,6 +3653,8 @@ if want explorer; then
   chk "every command that needs a session is gray" "ghas 'RemoteBack- RemoteForward- | RemoteParentDir- RemoteRootDir- RemoteHomeDir- RemoteRefresh- | RemoteFindFiles+text- | RemoteCopy+text- | RemoteEdit+text- CurrentOpen- RemoteDelete- RemoteProperties+text- RemoteRename- | New+text- Console- | Synchronize- FullSynchronize+text-' && ghas 'menu Files. -New(.*-Open, -Edit, .*-Delete, -Rename, -Properties, -Calculate.*-Download, -Download and Delete, -Duplicate, -Move To, -Copy to Clipboard, -Paste.*-Close Tab, Quit\$' && ghas 'menu Commands. -Keep Remote.*, -Synchronize, -Find Files, .*-Add Path.*-Copy Path.*-Open Terminal, -Clear Caches\$'"
   chk "their keys do nothing but say so: no dialog, no folder made anywhere" "[ \$(grep -ac '^.say. Connect a remote session first' $GO) -ge 8 ] && ! ghas '^.dialog.' && ! ls $SH | grep -Eq '^(findfiles|find|synchronize|opendir|addbookmark|keepuptodate).png'"
   chk "no key is used twice" "ghas '^.clashes. keys=<>'"
+  gui WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="cliptext|sftp://someone@127.0.0.1:2223/;menu|Files|Paste from Clipboard;cliptext|/tmp;menu|Files|Paste from Clipboard;press|Ctrl+V;say"
+  chk "a URL can be pasted: the Login dialog; a path cannot" "ghas 'field. login.*someone' && ghas 'Paste from Clipboard disabled' && ghas 'say. Connect a remote'"
   echo "== explorer: the panel, the address bar, the tree"
   gui $AC WINSCP_UITEST="$N;wait|100;panels;whichpanel;activate|left;whichpanel;bars;address;tree|right;print|right;paths;hidden|0;panels;tree|right;shot|$SH/exp-on.png;say"
   chk "the list has the keyboard, the local side cannot become active" "[ \$(grep -ac '^.whichpanel. active=right keyboard=right' $GO) = 2 ]"
@@ -3667,6 +3669,9 @@ if want explorer; then
   chk "...and a folder made afterwards is in the server's directory of the panel, not of the tree" "[ -d $H/made ] && ghas 'e2e-exp+\*;   made-;   other-' && ghas '^.tree right. hidden'"
   gui WINSCP_UITEST="menu|View;menu|View|Tree"; chk "the tree stays hidden at the next start" "ghas 'menu View. .*, Tree, Go To('"
   rmdir "$H/made"
+  gui $AC WINSCP_UITEST="$N;tree|right|open|/;tree|right|open|/root;tree|right;print|right;mkdir|right|here"
+  chk "a folder that cannot be read: an error, it does not look empty; the session stays in the panel's directory" "ghas 'dialog. Error: .*/root' && grep -a '^.tree right' $GO | tail -1 | grep -q '; root-;' && [ -d $H/here ]"
+  rmdir "$H/here"
 
   echo "== explorer: with the keyboard in the tree"
   gui $AC WINSCP_MESSAGE_OK=1 WINSCP_UITEST="$N;tree|right|click|$R/sub;press|Del;say;press|F2;wait|300;print|right"

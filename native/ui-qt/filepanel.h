@@ -295,7 +295,11 @@ public:
     QStandardItem * node = FTreeModel->itemFromIndex(ix);
     if (FTreePopulating || node == nullptr || node->data(TreeRead).toBool()) return;
     if (FRemote && (gTransferRunning.load() || !engine::engineFree())) { FTree->collapse(ix); return; }     // not now; the next click asks again
-    fillTreeNode(node, subdirsOf(node->data(TreePath).toString()));
+    std::string error;
+    const QStringList dirs = subdirsOf(node->data(TreePath).toString(), &error);
+    // (not as if there were nothing in it)
+    if (!error.empty()) { FTree->collapse(ix); if (onListError) onListError(u8(error)); return; }
+    fillTreeNode(node, dirs);
   }
   static QStringList directoriesOf(const std::vector<engine::DirEntry> & entries)
   {
@@ -303,8 +307,8 @@ public:
     for (const auto & e : entries) if (e.isDir && !e.isParent && (gShowHidden || e.name.empty() || e.name[0] != '.')) dirs << u8(e.name);
     return dirs;
   }
-  QStringList subdirsOf(const QString & path) {
-    const QStringList dirs = directoriesOf(FRemote ? engine::listRemoteDir(s8(path), nullptr, true) : engine::listLocalDir(s8(path)));
+  QStringList subdirsOf(const QString & path, std::string * error) {
+    const QStringList dirs = directoriesOf(FRemote ? engine::listRemoteDir(s8(path), error, true) : engine::listLocalDir(s8(path)));
     if (FRemote && path != FPath) engine::listRemoteDir(s8(FPath));  // restore session CWD + the panel's listing
     return dirs;
   }
@@ -564,7 +568,7 @@ public:
   void setStandIn() { FStandIn = true; hide(); }
   bool isStandIn() const { return FStandIn; }
   // Without a session the one panel is empty and does nothing.
-  void setOff(bool off) { FOff = off; setEnabled(!off); }
+  void setOff(bool off) { FOff = off; setEnabled(!off); FDirCombo->setEnabled(!off); }
   bool isOff() const { return FOff; }
   bool canGoBack() const { return FHistIdx > 0; }
   bool canGoForward() const { return FHistIdx + 1 < FHistory.size(); }

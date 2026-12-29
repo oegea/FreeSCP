@@ -2451,8 +2451,9 @@ int main(int argc, char ** argv)
     }
     window.statusBar()->showMessage(QString("Copied %1 item(s) to clipboard").arg(names.size()) + how);
   };
-  auto doPaste = [&, queueHeld] {
-    if (noPanel()) return;
+  auto pastesUrl = [] { engine::ConnectOptions o; return fileclipboard::remote() == nullptr && fileclipboard::local().isEmpty() && engine::parseSessionUrl(s8(fileclipboard::text()), o); };
+  auto doPaste = [&, queueHeld, pastesUrl] {
+    if (!pastesUrl() && noPanel()) return;            // (a URL opens a session)
     FilePanel * panel = active;
     if (busy()) return;
     if (const fileclipboard::Remote * on = fileclipboard::remote())
@@ -3960,7 +3961,7 @@ int main(int argc, char ** argv)
     };
 
     //--- the menus of the Explorer, in the order of ScpExplorer.dfm ---
-    auto explorerMenus = [&, on, fillGoTo, copyPanelPath, fillSortMenu, fillColumnsMenu, fillFileNames, fillEditWith, fillQueueCommands, oneLink, K, kMoveKey] {
+    auto explorerMenus = [&, on, fillGoTo, copyPanelPath, fillSortMenu, fillColumnsMenu, fillFileNames, fillEditWith, fillQueueCommands, oneLink, pastesUrl, K, kMoveKey] {
       auto each = [](QMenu * m, const std::function<bool(QAction *)> & can) { for (QAction * a : m->actions()) if (!a->isSeparator()) a->setEnabled(can(a)); };
       auto * f = mb->addMenu("&Files");
       auto * mNew = f->addMenu(appIcon("newfile"), "&New");
@@ -3992,7 +3993,7 @@ int main(int argc, char ** argv)
       f->addSeparator();
       auto * close = f->addAction(appIcon("disconnect"), "Close Ta&b\tCtrl+Shift+W", doDisconnect);
       auto * quit = f->addAction(appIcon("quit"), "&Quit", doQuit);
-      auto showFiles = [&, each, oneLink, f, open, edit, with, link, del, ren, props, down, move, dup, to, clip, paste, custom, names, close, quit] {
+      auto showFiles = [&, each, oneLink, pastesUrl, f, open, edit, with, link, del, ren, props, down, move, dup, to, clip, paste, custom, names, close, quit] {
         const bool panel = !right->isOff(), any = panel && !right->operandItems().isEmpty(), one = right->operandItems().size() == 1, file = panel && right->operandFiles().size() == 1;
         each(f, [&](QAction * a) {
           if (a == quit) return true;
@@ -4001,7 +4002,7 @@ int main(int argc, char ** argv)
           if (a == link) return panel && oneLink(right) != nullptr && engine::engineFree() && engine::remoteCapable(engine::Capability::SymbolicLink);
           if (a == ren) return panel && one;
           if (a == del || a == props || a == down || a == move || a == dup || a == to || a == clip || a == custom->menuAction() || a == names->menuAction()) return any;
-          if (a == paste) return panel && (fileclipboard::remote() != nullptr || !fileclipboard::local().isEmpty() || !fileclipboard::text().isEmpty());
+          if (a == paste) return pastesUrl() ? true : panel && (fileclipboard::remote() != nullptr || !fileclipboard::local().isEmpty() || !fileclipboard::text().isEmpty());
           return panel; });
       };
       showFiles(); QObject::connect(f, &QMenu::aboutToShow, showFiles);
