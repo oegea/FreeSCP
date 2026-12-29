@@ -3636,7 +3636,7 @@ turn
 
 #==============================================================================================
 if want explorer; then
-  GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  GO="$W/gui.out"; SH="${W:?}/expshots"; rm -rf "$SH"; mkdir -p "$SH"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
   ghas() { grep -aq -- "$1" "$GO"; }
   names() { awk -v side="$1" '$0 ~ "panel " side {p=1; next} /^\[/{p=0} p { if ($1 == "*") print $2; else print $1 }' "$GO" | tr '\n' ','; }
