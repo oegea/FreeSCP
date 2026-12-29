@@ -35,7 +35,7 @@ const char * const kVerifierKey = "security/masterVerifier";
 const char * const kUseKeychainKey = "security/useKeychain";
 const char * const kKeychainUsedKey = "security/keychainUsed";   // a password was put in it: see secrets.h
 const char * const kKeychainMarker = "keychain:";
-const QStringList kPasswordKeys = { "pass", "proxyPass", "tunnelPass" };
+const QStringList kPasswordKeys = { "pass", "proxyPass", "tunnelPass", "s3Token" };
 
 QString verifier() { return QSettings().value(kVerifierKey).toString(); }
 
@@ -48,6 +48,7 @@ QString keychainService(const QString & key)
   QString service = "FreeSCP";
   if (key == "proxyPass") service += " proxy";
   else if (key == "tunnelPass") service += " tunnel";
+  else if (key == "s3Token") service += " session token";
   const QString org = QCoreApplication::organizationName();
   if (org != "WinSCP-native-port") service += " [" + org + "]";
   return service;
@@ -58,7 +59,7 @@ keychain::Item keychainItem(const QString & site, const QString & key, const QSt
   keychain::Item item;
   item.service = keychainService(key);
   item.account = site;
-  const QString what = (key == "proxyPass") ? " - proxy" : (key == "tunnelPass") ? " - SSH tunnel" : "";
+  const QString what = (key == "proxyPass") ? " - proxy" : (key == "tunnelPass") ? " - SSH tunnel" : (key == "s3Token") ? " - session token" : "";
   item.label = "FreeSCP: " + QString(site).replace("%2F", "/") + what + (who.isEmpty() ? QString() : " (" + who + ")");
   item.description = "FreeSCP saved site password";
   return item;

@@ -17,6 +17,8 @@
 #include "GUIConfiguration.h" // TCopyParamRule, TCopyParamList (see CMakeLists.txt)
 #include "Interface.h"
 #include "RemoteFiles.h"
+#include "S3FileSystem.h"     // S3EnvUserName, GetS3Profiles
+#include "FileSystems.h"      // dfAlternative
 #include "Exceptions.h"
 #include "TextsCore.h"        // TUNNEL_INSTRUCTION2 (recognizing prompts asked by the tunnel)
 #include "Cryptography.h"     // AES256EncyptWithMAC & co. (master password)
@@ -25,6 +27,8 @@
 #include <cstdio>
 #include <ctime>
 #include <csignal>
+#include <cstring>
+#include <strings.h>
 #include <execinfo.h>
 #include <filesystem>
 #include <fstream>
@@ -172,10 +176,12 @@ struct Sess {
   int autoAnswers = 0;                 // prompts answered without a user (headless), per connect
   bool lostReported = false;           // engine::idle() has reported this session lost
   std::string lostReason;              // ... and why
+  int uploadsSeen = 0;                 // see g_parallelUploads
   int id = 0;                          // see engine::activeSessionId()
   bool dormant = false;                // not connected on purpose: see engine::addDormantSession()
 };
 int g_nextSessionId = 1;
+std::atomic<int> g_parallelUploads(0);     // files the parallel connections wrote: a session's directory cache does not know
 std::vector<std::unique_ptr<Sess>> g_sess;
 int g_active = -1;
 Sess & AS() { static Sess empty; return (g_active >= 0 && g_active < (int)g_sess.size()) ? *g_sess[g_active] : empty; }
@@ -623,10 +629,82 @@ UnicodeString PrepareKey(const std::string & keyFile, UnicodeString & passphrase
   return kf;
 }
 
-// Session settings shared by the primary connection and the parallel-transfer connections.
+// "Automatic" switches of engine::SiteOptions: 0 = auto, 1 = on, 2 = off
+TAutoSwitch AutoSwitch(int v) { return (v == 1) ? asOn : (v == 2) ? asOff : asAuto; }
+int FromAutoSwitch(TAutoSwitch v) { return (v == asOn) ? 1 : (v == asOff) ? 2 : 0; }
+
+// The options of Advanced Site Settings (engine::SiteOptions).
+void ConfigureSiteOptions(TSessionData * d, const engine::ConnectOptions & o)
+{
+  d->TimeDifference = TDateTime(double(std::max(-26 * 60, std::min(26 * 60, o.timeOffset))) / (24 * 60));
+  d->TimeDifferenceAuto = o.timeOffsetAuto;
+  d->DSTMode = o.dstWin ? dstmWin : dstmUnix;
+  d->FtpAccount = FromU8(o.ftpAccount);
+  d->PostLoginCommands = FromU8(o.ftpPostLogin);
+  d->FtpListAll = AutoSwitch(o.ftpListAll);
+  d->FtpUseMlsd = AutoSwitch(o.ftpMlsd);
+  d->FtpForcePasvIp = AutoSwitch(o.ftpForcePasvIp);
+  d->FtpHost = AutoSwitch(o.ftpHost);
+  d->AddressFamily = (o.ipVersion == 1) ? afIPv4 : (o.ipVersion == 2) ? afIPv6 : afAuto;
+  if (!o.bufferOpt) { d->SendBuf = 0; d->SshSimple = false; }
+  if (!o.proxyTelnetCommand.empty()) d->ProxyTelnetCommand = FromU8(o.proxyTelnetCommand);
+  d->ProxyLocalCommand = FromU8(o.proxyLocalCommand);
+  d->ProxyLocalhost = o.proxyLocalhost;
+  d->ProxyDNS = AutoSwitch(o.proxyDns);
+  d->Compression = o.compression;
+  if (!o.cipherList.empty()) d->CipherList = FromU8(o.cipherList);     // (what a later version of the engine adds is put in)
+  if (!o.kexList.empty()) d->KexList = FromU8(o.kexList);
+  d->RekeyTime = std::max(0, std::min(1440, o.rekeyMinutes));
+  d->RekeyData = FromU8(o.rekeyData.empty() ? "0" : o.rekeyData);
+  if (o.protocol == engine::Protocol::Sftp)
+  {
+    d->SftpServer = FromU8(o.sftpServer);
+    if (o.scpFallback && o.sftpServer.empty()) d->FSProtocol = fsSFTP;
+  }
+  d->SFTPMaxVersion = (o.sftpMaxVersion < 0) ? SFTPMaxVersionAuto : std::min(6, o.sftpMaxVersion);
+  d->UsePosixRename = o.posixRename;
+  d->SFTPRealPath = AutoSwitch(o.sftpRealPath);
+  d->SFTPBug[sbSymlink] = AutoSwitch(o.sftpBugSymlink);
+  d->SFTPBug[sbSignedTS] = AutoSwitch(o.sftpBugSignedTs);
+  // also for the shell session that SFTP opens for custom commands (TTerminal::OpenCommandSession)
+  d->Shell = FromU8(o.shell);
+  d->ReturnVar = FromU8(o.returnVar);
+  if (!o.listingCommand.empty()) d->ListingCommand = FromU8(o.listingCommand);
+  d->ClearAliases = o.clearAliases;
+  d->UnsetNationalVars = o.clearNationalVars;
+  d->IgnoreLsWarnings = o.ignoreLsWarnings;
+  d->SCPLsFullTime = o.lsFullTime ? asAuto : asOff;
+  d->Scp1Compatibility = o.scp1;
+  d->LookupUserGroups = AutoSwitch(o.lookupGroups);
+  d->UpdateDirectories = o.rememberDir; d->SynchronizeBrowsing = o.syncBrowsing;     // (the interface's business)
+  // The cache is only ever used for going to another directory (listRemoteDir): a panel refreshed after an
+  // upload showed the directory without the file.
+  d->CacheDirectories = o.cacheDirs;
+  d->CacheDirectoryChanges = o.cacheDirChanges && (o.cacheDirs || o.protocol != engine::Protocol::Scp);
+  d->PreserveDirectoryChanges = o.cachePermanent;
+  d->ResolveSymlinks = o.resolveLinks;
+  d->FollowDirectorySymlinks = o.followLinks;
+  d->DeleteToRecycleBin = o.recycleDeleted;
+  d->OverwrittenToRecycleBin = o.recycleOverwritten;
+  // Never empty while it is in use: the engine then deletes for good, without a word
+  if (o.recycleDeleted || o.recycleOverwritten || !o.recyclePath.empty())
+    d->RecycleBinPath = FromU8(o.recyclePath.empty() ? engine::kDefaultRecyclePath : o.recyclePath);
+}
+
+// A connection of its own that only transfers: what it would have cached the panels change meanwhile.
+void NoCaches(TSessionData * d)
+{
+  d->CacheDirectories = false;
+  d->CacheDirectoryChanges = false;
+}
+
+// Session settings shared by the primary connection, the parallel-transfer connections and reconnects. The
+// tunnel's session (TSessionData::CreateTunnelData) and the queue's take theirs from this one.
 void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, std::vector<std::string> & temps)
 {
   using engine::Protocol;
+  // the last line of defence: connect() has asked
+  if (o.commandsUnseen && !engine::siteCommands(o).empty()) throw Exception(L"The commands of this imported site have not been confirmed.");
   d->Default();
   d->HostName = FromU8(o.host);
   d->PortNumber = o.port;
@@ -638,7 +716,13 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
                            d->Ftps = o.tls ? ftpsImplicit : ftpsNone; break;
     case Protocol::S3:     d->FSProtocol = fsS3;
                            d->Ftps = o.tls ? ftpsImplicit : ftpsNone;
-                           d->S3UrlStyle = s3usPath; d->S3DefaultRegion = L"us-east-1"; break;
+                           d->S3UrlStyle = o.s3VirtualHost ? s3usVirtualHost : s3usPath;
+                           d->S3DefaultRegion = o.s3Region.empty() ? UnicodeString(L"us-east-1") : FromU8(o.s3Region);
+                           d->S3RequesterPays = o.s3RequesterPays;
+                           d->S3CredentialsEnv = o.s3Env;
+                           if (o.s3Env) { d->S3Profile = FromU8(o.s3Profile); d->UserName = UnicodeString(); }
+                           else d->S3SessionToken = FromU8(o.s3Token);
+                           break;
     case Protocol::Ftp:    d->FSProtocol = fsFTP;
                            d->Ftps = !o.tls ? ftpsNone : (o.ftpExplicitTls ? ftpsExplicitTls : ftpsImplicit);
                            d->FtpPasvMode = o.ftpPassive; break;
@@ -658,7 +742,7 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
     d->PublicKeyFile = PrepareKey(o.keyFile, passphrase, temps);
     d->Passphrase = passphrase;
   }
-  else
+  else if (!d->S3CredentialsEnv)
   {
     d->Password = FromU8(o.password);
   }
@@ -679,9 +763,9 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
       d->TunnelPassword = FromU8(o.tunnelPassword);
     }
   }
-  if (o.proxyMethod != 0 && !o.proxyHost.empty())
+  if (o.proxyMethod != 0 && (!o.proxyHost.empty() || o.proxyMethod == 5))
   {
-    d->ProxyMethod = (o.proxyMethod == 1) ? pmSocks4 : (o.proxyMethod == 2) ? pmSocks5 : pmHTTP;
+    d->ProxyMethod = (o.proxyMethod == 1) ? pmSocks4 : (o.proxyMethod == 2) ? pmSocks5 : (o.proxyMethod == 4) ? pmTelnet : (o.proxyMethod == 5) ? pmCmd : pmHTTP;
     d->ProxyHost = FromU8(o.proxyHost);
     d->ProxyPort = o.proxyPort;
     d->ProxyUsername = FromU8(o.proxyUser);
@@ -691,10 +775,7 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
   if (o.utf8Names == 1) d->NotUtf = asOff;        // "UTF-8 encoding for filenames: On"
   else if (o.utf8Names == 2) d->NotUtf = asOn;    // Off
   d->FingerprintScan = false;
-  // Always read fresh listings: with the cache on, a panel refresh after an upload/op could show a
-  // stale directory (the uploaded file appeared missing). The GUI re-lists on every navigate anyway.
-  d->CacheDirectories = false;
-  d->CacheDirectoryChanges = false;
+  ConfigureSiteOptions(d, o);
 }
 
 //--- transfer settings -> TCopyParamType ---
@@ -1015,16 +1096,47 @@ TerminalKey terminalKeyFile(const std::string & keyFile, const std::string & pas
 // Set by reconnect() around its connect(): the keys the lost session had verified.
 const ConnParams * g_reconnectPin = nullptr;
 
-ConnectResult connect(const ConnectOptions & o)
+// The commands an imported site brings along are run only after the user has seen them. False: they are not.
+namespace { bool ConfirmCommands(ConnectOptions & o, ConnectResult & r)
 {
+  const std::vector<std::string> commands = siteCommands(o);
+  if (o.commandsUnseen && !commands.empty())
+  {
+    LogLine("connect: imported site with " + std::to_string(commands.size()) + " command(s) not confirmed yet");
+    if (!g_queryCb || g_uiInside || (std::this_thread::get_id() != g_queryThread))
+    { r.error = "This site was imported with commands that have not been confirmed yet."; return false; }
+    ServerQuery q;
+    q.careful = true;
+    q.mainInstruction = "Do you want to run the commands of this imported site?";
+    q.message = "Connecting to " + o.host + " runs the following. Continue only if you know what it does.\n";
+    for (const std::string & c : commands) q.message += "\n" + c;
+    q.buttons = { "Connect", "Cancel" }; q.cancelIndex = 1;
+    int answer;
+    { UiInside Inside; answer = g_queryCb(q); }
+    LogLine(std::string("  commands: ") + (answer == 0 ? "confirmed" : "refused"));
+    if (answer != 0) { r.cancelled = true; r.error = "The connection was cancelled."; return false; }
+  }
+  o.commandsUnseen = false;
+  return true;
+} }
+
+ConnectResult connect(const ConnectOptions & requested)
+{
+  ConnectOptions o = requested;
   LogLine("connect(" + o.user + "@" + o.host + ":" + std::to_string(o.port) + " proto=" + std::to_string((int)o.protocol) +
           " key=" + (o.keyFile.empty() ? "no" : "yes") + " agent=" + (!o.useAgent ? "off" : agent_exists() ? "yes" : "none") + (o.tunnel ? " tunnel=" + o.tunnelUser + "@" + o.tunnelHost + ":" + std::to_string(o.tunnelPort) : std::string()) +
           (o.proxyMethod ? " proxy=" + std::to_string(o.proxyMethod) + ":" + o.proxyHost + ":" + std::to_string(o.proxyPort) : std::string()) + ") ...");
   ENGINE_LOCK;
   ConnectResult r;
+  if (o.protocol == Protocol::S3 && o.s3Env) { o.user.clear(); o.password.clear(); o.s3Token.clear(); }
   if (o.host.empty()) { r.error = "Host name is empty."; LogLine("  connect: empty host"); return r; }   // engine produces a garbage message for an empty host
   if (o.tunnel && o.tunnelHost.empty()) { r.error = "SSH tunnel host name is empty."; return r; }
-  if (o.proxyMethod != 0 && o.proxyHost.empty()) { r.error = "Proxy host name is empty."; return r; }
+  if (o.proxyMethod != 0 && o.proxyMethod != 5 && o.proxyHost.empty()) { r.error = "Proxy host name is empty."; return r; }
+  if (o.proxyMethod == 5 && o.proxyLocalCommand.empty()) { r.error = "The local proxy command is empty."; return r; }
+  // (never past the proxy because it cannot be used)
+  if (o.proxyMethod > 3 && !o.tunnel && o.protocol != Protocol::Sftp && o.protocol != Protocol::Scp)
+  { r.error = "Telnet and local proxies are supported for SFTP and SCP only."; return r; }
+  if (!ConfirmCommands(o, r)) return r;
   const int before = g_active;
   try
   {
@@ -1036,7 +1148,7 @@ ConnectResult connect(const ConnectOptions & o)
     g_active = (int)g_sess.size() - 1;
     Sess * self = g_sess[g_active].get();   // stable: sessions are held by unique_ptr
     self->id = g_nextSessionId++;
-    self->label = o.user + "@" + o.host;
+    self->label = ((o.user.empty() && o.s3Env) ? s3EnvAccessKey(o.s3Profile) : o.user) + "@" + o.host;
     self->params.o = o;
     // Optional full SSH/SFTP protocol log (heavy — every packet). Off by default; set
     // WINSCP_SESSIONLOG=1 to capture <log dir>/freescp-session.log for diagnosing protocol issues.
@@ -1524,7 +1636,9 @@ void debugDropConnection()
 }
 std::string remoteCurrentDir() { ENGINE_LOCK; return remoteConnected() ? ToU8(g_terminal->CurrentDirectory) : std::string(); }
 
-std::vector<DirEntry> listRemoteDir(const std::string & utf8Path, std::string * error)
+bool remoteResolvesLinks() { ENGINE_LOCK; return !remoteConnected() || g_terminal->ResolvingSymlinks; }
+
+std::vector<DirEntry> listRemoteDir(const std::string & utf8Path, std::string * error, bool mayUseCache)
 {
   ENGINE_LOCK;
   std::vector<DirEntry> result;
@@ -1533,12 +1647,15 @@ std::vector<DirEntry> listRemoteDir(const std::string & utf8Path, std::string * 
   g_lastTransferError.clear();
   try
   {
+    TSessionData * data = g_terminal->SessionData;
+    const bool caches = data->CacheDirectories || data->CacheDirectoryChanges;
+    if (caches && AS().uploadsSeen != g_parallelUploads) { AS().uploadsSeen = g_parallelUploads; g_terminal->ClearCaches(); }
     if (!utf8Path.empty() && (FromU8(utf8Path) != g_terminal->CurrentDirectory))
     {
       g_terminal->ChangeDirectory(FromU8(utf8Path));
       g_terminal->ReadCurrentDirectory();
     }
-    g_terminal->ReadDirectory(false);
+    if (caches && !mayUseCache) g_terminal->ReloadDirectory(); else g_terminal->ReadDirectory(false);
     TRemoteFileList * Files = g_terminal->Files;
     if (Files != nullptr)
       for (int i = 0; i < Files->Count; i++)
@@ -1627,6 +1744,7 @@ int openParallelConnection(std::string * error)
     c->data.reset(new TSessionData(L""));
     const engine::ConnectOptions po = g_lastParams.o;   // includes a password typed at the login prompt
     ConfigureSessionData(c->data.get(), po, c->tempKeys);
+    NoCaches(c->data.get());
     PinVerifiedKeys(c->data.get(), g_lastParams);   // the server the user verified, no other
     ParConn * cp = c.get();
     c->term.reset(new TTerminal(c->data.get(), Configuration));
@@ -1662,6 +1780,7 @@ bool uploadVia(int handle, const std::string & localPathUtf8, const std::string 
   ParConn * c = poolGet(handle);
   if (!c || !c->term || !c->term->Active) { if (error) *error = "parallel connection invalid"; return false; }
   std::lock_guard<std::recursive_mutex> lk(c->mtx);
+  struct Wrote { ~Wrote() { ++g_parallelUploads; } } wrote;       // also when it failed half-way
   try
   {
     std::unique_ptr<TStrings> files(new TStringList());
@@ -1862,7 +1981,105 @@ bool remoteMakeDir(const std::string & nameUtf8, std::string * error)
   catch (...) { if (error) *error = g_lastTransferError.empty() ? "unknown error" : g_lastTransferError; return false; }
 }
 
-bool remoteDelete(const std::string & nameUtf8, std::string * error)
+std::vector<std::string> s3Profiles()
+{
+  ENGINE_LOCK;
+  std::vector<std::string> r;
+  try
+  {
+    EnsureEngineInited();
+    std::unique_ptr<TStrings> l(GetS3Profiles());
+    for (int i = 0; i < l->Count; i++) r.push_back(ToU8(l->Strings[i]));
+  }
+  catch (Exception & E) { LogLine("s3Profiles: " + ExceptionToU8(E)); }
+  catch (...) {}
+  return r;
+}
+
+std::string s3EnvAccessKey(const std::string & profile)
+{
+  ENGINE_LOCK;
+  try { EnsureEngineInited(); return ToU8(S3EnvUserName(FromU8(profile), nullptr, true)); }
+  catch (...) { return std::string(); }
+}
+
+std::string fullAlgorithmList(bool kex, const std::string & list)
+{
+  ENGINE_LOCK;
+  EnsureEngineInited();
+  std::unique_ptr<TSessionData> d(new TSessionData(L""));
+  if (!list.empty()) { if (kex) d->KexList = FromU8(list); else d->CipherList = FromU8(list); }
+  return ToU8(kex ? d->KexList : d->CipherList);
+}
+
+std::string localProxyCommand(const ConnectOptions & o, bool hidePassword)
+{
+  // as PuTTY's format_connection_setup_command
+  const struct { const char * name; std::string value; } patterns[] = {
+    { "host", o.tunnel ? o.tunnelHost : o.host }, { "port", std::to_string(o.tunnel ? o.tunnelPort : o.port) }, { "user", o.proxyUser },
+    { "pass", hidePassword ? "***" : o.proxyPassword }, { "proxyhost", o.proxyHost }, { "proxyport", std::to_string(o.proxyPort) } };
+  const std::string & c = o.proxyLocalCommand;
+  std::string r;
+  for (size_t i = 0; i < c.size(); )
+  {
+    if (c[i] == '%' && i + 1 < c.size())
+    {
+      if (c[i + 1] == '%') { r += '%'; i += 2; continue; }
+      bool found = false;
+      for (const auto & p : patterns)
+        if (strncasecmp(c.c_str() + i + 1, p.name, strlen(p.name)) == 0) { r += p.value; i += 1 + strlen(p.name); found = true; break; }
+      if (found) continue;
+    }
+    else if (c[i] == '\\' && i + 1 < c.size() && strchr("\\%rnt", c[i + 1]) != nullptr)
+    { const char e = c[i + 1]; r += (e == 'r') ? '\r' : (e == 'n') ? '\n' : (e == 't') ? '\t' : e; i += 2; continue; }
+    r += c[i++];
+  }
+  return r;
+}
+
+std::vector<std::string> siteCommands(const ConnectOptions & o)
+{
+  const ConnectOptions defaults;
+  std::vector<std::string> r;
+  if (o.proxyMethod == 5 && !o.proxyLocalCommand.empty()) r.push_back("On this computer (local proxy command): " + localProxyCommand(o, true));
+  if (o.proxyMethod == 4 && o.proxyTelnetCommand != defaults.proxyTelnetCommand) r.push_back("Sent to the proxy (Telnet command): " + o.proxyTelnetCommand);
+  if (!o.sftpServer.empty()) r.push_back("On the server (SFTP server): " + o.sftpServer);
+  if (!o.shell.empty()) r.push_back("On the server (shell): " + o.shell);
+  if (!o.returnVar.empty() && o.returnVar != "?" && o.returnVar != "status") r.push_back("On the server (return code variable): " + o.returnVar);
+  if (o.listingCommand != defaults.listingCommand && o.listingCommand != "ls -gla") r.push_back("On the server (listing command): " + o.listingCommand);
+  std::string line;
+  for (char ch : o.ftpPostLogin + "\n")
+    if (ch != '\n' && ch != '\r') line += ch;
+    else if (!line.empty()) { r.push_back("On the server (post login command): " + line); line.clear(); }
+  return r;
+}
+
+bool setSiteOption(SiteOptions & o, const std::string & key, const std::string & value)
+{
+  struct Setter
+  {
+    const std::string & key, & value; bool & found;
+    void operator()(const char * k, bool & v) const { if (key == k) { v = (value != "0"); found = true; } }
+    void operator()(const char * k, std::string & v) const { if (key == k) { v = value; found = true; } }
+    void operator()(const char * k, int & v, int min, int max) const { if (key == k) { v = std::max(min, std::min(max, atoi(value.c_str()))); found = true; } }
+  };
+  bool found = false;
+  eachSiteOption(o, Setter{ key, value, found });
+  return found;
+}
+
+const char * const kDefaultRecyclePath = "/tmp";   // WinSCP: SiteAdvanced.cpp, DefaultRecycleBinPath
+
+bool deleteRecycles(bool alternative)
+{
+  ENGINE_LOCK;
+  if (!remoteConnected()) return false;
+  TSessionData * d = g_terminal->SessionData;
+  return (d->DeleteToRecycleBin != alternative) && !d->RecycleBinPath.IsEmpty() &&
+         !UnixSamePath(g_terminal->CurrentDirectory, d->RecycleBinPath);     // what is in it already is deleted
+}
+
+bool remoteDelete(const std::string & nameUtf8, std::string * error, bool alternative)
 {
   LogLine("remoteDelete('" + nameUtf8 + "') ...");
   ENGINE_LOCK;
@@ -1875,9 +2092,12 @@ bool remoteDelete(const std::string & nameUtf8, std::string * error)
     g_lastTransferError.clear();
     // A directory's FullFileName ends in "/" (LEARNINGS 19h). S3 appends its own "/" to a directory
     // key, so "dir//" was sent and no directory could be deleted there.
-    g_terminal->DeleteFile(UnixExcludeTrailingBackslash(rf->FullFileName), rf, nullptr);
+    int params = alternative ? dfAlternative : 0;
+    g_userDeclined = false;
+    g_terminal->DeleteFile(UnixExcludeTrailingBackslash(rf->FullFileName), rf, &params);
     LogLine("  delete: DeleteFile returned");
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; LogLine("  delete: failed: " + g_lastTransferError); return false; }
+    if (g_userDeclined) { if (error) *error = "Not deleted."; return false; }
     LogLine("  delete: OK");
     return true;
   }
@@ -2460,6 +2680,7 @@ bool runRemoteCommand(const std::string & command, const std::vector<std::string
   try
   {
     g_lastTransferError.clear();
+    struct Forget { ~Forget() { try { if (g_terminal && g_terminal->Active) g_terminal->ClearCaches(); } catch (...) {} } } forget;   // it may change any directory
     const UnicodeString cmd = FromU8(command);
     TCaptureOutputEvent capture = [&output](const UnicodeString & Line, TCaptureOutputType Type)
     { if (Type == cotOutput || Type == cotError) output.push_back(ToU8(Line)); };
@@ -3518,7 +3739,10 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
   }
   if (d->ProxyMethod != ::pmNone)
   {
-    o.proxyMethod = (d->ProxyMethod == pmSocks4) ? 1 : (d->ProxyMethod == pmSocks5) ? 2 : (d->ProxyMethod == pmHTTP) ? 3 : 0;
+    o.proxyMethod = (d->ProxyMethod == pmSocks4) ? 1 : (d->ProxyMethod == pmSocks5) ? 2 : (d->ProxyMethod == pmHTTP) ? 3
+                  : (d->ProxyMethod == pmTelnet && ssh) ? 4 : (d->ProxyMethod == pmCmd && ssh) ? 5 : 0;
+    o.proxyTelnetCommand = ToU8(d->ProxyTelnetCommand);
+    if (o.proxyMethod == 5) o.proxyLocalCommand = ToU8(d->ProxyLocalCommand);
     if (o.proxyMethod == 0) warn("Its proxy type is not supported: the proxy was not imported.");
     else
     {
@@ -3526,6 +3750,7 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
       o.proxyPassword = secret([&] { return d->ProxyPassword; }, o.proxyUser + o.proxyHost);
     }
   }
+  if (d->FtpProxyLogonType != 0) warn("Its FTP proxy type is not supported: the proxy was not imported.");
   o.remoteDir = ToU8(d->RemoteDirectory);
   // a Windows path means nothing here
   if (const std::string l = ToU8(d->LocalDirectory); !l.empty() && l[0] == '/') o.localDir = l;
@@ -3534,6 +3759,48 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
   o.pingInterval = d->PingInterval;
   o.ftpPingType = (d->FtpPingType == fptOff) ? 0 : (d->FtpPingType == fptDirectoryListing) ? 2 : 1;
   o.ftpPingInterval = d->FtpPingInterval;
+  o.timeOffset = TimeToMinutes(d->TimeDifference);
+  o.timeOffsetAuto = d->TimeDifferenceAuto;
+  o.dstWin = (d->DSTMode == dstmWin);
+  o.ftpAccount = ToU8(d->FtpAccount); o.ftpPostLogin = ToU8(d->PostLoginCommands);
+  while (!o.ftpPostLogin.empty() && (o.ftpPostLogin.back() == '\n' || o.ftpPostLogin.back() == '\r')) o.ftpPostLogin.pop_back();
+  o.ftpListAll = FromAutoSwitch(d->FtpListAll); o.ftpMlsd = FromAutoSwitch(d->FtpUseMlsd);
+  o.ftpForcePasvIp = FromAutoSwitch(d->FtpForcePasvIp); o.ftpHost = FromAutoSwitch(d->FtpHost);
+  o.ipVersion = (d->AddressFamily == afIPv4) ? 1 : (d->AddressFamily == afIPv6) ? 2 : 0;
+  o.bufferOpt = (d->SendBuf > 0) && d->SshSimple;
+  if (o.protocol == Protocol::S3)
+  {
+    o.s3Region = ToU8(d->S3DefaultRegion); o.s3VirtualHost = (d->S3UrlStyle == s3usVirtualHost); o.s3RequesterPays = d->S3RequesterPays;
+    o.s3Env = d->S3CredentialsEnv; o.s3Profile = ToU8(d->S3Profile); o.s3Token = ToU8(d->S3SessionToken);
+    if (!d->S3RoleArn.IsEmpty()) warn("Its role ARN is not supported and was not imported.");
+  }
+  o.compression = d->Compression;
+  {
+    std::unique_ptr<TSessionData> Defaults(new TSessionData(L""));
+    if (d->CipherList != Defaults->CipherList) o.cipherList = ToU8(d->CipherList);
+    if (d->KexList != Defaults->KexList) o.kexList = ToU8(d->KexList);
+  }
+  o.rekeyMinutes = d->RekeyTime; o.rekeyData = ToU8(d->RekeyData);
+  o.sftpServer = ToU8(d->SftpServer); o.sftpMaxVersion = d->SFTPMaxVersion; o.posixRename = d->UsePosixRename;
+  o.scpFallback = (d->FSProtocol == fsSFTP);
+  o.sftpRealPath = FromAutoSwitch(d->SFTPRealPath);
+  o.sftpBugSymlink = FromAutoSwitch(d->SFTPBug[sbSymlink]); o.sftpBugSignedTs = FromAutoSwitch(d->SFTPBug[sbSignedTS]);
+  o.shell = ToU8(d->Shell); o.returnVar = ToU8(d->ReturnVar); o.listingCommand = ToU8(d->ListingCommand);
+  o.clearAliases = d->ClearAliases; o.clearNationalVars = d->UnsetNationalVars; o.ignoreLsWarnings = d->IgnoreLsWarnings;
+  o.lsFullTime = (d->SCPLsFullTime != asOff); o.scp1 = d->Scp1Compatibility; o.lookupGroups = FromAutoSwitch(d->LookupUserGroups);
+  o.proxyLocalhost = d->ProxyLocalhost; o.proxyDns = FromAutoSwitch(d->ProxyDNS);
+  o.rememberDir = d->UpdateDirectories; o.syncBrowsing = d->SynchronizeBrowsing;
+  o.cacheDirs = d->CacheDirectories; o.cacheDirChanges = d->CacheDirectoryChanges; o.cachePermanent = d->PreserveDirectoryChanges;
+  o.resolveLinks = d->ResolveSymlinks; o.followLinks = d->FollowDirectorySymlinks;
+  o.recycleDeleted = d->DeleteToRecycleBin; o.recycleOverwritten = d->OverwrittenToRecycleBin;
+  o.recyclePath = ToU8(d->RecycleBinPath);
+  // WinSCP deletes for good when the box is ticked and the path is empty: importing it as "/tmp" is the safe reading
+  if (!winScp)     // what the other program says nothing about: as a new site here, not as one of WinSCP
+  {
+    const ConnectOptions ours;
+    o.rememberDir = ours.rememberDir; o.cacheDirs = ours.cacheDirs; o.cacheDirChanges = ours.cacheDirChanges; o.cachePermanent = ours.cachePermanent;
+    o.scpFallback = ours.scpFallback; o.s3VirtualHost = ours.s3VirtualHost;
+  }
   const unsigned int c = static_cast<unsigned int>(d->Color) & 0xFFFFFF;     // TColor is 0xBBGGRR
   o.color = static_cast<int>(((c & 0xFF) << 16) | (c & 0xFF00) | (c >> 16));
   o.note = ToU8(d->Note);
@@ -3568,9 +3835,16 @@ std::vector<ImportedSite> PuttySites(const std::string & dir)
     o.useAgent = num("TryAgent", 1) != 0;
     o.agentForward = num("AgentFwd", 0) != 0;
     const int proxy = num("ProxyMethod", 0);
-    if (proxy >= 1 && proxy <= 3)
-    { o.proxyMethod = proxy; o.proxyHost = v["ProxyHost"]; o.proxyPort = num("ProxyPort", 80); o.proxyUser = v["ProxyUsername"]; o.proxyPassword = v["ProxyPassword"]; }
+    if (proxy >= 1 && proxy <= 5)
+    {
+      if (proxy == 4 && !v["ProxyTelnetCommand"].empty()) o.proxyTelnetCommand = v["ProxyTelnetCommand"];
+      if (proxy == 5) o.proxyLocalCommand = v["ProxyTelnetCommand"];
+      if (const int dns = num("ProxyDNS", 1); dns != 1) o.proxyDns = (dns == 2) ? 1 : 2;          // 0 = no, 1 = auto, 2 = yes
+      o.proxyLocalhost = num("ProxyLocalhost", 0) != 0;
+      o.proxyMethod = proxy; o.proxyHost = v["ProxyHost"]; o.proxyPort = num("ProxyPort", 80); o.proxyUser = v["ProxyUsername"]; o.proxyPassword = v["ProxyPassword"]; }
     else if (proxy != 0) s.warning += std::string(s.warning.empty() ? "" : "\n") + "Its proxy type is not supported: the proxy was not imported.";
+    o.compression = num("Compression", 0) != 0;
+    if (const int family = num("AddressFamily", 0); family == 1 || family == 2) o.ipVersion = family;
     if (const int secs = num("PingIntervalSecs", 0) + 60 * num("PingInterval", 0); secs > 0) { o.pingType = 1; o.pingInterval = std::min(3600, secs); }
     r.push_back(s);
   }
@@ -3626,6 +3900,13 @@ std::vector<ImportedSite> importSites(SiteSource source, const std::string & fil
   }
   catch (Exception & E) { r.clear(); Error = FromU8(ExceptionToU8(E)); }
   catch (...) { r.clear(); Error = L"The sites could not be read."; }
+  for (ImportedSite & s : r)
+    if (const std::vector<std::string> commands = siteCommands(s.o); !commands.empty())
+    {
+      s.o.commandsUnseen = true;
+      s.warning += std::string(s.warning.empty() ? "" : "\n") + "It runs commands when it connects (you are asked before the first time):";
+      for (const std::string & c : commands) s.warning += "\n  " + c;
+    }
   std::sort(r.begin(), r.end(), [](const ImportedSite & a, const ImportedSite & b) { return a.name < b.name; });
   if (error) *error = r.empty() ? ToU8(RemoveMainInstructionsTag(Error)) : std::string();
   return r;

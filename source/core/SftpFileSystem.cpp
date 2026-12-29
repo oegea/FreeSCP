@@ -687,14 +687,20 @@ public:
     {
       if (Flags & SSH_FILEXFER_ATTR_ACMODTIME)
       {
+#ifndef _WIN32
+        // long has 64 bits here: a time before 1970 was shown as one after 2038 (UPSTREAM-PATCHES.md)
+        typedef int TSignedTime;
+#else
+        typedef signed long TSignedTime;
+#endif
         File->LastAccess = UnixToDateTime(
           SignedTS ?
-            static_cast<__int64>(static_cast<signed long>(GetCardinal())) :
+            static_cast<__int64>(static_cast<TSignedTime>(GetCardinal())) :
             static_cast<__int64>(GetCardinal()),
           DSTMode);
         File->Modification = UnixToDateTime(
           SignedTS ?
-            static_cast<__int64>(static_cast<signed long>(GetCardinal())) :
+            static_cast<__int64>(static_cast<TSignedTime>(GetCardinal())) :
             static_cast<__int64>(GetCardinal()),
           DSTMode);
       }
@@ -5177,6 +5183,16 @@ int __fastcall TSFTPFileSystem::SFTPOpenRemote(void * AOpenParams, void * /*Para
   int OpenType;
   bool Success = false;
   bool ConfirmOverwriting;
+
+#ifndef _WIN32
+  // With "Preserve overwritten remote files to recycle bin", the partial file to be resumed was taken for an overwritten
+  // one: it went to the bin, and the rest of the transfer into a new, empty file - the result lacked its beginning
+  // (UPSTREAM-PATCHES.md)
+  if (OpenParams->Resuming)
+  {
+    OpenParams->DontRecycle = true;
+  }
+#endif
 
   do
   {

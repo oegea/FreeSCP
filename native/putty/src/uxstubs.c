@@ -41,13 +41,6 @@ bool BinarySink_put_wc_to_mb(BinarySink *bs, int codepage, const wchar_t *wcstr,
     return true;
 }
 
-/* No platform-specific proxy/subprocess: fall through to a normal direct connection. */
-Socket *platform_new_connection(SockAddr *addr, const char *hostname, int port,
-                                bool privport, bool oobinline, bool nodelay, bool keepalive,
-                                Plug *plug, Conf *conf, Interactor *itr)
-{ (void)addr; (void)hostname; (void)port; (void)privport; (void)oobinline; (void)nodelay;
-  (void)keepalive; (void)plug; (void)conf; (void)itr; return NULL; }
-
 /* GSSAPI disabled: report no libraries. */
 #include "ssh\gss.h"
 ssh_gss_liblist *ssh_gss_setup(struct Conf *conf, void *unused)

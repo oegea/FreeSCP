@@ -8,7 +8,8 @@
 //
 // Options:  host= port= user= pass= proto=sftp|scp|ftp|dav|s3  key=<file>  tls=0|1|implicit
 //           passive=0|1  tunnel=host:port:user:pass  tunnelkey=<file>
-//           proxy=socks4|socks5|http:host:port[:user:pass]
+//           proxy=socks4|socks5|http|telnet|local:host:port[:user:pass]
+//           x.<key>=<value>   (an option of Advanced Site Settings: engine::eachSiteOption)
 //           answers=a|b|c   (queue of answers for authentication prompts; unset = no prompt callback)
 //           log=<file> loglevel= logsensitive= logappend= logmax= logkeep= logxml=   (Preferences > Logging)
 //           reopen=<ms>     (Preferences > Endurance: keep reconnecting for; default unlimited)
@@ -94,6 +95,9 @@ int main(int argc, char ** argv)
     o.pingType = o.ftpPingType = std::atoi(arg(p, 0).c_str());
     o.pingInterval = o.ftpPingInterval = std::atoi(arg(p, 1, "30").c_str());
   }
+  for (const auto & kv : opt)
+    if (kv.first.compare(0, 2, "x.") == 0 && !engine::setSiteOption(o, kv.first.substr(2), kv.second)) { std::fprintf(stderr, "no site option %s\n", kv.first.c_str()); return 3; }
+  o.s3Token = opt["s3token"];                                           // s3token=<session token>
   if (opt.count("forward")) o.agentForward = (opt["forward"] != "0");  // forward=1: agent forwarding
   if (opt.count("log") || opt.count("logxml"))       // log=<file> loglevel=-1..2 logsensitive=1 logappend=0 logmax=<bytes> logkeep=<n> logxml=<file>
   {
@@ -116,7 +120,7 @@ int main(int argc, char ** argv)
   if (opt.count("proxy"))
   {
     auto p = split(opt["proxy"], ':');
-    o.proxyMethod = arg(p, 0) == "socks4" ? 1 : arg(p, 0) == "socks5" ? 2 : 3;
+    o.proxyMethod = arg(p, 0) == "socks4" ? 1 : arg(p, 0) == "socks5" ? 2 : arg(p, 0) == "telnet" ? 4 : arg(p, 0) == "local" ? 5 : 3;
     o.proxyHost = arg(p, 1); o.proxyPort = std::atoi(arg(p, 2, "0").c_str());
     o.proxyUser = arg(p, 3); o.proxyPassword = arg(p, 4);
   }
@@ -141,13 +145,14 @@ int main(int argc, char ** argv)
   // "Accept" / "Yes"; Cancel for a changed key)
   // noquery=1: no one to ask (as a headless run): an unknown server is refused
   if (opt["noquery"] != "1") engine::setQueryCallback([](const engine::ServerQuery & q) -> int {
-    int chosen = (q.changed && q.cancelIndex >= 0) ? q.cancelIndex : (q.buttons.empty() ? -1 : 0);
+    int chosen = ((q.changed || q.careful) && q.cancelIndex >= 0) ? q.cancelIndex : (q.buttons.empty() ? -1 : 0);
     if (const char * want = std::getenv("WINSCP_QUERY_ANSWER"))
     {
       chosen = q.cancelIndex;
       for (size_t i = 0; i < q.buttons.size(); i++) if (strcasecmp(q.buttons[i].c_str(), want) == 0) chosen = (int)i;
     }
     std::string bl; for (const std::string & b : q.buttons) bl += (bl.empty() ? "" : "|") + b;
+    if (q.careful) std::printf("COMMANDS %s\n", q.message.c_str());
     std::printf("CONFIRM %s%.60s... [%s] -> %s\n", q.changed ? "CHANGED " : "", q.mainInstruction.c_str(), bl.c_str(),
                 chosen >= 0 ? q.buttons[chosen].c_str() : "(none)");
     return chosen;
@@ -191,9 +196,9 @@ int main(int argc, char ** argv)
     std::vector<std::string> a = split(c, '|');
     const std::string & cmd = a[0];
     std::string err; bool ok = true;
-    if (cmd == "ls")
+    if (cmd == "ls" || cmd == "lsc")   // lsc: going to that directory in a panel (the site's directory cache may answer)
     {
-      auto list = engine::listRemoteDir(arg(a, 1), &err);
+      auto list = engine::listRemoteDir(arg(a, 1), &err, cmd == "lsc");
       ok = err.empty();
       std::printf("LS %s : %zu entries\n", engine::remoteCurrentDir().c_str(), list.size());
       for (const auto & e : list)
@@ -299,10 +304,12 @@ int main(int argc, char ** argv)
       ok = rr.ok; err = rr.error;
       std::printf("RECONNECT ok=%d cwd=%s sessions=%d active=%d\n", rr.ok ? 1 : 0, rr.currentDir.c_str(), engine::sessionCount(), engine::activeSession());
     }
+    else if (cmd == "touchhost") { std::FILE * f = std::fopen(arg(a, 1).c_str(), "w"); ok = (f != nullptr); if (f) { std::fputs("x", f); std::fclose(f); } }   // a file somebody else makes meanwhile
     else if (cmd == "sleep") std::this_thread::sleep_for(std::chrono::seconds(std::atoi(arg(a, 1, "1").c_str())));
     else if (cmd == "mkdir") ok = engine::remoteMakeDir(arg(a, 1), &err);
     else if (cmd == "rename") { engine::listRemoteDir(std::string()); ok = engine::remoteRename(arg(a, 1), arg(a, 2), &err); }   // rename|old|new
     else if (cmd == "rm") { engine::listRemoteDir(std::string()); ok = engine::remoteDelete(arg(a, 1), &err); }
+    else if (cmd == "rmalt") { engine::listRemoteDir(std::string()); std::printf("RECYCLES %d/%d\n", engine::deleteRecycles(), engine::deleteRecycles(true)); ok = engine::remoteDelete(arg(a, 1), &err, true); }
     else if (cmd == "lsl")   // lsl[|dir] : long listing (rights, owner, group, link target) of the directory
     {
       auto list = engine::listRemoteDir(arg(a, 1), &err);

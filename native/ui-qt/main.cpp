@@ -377,6 +377,7 @@ int main(int argc, char ** argv)
   static QString connHost, connUser; static int connPort = 22; static bool connSsh = false;  // for Open Terminal
   left->onHome  = [&] { left->navigate(u8(engine::homeDir())); };
   right->onHome = [&] { right->navigate(right->isRemote() ? remoteHome : u8(engine::homeDir())); };
+  // Whether it is on belongs to the tab when its site says so (Advanced > Directories), else to the window.
   // Synchronized browsing: entering/leaving a dir in one panel mirrors to the other.
   left->onEnterDir  = [&](const QString & n) { if (actSync->isChecked()) right->enterSubdir(n); };
   left->onLeaveDir  = [&] { if (actSync->isChecked()) right->upOne(); };
@@ -680,6 +681,7 @@ int main(int argc, char ** argv)
       }
       if (!r.ok && cw.cancelled()) r.cancelled = true;
     }
+    if (r.ok && o.commandsUnseen && !o.siteName.empty()) confirmSiteCommands(u8(o.siteName), o);     // the user has said yes to them
     const QString shots = qEnvironmentVariable("WINSCP_DIALOG_SHOTS");
     if (!shots.isEmpty()) cw.grab().save(shots + "/connecting.png");
     gConnectWindow = nullptr;
@@ -1389,10 +1391,26 @@ int main(int argc, char ** argv)
   static QHash<int, QString> tabLook, homes;   // by session: the icon set, the home directory on the server
   // What a tab is besides its session (engine::sessionIdAt): the panels' directories while another tab is
   // shown, the name it was given ("" = the site's name or user@host) and its color.
-  struct TabInfo { QString remote, local, name; int color = 0; };
+  struct TabInfo { QString remote, local, name; int color = 0; bool ownSync = false, sync = false; };
   static QHash<int, TabInfo> tabInfo;
   static int curId = 0;                       // the session of the tab shown (tabs can be moved)
   auto tabId = [&](int i) { return tabBar->tabData(i).toInt(); };
+  // Synchronize Browsing: of the tab, if its site has it set; else of the window, as it was switched by hand
+  static bool windowSync = false, showingSync = false;
+  QObject::connect(actSync, &QAction::toggled, [&](bool on) {
+    if (showingSync) return;
+    if (tabInfo.contains(curId) && tabInfo[curId].ownSync) tabInfo[curId].sync = on; else windowSync = on; });
+  auto showSync = [&] {
+    const TabInfo t = tabInfo.value(curId);
+    showingSync = true; actSync->setChecked(t.ownSync ? t.sync : windowSync); showingSync = false; };
+  // "Remember last used directory" (WinSCP: when the session is closed): the directories of tab `i` go to its site
+  auto rememberDirs = [&](int i) {
+    if (i < 0 || i >= tabBar->count() || engine::sessionDormant(i)) return;
+    const engine::ConnectOptions o = engine::sessionOptions(i);
+    if (!o.rememberDir || o.siteName.empty()) return;
+    const TabInfo t = tabInfo.value(tabId(i));
+    rememberSiteDirectories(u8(o.siteName), t.remote, t.local, t.ownSync ? t.sync : windowSync);
+  };
   auto keepPaths = [&] {                      // the panels are about to show another tab
     if (curTab >= 0 && curTab < tabBar->count() && right->isRemote()) { TabInfo & t = tabInfo[tabId(curTab)]; t.remote = right->path(); t.local = left->path(); }
   };
@@ -1438,6 +1456,7 @@ int main(int argc, char ** argv)
     const int id = engine::sessionIdAt(engine::sessionCount() - 1);
     TabInfo t; t.name = !name.isEmpty() ? name : u8(o.siteName); t.color = o.color;
     t.remote = u8(o.remoteDir); t.local = u8(o.localDir);
+    t.ownSync = t.sync = o.syncBrowsing;
     tabInfo[id] = t;
     const bool was = tabSwitching; tabSwitching = true;
     const int i = tabBar->addTab(u8(o.user) + "@" + u8(o.host));
@@ -1451,7 +1470,7 @@ int main(int argc, char ** argv)
     const int i = addTab(o, QString());
     tabSwitching = true; tabBar->setCurrentIndex(i); tabSwitching = false;
     curTab = i; curId = tabId(i);
-    keepPaths(); updateTabs();
+    keepPaths(); showSync(); updateTabs();
   };
   // What the window knows of the active session's server (Open Terminal, Home Directory...)
   auto takeSession = [&] {
@@ -1524,6 +1543,7 @@ int main(int argc, char ** argv)
     PresetHold hold(autoSelectPreset);
     engine::switchSession(i);
     curTab = i; curId = tabId(i);
+    showSync();
     const TabInfo st = tabInfo.value(curId);
     takeSession();
     right->setRemote(u8(engine::sessionLabel(i)));
@@ -1594,6 +1614,7 @@ int main(int argc, char ** argv)
     const int id = engine::sessionIdAt(i);
     if (!mayEndTransfers(id)) return;
     keepPaths();                              // of the tab shown, which may be another one
+    rememberDirs(i);
     tabSwitching = true;
     engine::closeSession(i);
     tabBar->removeTab(i);
@@ -1606,7 +1627,7 @@ int main(int argc, char ** argv)
       return;
     }
     if (tabBar->count() == 0) {
-      curTab = -1; curId = 0; left->setTint(0); right->setTint(0);
+      curTab = -1; curId = 0; showSync(); left->setTint(0); right->setTint(0);
       right->setLocal(); right->navigate(u8(engine::homeDir()));
       actDisconnect->setEnabled(false); window.setWindowTitle("FreeSCP");
       readSessionStatus(); refreshPanelRoles();
@@ -1772,7 +1793,7 @@ int main(int argc, char ** argv)
   };
   auto doDisconnectSession = [&] {
     if (busy() || curTab < 0 || engine::sessionDormant() || !mayEndTransfers(curId)) return;
-    keepPaths();
+    keepPaths(); rememberDirs(curTab);
     engine::disconnectSession();
     lostTabs.remove(curId);
     right->showNothing(tabInfo.value(curId).remote);
@@ -1789,10 +1810,10 @@ int main(int argc, char ** argv)
     engine::ConnectOptions o = currentAsSite();
     const QString from = savedSiteNames().contains(u8(o.siteName)) ? u8(o.siteName) : QString();
     QString name = !from.isEmpty() ? from : tabName(curTab).replace('/', '_');
-    const bool any = !o.password.empty() || !o.proxyPassword.empty() || !o.tunnelPassword.empty();
+    const bool any = !o.password.empty() || !o.proxyPassword.empty() || !o.tunnelPassword.empty() || !o.s3Token.empty();
     bool savePassword = true;
     if (!askSiteName(&window, from, name, any ? &savePassword : nullptr)) return;
-    if (!savePassword) { o.password.clear(); o.proxyPassword.clear(); o.tunnelPassword.clear(); }
+    if (!savePassword) { o.password.clear(); o.proxyPassword.clear(); o.tunnelPassword.clear(); o.s3Token.clear(); }
     if (!saveSite(name, o)) { appMessage(&window, "Save session as site", "The site was not saved: its password could not be stored (master password / keychain)."); return; }
     engine::setSiteName(s8(name));
     tabInfo[curId].name = name; updateTabs();
@@ -1855,6 +1876,11 @@ int main(int argc, char ** argv)
     tg.host = s8(connHost); tg.user = s8(connUser); tg.port = connPort; tg.key = s8(key);
     tg.tunnel = connOpts.tunnel; tg.tunnelHost = connOpts.tunnelHost; tg.tunnelUser = connOpts.tunnelUser;
     tg.agentForward = connOpts.useAgent && connOpts.agentForward; tg.tunnelPort = connOpts.tunnelPort; tg.tunnelKey = s8(tunnelKey);
+    tg.compression = connOpts.compression;
+    tg.ipVersion = connOpts.ipVersion == 1 ? 4 : connOpts.ipVersion == 2 ? 6 : 0;
+    // (WinSCP opens PuTTY, which has the proxies built in)
+    if (connOpts.proxyMethod == 5 && !connOpts.tunnel) tg.proxyCommand = engine::localProxyCommand(connOpts, false);
+    else if (connOpts.proxyMethod != 0) log("Open Terminal: the site's proxy is not used by ssh.");
     const QString sshCmd = u8(terminallogic::sshCommand(tg));
     if (sshCmd.isEmpty())   // a name that would be an ssh option or a shell command (the site may not be the user's own)
     {
@@ -1889,8 +1915,10 @@ int main(int argc, char ** argv)
       if (QStandardPaths::findExecutable(term).size())
       { QProcess::startDetached(term, term == "gnome-terminal" ? QStringList{ "--", "bash", script.fileName() } : QStringList{ "-e", "bash", script.fileName() }); break; }
 #endif
-    log("Opened terminal: " + sshCmd);
-    window.statusBar()->showMessage("Opened terminal: " + sshCmd);
+    if (!tg.proxyCommand.empty()) tg.proxyCommand = engine::localProxyCommand(connOpts, true);   // no password in the log
+    const QString shown = u8(terminallogic::sshCommand(tg));
+    log("Opened terminal: " + shown);
+    window.statusBar()->showMessage("Opened terminal: " + shown);
   };
 
   // the default transfer settings (scripted runs; users have Preferences > Transfer)
@@ -2079,26 +2107,33 @@ int main(int argc, char ** argv)
     active->refresh();
     window.statusBar()->showMessage(ok ? "Renamed to " + nn : "Rename failed — " + u8(err));
   };
-  auto doDelete = [&] {
+  // `alternative` (Shift+Delete, WinSCP): past the remote recycle bin when the site uses it
+  auto deleteFiles = [&](bool alternative) {
     if (busy()) return;
     QStringList sel = active->operandItems();
     if (sel.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
-    if (gConfirmDelete && appMessage(&window, "Delete", sel.size() == 1 ? QString("Are you sure you want to delete file '%1'?").arg(sel.first())
-                                                                   : QString("Are you sure you want to delete %1 selected files?").arg(sel.size()),
+    alternative = alternative && active->isRemote();
+    const bool recycle = active->isRemote() && engine::deleteRecycles(alternative);
+    const QString question = sel.size() == 1
+      ? QString(recycle ? "Are you sure you want to move file '%1' to recycle bin?" : "Are you sure you want to delete file '%1'?").arg(sel.first())
+      : QString(recycle ? "Are you sure you want to move %1 selected files to recycle bin?" : "Are you sure you want to delete %1 selected files?").arg(sel.size());
+    if (gConfirmDelete && appMessage(&window, "Delete", question,
                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
     engine::logLine("[ui] doDelete: " + std::to_string(sel.size()) + " item(s) remote=" + (active->isRemote() ? "1" : "0") + " in '" + s8(active->path()) + "'");
     int ok = 0; std::string err, lastErr;
     QElapsedTimer clock; clock.start();
     for (const QString & f : sel) {
-      bool r = active->isRemote() ? engine::remoteDelete(s8(f), &err) : engine::localDelete(s8(active->path()), s8(f), &err);
+      bool r = active->isRemote() ? engine::remoteDelete(s8(f), &err, alternative) : engine::localDelete(s8(active->path()), s8(f), &err);
       if (r) ++ok; else lastErr = err;
     }
     engine::logLine("[ui] doDelete done: " + std::to_string(ok) + "/" + std::to_string(sel.size()) + (lastErr.empty() ? "" : (" lastErr=" + lastErr)));
     active->refresh();
-    window.statusBar()->showMessage(QString("Deleted %1/%2 item(s)").arg(ok).arg(sel.size()));
+    window.statusBar()->showMessage(QString(recycle ? "Moved %1/%2 item(s) to recycle bin" : "Deleted %1/%2 item(s)").arg(ok).arg(sel.size()));
     operationComplete(clock.elapsed());
-    if (ok < sel.size()) appMessage(&window, "Delete", "Some items could not be deleted:\n" + u8(lastErr));
+    if (ok < sel.size()) appMessage(&window, "Delete", (recycle ? "Some items could not be moved to the recycle bin, they were not deleted:\n"
+                                                                : "Some items could not be deleted:\n") + u8(lastErr));
   };
+  auto doDelete = [&] { deleteFiles(false); };
   // Properties (F9) of the selected entries: permissions, and on servers that allow it owner and group.
   auto doProps = [&] {
     if (active->isRemote() && busy()) return;
@@ -3312,6 +3347,7 @@ int main(int argc, char ** argv)
   shortcut(Qt::Key_F7, doMkdir);
   shortcut(Qt::Key_F8, doDelete);
   shortcut(QKeySequence::Delete, doDelete);
+  for (int k : { int(Qt::Key_F8), int(Qt::Key_Delete) }) shortcut(QKeySequence(Qt::SHIFT | k), [&] { deleteFiles(true); });
   shortcut(Qt::Key_F9, doProps);
   shortcut(Qt::Key_F10, doQuit);
   // toggle the session log
@@ -3408,6 +3444,8 @@ int main(int argc, char ** argv)
     const bool automatic = st.value("workspace/auto", false).toBool() && tabBar->count() > 0 && !gTransferRunning.load();
     if (automatic) { st.setValue("workspace/autoName", workspaceName()); storeWorkspace(workspaceName()); }
     st.setValue("workspace/openAtStart", automatic);
+    keepPaths();
+    for (int i = 0; i < tabBar->count(); ++i) rememberDirs(i);
     return true;
   };
   window.installEventFilter(closeGuard);
@@ -3452,7 +3490,7 @@ int main(int argc, char ** argv)
     if (t.size() >= 3) { o.tunnel = true; o.tunnelHost = s8(t[0]); o.tunnelPort = t[1].toInt(); o.tunnelUser = s8(t[2]);
                          o.tunnelPassword = s8(t.value(3)); o.tunnelKeyFile = s8(t.value(4)); }
     QStringList x = qEnvironmentVariable("WINSCP_AC_PROXY").split(':', Qt::SkipEmptyParts);
-    if (x.size() >= 3) { o.proxyMethod = x[0]=="socks4" ? 1 : x[0]=="socks5" ? 2 : 3; o.proxyHost = s8(x[1]); o.proxyPort = x[2].toInt();
+    if (x.size() >= 3) { o.proxyMethod = x[0]=="socks4" ? 1 : x[0]=="socks5" ? 2 : x[0]=="telnet" ? 4 : 3; o.proxyHost = s8(x[1]); o.proxyPort = x[2].toInt();
                          o.proxyUser = s8(x.value(3)); o.proxyPassword = s8(x.value(4)); }
     if (!qEnvironmentVariableIsEmpty("WINSCP_AC_TLS")) { o.tls = true; o.ftpExplicitTls = qEnvironmentVariable("WINSCP_AC_TLS") != "implicit"; }
     if (qEnvironmentVariable("WINSCP_AC_PASSIVE") == "0") o.ftpPassive = false;
@@ -3719,9 +3757,9 @@ int main(int argc, char ** argv)
     pn->refresh();
     fprintf(stdout, "[mkdir] %s %s\n", ok ? "ok" : "FAILED", err.c_str()); fflush(stdout);
   };
-  uiCmd["delete"] = [&](const QStringList & a) {      // delete|right : F8 on the selection, confirmed
+  uiCmd["delete"] = [&](const QStringList & a) {      // delete|right[|alt][|ask] : F8 (alt: Shift+F8) on the selection, confirmed (ask: only the question)
     side(a.value(0))->onActivated();
-    const bool confirm = gConfirmDelete; gConfirmDelete = false; doDelete(); gConfirmDelete = confirm;
+    const bool confirm = gConfirmDelete; gConfirmDelete = a.contains("ask"); deleteFiles(a.contains("alt")); gConfirmDelete = confirm;
   };
   uiCmd["icons"] = [&](const QStringList & a) {       // icons|file.png : every own icon on one sheet, for review
     const QStringList names = appIconNames();
@@ -3845,9 +3883,24 @@ int main(int argc, char ** argv)
     engine::ConnectOptions o; o.host = s8(p.value(0)); o.port = p.value(1).toInt(); o.user = s8(p.value(2)); o.password = s8(p.mid(3).join(':'));
     o.proxyPassword = s8(a.value(2)); o.tunnelPassword = s8(a.value(3));
     o.keyFile = s8(a.value(4)); o.remoteDir = s8(a.value(5)); o.localDir = s8(a.value(6));
-    if (a.value(7) == "scp") o.protocol = engine::Protocol::Scp;
+    if (a.value(7) == "scp") o.protocol = engine::Protocol::Scp; else if (a.value(7) == "ftp") o.protocol = engine::Protocol::Ftp;
+    else if (a.value(7) == "dav") o.protocol = engine::Protocol::WebDav; else if (a.value(7) == "s3") o.protocol = engine::Protocol::S3;
     const bool ok = saveSite(a.value(0), o);
     fprintf(stdout, "[savesite] %s ok=%d\n", a.value(0).toUtf8().constData(), ok ? 1 : 0); fflush(stdout);
+  };
+  uiCmd["siteopts"] = [&](const QStringList & a) {    // siteopts|<name>[|key=value...] : what of Advanced Site Settings differs from the defaults (first set some)
+    engine::ConnectOptions o; bool ok = loadSite(a.value(0), o);
+    if (ok && a.size() > 1)
+    {
+      QMap<QString, QString> set; for (const QString & kv : a.mid(1)) set[kv.section('=', 0, 0)] = kv.section('=', 1);
+      std::string bad; for (auto i = set.constBegin(); i != set.constEnd(); ++i) if (!engine::setSiteOption(o, s8(i.key()), s8(i.value()))) bad += s8(i.key()) + " ";
+      if (!bad.empty()) fprintf(stdout, "[siteopts] unknown: %s\n", bad.c_str());
+      ok = saveSite(a.value(0), o) && loadSite(a.value(0), o);
+    }
+    QStringList l; const QMap<QString, QVariant> m = changedSiteOptions(o);
+    if (!o.s3Token.empty()) l << "s3Token=" + u8(o.s3Token);
+    for (auto i = m.constBegin(); i != m.constEnd(); ++i) l << i.key() + "=" + i.value().toString().replace('\n', "\\n");
+    fprintf(stdout, "[siteopts] %s ok=%d %s\n", a.value(0).toUtf8().constData(), ok ? 1 : 0, l.join(" ").toUtf8().constData()); fflush(stdout);
   };
   uiCmd["renamesite"] = [&](const QStringList & a) {  // renamesite|<old>|<new> : as Login > Manage > Rename
     const bool ok = renameSite(a.value(0), a.value(1));
@@ -3915,6 +3968,10 @@ int main(int argc, char ** argv)
     fprintf(stdout, "[queue] %s %s\n", a.value(0).toUtf8().constData(), x && x->isEnabled() ? "pressed" : "disabled"); fflush(stdout);
     if (x && x->isEnabled()) x->click();
   };
+  uiCmd["enter"] = [&](const QStringList & a) { side(a.value(0))->onActivated(); side(a.value(0))->testActivate(a.value(1)); };   // enter|right|<name>
+  uiCmd["paths"] = [&](const QStringList & a) {         // paths[|0|1] : where the panels are (first switch Synchronize Browsing)
+    if (!a.isEmpty()) actSync->setChecked(a[0] == "1");
+    fprintf(stdout, "[paths] left=<%s> right=<%s> sync=%d\n", left->path().toUtf8().constData(), right->path().toUtf8().constData(), actSync->isChecked() ? 1 : 0); fflush(stdout); };
   uiCmd["whichpanel"] = [&](const QStringList &) {      // the active one, and the one with the keyboard
     QWidget * f = window.focusWidget();
     fprintf(stdout, "[whichpanel] active=%s keyboard=%s\n", active == left ? "left" : "right", f == left->view() ? "left" : f == right->view() ? "right" : "none"); fflush(stdout); };

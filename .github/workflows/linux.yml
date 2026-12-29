@@ -196,7 +196,7 @@ jobs:
           - { name: queue,      suite: features,    sections: "queue custom security selection" }
           - { name: panels,     suite: features,    sections: "panels editor editors terminal keychain" }
           - { name: sites,      suite: features,    sections: "sites update dragout" }
-          - { name: presets,    suite: features,    sections: "presets" }
+          - { name: presets,    suite: features,    sections: "presets advanced" }
           - { name: transfers,  suite: features,    sections: "xfer gui agent" }
           - { name: sessions,   suite: features,    sections: "conn tunnel resume hostkey" }
           - { name: content,    suite: adversarial, sections: "content" }

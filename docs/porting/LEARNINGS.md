@@ -737,6 +737,12 @@ delegate themselves (`dragout::collect`); that Finder does it has to be checked 
 nobody does for ours: the view must be sent the release of the button (else `QApplication::mouseButtons()` says "pressed" for ever and
 the queue stops refreshing the panels), and the pasteboard needs the type `com.trolltech.qt.MimeTypeName`, or Qt's views do not see the drag.
 
+**n. Docker on macOS: the servers see this side's changes up to a second late.** A file deleted on the Mac still "exists" for the server
+(14 of 15 times at once, 7 of 15 after half a second, never after one second: `native/scripts/e2e/mountlag.py`), and can then neither be
+replaced nor deleted: "Error deleting file", "Could not create file". A check that prepares a server directory from outside waits two seconds
+on macOS before the application looks at it. On Linux there is no delay. Two runs at once were the other cause of such failures: the
+sections take turns now (`turn` in `e2e-features.sh`).
+
 ## 26. Light and dark at run time, log files (2026-12-29)
 
 - **A widget with a style sheet keeps the palette it was first drawn with, and so does everything inside of it.** `QApplication::setPalette()`

@@ -187,11 +187,13 @@ public:
   void enterSubdir(const QString & name)
   {
     for (const auto & e : FEntries)
-      if (e.isDir && !e.isParent && u8(e.name) == name) { navigate(u8(engine::joinPath(s8(FPath), e.name))); return; }
+      if ((e.isDir || (FRemote && e.isLink && !engine::remoteResolvesLinks())) && !e.isParent && u8(e.name) == name) { navigate(u8(engine::joinPath(s8(FPath), e.name))); return; }
   }
   void upOne() { navigate(u8(engine::parentDir(s8(FPath)))); }
 
   //--- directory tree (lazy, click-to-navigate) ---
+  // Test hook: a double click on that entry.
+  void testActivate(const QString & name) { for (int i = 0; i < (int)FEntries.size(); ++i) if (u8(FEntries[i].name) == name) { activate(i); return; } }
   // Test hook: what dropping these files on `folder` does.
   void testMark(const QString & folder) { markDropFolder(folder); }
   void testDrop(FilePanel * src, const QString & folder) { if (onDropFiles) onDropFiles(src, src->selectedItems(), folder); }
@@ -227,7 +229,7 @@ public:
   QStringList subdirsOf(const QString & path) {
     QStringList dirs;
     if (FRemote && gTransferRunning.load()) return dirs;   // don't disturb the session mid-transfer
-    auto entries = FRemote ? engine::listRemoteDir(s8(path)) : engine::listLocalDir(s8(path));
+    auto entries = FRemote ? engine::listRemoteDir(s8(path), nullptr, true) : engine::listLocalDir(s8(path));
     for (const auto & e : entries) if (e.isDir && !e.isParent && (gShowHidden || e.name.empty() || e.name[0] != '.')) dirs << u8(e.name);
     if (FRemote && path != FPath) engine::listRemoteDir(s8(FPath));  // restore session CWD + the panel's listing
     return dirs;
@@ -564,7 +566,7 @@ public:
       if (FHistory.isEmpty() || FHistory.last() != path) { FHistory.append(path); FHistIdx = FHistory.size() - 1; }
     }
     std::string listError;
-    std::vector<engine::DirEntry> entries = FRemote ? engine::listRemoteDir(s8(path), &listError) : engine::listLocalDir(s8(path));
+    std::vector<engine::DirEntry> entries = FRemote ? engine::listRemoteDir(s8(path), &listError, path != FPath) : engine::listLocalDir(s8(path));
     if (!FRemote && !QFileInfo(path).isDir()) listError = s8(QString("Directory \"%1\" does not exist or cannot be read.").arg(path));
     if (!listError.empty())
     {
@@ -1025,7 +1027,8 @@ private:
   {
     if (row < 0 || row >= static_cast<int>(FEntries.size())) return;
     const auto & e = FEntries[static_cast<size_t>(row)];
-    if (!e.isDir) { if (onFileOpen) onFileOpen(); return; }
+    // a link of a session that does not resolve links may be a directory: try, as WinSCP
+    if (!e.isDir && !(FRemote && e.isLink && !engine::remoteResolvesLinks())) { if (onFileOpen) onFileOpen(); return; }
     if (e.isParent) { goUp(); }
     else { QString nm = u8(e.name); const QString before = FPath; navigate(u8(engine::joinPath(s8(FPath), e.name))); if (FPath != before && onEnterDir) onEnterDir(nm); }
   }

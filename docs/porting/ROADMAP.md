@@ -66,22 +66,22 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   Not there: "existing files only", minimising to the tray, beep on change.
 
 ## Auth / connection (fidelity gaps)
-- ⬜ **Time zone offset / DST mode** per site (SCP needs it only for servers whose `ls` has no
-  `--full-time`; FTP servers without MLSD
-  need it for files across a DST change).
-- 🟡 Proxy: SOCKS4/5 + HTTP done; Telnet / local-command proxies and "proxy localhost too" not exposed.
+- ✅ Time zone offset / DST mode per site.
+- 🟡 Proxy: SOCKS4/5, HTTP, Telnet and local command (SSH) done. Not there: the FTP proxy types (`USER %user@%host`...), Autodetect; Open Terminal
+  uses the local command only, not the other proxies.
 - 🟡 **ssh-agent**: done (keys of the running agent through `SSH_AUTH_SOCK`, per-site switch, socket setting,
   a `.pub` file picks one key). Agent forwarding per site. Not there: choosing among the agent's keys in a list.
 - ⬜ GSSAPI/Kerberos (engine has it stubbed: NO_GSSAPI).
-- ⬜ S3: region/endpoint/session-token/path-style UI; ACLs.
+- 🟡 S3: region, URL style, session token, requester pays, credentials from the AWS environment done. Not there: role ARN, permissions (ACLs) in
+  Properties - the servers of the tests have neither.
 - 🟡 **Master password**: done, opt-in (Preferences > Security). Without it the passwords are kept in the Keychain (macOS) or the
   desktop's keyring (Linux, Secret Service) by default, one item per site. Not there: "remember the master password"; making a
   keyring on a Linux desktop that has none; tested with GNOME Keyring and KeePassXC, not with KWallet.
 
 ## Compared with WinSCP's screenshots (2026-12-29): settings and buttons still missing
-- ⬜ **Advanced Site Settings**: recycle bin, encryption, SFTP, shell, key exchange, bugs; IPv4 / IPv6; time zone; "Remember last used
-  directory", synchronized browsing per site, directory cache and symbolic link options; keyboard-interactive options, certificate, agent
-  forwarding, GSSAPI; proxy: Telnet / local command, localhost, DNS at the proxy; local tunnel port.
+- 🟡 **Advanced Site Settings**: still missing are the pages Encryption, TLS/SSL, WebDAV and Bugs (SSH); keyboard-interactive options,
+  certificate, "Bypass authentication"; single-DES; local tunnel port; VMS options; FTP proxy types. Left out on purpose: GSSAPI (not in the
+  port), PuTTY terminal settings.
 - 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Not there: window, languages, drag & drop, network, integration,
   storage. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty

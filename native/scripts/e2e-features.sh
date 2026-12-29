@@ -57,6 +57,7 @@
 #            browsing and queueing more meanwhile; tunnels, keys, a cut connection, closing with transfers left
 #   dragout  remote files and directories dragged to other applications (what the drop writes, without a mouse),
 #            the Dock icon / launcher entry and the notification when the queue is empty (none is really shown)
+#   advanced the options of Advanced Site Settings, each by its effect: recycle bin, times (DST, zone offset), ...
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -71,7 +72,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites update presets prefs}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets prefs}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -2923,7 +2924,9 @@ if want presets; then
       # (only the newer file of the same name is in the way of "newer"; the others would be overwritten)
       [ $c = newer ] || rm -f "$T/old.txt" "$T/d/old.txt"
       chmod -R 777 "$h/mv"
-      [ $dir = up ] || sleep 2               # what is made on this side of the mount is seen by the server a moment later
+      # What is made or deleted on this side of the mount is seen by the server a moment later (Docker on macOS): a target file
+      # deleted just now is still "there" for it, and cannot be replaced ("Error deleting file").
+      [ "$(uname)" != Darwin ] || sleep 2
       case $c in newer) set='newer=1';; hidden) set='hidden=exclude';; empty) set='emptydirs=exclude';; esac
       gui WINSCP_AUTOCONNECT=$ac "WINSCP_PROMPT_ANSWERS=pw-secret|246810" WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="setxfer|$set;nav|left|$LS;nav|right|$r/mv;selectall|$from;move|$from;waitidle;queueprint;refresh|$from;print|$from;setxfer|defaults=1"
       case $c in newer) one=old.txt;; hidden) one=.hid;; empty) one=emp;; esac
@@ -3039,6 +3042,12 @@ if want prefs; then
     logcase httpproxy winscp123,ppass host=$IP port=2223 user=winscp pass=winscp123 proxy=http:127.0.0.1:13129:puser:ppass
   else skip "logging through a proxy: no non-localhost address"; fi
   [ "${E2E_HAVE_KBDINT:-0}" = 1 ] && logcase twofa pw-secret,246810 port=2231 user=twofa pass=pw-secret "answers=pw-secret|246810"
+  # the password can be part of a proxy's command
+  python3 "$(dirname "$0")/e2e/proxy.py" telnet 2196 "$LD/telnet.txt" > /dev/null 2>&1 & TPID=$!; sleep 1
+  logcase telnetproxy winscp123,ppass-s3c $SSH proxy=telnet:127.0.0.1:2196:puser:ppass-s3c x.proxyLocalhost=1 "x.proxyTelnetCommand=connect %host %port as %user with %pass\\n"
+  kill $TPID; wait $TPID 2>/dev/null
+  logcase localproxy winscp123,ppass-s3c $SSH proxy=local:127.0.0.1:1:puser:ppass-s3c x.proxyLocalhost=1 "x.proxyLocalCommand=nc %host %port # %pass"
+  logcase ftpaccount winscp123 $FTP x.ftpAccount=acc-s3cret
   run $SSH pass=not-the-one log="$LD/wrong.log" loglevel=2 -- ls
   chk "a password that is refused is not in it either" "[ $RC -eq 1 ] && [ -s $LD/wrong.log ] && $LS $LD/wrong.log not-the-one"
 
@@ -3214,6 +3223,407 @@ if want prefs; then
 fi
 
 turn
+
+#==============================================================================================
+if want advanced; then
+  # Every option is checked by what it does, not only by being stored: a line of the bridge can override it unseen.
+  # Files are never removed from this side and made again under the same name: Docker's shared directory is
+  # a second behind, and the server then sees the former one.
+  A="$DATA/sshhome/e2e-adv"; AF="$DATA/ftphome/e2e-adv"; AD="$DATA/davdata/data/e2e-adv"; L="$W/adv"
+  rm -rf "$A" "$AF" "$AD" "$L"; mkdir -p "$A" "$AF" "$AD" "$L"; chmod 777 "$A" "$AF" "$AD"
+  C1() { cat "$1" 2>/dev/null; }                             # content of the only file a pattern matches
+  SH="$W/shots"; GO="$W/gui.out"
+  export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
+  # advset <new site> <from site> <field=value;...> : through the real dialog
+  advset() { gui WINSCP_LOGIN_SELECT_SITE="$2" WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_DIALOG_SET="$3" WINSCP_DIALOG_ACCEPT=advanced WINSCP_LOGIN_SAVE_AS="$1" WINSCP_UITEST="login;siteopts|$1"; }
+
+  echo "== advanced: recycle bin - deleted files"
+  for e in "sftp|$SSH|/config/e2e-adv|$A" "scp|$SSH proto=scp|/config/e2e-adv|$A" "ftp|$FTP|/home/winscp/e2e-adv|$AF" "dav|$DAV|/e2e-adv|$AD"; do
+    IFS='|' read -r n opts R H <<< "$e"
+    mkdir -p "$H/$n/src/sub" "$H/$n/bin"; echo A > "$H/$n/src/a.txt"; echo B > "$H/$n/src/noext"; echo D > "$H/$n/src/sub/d.txt"; echo K > "$H/$n/src/keep.txt"; chmod -R a+rwX "$H/$n"; sleep 1
+    run $opts x.recycleDeleted=1 "x.recyclePath=$R/$n/bin" -- "ls|$R/$n/src" "rm|a.txt" "rm|noext" "rm|sub" "ls|$R/$n/src"; sleep 1
+    chk "$n: a file, one without extension and a directory with its content are in the bin, with date and time" \
+        "[ $RC -eq 0 ] && [ ! -e $H/$n/src/a.txt ] && [ ! -e $H/$n/src/sub ] && [ \"\$(C1 $H/$n/bin/a-20*-*.txt)\" = A ] && [ \"\$(C1 $H/$n/bin/noext-20*)\" = B ] && [ \"\$(C1 $H/$n/bin/sub-20*/d.txt)\" = D ]"
+    run $opts x.recycleDeleted=1 "x.recyclePath=$R/$n/no-such-bin" -- "ls|$R/$n/src" "rm|keep.txt" "ls|$R/$n/src"
+    chk "$n: the bin does not exist: an error, and nothing is deleted" "[ $RC -eq 2 ] && has 'FAIL rm|keep.txt : .*no-such-bin' && has ' keep.txt ' && [ \"\$(C1 $H/$n/src/keep.txt)\" = K ]"
+    run $opts x.recycleDeleted=1 "x.recyclePath=$R/$n/bin" -- "ls|$R/$n/src" "rmalt|keep.txt" "ls|$R/$n/bin"; sleep 1
+    chk "$n: the alternative (Shift+Delete) deletes for good" "[ $RC -eq 0 ] && has 'RECYCLES 1/0' && [ ! -e $H/$n/src/keep.txt ] && ! has ' keep-20'"
+    X="$(sed -n 's/^  - .* \(a-20[^ ]*\) .*/\1/p' "$OUT")"
+    run $opts x.recycleDeleted=1 "x.recyclePath=$R/$n/bin" -- "ls|$R/$n/bin" "rm|$X" "ls|$R/$n/bin"
+    chk "$n: deleting in the bin really deletes" "[ -n '$X' ] && [ $RC -eq 0 ] && [ \$(grep -ac \" $X \" $OUT) = 1 ]"
+  done
+  run $SSH x.recycleDeleted=1 -- "ls|/config/e2e-adv" "mkdir|plain" "ls|/config/e2e-adv/sftp" "rm|bin" "ls|/config/e2e-adv/sftp"
+  chk "sftp: the default path /tmp on another file system: the server cannot move it there, it is not deleted" "[ $RC -eq 2 ] && has \"FAIL rm|bin : .*to '/tmp/bin-\" && has ' bin '"
+  mkdir -p "$DATA/s3data/x" 2>/dev/null
+  echo S > "$L/s3a.txt"
+  run $S3 x.recycleDeleted=1 x.recyclePath=/testbucket/e2e-bin -- "put|$L/s3a.txt|/testbucket" "ls|/testbucket" "rm|s3a.txt" "ls|/testbucket" "ls|/testbucket/e2e-bin"
+  chk "s3: moved to a directory of the bucket" "[ $RC -eq 0 ] && has ' s3a-20' && [ \$(grep -ac ' s3a.txt ' $OUT) = 1 ]"
+  run $S3 x.recycleDeleted=1 x.recyclePath=/no-such-bucket-e2e/bin -- "put|$L/s3a.txt|/testbucket" "ls|/testbucket" "rm|s3a.txt" "ls|/testbucket"
+  chk "s3: a bucket that does not exist: an error, and nothing is deleted" "[ $RC -eq 2 ] && [ \$(grep -ac ' s3a.txt ' $OUT) = 2 ]"
+
+  mkdir -p "$A/same/"{1,2,3,bin}; for i in 1 2 3; do echo "n$i" > "$A/same/$i/index.html"; done; mkdir -p "$L/empty"; sleep 1
+  run $SSH x.recycleDeleted=1 x.recyclePath=/config/e2e-adv/same/bin -- "sync|$L/empty|/config/e2e-adv/same/1|up|delete" "sync|$L/empty|/config/e2e-adv/same/2|up|delete" "sync|$L/empty|/config/e2e-adv/same/3|up|delete"; sleep 1
+  chk "Synchronize with delete uses the bin; three files of one name within a second do not replace each other" "[ $RC -eq 0 ] && [ \"\$(cat $A/same/bin/index*.html | sort | tr -d '\n')\" = n1n2n3 ] && [ ! -e $A/same/1/index.html ]"
+  mkdir -p "$A/nobin"; echo x > "$A/nobin/extra.txt"; sleep 1
+  run $SSH x.recycleDeleted=1 x.recyclePath=/config/e2e-adv/none -- "sync|$L/empty|/config/e2e-adv/nobin|up|delete"
+  chk "Synchronize with delete, the bin cannot be used: an error, nothing deleted" "[ $RC -eq 2 ] && [ -f $A/nobin/extra.txt ]"
+  mkdir -p "$A/off"; echo x > "$A/off/f.txt"; sleep 1
+  run $SSH x.recyclePath=/config/e2e-adv/same/bin -- "ls|/config/e2e-adv/off" "rm|f.txt" "ls|/config/e2e-adv/same/bin"
+  chk "without the option a file is deleted, as always" "[ $RC -eq 0 ] && ! has ' f-20'"
+
+  echo "== advanced: recycle bin - overwritten files (SFTP)"
+  echo NEW > "$L/a.txt"; head -c 400000 /dev/urandom > "$L/big.bin"
+  over() { mkdir -p "$A/$1/bin"; echo OLD > "$A/$1/a.txt"; echo OLDBIG > "$A/$1/big.bin"; sleep 1; }       # (the big one goes through a .filepart)
+  for how in put parallel qput; do
+    over "o-$how"
+    run $SSH x.recycleOverwritten=1 x.recyclePath=/config/e2e-adv/o-$how/bin -- "$how|$L/a.txt|/config/e2e-adv/o-$how" "$how|$L/big.bin|/config/e2e-adv/o-$how" qwait qlist; sleep 1
+    chk "$how: the new files are there, the former ones in the bin" \
+        "[ $RC -eq 0 ] && ! has ' failed ' && cmp -s $L/a.txt $A/o-$how/a.txt && cmp -s $L/big.bin $A/o-$how/big.bin && [ \"\$(C1 $A/o-$how/bin/a-20*.txt)\" = OLD ] && [ \"\$(C1 $A/o-$how/bin/big-20*.bin)\" = OLDBIG ]"
+    over "x-$how"
+    run $SSH x.recycleOverwritten=1 x.recyclePath=/config/e2e-adv/none -- "$how|$L/a.txt|/config/e2e-adv/x-$how" "$how|$L/big.bin|/config/e2e-adv/x-$how" qwait qlist; sleep 1
+    chk "$how: the bin cannot be used: an error for each, and the former files are untouched" \
+        "[ \$(grep -ac 'Error moving file' $OUT) = 2 ] && [ \"\$(C1 $A/x-$how/a.txt)\" = OLD ] && [ \"\$(C1 $A/x-$how/big.bin)\" = OLDBIG ]"
+  done
+  run $SSH x.recycleOverwritten=1 x.recyclePath=/config/e2e-adv/o-put/bin -- "put|$L/big.bin|/config/e2e-adv/x-put"; sleep 1
+  chk "the partial file left there is resumed, not taken for an overwritten one (the result lacked its beginning)" "[ $RC -eq 0 ] && cmp -s $L/big.bin $A/x-put/big.bin"
+
+  echo "== advanced: daylight saving time and time zone offset"
+  echo s > "$L/s.txt"; echo w > "$L/w.txt"; TZ=UTC touch -t 202607151234.56 "$L/s.txt"; TZ=UTC touch -t 202601151234.56 "$L/w.txt"
+  mkdir -p "$L/tz"; cp -p "$L/s.txt" "$L/w.txt" "$L/tz/"
+  tzof() { python3 -c "import os,sys; print(int(os.stat(sys.argv[1]).st_mtime))" "$1"; }
+  for p in sftp scp; do for m in 0 1; do
+    mkdir -p "$A/dst-$p$m" "$L/dl-$p$m"; sleep 1; R="/config/e2e-adv/dst-$p$m"
+    TZ=Europe/Madrid run $SSH proto=$p x.dstWin=$m -- "put|$L/s.txt|$R" "put|$L/w.txt|$R" "ls|$R" "sync|$L/tz|$R|both|dry" "get|$R/s.txt|$L/dl-$p$m" "get|$R/w.txt|$L/dl-$p$m"; sleep 1
+    chk "$p, dstWin=$m: listing, Synchronize and the time after a round trip agree; the server's time in summer differs by $m h" \
+        "[ $RC -eq 0 ] && has 's.txt  .Jul 15 14:34:56' && has 'w.txt  .Jan 15 13:34:56' && has 'SYNC 0 ' && [ \$(tzof $L/dl-$p$m/s.txt) = \$(tzof $L/s.txt) ] && [ \$(tzof $L/dl-$p$m/w.txt) = \$(tzof $L/w.txt) ] && [ \$((\$(tzof $A/dst-$p$m/s.txt) - \$(tzof $L/s.txt))) = $((m*3600)) ] && [ \$(tzof $A/dst-$p$m/w.txt) = \$(tzof $L/w.txt) ]"
+  done; done
+  mkdir -p "$AF/tz"; chmod 777 "$AF/tz"; echo t > "$AF/tz/t.txt"
+  DAY="$(python3 -c 'import time; print(time.strftime("%Y%m%d", time.gmtime(time.time() - 9 * 86400)))')"; TZ=UTC touch -t "${DAY}0130.00" "$AF/tz/t.txt"; sleep 1
+  ftpt() { TZ=Etc/GMT-5 run $FTP "$@" -- "ls|/home/winscp/e2e-adv/tz"; sed -n 's/.* t.txt  .\(.*\)\] .*/\1/p' "$OUT"; }
+  T1="$(ftpt)"; T2="$(ftpt x.ftpMlsd=2 x.timeOffsetAuto=0)"; T3="$(ftpt x.ftpMlsd=2 x.timeOffsetAuto=0 x.timeOffset=300)"; T4="$(ftpt x.ftpMlsd=2 x.timeOffsetAuto=0 x.timeOffset=-90)"
+  chk "FTP: detected ($T1), the server's own time ($T2), with an offset of 5 h ($T3) and of -1:30 ($T4)" "[ \"\${T1##* }\" = 6:30 ] && [ \"\${T2##* }\" = 1:30 ] && [ \"\${T3##* }\" = 6:30 ] && [ \"\${T4##* }\" = 0:00 ]"
+  mkdir -p "$L/ftz"; cp "$AF/tz/t.txt" "$L/ftz/"; TZ=UTC touch -t "${DAY}0130.00" "$L/ftz/t.txt"
+  TZ=Etc/GMT-5 run $FTP x.ftpMlsd=2 x.timeOffsetAuto=0 x.timeOffset=300 -- "sync|$L/ftz|/home/winscp/e2e-adv/tz|both|dry"; O1="$(grep -a '^SYNC' "$OUT")"
+  TZ=Etc/GMT-5 run $FTP x.ftpMlsd=2 x.timeOffsetAuto=0 -- "sync|$L/ftz|/home/winscp/e2e-adv/tz|both|dry"; O2="$(grep -a '^SYNC' "$OUT")"
+  chk "FTP: Synchronize goes by the same times (right offset: $O1; none: $O2)" "[ '$O1' = 'SYNC 0 change(s)' ] && [ '$O2' = 'SYNC 1 change(s)' ]"
+
+  echo "== advanced: the dialog (Environment, Recycle bin)"
+  gui WINSCP_UITEST="savesite|v0|127.0.0.1:2223:winscp:winscp123;savesite|f0|127.0.0.1:21:winscp:winscp123||||||ftp;savesite|c0|127.0.0.1:2223:winscp:winscp123||||||scp;siteopts|v0"
+  chk "a site without any of these options has none stored" "ghas '^\[siteopts\] v0 ok=1 \$'"
+  advset v1 v0 "advanced.eol=0"; chk "opening the dialog and pressing OK changes none of them" "ghas '^\[siteopts\] v1 ok=1 \$'"
+  advset v2 v0 "advanced.recycleDeleted=1;advanced.recycleOverwritten=1;advanced.recyclePath=/config/e2e-adv/gbin;advanced.dstWin=1"
+  chk "recycle bin and daylight saving time are stored" "ghas 'v2 ok=1 dstWin=true recycleDeleted=true recycleOverwritten=true recyclePath=/config/e2e-adv/gbin\$'"
+  advset v3 v0 "advanced.recycleDeleted=1;advanced.recyclePath=bin"; chk "a bin that is not a full path is refused" "ghas 'full path of the remote recycle bin' && ghas '^\[siteopts\] v3 ok=1 \$'"
+  advset c1 c0 "advanced.timeOffsetHours=-3;advanced.timeOffsetMinutes=-30"; chk "SCP: a time zone offset is stored in minutes" "ghas 'c1 ok=1 timeOffset=-210\$'"
+  advset f1 f0 "advanced.ftpMlsd=2;advanced.timeOffsetAuto=0;advanced.timeOffsetHours=2"; chk "FTP: MLSD off, no detection, an offset" "ghas 'f1 ok=1 ftpMlsd=2 timeOffset=120 timeOffsetAuto=false\$'"
+  mkdir -p "$A/g" "$A/gbin"; echo G > "$A/g/g.txt"; echo G2 > "$A/g/h.txt"; echo G3 > "$A/g/i.txt"; sleep 1
+  gui WINSCP_UITEST="connectsite|v2;nav|right|/config/e2e-adv/g;select|right|g.txt;delete|right|ask;delete|right|ask|alt;delete|right;select|right|h.txt;delete|right|alt;nav|right|/config/e2e-adv/gbin;select|right|g-*.txt;delete|right|ask"; sleep 1
+  chk "the question says what happens: to the recycle bin, or deleted (Shift+Delete, and in the bin itself)" "ghas \"move file 'g.txt' to recycle bin\" && ghas \"delete file 'g.txt'\" && ghas \"delete file 'g-20\""
+  chk "and that is what happens" "[ \"\$(C1 $A/gbin/g-20*.txt)\" = G ] && [ ! -e $A/g/g.txt ] && [ ! -e $A/g/h.txt ] && ! ls $A/gbin/h-* >/dev/null 2>&1"
+  gui WINSCP_UITEST="siteopts|v2|recyclePath=/nope;connectsite|v2;nav|right|/config/e2e-adv/g;select|right|i.txt;delete|right"
+  chk "a bin that does not work: said so, and the file is still there" "ghas 'they were not deleted' && [ -f $A/g/i.txt ]"
+  echo "== advanced: directories - caches"
+  grepn() { grep -ac -- "$1" "$2"; }
+  export WINSCP_SESSIONLOG=1
+  mkdir -p "$A/ca/one" "$A/ca/two"; echo 1 > "$A/ca/one/first.txt"; echo p > "$L/p1.txt"; echo p > "$L/p2.txt"; echo p > "$L/p3.txt"; sleep 1
+  R=/config/e2e-adv/ca; H="$A/ca/one/meanwhile.txt"
+  run $SSH -- "lsc|$R/one" "lsc|$R/two" "touchhost|$H" "sleep|2" "lsc|$R/one"; rm -f "$H"
+  chk "no cache unless the site has it: what appeared meanwhile is shown" "[ $RC -eq 0 ] && has ' meanwhile.txt '"
+  H="$A/ca/one/mean2.txt"
+  for p in sftp scp; do
+    H="$A/ca/one/mean-$p.txt"
+    run $SSH proto=$p x.cacheDirs=1 -- "lsc|$R/one" "lsc|$R/two" "touchhost|$H" "sleep|2" "lsc|$R/one" "cc|true" "lsc|$R/two" "lsc|$R/one"
+    chk "$p, visited directories cached: shown as it was, and again from the server after a remote command" "[ \$(grepn ' mean-$p.txt ' $OUT) = 1 ]"
+    H="$A/ca/one/mear-$p.txt"
+    run $SSH proto=$p x.cacheDirs=1 -- "lsc|$R/one" "lsc|$R/two" "touchhost|$H" "sleep|2" "lsc|$R/one" "sleep|1" "ls|$R/one"
+    chk "$p: Refresh reads it again" "[ \$(grepn ' mear-$p.txt ' $OUT) = 1 ]"
+  done
+  run $SSH x.cacheDirs=1 x.cacheDirChanges=1 -- "lsc|$R/one" "lsc|$R/two" "put|$L/p1.txt|$R/one" "lsc|$R/one" "lsc|$R/two" "parallel|$L/p2.txt|$R/one" "lsc|$R/one" "lsc|$R/two" "qput|$L/p3.txt|$R/one" qwait "lsc|$R/one" "rename|p1.txt|q1.txt" "lsc|$R/two" "lsc|$R/one"
+  chk "our own uploads (also of parallel connections and of the queue) and renames are never hidden by the cache" \
+      "[ $RC -eq 0 ] && [ \$(grepn ' p1.txt ' $OUT) = 3 ] && [ \$(grepn ' p2.txt ' $OUT) = 3 ] && [ \$(grepn ' p3.txt ' $OUT) = 2 ] && [ \$(grepn ' q1.txt ' $OUT) = 1 ]"
+  : > "$LOG"; run $SSH x.cacheDirChanges=1 x.cachePermanent=1 -- "lsc|$R" "lsc|$R/one" "lsc|$R" "lsc|$R/one"; N1=$(grepn 'Cached directory change via' "$LOG")
+  : > "$LOG"; run $SSH x.cacheDirChanges=1 x.cachePermanent=1 -- "lsc|$R/one"; N2=$(grepn 'Cached directory change via' "$LOG")
+  : > "$LOG"; run $SSH x.cacheDirChanges=1 -- "lsc|$R/one"; N3=$(grepn 'Cached directory change via' "$LOG")
+  : > "$LOG"; run $SSH -- "lsc|$R" "lsc|$R/one" "lsc|$R" "lsc|$R/one"; N4=$(grepn 'Cached directory change via' "$LOG")
+  chk "directory changes are remembered ($N1), in the next session only with the permanent cache ($N2, without $N3), and not at all by default ($N4)" "[ $N1 -ge 1 ] && [ $N2 = 1 ] && [ $N3 = 0 ] && [ $N4 = 0 ]"
+  run $SSH x.cacheDirs=1 x.cacheDirChanges=1 x.cachePermanent=1 -- "ls|$R/gone" ; mkdir -p "$A/ca/gone"; sleep 1
+  run $SSH x.cacheDirChanges=1 x.cachePermanent=1 -- "ls|$R/gone" "ls|$R"; rm -rf "$A/ca/gone"; sleep 2
+  run $SSH x.cacheDirChanges=1 x.cachePermanent=1 -- "ls|$R/gone" "ls|$R/one"
+  chk "a remembered directory that is gone is an error, not an empty directory" "[ $RC -eq 2 ] && has 'FAIL ls|$R/gone' && has 'OK   ls|$R/one'"
+
+  echo "== advanced: directories - symbolic links"
+  mkdir -p "$A/ln/dir" "$A/ln/target"; echo inside > "$A/ln/target/inside.txt"; ln -s ../target "$A/ln/dir/todir"; ln -s ../target/inside.txt "$A/ln/dir/tofile"; echo plain > "$A/ln/dir/plain.txt"; sleep 1
+  mkdir -p "$AF/ln/target" "$AF/ln/dir"; echo inside > "$AF/ln/target/inside.txt"; echo plain > "$AF/ln/dir/plain.txt"; ln -s ../target "$AF/ln/dir/todir"; chmod -R a+rwX "$AF/ln"
+  R=/config/e2e-adv/ln
+  for p in sftp scp; do
+    run $SSH proto=$p -- "ls|$R/dir";                   chk "$p: links are resolved: the one to a directory is a directory" "has '^  d .* todir ' && has '^  - .* tofile '"
+    run $SSH proto=$p x.resolveLinks=0 -- "ls|$R/dir" "ls|$R/dir/todir";  chk "$p: not resolved: both are just links; it can be entered" "has '^  - .* todir ' && has ' inside.txt '"
+  done
+  for e in "sftp|$SSH|/config/e2e-adv/ln|$A/ln" "ftp|$FTP|/home/winscp/e2e-adv/ln|$AF/ln" "scp|$SSH proto=scp|/config/e2e-adv/ln|$A/ln"; do
+    IFS='|' read -r n opts R H <<< "$e"
+    mkdir -p "$L/nf-$n" "$L/fo-$n"
+    run $opts -- "ls|$R" "get|$R/dir|$L/nf-$n"; run $opts x.followLinks=1 -- "ls|$R" "get|$R/dir|$L/fo-$n"
+    # (with SCP the server's scp -r always goes into them)
+    chk "$n: a directory is downloaded without what is behind its links to directories, with \"Follow\" with it" "{ [ $n = scp ] || [ ! -e $L/nf-$n/dir/todir/inside.txt ]; } && [ -f $L/nf-$n/dir/plain.txt ] && [ \"\$(C1 $L/fo-$n/dir/todir/inside.txt)\" = inside ]"
+    mkdir -p "$H/del-$n"; chmod 777 "$H/del-$n"; ln -s ../target "$H/del-$n/todir"; ln -s target "$H/lone-$n"; sleep 1
+    run $opts x.followLinks=1 -- "ls|$R" "rm|del-$n" "ls|$R" "rm|lone-$n"; sleep 1
+    chk "$n: deleting with \"Follow\" removes the links, never what they point to" "[ $RC -eq 0 ] && [ ! -e $H/del-$n ] && [ ! -L $H/lone-$n ] && [ \"\$(C1 $H/target/inside.txt)\" = inside ]"
+  done
+  mkdir -p "$A/ln/mirror"; ln -s ../target "$A/ln/mirror/todir"; sleep 1
+  run $SSH x.followLinks=1 -- "sync|$L/empty|/config/e2e-adv/ln/mirror|up|delete"; sleep 1
+  chk "Synchronize with delete and \"Follow\" neither" "[ \"\$(C1 $A/ln/target/inside.txt)\" = inside ]"
+  unset WINSCP_SESSIONLOG
+
+  echo "== advanced: directories - the interface"
+  advset d1 v0 "advanced.rememberDir=1;advanced.cacheDirs=1;advanced.cacheDirChanges=1;advanced.cachePermanent=1;advanced.resolveLinks=0;advanced.followLinks=1;advanced.syncBrowsing=1"
+  chk "the page stores all of them" "ghas 'd1 ok=1 cacheDirChanges=true cacheDirs=true cachePermanent=true followLinks=true rememberDir=true resolveLinks=false syncBrowsing=true\$'"
+  advset d2 v0 "advanced.rememberDir=1"; advset d3 v0 "advanced.resolveLinks=0"
+  mkdir -p "$L/br/sub/deep" "$A/br/sub/deep"; sleep 1
+  gui WINSCP_UITEST="connectsite|d2;nav|right|/config/e2e-adv/br/sub;nav|left|$L/br;tabdo|close|0;siteinfo|d2;connectsite|d2;paths;nav|right|/config/e2e-adv/ca;closewindow"
+  chk "Remember last used directory: closing the tab stores where the panels were, the next session starts there" "ghas 'd2 ok=1 .*remotedir=</config/e2e-adv/br/sub> localdir=<$L/br>' && ghas 'left=<$L/br> right=</config/e2e-adv/br/sub>'"
+  gui WINSCP_UITEST="siteinfo|d2;siteinfo|v0"; chk "closing the window too" "ghas 'd2 ok=1 .*pass=<winscp123>.*remotedir=</config/e2e-adv/ca>'"
+  gui WINSCP_UITEST="connectsite|v0;nav|right|/config/e2e-adv/br;tabdo|close|0;siteinfo|v0"; chk "without the option the site stays as it is" "ghas 'v0 ok=1 .*remotedir=<> localdir=<>'"
+  gui WINSCP_UITEST="siteopts|d1|rememberDir=0;connectsite|d1;nav|right|/config/e2e-adv/br;nav|left|$L/br;paths;enter|right|sub;paths;connectsite|v0;nav|right|/config/e2e-adv/br;nav|left|$L/br;paths;enter|right|sub;paths;tab|0;paths"
+  chk "Synchronize browsing of the site: the other panel follows; it is off in the tab of another site, and on again back in the first" \
+      "[ \"\$(grep -a '^.paths' $GO | sed 's|$L|L|; s|/config/e2e-adv|R|' | cut -d' ' -f2- | tr '\n' '/')\" = 'left=<L/br> right=<R/br> sync=1/left=<L/br/sub> right=<R/br/sub> sync=1/left=<L/br> right=<R/br> sync=0/left=<L/br> right=<R/br/sub> sync=0/left=<L/br/sub> right=<R/br/sub> sync=1/' ]"
+  gui WINSCP_UITEST="paths|1;connectsite|v0;paths;tabdo|close|0;paths"; chk "switched on by hand it stays on for the tabs of sites without the option, as before" "[ \$(grep -ac 'sync=1' $GO) = 3 ]"
+  gui WINSCP_UITEST="connectsite|d3;nav|right|/config/e2e-adv/ln/dir;enter|right|todir;paths"; chk "links not resolved: a double click still opens the directory behind one" "ghas 'right=</config/e2e-adv/ln/dir/todir>'"
+  echo "== advanced: connection - Internet protocol version, buffers"
+  E2E="$(cd "$(dirname "$0")" && pwd)/e2e"; ADVPIDS=""
+  trap 'kill $ADVPIDS 2>/dev/null' EXIT
+  helper() { : > "$1"; shift; python3 "$@" >/dev/null 2>&1 & ADVPIDS="$ADVPIDS $!"; }        # helper <log> <script> <args>
+  ready() { local i; for i in $(seq 1 50); do grep -q ready "$1" && return; sleep 0.1; done; }
+  helper "$L/f1.log" "$E2E/proxy.py" fwd 2191 "$L/f1.log" 2223; helper "$L/f2.log" "$E2E/proxy.py" fwd 2192 "$L/f2.log" 2224; ready "$L/f1.log"; ready "$L/f2.log"
+  LH="host=localhost port=2191 user=winscp pass=winscp123"
+  fam() { grep -o 'IPv[46]' "$1" | sort -u | tr -d '\n'; }
+  if grep -q '^no IPv6' "$L/f1.log"; then skip "IPv6: this machine has none"; else
+    : > "$L/f1.log"; run $LH x.ipVersion=1 -- "ls" parallel; A4="$(fam "$L/f1.log")"; : > "$L/f1.log"; run $LH x.ipVersion=2 -- "ls" parallel; A6="$(fam "$L/f1.log")"
+    chk "SFTP: IPv4 and IPv6 as chosen, also for parallel connections ($A4, $A6)" "[ '$A4' = IPv4 ] && [ '$A6' = IPv6 ]"
+    T="host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 tunnel=localhost:2192:jumper:jump456"
+    : > "$L/f2.log"; run $T x.ipVersion=1 -- ls; A4="$(fam "$L/f2.log")"; R4=$RC; : > "$L/f2.log"; run $T x.ipVersion=2 -- ls; A6="$(fam "$L/f2.log")"
+    chk "with a tunnel it is the way to the tunnel's host ($A4, $A6)" "[ $R4 = 0 ] && [ $RC = 0 ] && [ '$A4' = IPv4 ] && [ '$A6' = IPv6 ]"
+  fi
+  run $SSH x.ipVersion=2 -- ls;  chk "IPv6 only, and the host has an IPv4 address: no connection" "[ $RC -eq 1 ]"
+  export WINSCP_SESSIONLOG=1
+  : > "$LOG"; run $SSH x.bufferOpt=0 -- "put|$L/big.bin|/config/e2e-adv/off" "get|/config/e2e-adv/off/big.bin|$L/empty"
+  chk "without \"Optimize connection buffer size\": the system's buffers and SSH's flow control, and transfers are complete" "[ $RC -eq 0 ] && cmp -s $L/big.bin $L/empty/big.bin && grep -aq 'Send buffer: 0' $LOG && grep -aq 'Simple channel: No' $LOG"
+  rm -f "$L/empty/big.bin"
+  unset WINSCP_SESSIONLOG
+
+  echo "== advanced: FTP options (a server of our own that writes down what it is told)"
+  mkdir -p "$L/froot/pub"; echo vis > "$L/froot/pub/seen.txt"; echo hid > "$L/froot/pub/.hidden"
+  i=0; for o in "" "acct" "mlsd" "badpasv" "host refuse"; do p=$((2194+i)); helper "$L/m$i.log" "$E2E/miniftp.py" $p "$L/m$i.log" "$L/froot" $o; ready "$L/m$i.log"; i=$((i+1)); done
+  mf() { : > "$L/m$1.log"; run port=$((2194+$1)) user=u pass=p proto=ftp "${@:2}"; }
+  told() { grep -q -- "$2" "$L/m$1.log"; }
+  mf 1 -- "ls|/pub";                         chk "a server that wants an account: refused without one" "[ $RC -eq 1 ]"
+  mf 1 x.ftpAccount=billing -- "ls|/pub";    chk "Account: sent, and logged in" "[ $RC -eq 0 ] && told 1 '^ACCT billing' && has ' seen.txt '"
+  mf 0 -- "ls|/pub";                         chk "without options nothing but the usual is sent" "[ $RC -eq 0 ] && ! told 0 'SITE\|HOST\|ACCT'"
+  NL=$'\n'; mf 0 "x.ftpPostLogin=SITE UMASK 022${NL}SITE TWO" -- "ls|/pub" "qget|seen.txt|$L/empty" qwait drop reconnect "ls|/pub"
+  chk "post login commands: in order, in every connection of the session (queue, reconnect)" "[ $RC -eq 0 ] && [ -f $L/empty/seen.txt ] && [ \"\$(grep -a '^SITE' $L/m0.log | tr '\n' ';')\" = 'SITE UMASK 022;SITE TWO;SITE UMASK 022;SITE TWO;SITE UMASK 022;SITE TWO;' ]"
+  rm -f "$L/empty/seen.txt"
+  mf 4 "x.ftpPostLogin=SITE REFUSED" -- "ls|/pub"; chk "a post login command the server refuses is said" "has 'Refused'"
+  mf 0 x.ftpMlsd=2 x.ftpListAll=1 -- "ls|/pub";    chk "hidden files: LIST -a" "told 0 '^LIST -a' && has ' .hidden '"
+  mf 0 x.ftpMlsd=2 x.ftpListAll=2 -- "ls|/pub";    chk "hidden files off: plain LIST" "told 0 '^LIST' && ! told 0 '^LIST -a' && ! has ' .hidden '"
+  mf 2 -- "ls|/pub";                         chk "MLSD is used where it is offered" "told 2 '^MLSD' && has ' seen.txt.mlsd '"
+  mf 2 x.ftpMlsd=2 -- "ls|/pub";             chk "MLSD off: LIST" "! told 2 '^MLSD' && has ' seen.txt '"
+  TMO=15 mf 3 x.ftpForcePasvIp=2 timeout=5 -- "ls|/pub";    chk "Force IP address off: the (wrong) address the server names is used" "[ $RC -ne 0 ] || ! has ' seen.txt '"
+  mf 3 x.ftpForcePasvIp=1 -- "ls|/pub";      chk "Force IP address on: the server's own" "[ $RC -eq 0 ] && has ' seen.txt '"
+  mf 4 -- "ls|/pub";                         chk "HOST is not sent by itself" "[ $RC -eq 0 ] && ! told 4 '^HOST'"
+  mf 4 x.ftpHost=1 -- "ls|/pub";             chk "Use HOST command: sent before the login" "[ $RC -eq 0 ] && [ \"\$(grep -an '^HOST' $L/m4.log | cut -d: -f1)\" -lt \"\$(grep -an '^USER' $L/m4.log | cut -d: -f1)\" ]"
+  if ! grep -q 'no IPv6' "$L/m0.log"; then
+    mf 0 host=localhost x.ipVersion=1 -- "ls|/pub"; chk "FTP: IPv4, also for a host name" "[ $RC -eq 0 ] && told 0 'over IPv4' && ! told 0 'over IPv6'"
+  fi
+
+  echo "== advanced: proxies - localhost, DNS, Telnet, a local command"
+  proxylog socks; run $SSH proxy=socks5:127.0.0.1:11080 -- ls;     chk "this computer is not reached through the proxy" "[ $RC -eq 0 ] && ! inlog socks 2223"
+  proxylog socks; run $SSH proxy=socks5:127.0.0.1:11080 x.proxyLocalhost=1 -- ls;     chk "unless \"Consider proxying local host connections\"" "[ $RC -eq 0 ] && inlog socks 'socks5 127.0.0.1:2223'"
+  S5="host=localhost port=2223 user=winscp pass=winscp123 proxy=socks5:127.0.0.1:11080 x.proxyLocalhost=1"
+  proxylog socks; run $S5 x.proxyDns=1 -- ls;          chk "DNS at the proxy end: the proxy gets the name" "[ $RC -eq 0 ] && inlog socks 'socks5 localhost:2223'"
+  proxylog socks; run $S5 x.proxyDns=2 x.ipVersion=1 -- ls;  chk "not at the proxy: it gets the address" "[ $RC -eq 0 ] && inlog socks 'socks5 127.0.0.1:2223'"
+  helper "$L/t.log" "$E2E/proxy.py" telnet 2199 "$L/t.log"; sleep 1
+  run $SSH proxy=telnet:127.0.0.1:2199:pu:pp x.proxyLocalhost=1 -- ls parallel;     chk "Telnet proxy" "[ $RC -eq 0 ] && has 'PARALLEL supported=1' && [ \$(grep -c '^telnet connect 127.0.0.1 2223$' $L/t.log) = 2 ]"
+  run $SSH proxy=telnet:127.0.0.1:2199:pu:pp x.proxyLocalhost=1 "x.proxyTelnetCommand=connect %host %port as %user with %pass\\n" -- ls;     chk "with a command of its own" "[ $RC -eq 0 ] && grep -q '^telnet connect 127.0.0.1 2223 as pu with pp$' $L/t.log"
+  cat > "$L/pump.py" <<'PY'
+# a proxy command: standard input and output <-> host:port; writes down its arguments
+import os, select, socket, sys
+open(sys.argv[1], "a").write(" ".join(sys.argv[2:]) + "\n")
+s = socket.create_connection((sys.argv[2], int(sys.argv[3])))
+while True:
+    r, _, _ = select.select([0, s], [], [])
+    if 0 in r:
+        d = os.read(0, 65536)
+        if not d: break
+        s.sendall(d)
+    if s in r:
+        d = s.recv(65536)
+        if not d: break
+        os.write(1, d)
+PY
+  LC="proxy=local:ph:77:pu:p-secret x.proxyLocalhost=1"; PUMP="python3 $L/pump.py $L/pump.log"
+  left() { sleep 1; ps ax -o command | grep -v grep | grep -c -- "$1"; }
+  export WINSCP_SESSIONLOG=1; : > "$LOG"; rm -f "$L/pump.log"
+  run $SSH $LC "x.proxyLocalCommand=$PUMP %host %port %user %proxyhost %proxyport 100%% %pass" -- "put|$L/big.bin|/config/e2e-adv/off" "get|/config/e2e-adv/off/big.bin|$L/empty" parallel "qput|$L/a.txt|/config/e2e-adv/off" qwait drop reconnect ls
+  chk "local proxy command: patterns, a transfer, the parallel connection, the queue's and the reconnect go through it" \
+      "[ $RC -eq 0 ] && cmp -s $L/big.bin $L/empty/big.bin && [ \$(grep -c '^127.0.0.1 2223 pu ph 77 100% p-secret$' $L/pump.log) = 4 ]"
+  chk "its password is in no log, and nothing of it is left running" "! grep -aq p-secret $LOG && ! grep -aq p-secret $FREESCP_LOG_DIR/freescp.log && [ \$(left pump.py) = 0 ]"
+  unset WINSCP_SESSIONLOG
+  rm -f "$L/pump.log"; run host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 "tunnel=127.0.0.1:2224:jumper:jump456" $LC "x.proxyLocalCommand=$PUMP %host %port" -- ls
+  chk "with a tunnel the command connects to the tunnel's host" "[ $RC -eq 0 ] && [ \"\$(cat $L/pump.log)\" = '127.0.0.1 2224' ]"
+  run $SSH $LC "x.proxyLocalCommand=echo no route today >&2; exit 3" -- ls;  chk "a command that fails: what it said is in the message" "[ $RC -eq 1 ] && has 'no route today'"
+  run $SSH $LC "x.proxyLocalCommand=e2e-no-such-program %host" -- ls;        chk "a command that does not exist" "[ $RC -eq 1 ] && has 'e2e-no-such-program'"
+  run $SSH $LC timeout=5 "x.proxyLocalCommand=sleep 987" -- ls;              chk "a command that never answers: given up, and ended" "[ $RC -eq 1 ] && [ \$(left 'sleep 987') = 0 ]"
+  run $SSH proxy=local:ph:77 x.proxyLocalhost=1 "answers=u2|p2" "x.proxyLocalCommand=$PUMP %host %port %user %pass" -- ls;    chk "%user and %pass that are not known are asked for" "[ $RC -eq 0 ] && has PROMPT && grep -q '2223 u2 p2$' $L/pump.log"
+  run $FTP $LC "x.proxyLocalCommand=$PUMP %host %port" -- ls;                chk "FTP cannot use one: an error, not a connection past the proxy" "[ $RC -eq 1 ] && has 'SFTP and SCP only'"
+
+  echo "== advanced: commands of an imported site"
+  M="$L/ran"; cm() { rm -f "$M"; run $SSH $LC x.commandsUnseen=1 "x.proxyLocalCommand=touch $M; $PUMP %host %port" "$@" -- ls; }
+  cm noquery=1;                          chk "nobody to ask: not run, not connected" "[ $RC -eq 1 ] && [ ! -e $M ]"
+  cm;                                    chk "asked, with the command as it would run; Enter refuses" "[ $RC -eq 1 ] && [ ! -e $M ] && has 'On this computer (local proxy command): touch .*pump.log 127.0.0.1 2223'"
+  WINSCP_QUERY_ANSWER=Connect cm;        chk "\"Connect\": it runs" "[ $RC -eq 0 ] && [ -e $M ]"
+  mf 0 x.commandsUnseen=1 "x.ftpPostLogin=SITE DANGER" -- "ls|/pub";  chk "the same for post login commands: the server is not even connected to" "[ $RC -eq 1 ] && ! told 0 'connection'"
+  mf 0 x.commandsUnseen=1 -- "ls|/pub";  chk "without any command there is no question" "[ $RC -eq 0 ] && ! has CONFIRM"
+  { printf '[Sessions\\cmdsite]\r\nHostName=127.0.0.1\r\nPortNumber=2223\r\nUserName=winscp\r\nPasswordPlain=winscp123\r\nFSProtocol=2\r\nProxyMethod=5\r\nProxyLocalhost=1\r\n'
+    printf '%s\r\n' "ProxyTelnetCommand=touch $M; $PUMP %host %port"
+    printf '[Sessions\\opts]\r\nHostName=ftp.example.com\r\nPortNumber=21\r\nUserName=u\r\nFSProtocol=5\r\nAddressFamily=1\r\nFtpAccount=acc\r\nPostLoginCommands=SITE%%20A%%0ASITE%%20B\r\nFtpListAll=1\r\nFtpUseMlsd=1\r\nDeleteToRecycleBin=1\r\nRecycleBinPath=/bin2\r\nTimeDifference=0.125\r\nTimeDifferenceAuto=0\r\nConsiderDST=1\r\nCacheDirectories=0\r\nUpdateDirectories=0\r\nCacheDirectoryChanges=0\r\nPreserveDirectoryChanges=0\r\nResolveSymlinks=0\r\n'; } > "$L/WinSCP.ini"
+  rm -f "$M"
+  gui WINSCP_DIALOG_ACCEPT=importsites WINSCP_DIALOG_SET="importsites.importSource=WinSCP INI file;importsites.importFile=$L/WinSCP.ini" WINSCP_LOGIN_ACTIONS="import" WINSCP_UITEST="login;siteopts|cmdsite;siteopts|opts;connectsite|cmdsite;mainstatus;workspace|folder|"
+  chk "Import Sites: the options are taken over" "ghas 'opts ok=1 commandsUnseen=true ftpAccount=acc ftpListAll=2 ftpMlsd=2 ftpPostLogin=SITE A.nSITE B ipVersion=1 recycleDeleted=true recyclePath=/bin2 resolveLinks=false timeOffset=180 timeOffsetAuto=false'"
+  chk "the import says which commands come along, and connecting asks: refused, nothing has run" "ghas 'cmdsite.*It runs commands when it connects' && ghas 'query. Do you want to run the commands.* -> Cancel' && ghas \"mainstatus\\] protocol=''\" && [ ! -e $M ]"
+  gui WINSCP_UITEST="connectsite|cmdsite;siteopts|cmdsite"; chk "it asks again as long as the answer is no" "ghas ' -> Cancel' && ghas 'commandsUnseen=true' && [ ! -e $M ]"
+  gui WINSCP_QUERY_ANSWER=Connect WINSCP_UITEST="connectsite|cmdsite;mainstatus;siteopts|cmdsite"; chk "\"Connect\": it runs, and is not asked again" "ghas \"protocol='SFTP-\" && ! ghas 'commandsUnseen' && [ -e $M ]"
+  rm -f "$M"; gui WINSCP_UITEST="connectsite|cmdsite;mainstatus"; chk "the next time there is no question" "! ghas 'query' && ghas \"protocol='SFTP-\" && [ -e $M ]"
+
+  mkdir -p "$L/putty"; printf 'HostName=h.example.com\nProtocol=ssh\nPortNumber=22\nAddressFamily=2\nCompression=1\nProxyMethod=5\nProxyTelnetCommand=run-this %%host\n' > "$L/putty/psite"
+  gui WINSCP_DIALOG_ACCEPT=importsites WINSCP_DIALOG_SET="importsites.importSource=PuTTY;importsites.importFile=$L/putty" WINSCP_LOGIN_ACTIONS="import" WINSCP_UITEST="login;siteopts|psite"
+  chk "a PuTTY session: its options, its command to be confirmed, and nothing it does not say" "ghas 'psite ok=1 commandsUnseen=true compression=true ipVersion=2 proxyLocalCommand=run-this %host\$'"
+  printf '<?xml version="1.0"?><FileZilla3><Servers><Server><Host>f.example.com</Host><Port>22</Port><Protocol>1</Protocol><User>u</User><Name>fzsite</Name>fzsite</Server></Servers></FileZilla3>' > "$L/sm.xml"
+  gui WINSCP_DIALOG_ACCEPT=importsites WINSCP_DIALOG_SET="importsites.importSource=FileZilla;importsites.importFile=$L/sm.xml" WINSCP_LOGIN_ACTIONS="import" WINSCP_UITEST="login;siteopts|fzsite"
+  chk "a FileZilla site: as a new site here, without WinSCP's defaults" "ghas '^\[siteopts\] fzsite ok=1 \$'"
+  gui WINSCP_UITEST="siteopts|cmdsite|ipVersion=1;connectsite|cmdsite;terminal"; X="$(sed -n 's/^\[terminal\] //p' "$GO")"
+  chk "Open Terminal goes through the same command and protocol version" "grep -q \"^ssh -4 -o 'ProxyCommand=touch .*pump.log 127.0.0.1 2223' -p 2223 -- 'winscp@127.0.0.1'\" '$X'"; rm -f "$X"
+
+  echo "== advanced: the dialog (Connection, Proxy, FTP)"
+  advset n1 v0 "advanced.ipv6=1;advanced.bufferOpt=0;advanced.proxyType=5;advanced.proxyLocalCommand=nc %host %port;advanced.proxyLocalhost=1;advanced.proxyDns=2"
+  chk "SFTP: stored" "ghas 'n1 ok=1 bufferOpt=false ipVersion=2 proxyDns=1 proxyLocalCommand=nc %host %port proxyLocalhost=true\$'"
+  advset n2 v0 "advanced.proxyType=5"; chk "a local proxy without a command is refused" "ghas 'enter the local proxy command' && ghas '^\[siteopts\] n2 ok=1 \$'"
+  advset n3 f0 "advanced.ftpAccount=acc;advanced.ftpPostLogin=SITE A\nSITE B;advanced.ftpMlsd=2;advanced.ftpListAll=1;advanced.ftpForcePasvIp=1;advanced.ftpHost=1;advanced.ipv4=1"
+  chk "FTP: stored" "ghas 'n3 ok=1 ftpAccount=acc ftpForcePasvIp=1 ftpHost=1 ftpListAll=1 ftpMlsd=2 ftpPostLogin=SITE A.nSITE B ipVersion=1\$'"
+  kill $ADVPIDS 2>/dev/null; ADVPIDS=""; trap - EXIT
+  echo "== advanced: SSH - compression, ciphers, key exchange"
+  export WINSCP_SESSIONLOG=1
+  slog() { : > "$LOG"; run "$@"; }
+  CI=chacha20,aes,aesgcm,3des,WARN,des,blowfish,arcfour
+  KX=ecdh,ntru-curve25519,mlkem-curve25519,mlkem-nist,dh-gex-sha1,dh-group18-sha512,dh-group17-sha512,dh-group16-sha512,dh-group15-sha512,dh-group14-sha1,rsa,WARN,dh-group1-sha1
+  slog $SSH -- info; chk "by default no compression, and AES" "! has 'Compression = zlib' && has 'Encryption algorithm = AES' && ! grep -aq 'Doing ECDH key exchange' $LOG"
+  slog $SSH x.compression=1 x.cipherList=$CI x.kexList=$KX -- info "put|$L/big.bin|/config/e2e-adv/off" "get|/config/e2e-adv/off/big.bin|$L/empty"
+  chk "compression, the preferred cipher and the preferred key exchange are what the connection uses" "[ $RC -eq 0 ] && has 'Compression = zlib' && has 'Encryption algorithm = ChaCha20' && grep -aq 'Doing ECDH key exchange' $LOG && cmp -s $L/big.bin $L/empty/big.bin"
+  slog host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 "tunnel=127.0.0.1:2224:jumper:jump456" x.compression=1 x.cipherList=$CI x.kexList=$KX -- ls
+  chk "the tunnel's connection too" "[ $RC -eq 0 ] && [ \$(grepn 'Doing ECDH key exchange' $LOG) = 2 ] && [ \$(grepn 'Initialised ChaCha20 .* outbound' $LOG) = 2 ]"
+  W1="WARN,${CI/WARN,/}"
+  run $SSH x.cipherList=$W1 -- ls;                             chk "a cipher below the \"warn\" line is asked about" "[ $RC -eq 0 ] && has 'CONFIRM Security Alert'"
+  WINSCP_QUERY_ANSWER=No run $SSH x.cipherList=$W1 -- ls;      chk "and not used if the answer is no" "[ $RC -eq 1 ]"
+  head -c 5000000 /dev/urandom > "$L/five.bin"
+  slog $SSH x.rekeyData=1M -- "put|$L/five.bin|/config/e2e-adv/off" "get|/config/e2e-adv/off/five.bin|$L/empty"; N1=$(grepn 'Initiating key re-exchange' "$LOG")
+  chk "keys are exchanged again after 1 MB ($N1 times), the transfers are intact" "[ $RC -eq 0 ] && [ $N1 -ge 4 ] && cmp -s $L/five.bin $L/empty/five.bin"
+  rm -f "$L/empty"/*.bin
+
+  echo "== advanced: SFTP"
+  SV=/usr/lib/ssh/sftp-server
+  run $SSH "x.sftpServer=touch /config/e2e-adv/off/server-ran; exec $SV" -- "ls|/config" parallel; sleep 1;   chk "SFTP server: that command serves the session" "[ $RC -eq 0 ] && has 'PARALLEL supported=1' && [ -e $A/off/server-ran ]"
+  run $SSH x.sftpServer=/no/such/sftp-server -- ls;            chk "one that does not exist: no session" "[ $RC -eq 1 ]"
+  slog $SSH x.sftpMaxVersion=2 -- ls;                          chk "protocol version: the server is asked for 2" "grep -aq 'Got higher version than asked for' $LOG"
+  slog $SSH -- "ls|/config/e2e-adv/ln"; N1=$(grepn SSH_FXP_REALPATH "$LOG"); slog $SSH x.sftpRealPath=2 -- "ls|/config/e2e-adv/ln" "ls|/config/e2e-adv/ln/../ln"; N2=$(grepn SSH_FXP_REALPATH "$LOG")
+  chk "paths canonicalized on the server ($N1 requests), or not ($N2)" "[ $RC -eq 0 ] && [ $N1 -ge 1 ] && [ $N2 = 0 ]"
+  mkdir -p "$A/sv"; echo r > "$A/sv/r1.txt"; echo r > "$A/sv/r2.txt"; echo t > "$A/sv/old.txt"; TZ=UTC touch -t 196001021200 "$A/sv/old.txt"; sleep 1
+  slog $SSH -- "ls|/config/e2e-adv/sv" "rename|r1.txt|r3.txt"; N1=$(grepn 'SSH_FXP_RENAME' "$LOG"); slog $SSH x.posixRename=1 -- "ls|/config/e2e-adv/sv" "rename|r2.txt|r4.txt"; N2=$(grepn 'SSH_FXP_RENAME' "$LOG"); sleep 1
+  chk "POSIX rename: the server's extension instead of the protocol's rename" "[ $N1 = 1 ] && [ $N2 = 0 ] && [ -e $A/sv/r3.txt ] && [ -e $A/sv/r4.txt ] && [ ! -e $A/sv/r2.txt ]"
+  run $SSH -- "ls|/config/e2e-adv/sv" "ln|good|r3.txt"; run $SSH x.sftpBugSymlink=2 -- "ls|/config/e2e-adv/sv" "ln|bad|/config/e2e-adv/sv/turned"; sleep 1
+  chk "order of the link command's arguments: detected; as the protocol says it, OpenSSH makes the link the other way round" "[ \"\$(readlink $A/sv/good)\" = r3.txt ] && [ ! -L $A/sv/bad ] && [ -L $A/sv/turned ]"
+  run $SSH -- "ls|/config/e2e-adv/sv"; T1="$(sed -n 's/.* old.txt  .\(.*\)\] .*/\1/p' "$OUT")"; run $SSH x.sftpBugSignedTs=2 -- "ls|/config/e2e-adv/sv"; T2="$(sed -n 's/.* old.txt  .\(.*\)\] .*/\1/p' "$OUT")"
+  chk "timestamps before 1970: $T1, taken as the protocol says it: $T2" "echo '$T1' | grep -q 1960 && ! echo '$T2' | grep -q 1960"
+  if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
+    : > "$L/ns.log"; "$DATA/venv/bin/python" "$E2E/nosftp_sshd.py" 2198 "$L" freescp-e2e-sshd > "$L/ns.log" 2>&1 & ADVPIDS="$!"; trap 'kill $ADVPIDS 2>/dev/null' EXIT; ready "$L/ns.log"
+    NS="port=2198 user=shell pass=only-shell timeout=8"
+    run $NS -- ls;                                             chk "a server without SFTP: no session" "[ $RC -eq 1 ]"
+    run $NS x.scpFallback=1 -- "ls|/config/e2e-adv/sv" info;   chk "with \"Allow SCP fallback\": SCP" "[ $RC -eq 0 ] && has ' r3.txt ' && has \"protocol='SCP\""
+    kill $ADVPIDS 2>/dev/null; ADVPIDS=""; trap - EXIT
+  else skip "SCP fallback: asyncssh not available"; fi
+
+  echo "== advanced: SCP / Shell"
+  SC="$SSH proto=scp"
+  for p in scp sftp; do
+    run $SSH proto=$p -- "cc|echo shell=\$0";                    B="$(sed -n 's/^OUT shell=//p' "$OUT")"
+    run $SSH proto=$p x.shell=/bin/sh -- "cc|echo shell=\$0";    chk "$p: shell (else $B); with SFTP that of the custom commands" "[ '$B' != /bin/sh ] && has '^OUT shell=/bin/sh'"
+  done
+  slog $SC -- "ls|/config/e2e-adv/sv" "put|$L/a.txt|/config/e2e-adv/sv"; cp "$LOG" "$L/scp0.log"
+  slog $SC x.clearAliases=0 x.clearNationalVars=0 x.lookupGroups=2 x.returnVar=? x.lsFullTime=0 -- "ls|/config/e2e-adv/sv" "put|$L/w.txt|/config/e2e-adv/sv"; sleep 1
+  chk "by default: aliases and national variables cleared, groups looked up, return code variable detected, full timestamps" \
+      "grep -aq '^> .*unalias' $L/scp0.log && grep -aq '^> .*unset \"LANG' $L/scp0.log && grep -aq '^> .*groups' $L/scp0.log && grep -aq '^> .*echo \"\$status\"' $L/scp0.log && grep -aq 'ls -la --full-time' $L/scp0.log && ! grep -aq '; scp .* -1 ' $L/scp0.log"
+  chk "each of them off; the file arrives" \
+      "[ $RC -eq 0 ] && ! grep -aq '^> .*unalias' $LOG && ! grep -aq '^> .*unset \"LANG' $LOG && ! grep -aq '^> .*groups' $LOG && ! grep -aq '^> .*echo \"\$status\"' $LOG && ! grep -aq 'full-time' $LOG && cmp -s $L/w.txt $A/sv/w.txt"
+  TMO=20 slog $SC x.scp1=1 timeout=5 -- "put|$L/w.txt|/config/e2e-adv/off"
+  chk "scp1 compatibility: scp gets -1 (which today's OpenSSH refuses)" "[ $RC -ne 0 ] && grep -aq '; scp .* -1 ' $LOG"
+  run $SC "x.listingCommand=f() { echo e2e-nope >&2; ls \"\$@\"; return 1; }; f -la" -- "ls|/config/e2e-adv/sv";                       chk "a listing with warnings is shown" "[ $RC -eq 0 ] && has ' r3.txt '"
+  run $SC "x.listingCommand=f() { echo e2e-nope >&2; ls \"\$@\"; return 1; }; f -la" x.ignoreLsWarnings=0 -- "ls|/config/e2e-adv/sv";  chk "or is an error, without \"Ignore LS warnings\"" "[ $RC -ne 0 ] && has 'e2e-nope'"
+  # a server whose ls writes its own time without a zone: that of Tokyo, 9 hours ahead of UTC
+  mkdir -p "$A/tokyo" "$L/tokyo"; echo t > "$L/tokyo/t.txt"; TZ=UTC touch -t "${DAY}0130.00" "$L/tokyo/t.txt"; cp -p "$L/tokyo/t.txt" "$A/tokyo/"; sleep 1
+  tk() { TZ=Etc/GMT-5 run $SC "x.listingCommand=TZ=Asia/Tokyo ls -la" "$@" -- "ls|/config/e2e-adv/tokyo" "sync|$L/tokyo|/config/e2e-adv/tokyo|both|dry"; sed -n 's/.* t.txt  .\(.*\)\] .*/\1/p' "$OUT"; }
+  T0="$(tk)"; T1="$(tk x.lsFullTime=0)"; S1="$(grep -a '^SYNC' "$OUT")"; T2="$(tk x.lsFullTime=0 x.timeOffset=-240)"; tk x.lsFullTime=0 x.timeOffset=-240 >/dev/null; S2="$(grep -a '^SYNC' "$OUT")"; T3="$(tk x.timeOffset=-240)"
+  tk x.lsFullTime=0 >/dev/null; S1="$(grep -a '^SYNC' "$OUT")"
+  chk "SCP time zone offset: exact with the full timestamp ($T0, with an offset too: $T3); without it the server's time ($T1), corrected by the offset ($T2)" "echo '$T0' | grep -q ' 6:30' && [ '$T0' = '$T3' ] && echo '$T1' | grep -q ' 10:30' && echo '$T2' | grep -q ' 6:30'"
+  chk "and Synchronize goes by it ($S1; $S2)" "[ '$S1' = 'SYNC 1 change(s)' ] && [ '$S2' = 'SYNC 0 change(s)' ]"
+  unset WINSCP_SESSIONLOG
+  run $SSH x.commandsUnseen=1 "x.sftpServer=touch /config/e2e-adv/off/unseen; exec $SV" -- ls; sleep 1; chk "the server, shell and listing command of an imported site are asked about as well" "[ $RC -eq 1 ] && has 'SFTP server): touch' && [ ! -e $A/off/unseen ]"
+
+  echo "== advanced: the dialog (SSH, SFTP, SCP/Shell)"
+  advset s1 v0 "advanced.compression=1;advanced.cipherList=1;advanced.cipherListUp=1;advanced.kexList=0;advanced.kexListDown=2;advanced.rekeyMinutes=30;advanced.rekeyData=512M;advanced.sftpServer=$SV;advanced.sftpMaxVersion=4;advanced.posixRename=1;advanced.sftpRealPath=2;advanced.sftpBugSymlink=1;advanced.shell=/bin/sh"
+  chk "SFTP: stored" "ghas 's1 ok=1 cipherList=chacha20,aes,aesgcm,3des,WARN,des,blowfish,arcfour compression=true kexList=mlkem-curve25519,mlkem-nist,ntru-curve25519,ecdh,.* posixRename=true rekeyData=512M rekeyMinutes=30 sftpBugSymlink=1 sftpMaxVersion=3 sftpRealPath=2 sftpServer=$SV shell=/bin/sh\$'"
+  advset s2 c0 "advanced.listingCommand=ls -gla;advanced.ignoreLsWarnings=0;advanced.lsFullTime=0;advanced.clearAliases=0;advanced.clearNationalVars=0;advanced.scp1=1;advanced.returnVar=status;advanced.lookupGroups=0"
+  chk "SCP: stored" "ghas 's2 ok=1 clearAliases=false clearNationalVars=false ignoreLsWarnings=false listingCommand=ls -gla lookupGroups=2 lsFullTime=false returnVar=status scp1=true\$'"
+  advset s3 v0 "advanced.rekeyData=lots"; chk "nonsense for the data before rekey is refused" "ghas 'data before rekey' && ghas '^\[siteopts\] s3 ok=1 \$'"
+  gui WINSCP_UITEST="connectsite|s1;sessioninfo"; chk "and the site connects with them" "ghas 'ChaCha20' && ghas 'zlib'"
+  echo "== advanced: S3"
+  helper "$L/s3.log" "$E2E/minis3.py" 2189 "$L/s3.log"; ready "$L/s3.log"
+  fs() { : > "$L/s3.log"; run host=127.0.0.1 port=2189 user=KEY1 pass=SECRET1 proto=s3 "$@" -- "ls|/bucket1"; }
+  s3told() { grep -q -- "$1" "$L/s3.log"; }
+  fs;                              chk "by default: region us-east-1, the bucket in the path, no token, nobody else pays" "[ $RC -eq 0 ] && has ' f.txt ' && s3told 'GET /bucket1.* host=127.0.0.1:2189 .*KEY1/[0-9]*/us-east-1/s3' && ! s3told 'payer=requester' && ! s3told 'token=[^-]'"
+  fs x.s3Region=eu-west-3;         chk "default region: it signs the requests" "[ $RC -eq 0 ] && s3told 'KEY1/[0-9]*/eu-west-3/s3' && ! s3told us-east-1"
+  fs x.s3RequesterPays=1;          chk "requester pays" "[ $RC -eq 0 ] && s3told 'GET /bucket1.*x-amz-request-payer=requester'"
+  fs s3token=TOKEN1;               chk "session token" "[ $RC -eq 0 ] && s3told 'x-amz-security-token=TOKEN1'"
+  proxylog http; fs x.s3VirtualHost=1 proxy=http:127.0.0.1:13128
+  chk "URL style Virtual Host: the bucket is asked for in the host name (seen by a proxy)" "inlog http 'bucket1.127.0.0.1'"
+  printf '[default]\naws_access_key_id=FILEKEY\naws_secret_access_key=FILESECRET\naws_session_token=FILETOKEN\n[work]\naws_access_key_id=WORKKEY\naws_secret_access_key=WORKSECRET\naws_session_token=WORKTOKEN\n' > "$L/awscred"; chmod 600 "$L/awscred"
+  ES="AWS_ACCESS_KEY_ID=ENVKEY AWS_SECRET_ACCESS_KEY=ENVSECRET AWS_SESSION_TOKEN=ENVTOKEN AWS_CONFIG_FILE=/dev/null"; FS="AWS_SHARED_CREDENTIALS_FILE=$L/awscred AWS_CONFIG_FILE=/dev/null AWS_METADATA_SERVICE_TIMEOUT=1"
+  (export $ES; fs x.s3Env=1; echo "$RC" > "$L/rc"); chk "credentials from the environment: the variables, not what is in the site" "[ \$(cat $L/rc) = 0 ] && s3told 'Credential=ENVKEY/.*token=ENVTOKEN' && ! s3told KEY1"
+  (export $FS; fs x.s3Env=1; echo "$RC" > "$L/rc"); chk "from the credentials file" "[ \$(cat $L/rc) = 0 ] && s3told 'Credential=FILEKEY/.*token=FILETOKEN'"
+  (export $FS; fs x.s3Env=1 x.s3Profile=work; echo "$RC" > "$L/rc"); chk "a profile of it" "[ \$(cat $L/rc) = 0 ] && s3told 'Credential=WORKKEY/.*token=WORKTOKEN'"
+  (export $FS; fs x.s3Env=1 x.s3Profile=nobody; echo "$RC" > "$L/rc"); chk "a profile that is not there is an error" "[ \$(cat $L/rc) = 1 ] && has 'nobody' && ! s3told GET"
+  (export AWS_ACCESS_KEY_ID=minioadmin AWS_SECRET_ACCESS_KEY=minioadmin123 AWS_SESSION_TOKEN= AWS_CONFIG_FILE=/dev/null AWS_METADATA_SERVICE_TIMEOUT=1
+   run port=9101 proto=s3 x.s3Env=1 -- "put|$L/a.txt|/testbucket" "ls|/testbucket" parallel "qget|a.txt|$L/empty" qwait "rm|a.txt"; echo "$RC" > "$L/rc")
+  chk "a real server with them: upload, parallel connection, queue" "[ \$(cat $L/rc) = 0 ] && has 'PARALLEL supported=1' && cmp -s $L/a.txt $L/empty/a.txt"; rm -f "$L/empty/a.txt"
+  # temporary credentials of the real server (AWS's AssumeRole, as MinIO answers it): worth nothing without their token
+  read -r TAK TSK TTOK <<< "$(python3 "$(dirname "$0")/e2e/ststoken.py" 9101 minioadmin minioadmin123 2>&1 | tail -1)"
+  TS="port=9101 proto=s3 user=$TAK pass=$TSK"
+  run $TS "s3token=$TTOK" -- "ls|/testbucket" parallel; chk "temporary credentials with their session token: the real server accepts them" "[ -n '$TTOK' ] && [ $RC -eq 0 ] && has 'PARALLEL supported=1'"
+  run $TS -- "ls|/testbucket";                          chk "without the token it does not" "[ -n '$TTOK' ] && [ $RC -ne 0 ]"
+  gui WINSCP_UITEST="savesite|z0|127.0.0.1:2189:KEY1:SECRET1||||||s3;siteopts|z0"; chk "S3 sites of before: as they were" "ghas '^\[siteopts\] z0 ok=1 \$'"
+  advset z1 z0 "advanced.s3Region=eu-west-3;advanced.s3UrlStyle=1;advanced.s3RequesterPays=1;advanced.s3Token=TOK EN\n9"
+  chk "the page stores them (a token without the blanks that come with copying)" "ghas 'z1 ok=1 s3Token=TOKEN9 s3Region=eu-west-3 s3RequesterPays=true\$'"
+  : > "$L/s3.log"; gui WINSCP_UITEST="connectsite|z1;nav|right|/bucket1;print|right"; chk "and the site connects with them" "ghas f.txt && s3told 'eu-west-3/s3.*token=TOKEN9 x-amz-request-payer=requester'"
+  gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="master|set|mm;siteopts|z1;renamesite|z1|z9;siteopts|z9"
+  CONF="$(defaults read "$DOM" 2>/dev/null; cat "$HOME/.config/$ORG"/*.conf 2>/dev/null)"
+  chk "the token is a secret: encrypted by the master password, and kept when the site is renamed" "ghas 'z1 ok=1 .*s3Token=TOKEN9' && ghas 'z9 ok=1 .*s3Token=TOKEN9' && ! printf '%s' \"\$CONF\" | grep -q TOKEN9"
+  gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="master|remove|mm"
+  : > "$L/s3.log"; gui $FS WINSCP_LOGIN_SELECT_SITE=z0 WINSCP_LOGIN_ACTIONS="edit" WINSCP_DIALOG_SET="login.s3Env=1;login.s3Profile=work" WINSCP_LOGIN_SAVE_AS=z2 WINSCP_UITEST="login;siteinfo|z2;siteopts|z2;connectsite|z2;nav|right|/bucket1;tabnames"
+  chk "Login: \"Credentials from AWS environment\" and a profile; the key is not stored" "ghas 'z2 ok=1 user= pass=<>' && ghas 'z2 ok=1 s3Env=true s3Profile=work\$' && s3told 'Credential=WORKKEY/'"
+  kill $ADVPIDS 2>/dev/null; ADVPIDS=""; trap - EXIT
+  #ADVANCED-END
+  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
 echo
 echo "passed $PASSED, failed $FAILED, skipped $SKIPPED"
 [ $FAILED -eq 0 ] && echo "ALL OK" || echo "SOME CHECKS FAILED"

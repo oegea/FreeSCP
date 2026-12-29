@@ -341,6 +341,9 @@ static void testTerminalLogic()
   SshTarget t; t.host = "example.com"; t.user = "me"; t.port = 2222;
   assert(sshCommand(t) == "ssh -p 2222 -- 'me@example.com'");
   { SshTarget f = t; f.agentForward = true; assert(sshCommand(f) == "ssh -o ForwardAgent=yes -p 2222 -- 'me@example.com'"); }
+  { SshTarget f = t; f.ipVersion = 6; f.compression = true; assert(sshCommand(f) == "ssh -6 -C -p 2222 -- 'me@example.com'"); }
+  { SshTarget f = t; f.proxyCommand = "nc '100%' 10.0.0.1 22"; const std::vector<std::string> w = bashWords(sshCommand(f)); assert(w[0] == "-o" && w[1] == "ProxyCommand=nc '100%%' 10.0.0.1 22"); }
+  { SshTarget f = t; f.tunnel = true; f.tunnelHost = "j"; f.ipVersion = 4; const std::vector<std::string> w = bashWords(sshCommand(f)); assert(w[0] == "-o" && w[1] == "ProxyCommand=ssh -4 -p 22 -W %h:%p -- 'j'"); }
   // names that would be ssh options or shell commands: refused
   for (const char * bad : { "-oProxyCommand=touch x", "a;touch x", "a$(touch x)", "a`x`", "a b", "a'b", "a\"b", "a|b", "a%h", "" })
   {
