@@ -261,10 +261,10 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
   auto * session = new QGroupBox(T("Session"));
   sitePageLay->addWidget(session);
   auto * grid = new QGridLayout(session);
-  auto * proto = new QComboBox;
+  auto * proto = new QComboBox; proto->setObjectName("protocol");
   proto->addItem("SFTP"); proto->addItem("SCP"); proto->addItem("FTP");
   proto->addItem("WebDAV"); proto->addItem(T("Amazon S3"));
-  auto * enc = new QComboBox;
+  auto * enc = new QComboBox; enc->setObjectName("encryption");
   auto * encLabel = new QLabel(T("Encryption:"));
   auto * host = new QLineEdit; host->setObjectName("host");
   auto * port = new QSpinBox; port->setRange(1, 65535); port->setValue(22);

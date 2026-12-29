@@ -417,8 +417,8 @@ unsigned int AskServerQuery(const UnicodeString & Query, TStrings * MoreMessages
   }
   Q.message = Text;
   struct TButton { unsigned int Answer; const char * Label; };
-  static const TButton IdentityOrder[] = { { qaYes, TN("Yes") }, { qaNo, TN("No") }, { qaOK, "OK" }, { qaCancel, TN("Cancel") } };
-  static const TButton Order[] = { { qaRetry, TN("Retry") }, { qaYes, TN("Yes") }, { qaNo, TN("No") }, { qaOK, "OK" },
+  static const TButton IdentityOrder[] = { { qaYes, TN("Yes") }, { qaNo, TN("No") }, { qaOK, TN("OK") }, { qaCancel, TN("Cancel") } };
+  static const TButton Order[] = { { qaRetry, TN("Retry") }, { qaYes, TN("Yes") }, { qaNo, TN("No") }, { qaOK, TN("OK") },
                                    { qaSkip, TN("Skip") }, { qaAbort, TN("Abort") }, { qaCancel, TN("Cancel") } };
   std::vector<unsigned int> Map;
   for (const TButton & B : (Identity ? std::vector<TButton>(std::begin(IdentityOrder), std::end(IdentityOrder))

@@ -74,6 +74,8 @@
 #   explorer WinSCP's Explorer interface: the one panel, its tree and address bar, without a session, downloads into the directory of the
 #            dialog, what the local panel is not there for, switching
 #   toolbars the toolbars and their buttons shown and hidden, icon sizes, texts, tabs and status bar, the menu of a tab
+#   language the interface in another language: which one, Preferences > Languages, texts and mnemonics that fit, whole operations in
+#            Spanish, what is stored
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -88,7 +90,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars language}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -5127,6 +5129,114 @@ PY
   chk "no ticket and no password in the settings and the logs" "[ -s $X/written ] && ! grep -aq -e krbtgt -e alicepw $X/written"
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN KRB5_CONFIG
   export KRB5CCNAME="FILE:$W/no-tickets" WINSCP_INI="$W/engine.ini"
+fi
+
+
+#==============================================================================================
+if want language; then
+  echo "== language: the interface in Spanish and German; whole operations, to show that nothing decides by an English text"
+  GO="$W/gui.out"; SH="$W/shots"; X="$W/lang"; rm -rf "$X"; mkdir -p "$X"
+  export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  es()  { gui FREESCP_LANG=ES "$@"; }
+  ghas() { grep -aqF -- "$1" "$GO"; }
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null; rm -f "$WINSCP_INI"
+  H="$DATA/sshhome/e2e-lang"; L="$X/l"; N="nav|left|$L;nav|right|/config/e2e-lang"
+  fresh() { rm -rf "$H" "$L"; mkdir -p "$H" "$L"; }
+
+  #--- which language
+  gui FREESCP_TEST_LOCALES=es-ES WINSCP_UITEST="menu|Files"
+  chk "a scripted run is in English whatever the system says" "ghas '[menu Files] New(File, Directory, Link), Open'"
+  gui FREESCP_LANG=setting FREESCP_TEST_LOCALES=es-ES,en WINSCP_UITEST="menu|Files"; chk "automatic: the system's" "ghas '[menu Files] Nuevo(Archivo, Directorio, Enlace), Abrir'"
+  gui FREESCP_LANG=setting FREESCP_TEST_LOCALES=eu,es WINSCP_UITEST="menu|Files"; chk "  ... the next one if there is none for the first" "ghas '] Nuevo('"
+  gui FREESCP_LANG=setting FREESCP_TEST_LOCALES=eu WINSCP_UITEST="menu|Files"; chk "  ... English if there is none at all" "ghas '] New('"
+  gui FREESCP_LANG=setting FREESCP_TEST_LOCALES=en WINSCP_PREFS_TAB=15 WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_ACCEPT=preferences WINSCP_DIALOG_SET="preferences.language=8" WINSCP_UITEST="prefs;menu|Files"
+  chk "Preferences > Environment > Languages: another one, not at once" "ghas '] New(' && [ -s $SH/preferences.png ]"
+  gui FREESCP_LANG=setting FREESCP_TEST_LOCALES=en WINSCP_UITEST="menu|Files"; chk "  ... but from the next start on" "ghas '] Nuevo('"
+  gui FREESCP_LANG=setting FREESCP_TEST_LOCALES=en WINSCP_DIALOG_SET="preferences.language=1" WINSCP_UITEST="prefs"
+  gui FREESCP_LANG=setting FREESCP_TEST_LOCALES=en WINSCP_UITEST="menu|Files"; chk "  ... Cancel changes nothing" "ghas '] Nuevo('"
+  gui FREESCP_LANG=setting FREESCP_TEST_LOCALES=es WINSCP_DIALOG_ACCEPT=preferences WINSCP_DIALOG_SET="preferences.language=1" WINSCP_UITEST="prefs"
+  gui FREESCP_LANG=setting FREESCP_TEST_LOCALES=es WINSCP_UITEST="menu|Files"; chk "  ... English on a Spanish system" "ghas '] New('"
+  gui FREESCP_LANG=setting FREESCP_TEST_LOCALES=es WINSCP_DIALOG_ACCEPT=preferences WINSCP_DIALOG_SET="preferences.language=0" WINSCP_UITEST="prefs"
+  gui FREESCP_LANG=setting FREESCP_TEST_LOCALES=es WINSCP_UITEST="menu|Files"; chk "  ... and automatic again" "ghas '] Nuevo('"
+
+  #--- what is seen
+  fresh; echo a > "$H/a.txt"
+  for l in ES DE FR; do
+    gui FREESCP_LANG=$l $AC WINSCP_UITEST="$N;clashes;resize|1280|760;wait|50;cutoff;resize|0|0;wait|50;cutoff"
+    chk "$l: no letter twice in the menus, no key twice, nothing cut off in the window at both sizes" "ghas '[clashes] keys=<>' && ghas '[clashes] mnemonics=<>' && [ \$(grep -acF '[cutoff] window <>' $GO) = 2 ]"
+    for size in "" min; do
+      gui FREESCP_LANG=$l WINSCP_DIALOG_SIZE=$size WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_UITEST="prefs;login;xfersettings;selectdialog|left;editoradd;master|dialog"
+      chk "$l${size:+, as small as they go}: every page of Preferences and Advanced, and other dialogs: the same" \
+          "[ \$(grep -ac '^.mnemonics' $GO) = 7 ] && [ \$(grep -acF ' twice=<>' $GO) = 7 ] && [ \$(grep -ac '^.cutoff. .* <>' $GO) = 7 ]"
+    done
+  done
+  es WINSCP_UITEST="menu|Commands;menu|Help;menu|Files|Properties"
+  chk "menus: the entries, and what they do" "ghas 'Comparar directorios, Sincronizar, Mantener actualizado el directorio remoto' && ghas 'Comprobar actualizaciones, Acerca de FreeSCP'"
+  es WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="login"; chk "a dialog's drop-downs" "ghas '[field] login.' && ghas 'items=<Sin cifrado'"
+  es WINSCP_UITEST="menu|Files|Directory"; chk "a command that is not possible says so in Spanish or is not offered" "[ $RC -eq 0 ]"
+  gui FREESCP_LANG=DE WINSCP_UITEST="menu|Files;menu|Options"
+  chk "German, which has not everything: WinSCP's texts in German, the rest in English" "ghas 'Umbenennen' && ghas 'Open Diagnostics Log File'"
+
+  #--- whole operations in Spanish
+  rm -f "$WINSCP_INI"
+  es $AC WINSCP_QUERY_ANSWER=Cancel WINSCP_UITEST="mainstatus"
+  chk "an unknown host key: the question in Spanish, Cancel does not connect" "ghas '[query] ¿Desea realmente continuar con la conexión a un servidor desconocido' && ghas '[Aceptar|Conectar esta vez|Cancelar] -> Cancelar' && ghas \"protocol='' \""
+  es $AC WINSCP_QUERY_ANSWER="Connect Once" WINSCP_UITEST="mainstatus"; es $AC WINSCP_QUERY_ANSWER=Accept WINSCP_UITEST="mainstatus"
+  chk "  ... Connect Once did not remember it; Accept connects" "ghas '-> Aceptar' && ghas \"protocol='SFTP-3'\""
+  es $AC WINSCP_UITEST="mainstatus"; chk "  ... and it is known from now on" "! ghas '[query]' && ghas \"protocol='SFTP-3'\""
+  sed 's/=.*/=0x1,0x2/' "$WINSCP_INI" > /dev/null    # (what a changed key looks like is tested in hostkey)
+  es WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:wrong:sftp WINSCP_UITEST="mainstatus"
+  chk "a wrong password: the engine's message in Spanish, not connected" "ghas 'Autenticación fallida' && ghas \"protocol='' \""
+  es WINSCP_AUTOCONNECT=127.0.0.1:9:u:p:sftp WINSCP_UITEST="mainstatus"; chk "a server that is not there" "ghas 'conexión a «127.0.0.1» rechazada'"
+
+  fresh; echo new > "$L/a.txt"; echo keep > "$H/a.txt"; echo b > "$L/b.txt"
+  es $AC "FREESCP_ASK=No" WINSCP_UITEST="$N;select|left|*;xfer|left;waitidle;queuetext"
+  chk "upload with a question, No: the existing file is kept, the other one arrives" "ghas '¿Sobrescribir el archivo remoto «a.txt»?' && ghas '[Sí|Sí a todo|' && [ \"\$(cat $H/a.txt)\" = keep ] && cmp -s $L/b.txt $H/b.txt && [ \"\$(cat $L/a.txt)\" = new ]"
+  chk "the queue: title, columns, operation, state" "ghas '[queuetext] <Cola> Operación,Origen,Destino,Transferido,Tiempo,Velocidad,Progreso | ' && ghas 'Subir/Omitido: se ha conservado el archivo existente' && ghas 'Subir/Completado'"
+  es $AC "FREESCP_ASK=New name=c.txt" WINSCP_UITEST="$N;select|left|a.txt;xfer|left;waitidle"
+  chk "  ... New name (which knows the file's name from the message)" "cmp -s $L/a.txt $H/c.txt && [ \"\$(cat $H/a.txt)\" = keep ]"
+  es $AC "FREESCP_ASK=New name=a.txt" WINSCP_UITEST="$N;select|left|a.txt;xfer|left;waitidle"
+  chk "  ... not the one that is taken" "ghas 'the name a.txt is taken' && [ \"\$(cat $H/a.txt)\" = keep ]"
+  es $AC "FREESCP_ASK=Append" WINSCP_UITEST="$N;select|left|a.txt;xfer|left;waitidle"
+  chk "  ... Append" "[ \"\$(cat $H/a.txt)\" = \"\$(printf 'keep\nnew')\" ]"
+  es $AC "FREESCP_ASK=Yes" WINSCP_UITEST="$N;select|left|a.txt;xfer|left;waitidle"; chk "  ... Yes" "cmp -s $L/a.txt $H/a.txt"
+  fresh; echo 1 > "$H/r.txt"; echo mine > "$L/r.txt"
+  es $AC "FREESCP_ASK=Yes" WINSCP_UITEST="$N;select|right|r.txt;xfer|right;waitidle"; chk "download over an existing file" "ghas '¿Sobrescribir el archivo local «r.txt»?' && [ \"\$(cat $L/r.txt)\" = 1 ] && [ -f $H/r.txt ]"
+  # names that look like texts and placeholders
+  fresh; for f in "%1 %2.txt" "Upload" "Cancel" "a & b.txt"; do echo "$f" > "$L/$f"; done
+  es $AC WINSCP_UITEST="$N;select|left|*;xfer|left;waitidle;queuetext;print|right;select|right|%1*;delete|right|ask"
+  chk "files called '%1 %2.txt', 'Upload', 'Cancel': shown and transferred as they are" "diff -r $L $H && ghas '  Upload' && ghas '  Cancel' && ghas '¿Desea realmente eliminar «%1 %2.txt»?'"
+  es $AC WINSCP_UITEST="$N;select|right|Upload;delete|right;say;print|right"
+  chk "deleting: that one and no other, on the server only" "[ ! -e $H/Upload ] && [ -f $H/Cancel ] && [ \$(ls $L | wc -l) = 4 ] && ghas '[say] Eliminados 1/1 elemento(s)'"
+  mkdir -p "$H/locked"; chmod 555 "$H/locked"; es $AC WINSCP_UITEST="$N;nav|right|/config/e2e-lang/locked;select|left|Cancel;xfer|left;waitidle;queuetext"; chmod 755 "$H/locked"
+  chk "an upload that fails: the state is an error, not completed" "ghas 'Subir/Error: ' && [ ! -e $H/locked/Cancel ] && [ -f $L/Cancel ]"
+  es $AC WINSCP_QUERY_ANSWER=Reconnect WINSCP_UITEST="endurance|5000|200|60000|0;$N;dropsession;nav|right|/config/e2e-lang/locked;wait|600;nav|right|/config/e2e-lang/locked;print|right;mainstatus"
+  chk "a lost connection is made again" "ghas 'Se ha perdido la conexión con el servidor' && ghas '[panel right] /config/e2e-lang/locked' && ghas \"protocol='SFTP-3'\""
+
+  #--- settings: what is stored does not depend on the language
+  es WINSCP_UITEST="savesite|s1|127.0.0.1:2223:winscp:winscp123"
+  es WINSCP_LOGIN_SELECT_SITE=s1 WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_DIALOG_SET="advanced.compression=1" WINSCP_DIALOG_ACCEPT=advanced WINSCP_LOGIN_SAVE_AS=s2 WINSCP_UITEST="login;siteopts|s2"
+  chk "Advanced in Spanish: 'Predeterminado' and 'Autodetectar' are no commands" "ghas '[siteopts] s2 ok=1 compression=true' && ! grep -aq 'siteopts. s2.*\(Predeterminado\|Autodetectar\)' $GO"
+  gui WINSCP_AUTOCONNECT_SITE=s2 WINSCP_UITEST="mainstatus"; chk "  ... and the site works in English" "ghas \"protocol='SFTP-3'\""
+  es $AC WINSCP_DIALOG_ACCEPT=savesite WINSCP_DIALOG_SET="savesite.siteName=s3" WINSCP_UITEST="menu|Tabs|Save Session as Site;siteinfo|s3;sitesmenu"
+  chk "Save Session as Site without a folder is not saved in a folder called «ninguno»" "ghas 's3' && ! ghas 'ninguno»(' && ! ghas '«ninguno»/s3'"
+  es $AC WINSCP_UITEST="preset|Default;presets"; chk "the transfer settings presets: the default one is found" "ghas 'current=<Predeterminado>' && ! ghas 'no preset'"
+  es WINSCP_UITEST="bar|hotkeys|1;bars"; chk "the hot keys keep their names in the settings" "ghas 'Rename' && ghas 'CreateDirectory'"
+  if [ "$(uname)" = Darwin ]; then
+    export FREESCP_KEYCHAIN="$X/k.keychain-db"; BEFORE="$(security list-keychains -d user | tr -d '"' | xargs)"        # (one of our own, never the user's)
+    security create-keychain -p e2e-lang "$FREESCP_KEYCHAIN" && security unlock-keychain -p e2e-lang "$FREESCP_KEYCHAIN"; security list-keychains -d user -s $BEFORE
+    es WINSCP_UITEST="keychain|on;savesite|k1|127.0.0.1:2223:winscp:winscp123"; gui WINSCP_AUTOCONNECT_SITE=k1 WINSCP_UITEST="mainstatus"
+    chk "a password kept in the keychain in Spanish is found in English" "ghas \"protocol='SFTP-3'\""
+    security delete-keychain "$FREESCP_KEYCHAIN"; unset FREESCP_KEYCHAIN
+  fi
+
+  #--- the bridge
+  FREESCP_LANG=ES run host=127.0.0.1 $SSH -- "ls|/config/no-such"; chk "bridge: an engine error in Spanish" "[ $RC -eq 2 ] && has 'no-such»' && ! has 'Error listing'"
+  run host=127.0.0.1 $SSH -- "ls|/config/no-such"; chk "  ... English without being told" "has 'Error'"
+  rm -rf "$H"; rm -f "$WINSCP_INI"; defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
+  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
 echo

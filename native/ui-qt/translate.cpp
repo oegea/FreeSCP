@@ -176,6 +176,7 @@ void setup(const QString & setting)
   if (code == "EN") return;
   load(":/i18n/" + code + ".json"); load(":/i18n/own_" + code + ".json");
   if (g_ui.isEmpty()) return;
+  g_engine[-1] = text("Cancel").toStdU16String();          // (rtlcompat: Consts.hpp)
   g_code = code; winscp_translate_resstr = engineText;
 }
 

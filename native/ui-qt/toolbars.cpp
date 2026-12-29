@@ -5,6 +5,7 @@
 
 #include <QAbstractButton>
 #include <QAction>
+#include <QEvent>
 #include <QLabel>
 #include <QMainWindow>
 #include <QMenu>
@@ -43,9 +44,21 @@ void Toolbars::addRow(QToolBar * row)
   addRow(static_cast<QWidget *>(row));
 }
 
+namespace {
+struct OnResize : QObject
+{
+  OnResize(QWidget * w, const std::function<void()> & f) : QObject(w), run(f) { w->installEventFilter(this); }
+  bool eventFilter(QObject *, QEvent * ev) override { if (ev->type() == QEvent::Resize) run(); return false; }
+  std::function<void()> run;
+};
+}
+
 void Toolbars::addRow(QWidget * row)
 {
   FRows << Row { row, {} };
+  // (the English texts have room at every size of the window)
+  if (qobject_cast<QToolBar *>(row) == nullptr && translate::current() != "EN")
+    new OnResize(row, [this, row] { for (const Row & r : FRows) if (r.widget == row) fit(r); });
   row->setContextMenuPolicy(Qt::CustomContextMenu);
   QObject::connect(row, &QWidget::customContextMenuRequested, row, [this, row](const QPoint & at) { QMenu m; fillContextMenu(&m, row); m.exec(row->mapToGlobal(at)); });
 }
@@ -81,6 +94,21 @@ void Toolbars::setButtonShown(const QString & bar, const QString & name, bool on
 
 bool Toolbars::visible(const Item & i) const { return shown(i.bar) && buttonShown(i.bar, i.name); }
 
+void Toolbars::fit(const Row & row)
+{
+  if (!gUi.toolbarText || row.widget.isNull()) return;
+  int needs = 0;
+  for (const Item & i : row.items)
+  {
+    QWidget * w = i.widget.data();
+    if (w == nullptr || w->isHidden()) continue;
+    if (auto * b = qobject_cast<QToolButton *>(w); b != nullptr && i.text) b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    needs += (qobject_cast<QToolButton *>(w) != nullptr ? w->sizeHint().width() : qMin(110, w->sizeHint().width())) + 1;
+  }
+  if (needs <= row.widget->width()) return;
+  for (const Item & i : row.items) if (auto * b = qobject_cast<QToolButton *>(i.widget.data()); b != nullptr && i.text) b->setToolButtonStyle(Qt::ToolButtonIconOnly);
+}
+
 void Toolbars::apply()
 {
   const QSize size(iconPixels(), iconPixels());
@@ -109,6 +137,7 @@ void Toolbars::apply()
       if (pending != nullptr) { show(*pending, true); pending = nullptr; }
       before = any = true;
     }
+    if (bar == nullptr && translate::current() != "EN") fit(row);
     if (bar == nullptr) row.widget->setVisible(any); else if (any) lines << bar;
   }
   // The rows of the main window, one below the other. Only those shown are in it: a hidden one still counts as a line for the style.

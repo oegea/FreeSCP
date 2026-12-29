@@ -493,7 +493,7 @@ int main(int argc, char ** argv)
   queueView->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
   queueView->setEditTriggers(QAbstractItemView::NoEditTriggers);
   queueView->horizontalHeader()->setStretchLastSection(true);
-  auto resetQueueColumns = [queueView] { const int w[] = { 80, 250, 250, 90, 80, 80 }; for (int i = 0; i < 6; ++i) queueView->setColumnWidth(i, w[i]); };
+  auto resetQueueColumns = [queueView] { const int w[] = { 80, 250, 250, 90, 80, 80 }; for (int i = 0; i < 6; ++i) queueView->setColumnWidth(i, columnFor(queueView, queueView->model()->headerData(i, Qt::Horizontal).toString(), w[i])); };
   resetQueueColumns();
   // WinSCP's File List: the files of the item in focus
   auto * queueFiles = new QTreeWidget; queueFiles->setHeaderHidden(true); queueFiles->setRootIsDecorated(false); queueFiles->setUniformRowHeights(true); queueFiles->setFont(denseFont(queueFiles->font()));
@@ -796,7 +796,7 @@ int main(int argc, char ** argv)
       q.title = T("Error");
       q.mainInstruction = T("The connection to the server was lost.");
       q.message = why;
-      q.buttons = QStringList{ T("Reconnect"), "OK" };
+      q.buttons = QStringList{ T("Reconnect"), T("OK") };
       q.cancelIndex = 1;
       const bool keepTrying = (gReopenTimeoutMs == 0) || (since.elapsed() < gReopenTimeoutMs);
       if (gReopenAutoIdleMs > 0 && keepTrying) { q.timeoutMs = gReopenAutoIdleMs; q.timeoutIndex = 0; }
@@ -1310,7 +1310,7 @@ int main(int argc, char ** argv)
     QString key = QString::number(engine::shownSessionId()) + "|" + right->path();
     qint64 size = 0;
     for (const QString & f : names)
-      if (const engine::DirEntry * e = right->entryNamed(f)) { key += QString("|%1/%2/%3").arg(f).arg(e->size).arg(e->mtimeSecs); size += e->size; }
+      if (const engine::DirEntry * e = right->entryNamed(f)) { key += filled("|%1/%2/%3", f, e->size, e->mtimeSecs); size += e->size; }
     if (!handover || handover->key != key)
     {
       dropHandover();
@@ -4869,7 +4869,7 @@ int main(int argc, char ** argv)
   // barmenu|<text of a button> : the context menu of the toolbar it is in
   uiCmd["barmenu"] = [&](const QStringList & a) {
     QWidget * row = nullptr;
-    for (QToolBar * t : window.findChildren<QToolBar *>()) for (QAction * x : t->actions()) if (!t->isHidden() && x->text() == a.value(0)) row = t;
+    for (QToolBar * t : window.findChildren<QToolBar *>()) for (QAction * x : t->actions()) if (!t->isHidden() && isCalled(x->text(), a.value(0))) row = t;
     if (a.value(0) == "left" || a.value(0) == "right") row = (a[0] == "left" ? left : right)->fileRow();
     if (row == nullptr) { fprintf(stdout, "[barmenu] no\n"); fflush(stdout); return; }
     QMenu m; bars.fillContextMenu(&m, row); fprintf(stdout, "[barmenu] %s\n", menuText(&m).toUtf8().constData()); fflush(stdout);
@@ -4878,7 +4878,7 @@ int main(int argc, char ** argv)
   uiCmd["barpress"] = [&, refreshButtons](const QStringList & a) {
     refreshButtons();
     for (QToolBar * t : window.findChildren<QToolBar *>()) for (QAction * x : t->actions())
-      if (!t->isHidden() && x->isVisible() && x->text() == a.value(0))
+      if (!t->isHidden() && x->isVisible() && isCalled(x->text(), a.value(0)))
       { fprintf(stdout, "[barpress] %s %s\n", a.value(0).toUtf8().constData(), x->isEnabled() ? "pressed" : "disabled"); fflush(stdout); if (x->isEnabled()) x->trigger(); return; }
     fprintf(stdout, "[barpress] %s not there\n", a.value(0).toUtf8().constData()); fflush(stdout);
   };
@@ -4918,6 +4918,7 @@ int main(int argc, char ** argv)
     mnemonics::resolve(window.menuBar()->actions()); walk("", window.menuBar()->actions());
     fprintf(stdout, "[clashes] keys=<%s>\n[clashes] mnemonics=<%s>\n", twice.join(" ").toUtf8().constData(), same.join(" ; ").toUtf8().constData()); fflush(stdout);
   };
+  uiCmd["cutoff"] = [&](const QStringList &) { fprintf(stdout, "[cutoff] window <%s>\n", cutOffTexts(&window).join(" ; ").toUtf8().constData()); fflush(stdout); };       // texts that do not fit
   // resize|<width>|<height> : the main window (0|0 = as small as it goes)
   uiCmd["resize"] = [&](const QStringList & a) { window.resize(a.value(0).toInt(), a.value(1).toInt()); QApplication::processEvents(); fprintf(stdout, "[resize] %dx%d\n", window.width(), window.height()); fflush(stdout); };
   // endurance|<transfer ms>|<idle ms>|<stall ms>|<keep reconnecting ms> : Preferences > Endurance (not saved); without arguments: prints it
@@ -5145,15 +5146,14 @@ int main(int argc, char ** argv)
     QMenu m; fillHeaderMenu(&m, side(a.value(0)), a.value(1).toInt()); fprintf(stdout, "[headermenu] %s\n", menuText(&m).toUtf8().constData()); fflush(stdout); };
   // menu|<title, without &>[|<entry>[|<entry of its submenu>]] : what a menu of the menu bar offers; with an entry: chooses it
   uiCmd["menu"] = [&](const QStringList & a) {
-    auto plain = [](const QAction * x) { return QString(x->text()).section('\t', 0, 0).remove('&').remove(QChar(0x2026)); };
     QMenu * m = nullptr;
-    for (QAction * x : window.menuBar()->actions()) if (plain(x) == a.value(0)) m = x->menu();
+    for (QAction * x : window.menuBar()->actions()) if (isCalled(x->text(), a.value(0))) m = x->menu();
     if (m != nullptr && a.size() < 2) { fprintf(stdout, "[menu %s] %s\n", a.value(0).toUtf8().constData(), menuText(m).toUtf8().constData()); fflush(stdout); return; }
     QAction * hit = nullptr;
     for (int i = 1; m != nullptr && i < a.size(); ++i)
     {
       emit m->aboutToShow(); hit = nullptr;
-      for (QAction * x : m->actions()) if (plain(x) == a[i]) hit = x;
+      for (QAction * x : m->actions()) if (isCalled(x->text(), a[i])) hit = x;
       m = hit != nullptr ? hit->menu() : nullptr;
     }
     const bool can = hit != nullptr && hit->isEnabled();
@@ -5163,7 +5163,7 @@ int main(int argc, char ** argv)
   uiCmd["menushot"] = [&](const QStringList & a) {        // menushot|<file>|<title>[|<submenu>]
     QMenu * m = nullptr; const QStringList path = a.mid(1);
     QList<QAction *> list = window.menuBar()->actions();
-    for (const QString & p : path) { for (QAction * x : list) if (QString(x->text()).section('\t', 0, 0).remove('&') == p) m = x->menu(); if (m != nullptr) { emit m->aboutToShow(); list = m->actions(); } }
+    for (const QString & p : path) { for (QAction * x : list) if (isCalled(x->text(), p)) m = x->menu(); if (m != nullptr) { emit m->aboutToShow(); list = m->actions(); } }
     if (m != nullptr) { m->popup(QPoint(0, 0)); QApplication::processEvents(); m->grab().save(a.value(0)); m->close(); }
   };
   uiCmd["placemenu"] = [&](const QStringList & a) { QMenu m; fillPlaceMenu(&m, side(a.value(0))); fprintf(stdout, "[placemenu] %s\n", menuText(&m).toUtf8().constData()); fflush(stdout); };
@@ -5529,6 +5529,13 @@ int main(int argc, char ** argv)
     QStringList out; for (int r = 0; r < queueModel->rowCount(); ++r) out << queueModel->item(r, 0)->data(QNameRole).toString() + "=" + (queueModel->item(r, 0)->data(Qt::ForegroundRole).isValid() ? "own" : "normal");
     fprintf(stdout, "[queuecolors] %s\n", out.join(" ").toUtf8().constData()); fflush(stdout); };
   uiCmd["newtabpos"] = [&](const QStringList &) { fprintf(stdout, "[newtabpos] %d tabs=%d\n", newTabBtn->mapTo(&window, QPoint(0, 0)).x(), tabBar->count()); fflush(stdout); };
+  uiCmd["queuetext"] = [&](const QStringList &) {          // as it can be read: the title, the columns, operation and progress of each row
+    pollQueue();
+    QStringList head, out;
+    for (int c = 0; c < queueModel->columnCount(); ++c) head << queueModel->headerData(c, Qt::Horizontal).toString();
+    for (int r = 0; r < queueModel->rowCount(); ++r) out << queueModel->item(r, 0)->text() + "/" + queueModel->item(r, 6)->text();
+    fprintf(stdout, "[queuetext] <%s> %s | %s\n", queueDock->windowTitle().toUtf8().constData(), head.join(",").toUtf8().constData(), out.join(" , ").toUtf8().constData()); fflush(stdout);
+  };
   uiCmd["queueprint"] = [&](const QStringList &) {
     pollQueue();
     QStringList out;
@@ -5541,7 +5548,7 @@ int main(int argc, char ** argv)
   auto plainName = [](QString n) { return n.remove('&').remove(QChar(0x2026)); };
   uiCmd["custom"] = [&](const QStringList & a) {
     side(a.value(0))->onActivated();
-    for (const customcommands::Command & c : customcommands::List(gCommands)) if (plainName(c.name) == a.value(1)) { lastCommand = c; runCustomCommand(c); return; }
+    for (const customcommands::Command & c : customcommands::List(gCommands)) if (isCalled(c.name, a.value(1))) { lastCommand = c; runCustomCommand(c); return; }
     fprintf(stdout, "[custom] no command %s\n", a.value(1).toUtf8().constData()); fflush(stdout);
   };
   uiCmd["customadd"] = [&](const QStringList & a) {

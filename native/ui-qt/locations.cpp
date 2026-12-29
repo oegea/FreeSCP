@@ -17,6 +17,7 @@
 #include <QListWidget>
 #include <QPushButton>
 #include <QSettings>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTreeWidget>
 #include <QUrl>
@@ -126,6 +127,7 @@ Result openDirectory(QWidget * parent, const QString & site, bool localSide, con
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] { if (!edit->text().trimmed().isEmpty()) d.accept(); });
   edit->setFocus(); edit->selectAll();
+  d.resize(qMax(d.width(), tabs->tabBar()->sizeHint().width() + 44), d.height());        // all tabs can be seen
   const bool ok = execDialog(d, "opendir") == QDialog::Accepted;
   if (ok && !site.isEmpty() && tabs->currentIndex() <= shared) setSharedFirst(tabs->currentIndex() == shared);
   if (toProfiles) return Switched;
@@ -265,6 +267,7 @@ Result openProfile(QWidget * parent, const QString & site, bool localSide, const
   auto * back = bb->addButton(T("&Bookmarks\xE2\x80\xA6"), QDialogButtonBox::ResetRole); back->setObjectName("toBookmarks"); back->setAutoDefault(false);
   bool toBookmarks = false;
   QObject::connect(back, &QPushButton::clicked, &d, [&] { toBookmarks = true; d.reject(); });
+  d.resize(qMax(d.width(), tabs->tabBar()->sizeHint().width() + 44), d.height());
   auto enable = [=] { bb->button(QDialogButtonBox::Ok)->setEnabled(!local->text().trimmed().isEmpty() || !remote->text().trimmed().isEmpty()); };
   QObject::connect(local, &QLineEdit::textChanged, &d, enable); QObject::connect(remote, &QLineEdit::textChanged, &d, enable); enable();
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept); QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);

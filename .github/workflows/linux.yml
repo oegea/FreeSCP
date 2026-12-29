@@ -206,6 +206,7 @@ jobs:
           - { name: explorer,   suite: features,    sections: "explorer toolbars" }
           - { name: transfers,  suite: features,    sections: "xfer gui agent" }
           - { name: kerberos,   suite: features,    sections: "kerberos" }
+          - { name: language,   suite: features,    sections: "language" }
           - { name: sessions,   suite: features,    sections: "conn tunnel resume hostkey" }
           - { name: content,    suite: adversarial, sections: "content" }
           - { name: outage,     suite: adversarial, sections: "outage" }

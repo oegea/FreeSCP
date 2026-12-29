@@ -78,7 +78,7 @@ QStringList showImportSites(QWidget * parent)
   auto * row = new QHBoxLayout;
   auto * source = new QComboBox; source->setObjectName("importSource");
   source->addItems({ "FileZilla", "PuTTY", "OpenSSH", T("WinSCP INI file") });
-  auto * file = new QLineEdit; file->setObjectName("importFile"); file->setPlaceholderText(T("(standard place)"));
+  auto * file = new QLineEdit; file->setObjectName("importFile"); file->setPlaceholderText(T("(standard place)")); file->setMinimumWidth(qMin(220, file->fontMetrics().horizontalAdvance(file->placeholderText()) + 12));
   auto * browse = new QPushButton(T("B&rowse\xE2\x80\xA6"));
   auto * l = new QLabel(T("&Import from:")); l->setBuddy(source);
   row->addWidget(l); row->addWidget(source); row->addWidget(file, 1); row->addWidget(browse);

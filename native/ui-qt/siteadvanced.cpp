@@ -202,7 +202,7 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   auto * tzRow = new QWidget; auto * tzLay = new QHBoxLayout(tzRow); tzLay->setContentsMargins(0, 0, 0, 0);
   auto * tzHours = new QSpinBox; tzHours->setObjectName("timeOffsetHours"); tzHours->setRange(-25, 25); tzHours->setValue(o.timeOffset / 60);
   auto * tzMinutes = new QSpinBox; tzMinutes->setObjectName("timeOffsetMinutes"); tzMinutes->setRange(-45, 45); tzMinutes->setSingleStep(15); tzMinutes->setValue(o.timeOffset % 60);
-  tzLay->addWidget(tzHours); tzLay->addWidget(new QLabel("hours")); tzLay->addWidget(tzMinutes); tzLay->addWidget(new QLabel("minutes")); tzLay->addStretch(1);
+  tzLay->addWidget(tzHours); tzLay->addWidget(new QLabel(T("hours"))); tzLay->addWidget(tzMinutes); tzLay->addWidget(new QLabel(T("minutes"))); tzLay->addStretch(1);
   auto * tzLabel = new QLabel(T("Time &zone offset:")); tzLabel->setBuddy(tzHours);
   auto * tzAuto = new QCheckBox(T("Detect &automatically")); tzAuto->setObjectName("timeOffsetAuto"); tzAuto->setChecked(o.timeOffsetAuto);
   envGrid->addWidget(tzLabel, 3, 0); envGrid->addWidget(tzRow, 3, 1); envGrid->addWidget(tzAuto, 4, 1);
@@ -219,7 +219,7 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   auto * toRow = new QHBoxLayout(toBox);
   auto * toSpin = new QSpinBox; toSpin->setObjectName("timeout"); toSpin->setRange(5, 6000); toSpin->setValue(qBound(5, o.timeout, 6000));
   auto * toLabel = new QLabel(T("Server &response timeout:")); toLabel->setBuddy(toSpin);
-  toRow->addWidget(toLabel); toRow->addWidget(toSpin); toRow->addWidget(new QLabel("seconds")); toRow->addStretch(1);
+  toRow->addWidget(toLabel); toRow->addWidget(toSpin); toRow->addWidget(new QLabel(T("seconds"))); toRow->addStretch(1);
   const bool ftp = (o.protocol == engine::Protocol::Ftp);
   const bool keepalives = ftp || isSsh(o.protocol);   // WinSCP has none for WebDAV / S3
   auto * kaBox = new QGroupBox(T("Keepalives"));
@@ -615,7 +615,7 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
     ecKey->setText(key);
     QueryView q; q.title = T("Information"); q.mainInstruction = T("Encryption key was generated.");
     q.message = T("You should safely backup the generated encryption key. If you lose it, you won't be able to read your encrypted files.");
-    q.buttons = QStringList{ "OK", TN("Copy Key") }; q.defaultIndex = 0;
+    q.buttons = QStringList{ T("OK"), T("Copy Key") }; q.defaultIndex = 0;
     if (askQuery(&d, q) == 1) QApplication::clipboard()->setText(key);
   });
   auto keyOf = [=] { return s8(ecKey->text().remove(QRegularExpression("\\s")).toUpper()); };

@@ -35,7 +35,7 @@ IDENTIFIERS = {('bars.add', 1), ('button', 2)}
 
 # (file, pattern of the text, reason)
 EXCEPTIONS = [
-    ('*', r'^(FreeSCP|WinSCP|PuTTY|OpenSSH|FileZilla|Amazon|Kerberos|Qt|Fusion|Terminal|Finder)$', 'names'),
+    ('*', r'^[ \u2013-]*(FreeSCP|WinSCP|PuTTY|OpenSSH|FileZilla|Amazon|Kerberos|Qt|Fusion|Terminal|Finder)$', 'names'),
     ('*', r'^(</?[a-z][^>]*>|%\d|[^A-Za-z<%])*$', 'markup without words'),
     ('enginebridge.cpp', r'^REENTRANT|native port \(engine', 'diagnostics log'),
     ('enginebridge.cpp', r'^find $| -type d|&& find |^Protocol$|OPENSSH PRIVATE KEY|^Default Settings$|^Too many authentication failures$|^PRIVATE KEY$|^master password$', 'commands, file formats, what the server says, an exception that is caught here'),
@@ -51,6 +51,8 @@ EXCEPTIONS = [
     ('main.cpp', r'^<div align', 'markup, and the names of protocols'),
     ('customcommands.cpp', r'^(touch|lpr|grep|tar) |archive.tgz', 'commands'),
     ('editwith.cpp', r'^gedit ', 'a command'), ('preferences.cpp', r'^gedit ', 'a command'),
+    ('*', r'^((Ctrl|Shift|Alt)\+)+\w+$', 'keys'), ('textcheck.cpp', r'.', 'for scripted runs'),
+    ('siteadvanced.cpp', r'^[a-z]{2}(-[a-z]+)+-\d$', 'regions of S3'),
     ('siteadvanced.cpp', r'^(nc -X|sudo su|ls -)', 'commands'),
     ('prefpages.cpp', r'^(Helvetica|Menlo|DejaVu|Courier|AaBbCc|index\.html|Arial)', 'fonts and their sample'),
     ('secrets.cpp', r'^ ?-? ?(proxy|SSH tunnel|session token|encryption key)$|^FreeSCP saved site password$', 'names of keychain items that are there already'),
@@ -93,6 +95,11 @@ def value(token):
     return out.decode('utf-8', 'replace')
 
 
+# here every word counts, also a single one in small letters ("seconds")
+SHOWN = {'QLabel', 'setText', 'setTitle', 'setToolTip', 'setSuffix', 'setPrefix', 'setSpecialValueText', 'setPlaceholderText', 'setWindowTitle', 'showMessage', 'addItem', 'addItems', 'addRow',
+         'QCheckBox', 'QRadioButton', 'QPushButton', 'QGroupBox', 'addAction', 'addMenu', 'addTab', 'appMessage', 'setInformativeText', 'setLabelText', 'setHeaderLabels', 'setHorizontalHeaderLabels'}
+
+
 def literals(source):
     """(line, text, the calls it is an argument of, compared?, looked up?, [innermost call, which argument]); literals written one after the other are one text"""
     tokens, line = [], 1
@@ -123,8 +130,10 @@ def literals(source):
         i += 1
 
 
-def visible(text):
+def visible(text, call=''):
     """does it look like something to be read?"""
+    if call in SHOWN and re.search(r'[a-z]{3}', text) and not re.search(r'[/<#.*]', text):
+        return True
     t = text.replace('&&', '\0').replace('&', '').replace('\0', '&').split('\t')[0]
     if not re.search(r'[A-Za-z]{2}', t):
         return False
@@ -132,7 +141,7 @@ def visible(text):
         return False
     if ' ' in t.strip() and re.search(r'[A-Za-z]{2,}[ \u2026.:!?]|(^| )[A-Z]?[a-z]{2,}$', t):
         return True
-    return bool(re.match(r'\([a-z ]+\)$|[A-Z][a-z]+(-[a-z]+)?(/[A-Z]?[a-z]+)*[\u2026.:]*$', t.strip()))
+    return t.strip() == 'OK' or bool(re.match(r'\([a-z ]+\)$|[A-Z][a-z]+(-[a-z]+)?(/[A-Z]?[a-z]+)*[\u2026.:]*$', t.strip()))
 
 
 def scan():
@@ -145,10 +154,11 @@ def scan():
             scripted = source.count('\n', 0, source.index('// WINSCP_UITEST="cmd;cmd;..."')) + 1
         lines = source.split('\n')
         for line, text, calls, compared, marked, place in literals(source):
+            call = calls[-1] if calls else ''
             if marked:
                 texts[text].append(f'{name}:{line}')
                 continue
-            if scripted and line > scripted or not visible(text) or compared or lines[line - 1].lstrip().startswith('#'):
+            if scripted and line > scripted or not visible(text, re.split(r'::|\.|->', call)[-1]) or compared or lines[line - 1].lstrip().startswith('#'):
                 continue
             if any(re.split(r'::|\.|->', c)[-1] in QUIET or c in QUIET for c in calls):
                 continue

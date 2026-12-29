@@ -28,8 +28,12 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QPlainTextEdit>
+#include <QCoreApplication>
+#include <QLayout>
+#include <QTabBar>
 
 #include "mnemonics.h"
+#include "textcheck.h"
 #include "translate.h"
 
 inline QString u8(const std::string & s) { return QString::fromUtf8(s.c_str(), static_cast<qsizetype>(s.size())); }
@@ -87,6 +91,13 @@ inline QMessageBox::StandardButton appMessage(
 // Scripted runs: is `label` the button called `wanted`? Tests name it in English, whatever the language is.
 inline bool sameLabel(const QString & label, const QString & wanted)
 { return label.compare(wanted, Qt::CaseInsensitive) == 0 || label.compare(T(wanted), Qt::CaseInsensitive) == 0; }
+
+// ... or the menu entry: without its mnemonic, dots and shortcut
+inline bool isCalled(const QString & shown, const QString & wanted)
+{
+  auto plain = [](const QString & s) { return s.section('\t', 0, 0).remove('&').remove(QChar(0x2026)); };
+  return plain(shown) == wanted || plain(shown) == plain(T(wanted));
+}
 
 // A question of the engine (engine::ServerQuery, passed as a QueryView so this header does not
 // need the bridge): WinSCP's message box with the engine's buttons. A button may press itself after
@@ -242,14 +253,31 @@ inline void applyDialogPresets(QDialog & d, const QString & name)
   }
 }
 
+// A dialog cannot be made so small that its texts or tabs are cut off (Qt forgets how high texts of several lines get when it is narrower).
+inline void keepTextsVisible(QDialog & d)
+{
+  for (QTabBar * t : d.findChildren<QTabBar *>()) t->setUsesScrollButtons(false);
+  QLayout * l = d.layout(); if (l == nullptr || !l->hasHeightForWidth()) return;
+  l->activate();
+  const int w = qMax(d.minimumWidth(), d.testAttribute(Qt::WA_Resized) ? qMin(d.width(), d.sizeHint().width()) : d.sizeHint().width());
+  d.setMinimumSize(w, qMax(d.minimumHeight(), l->totalMinimumHeightForWidth(w)));
+}
+// The width of a column: `width` for the English title, more if a translated one needs it
+inline int columnFor(const QWidget * view, const QString & title, int width)
+{ return translate::current() == "EN" ? width : qMax(width, view->fontMetrics().horizontalAdvance(title) + 18); }
+
 inline int execDialog(QDialog & d, const QString & name)
 {
+  keepTextsVisible(d);
   const QString dir = qEnvironmentVariable("WINSCP_DIALOG_SHOTS");
   if (!dir.isEmpty() || uiScripted())      // scripted without a shots directory: just do not wait for a human
   {
     const bool accept = qEnvironmentVariable("WINSCP_DIALOG_ACCEPT").split(',').contains(name);
     // (what is pressed in it may open another dialog, which has to be over first)
     QTimer::singleShot(60, &d, [&d, dir, name, accept] { applyDialogPresets(d, name); QTimer::singleShot(190, &d, [&d, dir, name, accept] {
+      // WINSCP_DIALOG_SIZE=min: as small as it can be made; <w>x<h>: that size
+      if (const QString size = qEnvironmentVariable("WINSCP_DIALOG_SIZE"); !size.isEmpty())
+      { if (size == "min") d.resize(d.minimumSizeHint().expandedTo(d.minimumSize())); else d.resize(size.section('x', 0, 0).toInt(), size.section('x', 1).toInt()); QCoreApplication::processEvents(); }
       if (!dir.isEmpty()) d.grab().save(dir + "/" + name + ".png");
       // WINSCP_DIALOG_DUMP=1: what the named fields hold (and a drop-down's choices), for scripted checks
       if (!qEnvironmentVariableIsEmpty("WINSCP_DIALOG_DUMP"))
@@ -272,7 +300,8 @@ inline int execDialog(QDialog & d, const QString & name)
             fprintf(stdout, "[field] %s.%s=<%d>%s\n", name.toUtf8().constData(), c->objectName().toUtf8().constData(), c->isChecked() ? 1 : 0, c->isEnabled() ? "" : " disabled");
         fflush(stdout);
       }
-      if (!qEnvironmentVariableIsEmpty("FREESCP_LANG")) { fprintf(stdout, "[mnemonics] %s twice=<%s>\n", name.toUtf8().constData(), mnemonics::clashes(&d).join(" ; ").toUtf8().constData()); fflush(stdout); }
+      if (!qEnvironmentVariableIsEmpty("FREESCP_LANG")) { fprintf(stdout, "[mnemonics] %s twice=<%s>\n", name.toUtf8().constData(), mnemonics::clashes(&d).join(" ; ").toUtf8().constData());
+        fprintf(stdout, "[cutoff] %s <%s>\n", name.toUtf8().constData(), cutOffTexts(&d).join(" ; ").toUtf8().constData()); fflush(stdout); }
       if (!accept) { d.reject(); return; }
       // A dialog that checks its input on OK names that button "dialogOk": click it, so the checks
       // run as they do for a user; if it refuses (the message went to the diagnostics output), cancel.

@@ -1403,6 +1403,16 @@ private:
   }
   static int defaultWidth(Column c)
   {
+    const int width = englishWidth(c);
+    if (translate::current() == "EN") return width;
+    // room for the title with its arrow, and for what WinSCP calls the kinds of files
+    const QFontMetrics fm(denseFont(QApplication::font()));
+    int needs = fm.horizontalAdvance(columnTitle(c)) + 26;
+    if (c == ColType) for (const char * t : { TN("Parent directory"), TN("File folder"), TN("Symbolic link"), TN("Text Document") }) needs = qMax(needs, fm.horizontalAdvance(T(t)) + 14);
+    return qMax(width, qMin(needs, 220));
+  }
+  static int englishWidth(Column c)
+  {
     switch (c) { case ColName: return 180; case ColSize: return gUi.sizeFormat == UiOptions::SizeBytes ? 104 : 72; case ColType: return 118;
                  case ColChanged: return qMax(132, panelTimeWidth()); case ColRights: return 80; case ColOwner: return 66; case ColGroup: return 60;
                  case ColExt: return 50; case ColLinkTarget: return 150; }
@@ -1437,7 +1447,8 @@ private:
     {
       FModel->setHeaderData(i, Qt::Horizontal, columnTitle(FColumns[i]));
       FView->horizontalHeader()->setSectionResizeMode(i, QHeaderView::Interactive);
-      const int w = s.value(widthKey(FColumns[i]), s.value(oldWidthKey(FColumns[i]), defaultWidth(FColumns[i]))).toInt();
+      int w = s.value(widthKey(FColumns[i]), s.value(oldWidthKey(FColumns[i]), defaultWidth(FColumns[i]))).toInt();
+      if (w == englishWidth(FColumns[i])) w = defaultWidth(FColumns[i]);        // never touched, and stored in English
       FView->setColumnWidth(i, qBound(30, w, 1200));
     }
     FConfiguring = false;

@@ -157,7 +157,7 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items)
   auto * list = new QTreeWidget; list->setObjectName("checklist");
   list->setRootIsDecorated(false); list->setUniformRowHeights(true); list->setSelectionMode(QAbstractItemView::ExtendedSelection);
   list->setHeaderLabels({ T("Name"), T("Local directory"), T("Size"), T("Date modified"), "", T("Remote directory"), T("Size"), T("Date modified") });
-  { const int w[] = { 170, 110, 75, 150, 34, 120, 75, 150 }; for (int i = 0; i < 8; ++i) list->setColumnWidth(i, w[i]); }
+  { const int w[] = { 170, 110, 75, 150, 34, 120, 75, 150 }; for (int i = 0; i < 8; ++i) list->setColumnWidth(i, columnFor(list, list->headerItem()->text(i), w[i])); }
   list->headerItem()->setTextAlignment(2, Qt::AlignRight); list->headerItem()->setTextAlignment(6, Qt::AlignRight);
   row->addWidget(list, 1);
 
@@ -184,7 +184,7 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items)
 
   auto * side = new QVBoxLayout; row->addLayout(side);
   auto button = [&](const QString & text) { auto * b = new QPushButton(text); b->setAutoDefault(false); b->setMinimumWidth(110); side->addWidget(b); return b; };
-  auto * ok = button("OK"); ok->setDefault(true); ok->setObjectName("dialogOk");
+  auto * ok = button(T("OK")); ok->setDefault(true); ok->setObjectName("dialogOk");
   auto * cancel = button(T("Cancel")); side->addSpacing(24);
   auto * bCheck = button(T("Chec&k")); auto * bUncheck = button(T("&Uncheck"));
   auto * bAll = button(T("Check &All")); auto * bNone = button(T("U&ncheck All")); side->addSpacing(24);

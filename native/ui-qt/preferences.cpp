@@ -235,7 +235,7 @@ bool show(Context & context)
   auto addPair = [&](QCheckBox * cb, QSpinBox * sp, const QString & label) {
     enGrid->addWidget(cb, row++, 0, 1, 3);
     auto * l = new QLabel(label); l->setBuddy(sp);
-    enGrid->addWidget(l, row, 0, Qt::AlignRight); enGrid->addWidget(sp, row, 1); enGrid->addWidget(new QLabel("seconds"), row++, 2);
+    enGrid->addWidget(l, row, 0, Qt::AlignRight); enGrid->addWidget(sp, row, 1); enGrid->addWidget(new QLabel(T("seconds")), row++, 2);
     auto sync = [cb, sp, l] { sp->setEnabled(cb->isChecked()); l->setEnabled(cb->isChecked()); };
     sync(); QObject::connect(cb, &QCheckBox::toggled, sp, sync);
   };
@@ -243,7 +243,7 @@ bool show(Context & context)
   addPair(cbIdle, spIdle, T("Reco&nnect after:"));
   addPair(cbStall, spStall, T("Re&connect after:"));
   { auto * l = new QLabel(T("&Keep reconnecting for:")); l->setBuddy(spKeep);
-    enGrid->addWidget(l, row, 0, Qt::AlignRight); enGrid->addWidget(spKeep, row, 1); enGrid->addWidget(new QLabel("seconds"), row++, 2); }
+    enGrid->addWidget(l, row, 0, Qt::AlignRight); enGrid->addWidget(spKeep, row, 1); enGrid->addWidget(new QLabel(T("seconds")), row++, 2); }
   enGrid->setColumnStretch(3, 1);
   enLay->addWidget(enBox); enLay->addStretch(1);
   tabs->addPage(enTab, TN("Endurance"));
@@ -377,7 +377,6 @@ bool show(Context & context)
   tabs->addPage(upTab, TN("Updates"));
   addPage(backgroundPage());
   addPage(loggingPage(&d)); addPage(interfacePage()); addPage(internalEditorPage(&d)); addPage(remotePanelPage()); addPage(fileColorsPage(&d)); addPage(integrationPage());
-  addPage(languagesPage());
   addPage(languagesPage());                    // (the last one: the numbers of the others are used by scripts)
   tabs->arrange({ "Environment", "Environment/Interface", "Environment/Languages", "Panels", "Panels/File colors", "Panels/Remote", "Editors", "Editors/Internal editor", "Transfer", "Transfer/Background", "Transfer/Endurance", "Security", "Logging", "Integration", "Commands", "Updates" });
   tabs->setCurrentIndex(context.page == Page::Commands ? commandsPage : context.page == Page::Transfer ? transferPage : context.page == Page::Editors ? editorsPage : 0);
