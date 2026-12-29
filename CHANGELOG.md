@@ -40,6 +40,19 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - Mark > *Restore Selection* and *Select / Unselect Files with Same Extension*; Go To > *Explore Directory* and *Path from Other Panel*; *Clear Caches*.
 - **Copy to Clipboard and Paste** for files: between the panels, with Finder and other applications (remote files to other applications: macOS
   only). A pasted URL opens the Login dialog with it, a pasted path goes there.
+- **Copying from one server to another**, between any two protocols: *Duplicate* (Shift+F5) has a target session now, as in WinSCP; or drop the
+  files on the tab of the other session, or copy them in one session and paste them in the other one. They go through a private temporary copy on
+  your computer, in the transfer queue, with the usual question when a file exists. Everything of a file or folder is read before anything of it is
+  written, and the source is never changed. As in WinSCP there is no moving from one server to another.
+  Files of a site that encrypts them arrive readable at a server that does not (and the other way round); names that the key of the session does not
+  decrypt are not copied.
+- *Duplicate* also works where the server cannot do it: for folders over SFTP (in a separate shell session, or via a temporary copy), on FTP and for
+  folders on S3; and it takes masks for the new names (`*.bak`).
+- **Links open FreeSCP**: `sftp://`, `scp://`, `ftp://`, `ftps://`, `ftpes://`, `dav://`, `davs://`, `s3://`, and the same with `winscp-` before them, from
+  web pages and other programs or on the command line. They fill in the Login dialog, so you see host and user before anything is connected; settings,
+  fingerprints and `;save` in a link are ignored, and no saved password is used for it. A link to a file selects it and offers the download. If a
+  window is open the link goes there. FreeSCP does not make itself the default for these links: *Preferences > Integration* does, when you ask for it;
+  the Linux AppImage is registered there, too.
 - **Edit With**: one of the configured editors, the internal one, or another one for this time. **Edit Link**: where a symbolic link points to.
 - **File mask editor**: *Edit...* next to the mask in Select, Filter, Find and the transfer settings.
 - **Generate Session URL / Code** and **Generate File URL**. A password is only in them when you tick it.
@@ -93,6 +106,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
 
 ### Fixed
+- S3 on macOS: files with names that are not plain ASCII (accents, Chinese...) could not be uploaded or downloaded in the application.
+- Duplicating or moving a remote file whose name has a `*` or `?` in it gave it another name.
 - SFTP: files from before 1970 were shown with dates after 2038.
 - **Moving files with a file mask (or "New and updated files only") in a session with one-time codes deleted also the files that had been
   left out**, without transferring them.

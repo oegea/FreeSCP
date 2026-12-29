@@ -589,7 +589,8 @@ bool remoteEditLink(const std::string & nameUtf8, const std::string & targetUtf8
 bool remoteDuplicate(const std::string & nameUtf8, const std::string & targetDirUtf8, const std::string & newNameUtf8, std::string * error = nullptr);
 bool remoteMoveTo(const std::string & nameUtf8, const std::string & targetDirUtf8, const std::string & newNameUtf8, std::string * error = nullptr);
 // The same as remoteDuplicate with an entry kept by dragPrepare, whatever directory is shown now. Active session only.
-bool heldDuplicate(int held, const std::string & nameUtf8, const std::string & targetDirUtf8, std::string * error = nullptr);
+// `mask`: the name it gets ("*.bak"), null = the same one. A directory over SFTP needs shellAvailable().
+bool heldDuplicate(int held, const std::string & nameUtf8, const std::string & targetDirUtf8, std::string * error = nullptr, const std::string * mask = nullptr);
 
 // What the active session's protocol/server can do (WinSCP disables what is not available).
 enum class Capability { ChangeMode, ChangeOwner, ChangeGroup, SymbolicLink, HardLink, RemoteCopy, RemoteMove,
@@ -731,7 +732,8 @@ int shownSessionId();
 bool engineFree();                  // nothing holds the engine now: a call would not wait
 int sessionIdAt(int i);             // the id of tab i
 // "sftp://user:password@host:port/dir" -> where that is. False if the text is no URL of a protocol of ours.
-bool parseSessionUrl(const std::string & url, ConnectOptions & o);
+// `file`: as in WinSCP the last part of a path that does not end with "/" is a file, and `o` has the directory it is in.
+bool parseSessionUrl(const std::string & url, ConnectOptions & o, std::string * file = nullptr);
 // The active session as a URL, or as WinSCP's script. What there is of it (urlParts) and what is wanted (generateUrl)
 struct UrlParts { bool userName = false, password = false, hostKey = false, remoteDir = false, specific = false, save = false, rawSettings = false; };
 UrlParts urlParts();
@@ -760,6 +762,7 @@ struct QueueItem
   int id = 0;
   int session = 0;              // activeSessionId() of the session it belongs to
   bool upload = false, move = false;
+  bool copy = false;            // from one server to another (queueCopy): `upload` is set, `source` is a remote path, `session` the target
   std::string source, target;   // full path, and the directory it goes to
   State state = Waiting;
   std::string file;             // being transferred now (in a directory)
@@ -787,6 +790,26 @@ std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> &
 int dragPrepare(const std::vector<std::string> & names);
 int dragDownload(int drag, const std::string & name, const std::string & targetDir, std::string * error = nullptr);
 void dragRelease(int drag);
+//--- copying from one session to another ---
+// Through a temporary copy on this computer, as WinSCP does it. `held`: entries kept by dragPrepare. The sessions are named by their ids;
+// they need not be the ones shown. One item each in the queue; `mask`: the names they get (nameAsMask, "*.*", "*.bak").
+// Everything of an item is read before anything of it is written, and what cannot be read completely is not copied at all.
+// `temporaryDir`: a private directory; what is made in it is removed again however it ends.
+std::vector<int> queueCopy(int held, const std::vector<std::string> & names, int toSession, const std::string & targetDir, const std::string & mask,
+                           const TransferSettings & settings, bool confirm, const std::string & temporaryDir, std::string * error);
+// The same for one entry, on the sessions themselves (when one of them does not have sessionQueues). Any thread; questions: setTransferQuestions.
+bool copyBetween(int held, const std::string & name, int toSession, const std::string & targetDir, const std::string & mask,
+                 const TransferSettings & settings, const std::string & temporaryDir, std::string * error, LeftOut * left);
+bool sessionReady(int session);             // it is connected
+bool sessionQueues(int session);            // see queueSupported
+bool sessionDirectoryExists(int session, const std::string & path);
+// The entries of a directory of any session, without going there
+std::vector<DirEntry> sessionListDir(int session, const std::string & path, std::string * error);
+bool heldEntry(int held, const std::string & name, DirEntry & entry);
+std::string maskedName(const std::string & name, const std::string & mask);     // "a.txt", "*.bak" -> "a.bak"
+std::string nameAsMask(const std::string & name);                               // the mask that stands for exactly this name
+bool isNameMask(const std::string & mask);                                      // for several names ("*.*"), not for one
+
 // All items in queue order, finished ones included until queueRemove. To be called regularly: it also
 // answers what a transfer asks (as an unattended one: errors skip the file and are reported here).
 std::vector<QueueItem> queueItems();

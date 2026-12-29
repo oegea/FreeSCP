@@ -757,6 +757,11 @@ cannot append, the engine overwrites instead.
 **q. `cmd | grep -q` under `set -o pipefail` can fail although it matches:** `grep -q` ends at the first match and `cmd` dies of SIGPIPE; with a `!` in
 front, a check for a leaked secret then passes. Write to a file first.
 
+**r. `isalnum()` in a UTF-8 locale of macOS says yes to single bytes above 127**, and Qt sets the user's locale at start. libs3 decides with it
+which bytes of an object's name become `%XX`: every S3 file with a name that is not ASCII was refused in the application, while the same
+code worked in the command-line test tool, which has no locale. `native/libs3/ascii_ctype.h` replaces it. Test names that are not ASCII
+through the application, too.
+
 ## 26. Light and dark at run time, log files (2026-12-29)
 
 - **A widget with a style sheet keeps the palette it was first drawn with, and so does everything inside of it.** `QApplication::setPalette()`

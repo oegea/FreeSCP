@@ -377,8 +377,8 @@ bool show(Context & context)
   upLay->addWidget(cbUpd); upLay->addWidget(updHint); upLay->addStretch(1);
   tabs->addPage(upTab, "Updates");
   addPage(backgroundPage());
-  addPage(loggingPage(&d)); addPage(interfacePage()); addPage(internalEditorPage(&d)); addPage(remotePanelPage()); addPage(fileColorsPage(&d));
-  tabs->arrange({ "Environment", "Environment/Interface", "Panels", "Panels/File colors", "Panels/Remote", "Editors", "Editors/Internal editor", "Transfer", "Transfer/Background", "Transfer/Endurance", "Security", "Logging", "Commands", "Updates" });
+  addPage(loggingPage(&d)); addPage(interfacePage()); addPage(internalEditorPage(&d)); addPage(remotePanelPage()); addPage(fileColorsPage(&d)); addPage(integrationPage());
+  tabs->arrange({ "Environment", "Environment/Interface", "Panels", "Panels/File colors", "Panels/Remote", "Editors", "Editors/Internal editor", "Transfer", "Transfer/Background", "Transfer/Endurance", "Security", "Logging", "Integration", "Commands", "Updates" });
   tabs->setCurrentIndex(context.page == Page::Commands ? commandsPage : context.page == Page::Transfer ? transferPage : context.page == Page::Editors ? editorsPage : 0);
   { bool okIdx = false; const int forced = qEnvironmentVariable("WINSCP_PREFS_TAB").toInt(&okIdx);   // dev: render a given page
     if (okIdx && forced >= 0 && forced < tabs->count()) tabs->setCurrentIndex(forced); }

@@ -30,6 +30,7 @@
 #include <QMouseEvent>
 #include <QDrag>
 #include <QMimeData>
+#include <QFileOpenEvent>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QMessageBox>
@@ -136,6 +137,9 @@
 #include "generateurl.h"
 #include "overwrite.h"
 #include "fileclipboard.h"
+#include "remotetransfer.h"
+#include "sessionurl.h"
+#include "urllogic.h"
 #include "editor.h"
 #include "secrets.h"
 
@@ -169,6 +173,11 @@ int main(int argc, char ** argv)
                                         : qgetenv("QT_QPA_PLATFORM") == "offscreen" ? QString("WinSCP-native-port-test")
                                                                                     : QString("WinSCP-native-port"));
   app.setApplicationName("WinSCP");
+  // A session URL (sftp://user@host/dir/): for the window that is open, if there is one
+  sessionurl::install(&app);
+  std::vector<std::string> arguments; for (const QString & a : QCoreApplication::arguments().mid(1)) arguments.push_back(s8(a));
+  const QString startUrl = u8(urllogic::fromArguments(arguments));
+  if (!startUrl.isEmpty() && urllogic::problem(s8(startUrl)).empty() && sessionurl::handOver(startUrl)) return 0;
   presets::noteSettingsFile();                // before anything else reads the settings
   app.setApplicationVersion(FREESCP_VERSION);
   app.setApplicationDisplayName("FreeSCP");   // stable app-menu name (avoids LaunchServices "FreeSCP 2")
@@ -1068,22 +1077,18 @@ int main(int argc, char ** argv)
     });
   };
   // Before the start, for what the engine cannot check: copies on this computer, uploads over SCP. Returns what is to be copied.
-  auto askUpfront = [&, rememberNever](FilePanel * dest, const QString & toDir, const QStringList & names, const std::function<ExistingFile(const QString &)> & source) -> QStringList {
-    if (!gConfirmOverwrite) return names;
-    std::string err, back;
-    const bool remote = dest->isRemote(), shown = toDir == dest->path();
-    const std::vector<engine::DirEntry> list = shown ? dest->allEntries() : remote ? engine::listRemoteDir(s8(toDir), &err) : engine::listLocalDir(s8(toDir));
-    if (remote && !shown) engine::listRemoteDir(s8(dest->path()), &back);
-    if (!err.empty()) { appMessage(&window, "Transfer", "The folder cannot be read, nothing was transferred.\n\n" + u8(err)); return QStringList(); }
+  // `list`: what the target directory has; `named`: the name a file gets there
+  auto askExisting = [&, rememberNever](const std::vector<engine::DirEntry> & list, bool remote, const QStringList & names, const std::function<ExistingFile(const QString &)> & source,
+                                        const std::function<QString(const QString &)> & named = nullptr) -> QStringList {
     QHash<QString, const engine::DirEntry *> there; for (const engine::DirEntry & e : list) if (!e.isParent) there.insert(u8(e.name), &e);
     QStringList go; unsigned all = 0;
     typedef engine::TransferAnswer A;
     for (const QString & n : names)
     {
-      const engine::DirEntry * e = there.value(n);
+      const engine::DirEntry * e = there.value(named ? named(n) : n);
       if (e == nullptr) { go << n; continue; }
       ExistingFile f = source(n);
-      f.name = n; f.oldSize = e->size; f.oldTime = e->mtimeSecs; f.oldSeconds = e->mtimeHasSeconds;
+      f.name = u8(e->name); f.oldSize = e->size; f.oldTime = e->mtimeSecs; f.oldSeconds = e->mtimeHasSeconds;
       unsigned answer = all;
       if (answer == 0)
       {
@@ -1097,6 +1102,15 @@ int main(int argc, char ** argv)
       if (answer == A::Yes || answer == A::YesToAll || (answer == A::Newer && (f.folder || isNewer(f)))) go << n;
     }
     return go;
+  };
+  auto askUpfront = [&, askExisting](FilePanel * dest, const QString & toDir, const QStringList & names, const std::function<ExistingFile(const QString &)> & source) -> QStringList {
+    if (!gConfirmOverwrite) return names;
+    std::string err, back;
+    const bool remote = dest->isRemote(), shown = toDir == dest->path();
+    const std::vector<engine::DirEntry> list = shown ? dest->allEntries() : remote ? engine::listRemoteDir(s8(toDir), &err) : engine::listLocalDir(s8(toDir));
+    if (remote && !shown) engine::listRemoteDir(s8(dest->path()), &back);
+    if (!err.empty()) { appMessage(&window, "Transfer", "The folder cannot be read, nothing was transferred.\n\n" + u8(err)); return QStringList(); }
+    return askExisting(list, remote, names, source);
   };
   // Many files can fail for one reason at the same moment: one message
   static QList<std::pair<QString, QString>> exportFailures;
@@ -2208,11 +2222,12 @@ int main(int argc, char ** argv)
   // WinSCP-style Copy/Move dialog: shows the count + an editable target directory. Returns the target
   // (empty = cancelled). If the user changes the target, the dest panel is navigated there first so
   // the transfer + the post-transfer refresh both target it. `xfer`: the transfer settings, of this transfer only.
-  auto showCopyDialog = [&](bool move, const QStringList & files, FilePanel * from, FilePanel * to, engine::TransferSettings & xfer, const QString & dropDir = QString()) -> QString {
+  auto showCopyDialog = [&](bool move, const QStringList & files, FilePanel * from, FilePanel * to, engine::TransferSettings & xfer, const QString & dropDir = QString(), bool always = false) -> QString {
     // dropDir: dropped there (Preferences > Environment > Confirmations has a box of its own for that)
     const bool drop = !dropDir.isEmpty();
     xfer = engine::transferSettings();
-    if (!drop && !QSettings().value("prefs/confirmTransfer", true).toBool()) return to->path();
+    // always: what is to be transferred was not chosen by the user (a URL)
+    if (!drop && !always && !QSettings().value("prefs/confirmTransfer", true).toBool()) return to->path();
     const QString op = to->isRemote() ? "Upload" : from->isRemote() ? "Download" : move ? "Move" : "Copy";
     const bool deletes = move && (to->isRemote() || from->isRemote());
     QDialog d(&window); d.setWindowTitle(deletes ? op + " and Delete" : op); d.setMinimumWidth(520);
@@ -2229,7 +2244,7 @@ int main(int argc, char ** argv)
     if (choice != nullptr) { lay->addWidget(choice->box()); for (QPushButton * b : choice->buttons()) bb->addButton(b, QDialogButtonBox::ResetRole); }
     lay->addWidget(bb);
     auto * never = new QCheckBox("Do not &show this dialog box again"); never->setToolTip("Preferences > Environment > Confirmations shows it again");
-    lay->addWidget(never);
+    lay->addWidget(never); never->setVisible(!always);
     QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
     QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
     edit->setFocus();
@@ -2247,6 +2262,158 @@ int main(int argc, char ** argv)
     if (!t.startsWith('/')) t = panel->path() + (panel->path().endsWith('/') ? "" : "/") + t;
     return u8(panellogic::normalizePath(s8(t)));
   };
+  //--- WinSCP's Duplicate: remote files copied within their server or to another session's (remotetransfer.h) ---
+  // Where the temporary copies are made; removed with the application's other temporary files, and once more at the very end.
+  static QString copiesDir;
+  auto copyRemoteFiles = [&, askExisting, showQueued, leftOutText, leftOutNote, rememberNever](const std::shared_ptr<int> & held, const QStringList & names, int source, const QString & sourceDir, int target, const QString & title) {
+    if (busy() || !held || names.isEmpty()) return;
+    RemoteTransfer t; t.source = source; t.target = target; t.several = names.size() > 1;
+    for (int i = 0; i < tabBar->count(); ++i)
+      if (const int id = tabId(i); engine::sessionReady(id))
+      {
+        const QString dir = id == curId ? right->path() : tabInfo.value(id).remote;
+        t.sessions << RemoteTransfer::Session{ id, tabBar->tabText(i).replace("&&", "&"), dir.isEmpty() ? QString("/") : dir };
+        if (id == target) t.directory = t.sessions.last().dir;
+      }
+    if (t.directory.isEmpty()) { appMessage(&window, title, "The target session is not connected."); return; }
+    t.mask = names.size() == 1 ? u8(engine::nameAsMask(s8(names.first()))) : QString("*.*");
+    bool anyDirectory = false;
+    for (const QString & n : names) if (engine::DirEntry e; engine::heldEntry(*held, s8(n), e)) anyDirectory = anyDirectory || e.isDir;
+    // The server can only be asked about when its session is the one shown
+    if (source == engine::shownSessionId())
+    {
+      const bool can = engine::remoteCapable(engine::Capability::RemoteCopy), ssh = connOpts.protocol == engine::Protocol::Sftp;
+      if (connOpts.protocol == engine::Protocol::S3 && anyDirectory) t.direct = RemoteTransfer::Disallow;       // it copies objects only
+      else if (can && !(ssh && anyDirectory && !engine::shellAvailable())) t.direct = RemoteTransfer::Allow;
+      else if (ssh && engine::shellPossible()) t.direct = engine::shellAvailable() ? RemoteTransfer::Allow : can ? RemoteTransfer::ConfirmShellDirectories : RemoteTransfer::ConfirmShellFiles;
+    }
+    t.directoryExists = [](int session, const QString & dir) { return engine::sessionDirectoryExists(session, s8(dir)); };
+    if (!showRemoteTransferDialog(&window, t)) { window.statusBar()->showMessage("Transfer cancelled"); return; }
+
+    if (!t.viaTemporaryCopy)
+    {
+      std::string err;
+      if (t.direct != RemoteTransfer::Allow)
+      {
+        window.statusBar()->showMessage("Opening a separate shell session\xE2\x80\xA6");
+        const bool open = engine::openShellSession(&err);
+        window.statusBar()->clearMessage();
+        if (!open) { appMessage(&window, title, "The shell session could not be opened.\n\n" + u8(err)); return; }
+      }
+      right->saveSelection();
+      int ok = 0; const std::string mask = s8(t.mask); std::string last;
+      for (const QString & n : names) if (engine::heldDuplicate(*held, s8(n), s8(t.directory), &err, &mask)) ++ok; else last = err;
+      right->refresh();
+      window.statusBar()->showMessage(QString("Duplicated %1 of %2 item(s)").arg(ok).arg(names.size()));
+      if (ok < names.size()) appMessage(&window, title, QString("%1 of %2 item(s) could not be duplicated.\n\n%3").arg(names.size() - ok).arg(names.size()).arg(u8(last).trimmed()));
+      return;
+    }
+
+    int targetTab = -1; for (int i = 0; i < tabBar->count(); ++i) if (tabId(i) == t.target) targetTab = i;
+    const engine::ConnectOptions to = engine::sessionOptions(targetTab);
+    const engine::TransferSettings xfer = engine::transferSettings();
+    const bool scp = to.protocol == engine::Protocol::Scp;           // (the engine does not look what is there)
+    QStringList files = names;
+    if (scp && gConfirmOverwrite)
+    {
+      std::string err;
+      const std::vector<engine::DirEntry> list = engine::sessionListDir(t.target, s8(t.directory), &err);
+      if (!err.empty()) { appMessage(&window, title, "The folder cannot be read, nothing was transferred.\n\n" + u8(err)); return; }
+      files = askExisting(list, true, names, [&](const QString & n) {
+        ExistingFile f; if (engine::DirEntry e; engine::heldEntry(*held, s8(n), e)) { f.folder = e.isDir; f.newSize = e.size; f.newTime = e.mtimeSecs; f.newSeconds = e.mtimeHasSeconds; } return f; },
+        [&](const QString & n) { const QString as = u8(engine::maskedName(s8(n), s8(t.mask))); return xfer.fileNameCase == 1 ? as.toUpper() : xfer.fileNameCase == 2 ? as.toLower() : as; });
+      if (files.isEmpty()) { window.statusBar()->showMessage("Transfer cancelled"); return; }
+    }
+    QString fromName; for (const RemoteTransfer::Session & s : t.sessions) if (s.id == source) fromName = s.name;
+    QString toName; for (const RemoteTransfer::Session & s : t.sessions) if (s.id == t.target) toName = s.name;
+    std::vector<std::string> list; QStringList shownAs; std::vector<qint64> sizes;
+    for (const QString & n : files) { engine::DirEntry e; engine::heldEntry(*held, s8(n), e); list.push_back(s8(n)); shownAs << fromName + ":" + sourceDir + (sourceDir.endsWith('/') ? "" : "/") + n; sizes.push_back(e.isDir ? 0 : e.size); }
+    copiesDir = privateTempDir("copies");
+    const QString destination = toName + ":" + t.directory;
+    if (engine::sessionQueues(source) && engine::sessionQueues(t.target))
+    {
+      std::string err;
+      const std::vector<int> ids = engine::queueCopy(*held, list, t.target, s8(t.directory), s8(t.mask), xfer, gConfirmOverwrite && !scp, s8(copiesDir), &err);
+      if (ids.empty()) { appMessage(&window, title, "The transfer could not be started.\n\n" + u8(err)); return; }
+      auto b = std::make_shared<TransferBatch>();
+      b->to = right; b->toDir = t.directory; b->upload = true; b->session = t.target; b->total = (int)ids.size();
+      batches << b;
+      showQueue();
+      for (size_t i = 0; i < ids.size(); ++i) { queueAdd("Copy", shownAs[(int)i], destination, sizes[i], ids[i]); batchOf.insert(ids[i], b); }
+      window.statusBar()->showMessage(QString("%1 item(s) added to the transfer queue").arg(ids.size()));
+      return;
+    }
+    // A login that cannot be repeated (one-time codes): one after the other, on the sessions themselves
+    showQueue();
+    std::vector<int> rows; for (size_t i = 0; i < list.size(); ++i) rows.push_back(queueAdd("Copy", shownAs[(int)i], destination, sizes[i]));
+    gTransferRunning = true; btnCancel->setEnabled(true);
+    auto cancel = std::make_shared<std::atomic<bool>>(false); *currentCancel = cancel;
+    if (!scp) directQuestions(cancel, t.target == engine::shownSessionId() ? t.directory : QString(), true);
+    std::thread([&, held, rows, list, t, xfer, cancel, title, leftOutText, leftOutNote, dir = s8(copiesDir)] {
+      int ok = 0, leftOut = 0;
+      for (size_t i = 0; i < list.size(); ++i)
+      {
+        const int row = rows[i];
+        if (cancel->load()) { QMetaObject::invokeMethod(&window, [&, row] { queueStatus(row, "cancelled"); }, Qt::QueuedConnection); continue; }
+        QMetaObject::invokeMethod(&window, [&, row] { queueStatus(row, "active"); }, Qt::QueuedConnection);
+        engine::setProgressSink([&, row, cancel](const engine::TransferProgress & tp) -> bool {
+          const int pct = tp.total > 0 ? (int)(tp.transferred * 100 / tp.total) : 0; const qint64 cps = tp.cps;
+          QMetaObject::invokeMethod(&window, [&, row, pct, cps] { queuePercent(row, pct); queueCell(row, 5, fmtSpeed(cps)); }, Qt::QueuedConnection);
+          return cancel->load();
+        });
+        std::string err; engine::LeftOut left;
+        const bool r = engine::copyBetween(*held, list[i], t.target, s8(t.directory), s8(t.mask), xfer, dir, &err, &left);
+        const QString status = cancel->load() ? QString("cancelled") : !r ? "failed" + (err.empty() ? QString() : ": " + u8(err)) : left.any ? leftOutText(left.folder, left.kept) : QString("done");
+        QMetaObject::invokeMethod(&window, [&, row, status] { queueStatus(row, status); if (status == "done") queuePercent(row, 100); }, Qt::QueuedConnection);
+        if (r && !cancel->load()) { if (left.any) ++leftOut; else ++ok; }
+      }
+      const int total = (int)list.size(), session = t.target;
+      QMetaObject::invokeMethod(&window, [&, ok, leftOut, total, session, cancel, title, leftOutNote] { afterEngine(&window, [&, ok, leftOut, total, session, cancel, title, leftOutNote] {
+        engine::setProgressSink(nullptr); engine::setTransferQuestions(nullptr); gTransferRunning = false; btnCancel->setEnabled(false);
+        if (engine::shownSessionId() == session && right->isRemote()) right->refresh();
+        window.statusBar()->showMessage(QString("Transferred %1/%2 item(s)").arg(ok).arg(total) + leftOutNote(leftOut));
+        if (ok + leftOut < total && engine::sessionLost()) offerReconnect(QString());
+        else if (ok + leftOut < total && !cancel->load()) appMessage(&window, title, QString("%1 of %2 item(s) failed. See the Transfer queue for the error.").arg(total - ok - leftOut).arg(total));
+      }); }, Qt::QueuedConnection);
+    }).detach();
+  };
+  // Remote files dropped on the tab of a session (WinSCP: they are always copied to another session, never moved there)
+  auto droppedOnTab = [&, draggedFiles, copyRemoteFiles](const QStringList & names, int session) {
+    if (busy()) return;
+    const Dragged d = draggedFiles(names);
+    if (d.drag) copyRemoteFiles(d.drag, names, engine::shownSessionId(), right->path(), session, "Duplicate");
+  };
+  struct TabDrop : QObject
+  {
+    QTabBar * bar = nullptr;
+    std::function<void(const QStringList &, int)> dropped;
+    int sessionAt(const QPoint & p) const
+    {
+      const int i = bar->tabAt(p), id = i < 0 ? 0 : bar->tabData(i).toInt();
+      return id != 0 && FilePanel::s_dragSource != nullptr && FilePanel::s_dragSource->isRemote() && !gTransferRunning.load() && engine::engineFree() && engine::sessionReady(id) ? id : 0;
+    }
+    bool eventFilter(QObject *, QEvent * ev) override
+    {
+      if (ev->type() == QEvent::DragEnter || ev->type() == QEvent::DragMove)
+      {
+        auto * de = static_cast<QDragMoveEvent *>(ev);
+        // (without an accepted "enter" there is no "move")
+        if (sessionAt(de->position().toPoint()) != 0 || (ev->type() == QEvent::DragEnter && FilePanel::s_dragSource != nullptr && FilePanel::s_dragSource->isRemote())) de->acceptProposedAction();
+        else de->ignore();
+        return true;
+      }
+      if (ev->type() != QEvent::Drop) return false;
+      auto * de = static_cast<QDropEvent *>(ev);
+      const int id = sessionAt(de->position().toPoint());
+      if (id == 0) { de->ignore(); return true; }
+      const QStringList names = FilePanel::s_dragSource->selectedItems();
+      QTimer::singleShot(0, this, [this, names, id] { dropped(names, id); });       // after the drag has ended
+      de->acceptProposedAction();
+      return true;
+    }
+  };
+  auto * tabDrop = new TabDrop; tabDrop->setParent(&window); tabDrop->bar = tabBar; tabDrop->dropped = [&, droppedOnTab](const QStringList & n, int id) { afterEngine(&window, [droppedOnTab, n, id] { droppedOnTab(n, id); }); };
+  tabBar->setAcceptDrops(true); tabBar->installEventFilter(tabDrop);
   dropConfirmed = [&, resolveTarget](FilePanel * src, FilePanel * dest, const QStringList & files, const QString & dir) {
     if (busy()) return;
     if (src->isRemote() && dest->isRemote()) { startTransfer(src, dest, files, false, dir); return; }      // says that it cannot
@@ -2255,7 +2422,7 @@ int main(int argc, char ** argv)
     if (target.isEmpty()) { window.statusBar()->showMessage("Transfer cancelled"); return; }
     startTransfer(src, dest, files, false, resolveTarget(dest, target), &xfer);
   };
-  auto doCopy = [&] {
+  auto copyActive = [&](bool always) {
     FilePanel * dst = (active == left) ? right : left;
     QStringList files = active->operandItems();
     if (files.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
@@ -2263,7 +2430,7 @@ int main(int argc, char ** argv)
     { appMessage(&window, "Copy", "Remote-to-remote copy is not supported yet."); return; }
     if (busy()) return;
     engine::TransferSettings xfer;
-    QString target = showCopyDialog(false, files, active, dst, xfer);
+    QString target = showCopyDialog(false, files, active, dst, xfer, QString(), always);
     if (target.isEmpty()) return;
     target = resolveTarget(dst, target);
     if (target != dst->path())
@@ -2274,6 +2441,47 @@ int main(int argc, char ** argv)
       if (dst->path() != target) { window.statusBar()->showMessage("Copy cancelled: cannot open " + target); return; }
     }
     startTransfer(active, dst, files, false, QString(), &xfer);
+  };
+  auto doCopy = [&] { copyActive(false); };
+  //--- session URLs (sessionurl.h) ---
+  // From a web page, a mail, another program: nothing in it is trusted. It fills in the Login dialog, where host and user are seen before
+  // anything is connected; the settings of saved sites, their passwords and the keys of known hosts are not touched by it.
+  auto openSessionUrl = [&](const QString & url, bool pasted) {
+    const std::string why = urllogic::problem(s8(url), pasted);
+    engine::ConnectOptions o; std::string file;
+    if (!why.empty() || !engine::parseSessionUrl(s8(url), o, &file))
+    { appMessage(&window, "Login", "The address cannot be opened. " + u8(why.empty() ? std::string("It cannot be understood.") : why)); return; }
+    const LoginParams lp = showLoginDialog(&window, &o);
+    if (!lp.ok) return;
+    if (!lp.folder.isEmpty()) { openSiteFolder(lp.folder); return; }
+    if (!lp.workspace.isEmpty()) { openWorkspace(lp.workspace); return; }
+    if (lp.o.host.empty() || !connectWith(lp.o) || file.empty() || lp.o.host != o.host || lp.o.remoteDir != o.remoteDir) return;
+    // The path does not end with "/". WinSCP downloads what it names. Here a directory is opened; a file is selected, and its download offered.
+    if (!right->isRemote() || right->path() != u8(panellogic::normalizePath(o.remoteDir.empty() ? s8(remoteHome) : o.remoteDir))) return;    // (the error has been shown)
+    const QString name = u8(file);
+    const engine::DirEntry * e = right->entryNamed(name);
+    if (e == nullptr) { appMessage(&window, "Login", QString("File or folder '%1' does not exist.").arg(name)); return; }
+    if (e->isDir) { right->navigate(u8(engine::joinPath(s8(right->path()), file))); return; }
+    right->selectNames({ name }); right->onActivated();
+    copyActive(true);
+  };
+  // One that comes while something else is being done waits for it; of several the last one counts.
+  static QString waitingUrl;
+  static std::function<void()> takeUrl;
+  takeUrl = [&, openSessionUrl] {
+    static bool later = false;
+    if (waitingUrl.isEmpty() || later) return;
+    if (QApplication::activeModalWidget() != nullptr || QApplication::activePopupWidget() != nullptr || engine::insideEngine() || gTransferRunning.load() || reconnecting)
+    { later = true; QTimer::singleShot(200, &window, [] { later = false; takeUrl(); }); return; }
+    const QString url = waitingUrl; waitingUrl.clear();
+    openSessionUrl(url, false);
+  };
+  auto urlArrived = [&](const QString & url) {
+    waitingUrl = url;
+    if (window.isMinimized()) window.showNormal();
+    window.raise(); window.activateWindow();
+    closeBlankLogin();
+    QTimer::singleShot(0, &window, [] { takeUrl(); });
   };
   auto doMove = [&] {
     FilePanel * dst = (active == left) ? right : left;
@@ -2411,7 +2619,7 @@ int main(int argc, char ** argv)
     }
     window.statusBar()->showMessage(QString("Copied %1 item(s) to clipboard").arg(names.size()) + how);
   };
-  auto doPaste = [&, queueHeld] {
+  auto doPaste = [&, queueHeld, copyRemoteFiles] {
     FilePanel * panel = active;
     if (busy()) return;
     if (const fileclipboard::Remote * on = fileclipboard::remote())
@@ -2421,14 +2629,7 @@ int main(int argc, char ** argv)
       if (!open) { appMessage(&window, "Paste", "The session the files were copied from has been closed."); return; }
       if (panel->isRemote())
       {
-        if (r.session != engine::shownSessionId()) { appMessage(&window, "Paste", "Copying from one server to another is not supported yet. Paste the files in the local panel first."); return; }
-        if (!engine::remoteCapable(engine::Capability::RemoteCopy)) { appMessage(&window, "Paste", "The server does not support duplicating files."); return; }
-        const QStringList names = r.dir == panel->path() ? r.names : confirmOverwrite(panel, r.names);
-        int ok = 0; std::string err;
-        for (const QString & n : names) if (engine::heldDuplicate(*r.held, s8(n), s8(panel->path()), &err)) ++ok;
-        panel->refresh();
-        window.statusBar()->showMessage(QString("Duplicated %1 of %2 item(s)").arg(ok).arg(names.size()));
-        if (ok < names.size()) appMessage(&window, "Paste", QString("%1 of %2 item(s) could not be duplicated.\n\n%3").arg(names.size() - ok).arg(names.size()).arg(u8(err).trimmed()));
+        copyRemoteFiles(r.held, r.names, r.session, r.dir, engine::shownSessionId(), "Paste");
         return;
       }
       engine::TransferSettings xfer;
@@ -2461,13 +2662,7 @@ int main(int argc, char ** argv)
     // WinSCP: a URL opens a session (here: in the Login dialog, to be looked at), anything else is a path
     const QString text = fileclipboard::text();
     if (text.isEmpty()) return;
-    engine::ConnectOptions o;
-    if (engine::parseSessionUrl(s8(text), o))
-    {
-      const LoginParams lp = showLoginDialog(&window, &o);
-      if (lp.ok && lp.folder.isEmpty() && lp.workspace.isEmpty() && !lp.o.host.empty()) connectWith(lp.o);
-      return;
-    }
+    if (engine::ConnectOptions o; engine::parseSessionUrl(s8(text), o)) { openSessionUrl(text, true); return; }
     panel->navigate(resolveTarget(panel, text));
   };
   static QString scriptedRename;   // WINSCP_UITEST "rename|<side>|<new name>": the name typed
@@ -2676,13 +2871,17 @@ int main(int argc, char ** argv)
     const QStringList free = confirmOverwrite(panel, names, dir);
     if (!free.isEmpty()) copyOrMoveWithin(panel, true, free, dir, QString());
   };
-  auto doCopyOrMoveWithin = [&](bool move) {
+  auto doCopyOrMoveWithin = [&, draggedFiles, copyRemoteFiles](bool move) {
     if (busy()) return;
     FilePanel * panel = active;
     const QStringList sel = panel->operandItems();
     if (sel.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
-    if (panel->isRemote() && !engine::remoteCapable(move ? engine::Capability::RemoteMove : engine::Capability::RemoteCopy))
-    { appMessage(&window, move ? "Move" : "Duplicate", move ? "The server does not support moving files." : "The server does not support duplicating files."); return; }
+    if (panel->isRemote() && !move)
+    {
+      if (const Dragged d = draggedFiles(sel); d.drag) copyRemoteFiles(d.drag, sel, engine::shownSessionId(), panel->path(), engine::shownSessionId(), "Duplicate");
+      return;
+    }
+    if (panel->isRemote() && !engine::remoteCapable(engine::Capability::RemoteMove)) { appMessage(&window, "Move", "The server does not support moving files."); return; }
     QString targetDir = panel->path(), newName = sel.size() == 1 ? sel.first() : QString();
     if (!showRemoteCopyDialog(&window, move, sel, targetDir, newName)) return;
     copyOrMoveWithin(panel, move, sel, targetDir, newName);
@@ -4198,6 +4397,18 @@ int main(int argc, char ** argv)
     if (editEditorDialog(&window, e, true)) { gEditors.insert(gEditors.begin(), e); saveEditors(gEditors); }
   };
   uiCmd["pumpcount"] = [&](const QStringList &) { fprintf(stdout, "[pump] %ld\n", engine::pumpCount()); fflush(stdout); };
+  // openurl[|<url>] : the URL of the command line, or one from the system (macOS's event); waits until it has been dealt with
+  uiCmd["openurl"] = [&](const QStringList & a) {
+    if (a.isEmpty()) takeUrl();
+    else { QFileOpenEvent ev{ QUrl(a.join("|")) }; QApplication::sendEvent(&app, &ev); }
+    QElapsedTimer t; t.start();
+    do { QEventLoop l; QTimer::singleShot(50, &l, &QEventLoop::quit); l.exec(); } while (!waitingUrl.isEmpty() && t.elapsed() < 20000);
+  };
+  // loginurl|<url> : one that comes while the Login dialog is open, as at the start of the application
+  uiCmd["loginurl"] = [&](const QStringList & a) {
+    QTimer::singleShot(120, &window, [&, a] { QFileOpenEvent ev{ QUrl(a.join("|")) }; QApplication::sendEvent(&app, &ev); });
+    doConnect(); uiCmd["openurl"]({});
+  };
   uiCmd["login"] = [&](const QStringList &) { doConnect(); };
   uiCmd["changepassword"] = [&](const QStringList &) { doChangePassword(); };
   uiCmd["installkey"] = [&](const QStringList &) { doInstallKey(); };       // (which key: see keytools.cpp)
@@ -4205,7 +4416,7 @@ int main(int argc, char ** argv)
     QMenu m; fillTabMenu(&m); QStringList l; for (QAction * a : m.actions()) if (!a->isSeparator()) l << QString(a->isEnabled() ? "" : "-") + QString(a->text()).remove('&').section('\t', 0, 0);
     fprintf(stdout, "[tabmenu] %s\n", l.join(" , ").toUtf8().constData()); fflush(stdout); };
   uiCmd["terminal"] = [&](const QStringList &) { doOpenTerminal(); };   // offscreen: writes the script, opens nothing
-  // connect|host:port:user:pass:proto : open ANOTHER session (a new tab);  tab|<index> : switch;  closetab|<index>
+  // connect|host:port:user:pass:proto[|utf8|encrypt=<key>] : open ANOTHER session (a new tab);  tab|<index> : switch;  closetab|<index>
   uiCmd["connect"] = [&](const QStringList & a) {
     QStringList p = a.value(0).split(':');
     engine::ConnectOptions o;
@@ -4213,6 +4424,8 @@ int main(int argc, char ** argv)
     QString pr = p.value(4);
     o.protocol = pr=="scp"?engine::Protocol::Scp : pr=="dav"?engine::Protocol::WebDav
                : pr=="s3"?engine::Protocol::S3 : pr=="ftp"?engine::Protocol::Ftp : engine::Protocol::Sftp;
+    if (a.value(1) == "utf8") o.utf8Names = 1;
+    if (a.value(1).startsWith("encrypt=")) { o.encryptFiles = true; o.encryptKey = s8(a.value(1).mid(8)); }
     connectWith(o);
   };
   uiCmd["tab"] = [&](const QStringList & a) { tabBar->setCurrentIndex(a.value(0).toInt()); };
@@ -4306,6 +4519,16 @@ int main(int argc, char ** argv)
   uiCmd["drop"] = [&](const QStringList & a) {     // drop|<from>|<to>|<folder> : the selection dropped on a folder of the list ("" = beside)
     FilePanel * to = (a.value(1) == "right" ? right : left);
     to->testDrop(a.value(0) == "right" ? right : left, a.value(2));
+  };
+  uiCmd["droptab"] = [&](const QStringList & a) {  // droptab|<index> : the remote panel's selection dropped on a tab, with the events of a real drag
+    const int tab = a.value(0).toInt(); const QPoint at = tab < tabBar->count() ? tabBar->tabRect(tab).center() : QPoint(-5, -5);
+    QMimeData m; FilePanel::s_dragSource = right;
+    QDragEnterEvent enter(at, Qt::CopyAction, &m, Qt::LeftButton, Qt::NoModifier); QApplication::sendEvent(tabBar, &enter);
+    QDragMoveEvent over(at, Qt::CopyAction, &m, Qt::LeftButton, Qt::NoModifier); QApplication::sendEvent(tabBar, &over);
+    fprintf(stdout, "[droptab] %s\n", over.isAccepted() ? "accepted" : "refused"); fflush(stdout);
+    if (over.isAccepted()) { QDropEvent drop(at, Qt::CopyAction, &m, Qt::LeftButton, Qt::NoModifier); QApplication::sendEvent(tabBar, &drop); }
+    FilePanel::s_dragSource = nullptr;
+    QApplication::processEvents();
   };
   uiCmd["dropmark"] = [&](const QStringList & a) { (a.value(0) == "right" ? right : left)->testMark(a.value(1)); };
   uiCmd["dropurl"] = [&](const QStringList & a) { importFiles(a.value(0) == "right" ? right : left, { a.value(1) }, a.value(2)); };
@@ -4830,6 +5053,9 @@ int main(int argc, char ** argv)
   const bool welcomeDue = !qEnvironmentVariableIsEmpty("WINSCP_WELCOME_SHOT")
                           || (!scripted && !QSettings().value("ui/welcomeShown", false).toBool());
 
+  if (!startUrl.isEmpty()) waitingUrl = startUrl;
+  sessionurl::setHandler(urlArrived);
+  sessionurl::listen();
   // Offer the Login dialog on startup (like WinSCP), unless launched headless for a smoke test.
   QMetaObject::invokeMethod(&window, [&, welcomeDue]{
     if (welcomeDue)
@@ -4843,7 +5069,8 @@ int main(int argc, char ** argv)
       // the workspace saved when the application was closed the last time, else the Login dialog
       QSettings st;
       const QString w = st.value("workspace/autoName").toString();
-      if (st.value("workspace/auto", false).toBool() && st.value("workspace/openAtStart", false).toBool() && !loadWorkspace(w).isEmpty()) openWorkspace(w);
+      if (!waitingUrl.isEmpty()) takeUrl();          // it was started to open a URL
+      else if (st.value("workspace/auto", false).toBool() && st.value("workspace/openAtStart", false).toBool() && !loadWorkspace(w).isEmpty()) openWorkspace(w);
       else doConnect();
     }
   }, Qt::QueuedConnection);
@@ -4859,6 +5086,7 @@ int main(int argc, char ** argv)
   // window: leave without running destructors rather than let it touch freed objects.
   const bool ended = !gTransferRunning.load() && engine::shutdown(3000);
   for (const QString & d : stagings) dragfiles::discard(s8(d));
+  if (!copiesDir.isEmpty()) QDir(copiesDir).removeRecursively();
   updates::finishInstall();        // after the transfers have been stopped
   if (!ended) { fflush(nullptr); std::_Exit(rc); }
   return rc;

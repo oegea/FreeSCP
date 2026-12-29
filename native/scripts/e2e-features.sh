@@ -66,6 +66,9 @@
 #            incremental search, Explore Directory, Clear Caches, Edit With, Edit Link (broken at each step), copy and paste
 #   answers  the question when a file exists: Yes, No, to all, Newer only, New name, Append, Resume, Cancel; every protocol, both
 #            ways, copying and moving, in directories, with the connection cut off in the middle
+#   between  copying from one server to another (and Duplicate on one): every protocol, what exists, transfer settings, a lost
+#            connection, a full or read-only target, cancel, closed tabs, leaving - always both sides, and no temporary copy left
+#   urls     session URLs from outside: command line, macOS's URL event, a second start; hostile ones; registration
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -80,7 +83,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets encrypt authtools commands answers prefs}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets encrypt authtools commands answers prefs between urls}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -1212,7 +1215,7 @@ if want panels; then
   gui WINSCP_UITEST="nav|left|$PL;mklink|left|lh|a.txt|hard;mklink|left|a.txt|b.txt"
   chk "a local hard link; a link over an existing name is an error" "[ $PL/lh -ef $PL/a.txt ] && ghas 'Error creating link'"
 
-  gui $AC WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="duplicate.name=r1 copy ñ.txt" WINSCP_DIALOG_ACCEPT=duplicate WINSCP_UITEST="$N;select|right|r1.txt;duplicate|right;print|right"
+  gui $AC WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="duplicate.target=$RP/r1 copy ñ.txt" WINSCP_DIALOG_ACCEPT=duplicate WINSCP_UITEST="$N;select|right|r1.txt;duplicate|right;print|right"
   chk "Duplicate dialog: a remote file under a new name" "[ -s $SH/duplicate.png ] && cmp -s $HP/r1.txt \"$HP/r1 copy ñ.txt\" && ghas 'r1 copy ñ.txt |'"
   gui $AC WINSCP_DIALOG_ACCEPT=duplicate WINSCP_UITEST="$N;select|right|r1.txt;duplicate|right"
   chk "Duplicate onto itself is an error" "ghas 'same file'"
@@ -3121,11 +3124,11 @@ if want commands; then
   chk "...the Download dialog cancelled: nothing" "! ghas 'added to the transfer queue' && [ -z \"\$(find $X/to -newer $X/to/rd/q.txt -name 'r*' -type f)\" ]"
   for P in sftp scp; do
     rm -rf "$H/rto"; mkdir "$H/rto"; chmod 777 "$H/rto"; sleep 1
-    gui WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:$P WINSCP_AC_UTF8=on WINSCP_UITEST="$N;activate|right;select|right|r *;menu|Files|Copy to Clipboard;go|right|$R/rto;menu|Files|Paste from Clipboard;say;print|right;go|right|$R;menu|Files|Paste from Clipboard"
+    gui WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:$P WINSCP_AC_UTF8=on WINSCP_DIALOG_ACCEPT=duplicate WINSCP_UITEST="$N;activate|right;select|right|r *;menu|Files|Copy to Clipboard;go|right|$R/rto;menu|Files|Paste from Clipboard;say;print|right;go|right|$R;menu|Files|Paste from Clipboard"
     chk "$P: pasted in another directory of the server: duplicated there; over themselves: an error" "cmp -s '$H/r ñ.txt' '$H/rto/r ñ.txt' && ghas 'say. Duplicated 1 of 1' && ghas 'dialog. Paste: 1 of 1' && [ \"\$(cat '$H/r ñ.txt')\" = r ]"
   done
   gui $AC WINSCP_UITEST="$N;activate|right;select|right|rd;menu|Files|Copy to Clipboard;connect|127.0.0.1:2224:jumper:jump456:sftp;menu|Files|Paste from Clipboard;closetab|0;activate|left;menu|Files|Paste from Clipboard"
-  chk "another server, a session that is closed: said, nothing is done" "ghas 'from one server to another is not supported' && ghas 'has been closed'"
+  chk "a session that is closed: said, nothing is done" "ghas 'has been closed'"
   gui WINSCP_UITEST="cliptext|$X/dir;activate|left;menu|Files|Paste from Clipboard;print|left"; chk "a path in the clipboard: the panel goes there" "ghas '^.panel left. $X/dir\$'"
   gui WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="cliptext|sftp://me:secret@127.0.0.1:2223/config/x;menu|Files|Paste from Clipboard"
   chk "a URL: the Login dialog with it, nothing is connected unasked" "ghas '^.field. login.*=<127.0.0.1>' && ghas '^.field. login.*=<me>' && ! ghas 'Connected'"
@@ -3354,7 +3357,7 @@ if want answers; then
   echo "== answers: the connection breaks in the middle"
   # a slow transfer over a connection that is dropped and comes back
   name=sftp; rd=/config/e2e-ans; rh="$DATA/sshhome/e2e-ans"
-  BP=2262; BC="$X/ctl"; mkdir -p "$X"; echo 127.0.0.1:2223 > "$BC"; python3 "$(dirname "$0")/e2e/switchfwd.py" $BP "$BC" > /dev/null 2>&1 & BF=$!; sleep 1
+  BP=$((25200 + $$ % 800)); BC="$X/ctl"; mkdir -p "$X"; echo 127.0.0.1:2223 > "$BC"; python3 "$(dirname "$0")/e2e/switchfwd.py" $BP "$BC" > /dev/null 2>&1 & BF=$!; sleep 1
   gui WINSCP_AUTOCONNECT=127.0.0.1:$BP:winscp:winscp123:sftp WINSCP_QUERY_ANSWER=Accept WINSCP_UITEST="mainstatus"       # (its host key is known from now on)
   head -c 3000000 /dev/urandom > "$X/whole"; head -c 1000000 "$X/whole" > "$X/part"
   broken() { # broken <up/down> <answer> <what is there already>
@@ -4186,7 +4189,7 @@ if want encrypt; then
   # The master password is right, but this one value cannot be read (damaged; a keychain that refuses one item): the key is unique,
   # and saving anything else of the site wrote an empty one over it
   shown() { sed -n 's/^.showsetting. sites.e1.encryptKey=<\(.*\)>$/\1/p' "$GO" | tail -1; }
-  gui WINSCP_UITEST="showsetting|sites/e1/encryptKey"; EKS="$(shown)"; case "$EKS" in *A) EKD="${EKS%?}B";; *) EKD="${EKS%?}A";; esac
+  gui WINSCP_UITEST="showsetting|sites/e1/encryptKey"; EKS="$(shown)"; case "$EKS" in *[aA]) EKD="${EKS%?}B";; *) EKD="${EKS%?}A";; esac
   gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="setting|sites/e1/encryptKey|$EKD;siteopts|e1|sftpMaxVersion=4;showsetting|sites/e1/encryptKey;siteopts|e1"
   chk "a stored key that cannot be read stays as it is when the site is changed" "[ ${#EKS} -gt 60 ] && [ \"\$(shown)\" = '$EKD' ] && ghas '^.siteopts. e1 ok=1 .*encryptFiles=true' && ghas 'sftpMaxVersion=4' && ! ghas 'encryptKey=$EKU'"
   gui WINSCP_UITEST="setting|sites/e1/encryptKey|$EKS"
@@ -4366,6 +4369,357 @@ if want authtools; then
     { kill $PWPID; wait $PWPID; } 2>/dev/null; trap - EXIT
   else skip "authtools: Change Password (asyncssh not available)"; fi
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+if want between; then
+  GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 150 env TMPDIR="$X/tmp" "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  sclean() { if [ "$(uname)" = Darwin ]; then defaults delete "${DOM:?}" >/dev/null 2>&1; else rm -f "${HOME:?}/.config/${ORG:?}/WinSCP.conf"; fi; true; }
+  X="${W:?}/btw"; sclean; rm -rf "$X"; mkdir -p "$X/tmp" "$X/f/dir/deep" "$X/f/dir/empty" "$X/none"
+  echo "one ñ" > "$X/f/a ñ 测试.txt"; echo two > "$X/f/b.txt"; : > "$X/f/zero"; head -c 1500000 /dev/urandom > "$X/f/dir/big.bin"; echo in > "$X/f/dir/in.txt"; echo x > "$X/f/dir/deep/x é.txt"
+  touch -t 202403040506 "$X/f/b.txt" "$X/f/dir/in.txt"
+  # The two sides. name | host:port:user:pass:proto | remote directory | the same on this machine ("": S3, through the client)
+  side() { case "$1" in
+    sftp) AC=127.0.0.1:2223:winscp:winscp123:sftp; RD=/config/e2e-between; HD="$DATA/sshhome/e2e-between";;
+    scp)  AC=127.0.0.1:2223:winscp:winscp123:scp;  RD=/config/e2e-between; HD="$DATA/sshhome/e2e-between";;
+    jump) AC=127.0.0.1:2224:jumper:jump456:sftp;   RD=/config/e2e-between; HD="$DATA/jumphome/e2e-between";;
+    ftp)  AC=127.0.0.1:21:winscp:winscp123:ftp;    RD=/home/winscp/e2e-between; HD="$DATA/ftphome/e2e-between";;
+    dav)  AC=127.0.0.1:8087:winscp:winscp123:dav;  RD=/e2e-between; HD="$DATA/davdata/data/e2e-between";;
+    s3)   AC=127.0.0.1:9101:minioadmin:minioadmin123:s3; RD=/testbucket/e2e-between; HD="";;
+    otp)  AC=127.0.0.1:2231:twofa:pw-secret:sftp;  RD=/e2e-between; HD="$DATA/kbroot/e2e-between";; esac; }
+  fill() { # fill <side> <subdirectory> <from> : it holds exactly this
+    side $1
+    if [ -z "$HD" ]; then run $S3 -- "ls|/testbucket" "mkdir|e2e-between" "ls|/testbucket/e2e-between" "rm|$2"; run $S3 -- "ls|/testbucket/e2e-between" "mkdir|$2"; (cd "$3" && for f in *; do [ -e "$f" ] && run $S3 -- "ls|/testbucket/e2e-between/$2" "put|$3/$f|/testbucket/e2e-between/$2"; done)
+    else rm -rf "${HD:?}/$2"; mkdir -p "$HD/$2"; cp -Rp "$3/." "$HD/$2/"; chmod -R 777 "$HD"; fi; }
+  fetch() { # fetch <side> <subdirectory> : -> $X/now
+    side $1; chmod -R 777 "$X/now" 2>/dev/null; rm -rf "$X/now"; mkdir -p "$X/now"
+    if [ -z "$HD" ]; then run $S3 -- "ls|/testbucket/e2e-between" "get|/testbucket/e2e-between/$2|$X/now"; mv "$X/now/$2"/* "$X/now/" 2>/dev/null; rmdir "$X/now/$2" 2>/dev/null; true
+    else cp -Rp "$HD/$2/." "$X/now/"; fi; }
+  same() { fetch $1 $2; diff -r "$3" "$X/now" > "$X/diff" 2>&1 || { sed 's/^/        | /' "$X/diff" | head -5; return 1; }; }
+  untouched() { same $1 src "$X/f"; }
+  # nothing of the temporary copies is left
+  clean() { [ -z "$(find "$X/tmp" -name 'copy-*' -o -name 'copies' 2>/dev/null)" ] || { find "$X/tmp" | sed 's/^/        | left: /' | head -5; return 1; }; }
+  PAIR() { # PAIR <from> <to> : fresh sides; $F, $T: where to go; tab 0 is the target, tab 1 the source
+    fill $1 src "$X/f"; fill $2 dst "$X/none"; side $1; FAC="$AC"; F="$RD/src"; side $2; TAC="$AC"; T="$RD/dst"
+    [ "$(uname)" != Darwin ] || sleep 2
+    OPEN="go|right|$T;connect|$FAC|utf8;go|right|$F"; E="WINSCP_AUTOCONNECT=$TAC WINSCP_AC_UTF8=on"; }
+  EC="WINSCP_DIALOG_ACCEPT=duplicate WINSCP_MESSAGE_OK=1"
+
+  echo "== between: from one server to another, both sides compared"
+  for p in "sftp jump" "sftp ftp" "ftp scp" "scp dav" "dav s3" "s3 sftp" "ftp dav" "jump s3"; do
+    set -- $p; PAIR $1 $2
+    gui $E $EC WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="$OPEN;select|right|*;droptab|0;waitidle;queueprint;tab|0;print|right"
+    chk "$1 -> $2: dropped on the tab: files, directories, names that are not ASCII; the source as it was, no temporary copy left" \
+        "ghas 'droptab. accepted' && [ \$(grep -ao '=done' $GO | wc -l) = 4 ] && ! ghas 'list.*failed' && same $2 dst $X/f && untouched $1 && clean"
+  done
+  chk "the dialog: the sessions, their directories; the temporary copy is no choice here" "[ -s $SH/duplicate.png ] && ghas '^.field. duplicate.session=<minioadmin@127.0.0.1> items=<minioadmin@127.0.0.1|jumper@127.0.0.1>' && ghas '^.field. duplicate.target=<$T/\\*.\\*>'"
+  PAIR sftp ftp
+  gui $E $EC WINSCP_UITEST="$OPEN;select|right|*;activate|right;menu|Files|Copy to Clipboard;tab|0;menu|Files|Paste from Clipboard;waitidle;print|right;queueprint"
+  chk "copied in one session, pasted in the other one: the panel shows them" "same ftp dst $X/f && untouched sftp && ghas '^    b.txt | ' && clean"
+  gui $E $EC "WINSCP_DIALOG_SET=duplicate.session=0;duplicate.target=$T/new name.txt" WINSCP_UITEST="$OPEN;select|right|b.txt;duplicate|right;waitidle"
+  chk "Duplicate with another session as its target, under a new name; the time is kept" "side ftp; cmp -s $X/f/b.txt \"\$HD/dst/new name.txt\" && untouched sftp"
+  PAIR sftp jump; echo l > "$DATA/sshhome/e2e-between/src/c.log"; [ "$(uname)" != Darwin ] || sleep 2
+  gui $E $EC "WINSCP_DIALOG_SET=duplicate.target=*.bak" WINSCP_UITEST="$OPEN;select|right|b.txt, c.log;droptab|0;waitidle"
+  chk "a mask for the names (*.bak), relative to the directory of the target session" "side jump; cmp -s $X/f/b.txt \$HD/dst/b.bak && [ \"\$(cat \$HD/dst/c.bak)\" = l ] && [ \"\$(ls \$HD/dst | wc -l | tr -d ' ')\" = 2 ]"
+  gui $E $EC "WINSCP_DIALOG_SET=duplicate.target=one" WINSCP_UITEST="$OPEN;select|right|b.txt, c.log;droptab|0;waitidle"
+  chk "several files to one name: asked; one of them, whole, not a mixture" "ghas 'multiple files to a single file .one.' && side jump && { cmp -s \$HD/dst/one $X/f/b.txt || [ \"\$(cat \$HD/dst/one)\" = l ]; }"
+  mkdir -p "$DATA/jumphome/e2e-between/dst/dir"; [ "$(uname)" != Darwin ] || sleep 2
+  gui $E $EC WINSCP_UITEST="$OPEN;select|right|dir;droptab|0;waitidle"
+  chk "a directory whose name is taken by a directory: into that one, as in WinSCP" "side jump; diff -r $X/f/dir \$HD/dst/dir/dir > /dev/null"
+  gui $E WINSCP_UITEST="$OPEN;select|right|*;droptab|0;waitidle;say;queueprint"; chk "the dialog cancelled: nothing" "ghas 'Transfer cancelled' && ghas '^.queuelist. \$'"
+  gui $E $EC WINSCP_UITEST="go|right|$T;connect|$FAC;tabdo|disconnect;tab|1;tab|0;select|right|*;droptab|1;droptab|7"
+  chk "the tab of a session that is not connected, or no tab: nothing can be dropped there" "ghas 'droptab. refused' && ! ghas 'droptab. accepted'"
+
+  echo "== between: files that exist, transfer settings"
+  for t in jump scp dav s3; do
+    PAIR ftp $t; mkdir -p "$X/old"; echo old-a > "$X/old/a ñ 测试.txt"; echo old-b > "$X/old/b.txt"; fill $t dst "$X/old"; [ "$(uname)" != Darwin ] || sleep 2
+    gui $E $EC "FREESCP_ASK=No;Yes" WINSCP_UITEST="$OPEN;select|right|*.txt;droptab|0;waitidle;queueprint"; fetch $t dst
+    chk "ftp -> $t: No keeps that file, Yes replaces the other; the source is untouched" \
+        "[ \$(grep -ac '^.ask. O' $GO) = 2 ] && { [ \"\$(cat $X/now/b.txt)\" = old-b ] && cmp -s \"$X/f/a ñ 测试.txt\" \"$X/now/a ñ 测试.txt\" || { [ \"\$(cat \"$X/now/a ñ 测试.txt\")\" = old-a ] && cmp -s $X/f/b.txt $X/now/b.txt; }; } && untouched ftp && clean"
+  done
+  PAIR ftp jump; fill jump dst "$X/old"; [ "$(uname)" != Darwin ] || sleep 2
+  gui $E $EC "FREESCP_ASK=Cancel" WINSCP_UITEST="$OPEN;select|right|*.txt;droptab|0;waitidle;queueprint"
+  chk "Cancel: nothing is replaced, no temporary copy stays" "same jump dst $X/old && ghas 'cancelled' && clean"
+  gui $E $EC "FREESCP_ASK=New name=c.txt" WINSCP_UITEST="$OPEN;select|right|b.txt;droptab|0;tab|0;waitidle;queueprint"
+  chk "New name" "side jump; cmp -s $X/f/b.txt \$HD/dst/c.txt && [ \"\$(cat \$HD/dst/b.txt)\" = old-b ]"
+  PAIR sftp ftp
+  gui $E $EC WINSCP_UITEST="setxfer|mask=*.txt|case=upper;$OPEN;select|right|*;droptab|0;waitidle;queueprint;setxfer|defaults"
+  chk "the file mask and the name case are applied at the target; what is left out is said" "side ftp; cmp -s $X/f/b.txt \$HD/dst/B.TXT && [ -f \$HD/dst/dir/in.txt -o -f \$HD/dst/DIR/in.txt -o -f \$HD/dst/DIR/IN.TXT ] && [ -z \"\$(find \$HD/dst -iname '*.bin' -o -iname zero)\" ] && ghas 'zero=skipped' && untouched sftp"
+
+  echo "== between: on one server"
+  fill sftp src "$X/f"; fill sftp dst "$X/none"; [ "$(uname)" != Darwin ] || sleep 2; B=/config/e2e-between
+  for P in sftp scp; do
+    A="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:$P WINSCP_AC_UTF8=on"; fill sftp dst "$X/none"; [ "$(uname)" != Darwin ] || sleep 2
+    gui $A $EC "WINSCP_DIALOG_SET=duplicate.target=$B/dst/" WINSCP_UITEST="go|right|$B/src;select|right|*;duplicate|right;say;queueprint"
+    chk "$P: Duplicate of files and directories: by the server, nothing passes through here" "same sftp dst $X/f && ghas 'Duplicated 4 of 4' && ghas '^.queuelist. \$' && { [ $P = scp ] || ghas 'separate shell session to duplicate the directory'; }"
+    fill sftp dst "$X/none"; [ "$(uname)" != Darwin ] || sleep 2
+    gui $A $EC "WINSCP_DIALOG_SET=duplicate.target=$B/dst/;duplicate.temporary=1" WINSCP_UITEST="go|right|$B/src;select|right|*;duplicate|right;waitidle;queueprint"
+    chk "$P: ...via local temporary copy" "same sftp dst $X/f && untouched sftp && ghas 'dir=done' && ! ghas 'separate shell' && clean"
+  done
+  fill sftp dst "$X/none"; [ "$(uname)" != Darwin ] || sleep 2
+  gui WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp WINSCP_DIALOG_ACCEPT=duplicate WINSCP_MESSAGE_CANCEL=1 "WINSCP_DIALOG_SET=duplicate.target=$B/dst/" WINSCP_UITEST="go|right|$B/src;select|right|dir;duplicate|right;say"
+  chk "the shell session refused: nothing" "ghas 'Transfer cancelled' && same sftp dst $X/none"
+  fill ftp src "$X/f"; fill ftp dst "$X/none"; [ "$(uname)" != Darwin ] || sleep 2
+  gui WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp $EC "WINSCP_DIALOG_SET=duplicate.target=/home/winscp/e2e-between/dst/" WINSCP_UITEST="go|right|/home/winscp/e2e-between/src;select|right|*;duplicate|right;waitidle"
+  chk "ftp: the server cannot duplicate: via the temporary copy" "same ftp dst $X/f && untouched ftp && clean"
+  fill s3 src "$X/f"; fill s3 dst "$X/none"
+  gui WINSCP_AUTOCONNECT=127.0.0.1:9101:minioadmin:minioadmin123:s3 $EC "WINSCP_DIALOG_SET=duplicate.target=/testbucket/e2e-between/dst/" WINSCP_UITEST="go|right|/testbucket/e2e-between/src;select|right|dir;duplicate|right;waitidle;queueprint"
+  chk "s3: a folder, which the server does not duplicate: via the temporary copy" "ghas 'dir=done' && fetch s3 dst && cmp -s $X/f/dir/big.bin $X/now/dir/big.bin && cmp -s \"$X/f/dir/deep/x é.txt\" \"$X/now/dir/deep/x é.txt\" && clean"
+  echo star > "$X/a*b?.txt"; run $SSH -- "ls|/tmp" "rm|e2e-star"
+  run $SSH -- "ls|/tmp" "mkdir|e2e-star" "ls|/tmp/e2e-star" "mkdir|to" "put|$X/a*b?.txt|/tmp/e2e-star" "ls|/tmp/e2e-star" "dup|a*b?.txt|/tmp/e2e-star/to|" "mv|a*b?.txt|/tmp/e2e-star/to|c*d.txt" "ls|/tmp/e2e-star/to"
+  chk "names with * and ? are names, not masks" "[ $RC -eq 0 ] && has ' a\\*b?.txt  ' && has ' c\\*d.txt  ' && ! has ' a.b?b'"
+  run $SSH -- "ls|/tmp" "rm|e2e-star"
+  for how in "duplicate.temporary=1" "duplicate.session=0"; do
+    gui WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:scp $EC "WINSCP_DIALOG_SET=$how;duplicate.target=$B/src/*.*" WINSCP_UITEST="go|right|$B/src;connect|127.0.0.1:2223:winscp:winscp123:sftp;go|right|$B/src;select|right|b.txt, dir;duplicate|right;waitidle;queueprint"
+    chk "onto itself ($how; SFTP and SCP are the same files): refused, everything is there" "ghas 'the same file' && untouched sftp && clean"
+  done
+
+  echo "== between: what goes wrong half-way"
+  PAIR sftp jump; echo no > "$DATA/sshhome/e2e-between/src/dir/locked.txt"; chmod 000 "$DATA/sshhome/e2e-between/src/dir/locked.txt"; [ "$(uname)" != Darwin ] || sleep 2
+  gui $E $EC WINSCP_UITEST="$OPEN;select|right|dir, b.txt;droptab|0;waitidle;queueprint"
+  chmod 644 "$DATA/sshhome/e2e-between/src/dir/locked.txt"; rm "$DATA/sshhome/e2e-between/src/dir/locked.txt"
+  chk "a file in a directory that cannot be read: an error, nothing of that directory is copied; the other file is" "ghas 'dir=failed.*locked.txt' && side jump && [ \"\$(ls \$HD/dst)\" = b.txt ] && untouched sftp && clean"
+  gui $E $EC WINSCP_UITEST="go|right|/etc;connect|$FAC;go|right|$F;select|right|dir, b.txt;droptab|0;waitidle;queueprint"
+  chk "a target that cannot be written: an error for each, the source is untouched" "ghas 'b.txt=failed: ' && ghas 'dir=failed: ' && untouched sftp && clean"
+  head -c 70000000 /dev/zero > "$DATA/sshhome/e2e-between/src/huge"; [ "$(uname)" != Darwin ] || sleep 2
+  run port=2224 user=jumper pass=jump456 -- "ls|/dev/shm" "mkdir|e2e-btw"
+  gui $E $EC WINSCP_UITEST="go|right|/dev/shm/e2e-btw;connect|$FAC;go|right|$F;select|right|huge;droptab|0;waitidle;queueprint"
+  chk "a target that is full (64 MB): an error, the source is there" "ghas 'huge=failed: ' && [ \"\$(sz $DATA/sshhome/e2e-between/src/huge)\" = 70000000 ] && clean"
+  run port=2224 user=jumper pass=jump456 -- "ls|/dev/shm" "rm|e2e-btw"; rm -f "$DATA/sshhome/e2e-between/src/huge"
+  # names that this computer's disk may not keep apart (made in the server's own file system)
+  echo upper > "$X/A.txt"; mkdir -p "$X/lc"; echo lower > "$X/lc/a.txt"
+  run $SSH -- "ls|/tmp" "rm|e2e-case"; run $SSH -- "ls|/tmp" "mkdir|e2e-case" "ls|/tmp/e2e-case" "mkdir|d" "put|$X/A.txt|/tmp/e2e-case/d" "put|$X/lc/a.txt|/tmp/e2e-case/d"
+  run port=2224 user=jumper pass=jump456 -- "ls|/tmp" "rm|e2e-case"; run port=2224 user=jumper pass=jump456 -- "ls|/tmp" "mkdir|e2e-case"
+  gui $E $EC WINSCP_UITEST="go|right|/tmp/e2e-case;connect|$FAC;go|right|/tmp/e2e-case;select|right|d;droptab|0;waitidle;queueprint;go|right|/tmp/e2e-case/d;print|right"
+  if [ -e "$X/a.TXT" ]; then chk "names that differ in case only, on a disk that does not keep them apart: an error, not one file less" "ghas 'd=failed: .*differ only in upper and lower case' && ghas '  A.txt |' && ghas '  a.txt |'"
+  else chk "names that differ in case only: both are copied" "ghas ' d=done'"; fi
+  run $SSH -- "ls|/tmp" "rm|e2e-case"; run port=2224 user=jumper pass=jump456 -- "ls|/tmp" "rm|e2e-case"
+
+  # a connection that is cut: through a forwarder, when the application has said that it is there
+  FP=$((23000 + $$ % 700 * 3)); FC="$X/fwd"
+  fwd() { echo "$2" > "$FC"; python3 "$(dirname "$0")/e2e/switchfwd.py" $1 "$FC" > /dev/null 2>&1 & FPID=$!; sleep 1; }
+  after() { ( for i in $(seq 1 300); do grep -aq -- "$1" "$GO" 2>/dev/null && break; sleep 0.1; done; eval "$2" ) & AFTER=$!; }
+  head -c 2500000 /dev/urandom > "$X/f/slow.bin"
+  SLOW="setxfer|speed=500"; COPY="select|right|slow.bin, b.txt;droptab|0"
+  for what in "source 2500 dropped" "source 2500 back" "target 7500 dropped" "target 7500 back"; do
+    set -- $what; PAIR sftp jump; : > "$GO"
+    if [ $1 = source ]; then fwd $FP 127.0.0.1:2223; O="go|right|$T;connect|127.0.0.1:$FP:winscp:winscp123:sftp;go|right|$F"; else fwd $((FP+1)) 127.0.0.1:2224; O="go|right|$T;connect|$FAC;go|right|$F"; E="WINSCP_AUTOCONNECT=127.0.0.1:$((FP+1)):jumper:jump456:sftp"; fi
+    TARGET="$(cat "$FC")"
+    if [ $3 = back ]; then after 'uitest. printxfer' "echo drop > $FC; sleep 2; echo $TARGET > $FC"; else after 'uitest. printxfer' "echo drop > $FC"; fi
+    gui $E $EC WINSCP_UITEST="endurance|500|0|0|$([ $3 = back ] && echo 30000 || echo 4000);$SLOW;$O;$COPY;wait|$2;printxfer;waitidle;queueprint"
+    wait $AFTER 2>/dev/null; kill $FPID 2>/dev/null; wait $FPID 2>/dev/null
+    if [ $3 = back ]; then chk "the connection to the $1 is lost for a moment: it goes on, both sides are complete" "ghas 'slow.bin=done' && side jump && cmp -s $X/f/slow.bin \$HD/dst/slow.bin && untouched sftp && clean"
+    else chk "the connection to the $1 is lost for good: an error, the source is untouched, no file that looks complete" "ghas 'slow.bin=failed: ' && side jump && { [ ! -e \$HD/dst/slow.bin ] || cmp -s $X/f/slow.bin \$HD/dst/slow.bin; } && untouched sftp && clean"; fi
+  done
+
+  echo "== between: cancel, closing the tabs, leaving"
+  for ms in 2500 7500; do
+    PAIR sftp jump; : > "$GO"
+    after 'uitest. printxfer' "find '$X/tmp' -type d -name 'copy-*' > '$X/seen'; ls -ld \$(cat '$X/seen') > '$X/modes'"
+    gui $E $EC WINSCP_UITEST="$SLOW;$OPEN;select|right|slow.bin;droptab|0;wait|$ms;printxfer;wait|600;queueprint;cancelxfer;waitidle;queueprint"; wait $AFTER 2>/dev/null
+    chk "Cancel after $ms ms: the source is untouched, nothing that looks complete at the target; the temporary copy was private and is gone" \
+        "ghas '^.queuelist. slow.bin=active' && ghas '^.queuelist. slow.bin=cancelled' && side jump && [ ! -e \$HD/dst/slow.bin ] && untouched sftp && clean && [ -s $X/seen ] && ! grep -v '^drwx------' $X/modes"
+  done
+  PAIR sftp jump
+  gui $E $EC WINSCP_UITEST="$SLOW;$OPEN;select|right|slow.bin;droptab|0;wait|1500;queue|suspend|slow.bin;wait|1000;queueprint;queue|resume|slow.bin;waitidle;queueprint"
+  chk "Suspend and Resume" "ghas '^.queuelist. slow.bin=suspended' && ghas '^.queuelist. slow.bin=done' && side jump && cmp -s $X/f/slow.bin \$HD/dst/slow.bin && clean"
+  for what in "1 2500 source" "0 2500 target" "0 7500 target"; do
+    set -- $what; PAIR sftp jump
+    gui $E $EC WINSCP_UITEST="$SLOW;$OPEN;select|right|slow.bin;droptab|0;wait|$2;closetab|$1;tabs;waitidle;queueprint"
+    chk "the tab of the $3 closed after $2 ms: asked, then the copy ends; the source is untouched" "ghas 'still some background transfers' && ghas 'tabs. count=1' && ghas '^.queuelist. slow.bin=cancelled' && side jump && [ ! -e \$HD/dst/slow.bin ] && untouched sftp && clean"
+  done
+  PAIR sftp jump
+  gui $E $EC WINSCP_UITEST="$SLOW;$OPEN;select|right|slow.bin;droptab|0;wait|7500;closetab|1;tabs;waitidle;queueprint"
+  chk "the tab of the source closed when everything has been read: the copy is finished" "! ghas 'still some background transfers' && ghas '^.queuelist. slow.bin=done' && side jump && cmp -s $X/f/slow.bin \$HD/dst/slow.bin && clean"
+  for ms in 2500 7500; do
+    PAIR sftp jump
+    gui $E $EC WINSCP_UITEST="$SLOW;$OPEN;select|right|slow.bin;droptab|0;wait|$ms;closewindow"
+    chk "leaving after $ms ms: asked; no temporary copy stays, the source is untouched" "[ $RC -eq 0 ] && ghas 'still some background transfers' && untouched sftp && side jump && [ ! -e \$HD/dst/slow.bin ] && clean"
+  done
+  rm -f "$X/f/slow.bin"
+
+  if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
+    echo "== between: a login that cannot be repeated (one-time codes): on the sessions themselves"
+    for p in "otp jump" "jump otp"; do
+      set -- $p; PAIR $1 $2
+      gui $E $EC "WINSCP_PROMPT_ANSWERS=pw-secret|246810" WINSCP_UITEST="$OPEN;select|right|*;droptab|0;waitidle;queueprint"
+      chk "$1 -> $2" "ghas 'dir=done' && ! ghas 'list.*failed' && same $2 dst $X/f && untouched $1 && clean"
+    done
+  fi
+  echo "== between: sessions that encrypt their files (read by an implementation of its own, e2e/aesctr.py)"
+  K1=00112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210; K2=ff112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210
+  EPY="$DATA/venv/bin/python"; "$EPY" -c "import cryptography" 2>/dev/null || EPY=python3
+  EX() { "$EPY" "$(dirname "$0")/e2e/aesctr.py" "$@"; }
+  CF="127.0.0.1:2223:winscp:winscp123:sftp"; CJ="127.0.0.1:2224:jumper:jump456:sftp"; HF="$DATA/sshhome/e2e-between"; HJ="$DATA/jumphome/e2e-between"; B=/config/e2e-between
+  settle() { [ "$(uname)" != Darwin ] || sleep 2; }
+  efill() { # efill <key> : the source on the first server is the fixture, encrypted with this key
+    rm -rf "${HF:?}/src" "${HF:?}/dst"; mkdir -p "$HF/src" "$HF/dst"; chmod -R 777 "$HF"; settle
+    run $SSH encryptkey=$1 -- "put|$X/f/a ñ 测试.txt|$B/src" "put|$X/f/b.txt|$B/src" "put|$X/f/zero|$B/src" "put|$X/f/dir|$B/src"; settle; EX tree $1 "$HF/src" | sort > "$X/before"; }
+  want_tree() { (cd "$X/f" && find . -mindepth 1 | sed 's|^\./||' | while IFS= read -r f; do if [ -d "$f" ]; then echo "d $f - - enc"; else echo "f $f $(sz "$f" | tr -d ' ') $( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") | sed 's/^\\//' | cut -d' ' -f1) enc"; fi; done | sort); }
+  encrypted() { settle; EX tree $1 "$2" 2>&1 | sort > "$X/tree"; want_tree > "$X/want"; diff "$X/want" "$X/tree" > "$X/diff" || { sed 's/^/        | /' "$X/diff" | head -6; return 1; }; }
+  asbefore() { settle; EX tree $1 "$HF/src" | sort | cmp -s - "$X/before"; }
+  two() { gui $EC "WINSCP_UITEST=connect|$1;go|right|$2;connect|$3;go|right|$4;select|right|$5;droptab|0;waitidle;queueprint;go|right|$4;print|right"; }        # target, its directory, source, its directory, files
+  efill $K1; chk "(the encrypted source is what it should be)" "encrypted $K1 $HF/src"
+  fill jump dst "$X/none"; two "$CJ" $B/dst "$CF|encrypt=$K1" $B/src "*"
+  chk "an encrypted source, a target that is not: the files arrive readable, the source stays encrypted, the temporary copy is gone" "same jump dst $X/f && asbefore $K1 && clean"
+  fill ftp dst "$X/none"; two 127.0.0.1:21:winscp:winscp123:ftp /home/winscp/e2e-between/dst "$CF|encrypt=$K1" $B/src "*"; chk "...to an FTP server" "same ftp dst $X/f && asbefore $K1 && clean"
+  fill jump src "$X/f"; rm -rf "${HF:?}/dst"; mkdir -p "$HF/dst"; chmod 777 "$HF/dst"; settle; two "$CF|encrypt=$K1" $B/dst "$CJ" $B/src "*"
+  chk "a target that encrypts: names and contents are encrypted there, nothing readable; the source is untouched" "encrypted $K1 $HF/dst && untouched jump && clean && ! grep -rq 'one ñ' $HF/dst"
+  gui $EC "FREESCP_ASK=Yes" "WINSCP_UITEST=connect|$CF|encrypt=$K1;go|right|$B/dst;connect|$CJ;go|right|$B/src;select|right|b.txt;droptab|0;waitidle;queueprint"
+  chk "a file that exists there under its encrypted name: asked, replaced, not there twice" "[ \$(grep -ac '^.ask. O' $GO) = 1 ] && ghas 'b.txt=done' && encrypted $K1 $HF/dst"
+  fill jump dst "$X/none"; two "$CJ|encrypt=$K2" $B/dst "$CF|encrypt=$K1" $B/src "*"; chk "both encrypt, with different keys: each has its own" "encrypted $K2 $HJ/dst && asbefore $K1 && clean"
+  fill jump dst "$X/none"; two "$CJ" $B/dst "$CF|encrypt=$K2" $B/src "*"
+  chk "the wrong key: names that cannot be decrypted are not copied, and it is said" "ghas 'cannot be decrypted' && same jump dst $X/none && asbefore $K1 && clean"
+  two "$CJ" $B/dst "$CF|encrypt=$K2" $B "src"; chk "...nor a directory that has such names in it" "ghas 'src=failed: .*cannot be decrypted' && same jump dst $X/none && clean"
+  EX put $K2 "$X/f/b.txt" "$HF/src" > /dev/null; settle; two "$CJ" $B/dst "$CF|encrypt=$K1" $B "src"; chk "...with one foreign file among good ones, too" "ghas 'src=failed: .*cannot be decrypted' && same jump dst $X/none && clean"
+  two "$CJ|encrypt=$K2" $B/dst "$CF|encrypt=$K1" $B "src"; chk "...also when the target encrypts: the garbage would look right there" "ghas 'src=failed: .*cannot be decrypted' && same jump dst $X/none && clean"
+  efill $K1; gui $EC "WINSCP_DIALOG_SET=duplicate.target=$B/dst/" "WINSCP_UITEST=connect|$CF|encrypt=$K1;go|right|$B/src;select|right|*;duplicate|right;waitidle;queueprint"
+  chk "Duplicate on a server with encrypted files, a directory included: no shell, all of it encrypted" "encrypted $K1 $HF/dst && asbefore $K1 && ! ghas 'shell session' && clean"
+  : > "$GO"; head -c 2500000 /dev/urandom > "$X/slow.bin"; fill jump src "$X/f"; cp "$X/slow.bin" "$HJ/src/"; rm -rf "${HF:?}/dst"; mkdir -p "$HF/dst"; chmod 777 "$HF/dst"; settle
+  fwd $((FP+2)) 127.0.0.1:2223; after 'uitest. printxfer' "echo drop > $FC; sleep 2; echo 127.0.0.1:2223 > $FC"
+  gui $EC "WINSCP_UITEST=endurance|500|0|0|30000;$SLOW;connect|127.0.0.1:$((FP+2)):winscp:winscp123:sftp|encrypt=$K1;go|right|$B/dst;connect|$CJ;go|right|$B/src;select|right|slow.bin;droptab|0;wait|7500;printxfer;waitidle;queueprint"
+  wait $AFTER 2>/dev/null; kill $FPID 2>/dev/null; wait $FPID 2>/dev/null; settle
+  chk "the connection to an encrypting target is lost for a moment: one whole file, encrypted" "ghas 'slow.bin=done' && EX tree $K1 $HF/dst > $X/tree && [ \$(wc -l < $X/tree) = 1 ] && EX cat $K1 \"\$(EX find $K1 $HF/dst slow.bin)\" | cmp -s - $X/slow.bin && clean"
+  if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
+    fill otp src "$X/f"; fill otp dst "$X/none"; rm -rf "${HF:?}/dst"; mkdir -p "$HF/dst"; chmod 777 "$HF/dst"; settle; OTP="127.0.0.1:2231:twofa:pw-secret:sftp"
+    PA="WINSCP_PROMPT_ANSWERS=pw-secret|246810"
+    gui $EC "$PA" "WINSCP_UITEST=connect|$CF|encrypt=$K1;go|right|$B/dst;connect|$OTP;go|right|/e2e-between/src;select|right|*;droptab|0;waitidle;queueprint"
+    chk "on the sessions themselves (one-time codes): to an encrypting target" "ghas 'dir=done' && encrypted $K1 $HF/dst && untouched otp && clean"
+    gui $EC "$PA" "WINSCP_UITEST=connect|$OTP;go|right|/e2e-between/dst;connect|$CF|encrypt=$K2;go|right|$B;select|right|src;droptab|0;waitidle;queueprint"
+    chk "...and names that cannot be decrypted are refused" "ghas 'src=failed: .*cannot be decrypted' && same otp dst $X/none && clean"
+  fi
+
+  for s in sftp jump ftp dav; do side $s; rm -rf "${HD:?}"; done; run $S3 -- "ls|/testbucket" "rm|e2e-between"; rm -rf "$DATA/kbroot/e2e-between"
+  sclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+if want urls; then
+  GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 60 env "$@" "$APP" ${ARGS[@]+"${ARGS[@]}"} > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  sclean() { if [ "$(uname)" = Darwin ]; then defaults delete "${DOM:?}" >/dev/null 2>&1; else rm -f "${HOME:?}/.config/${ORG:?}/WinSCP.conf"; fi; true; }
+  sclean; T=""; X="${W:?}/urls"; rm -rf "$X"; mkdir -p "$X/here" "$FREESCP_LOG_DIR"; UL="$FREESCP_LOG_DIR/freescp.log"; HU="$DATA/sshhome/e2e-urls"; rm -rf "$HU"; mkdir -p "$HU/dir ñ"; echo url > "$HU/file ñ.txt"; echo in > "$HU/dir ñ/in.txt"
+  [ "$(uname)" != Darwin ] || sleep 2
+  # url <url> <env...> : it comes as the argument of the command line; nothing is accepted unless said so
+  url() { ARGS=("$1"); shift; : > "$UL"; gui "$@" WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SHOTS=$SH "WINSCP_UITEST=${T:-openurl;tabs;print|right;waitidle;queueprint}"; ARGS=(); }
+  connected() { grep -ac ' connect(' "$UL"; }
+  OKL="WINSCP_DIALOG_ACCEPT=login WINSCP_QUERY_ANSWER=Accept"; H=127.0.0.1:2223
+
+  echo "== urls: what is opened"
+  rm -f "$SH/login.png"; url "sftp://winscp:winscp123@$H/config/e2e-urls/"
+  chk "the command line: the Login dialog with host, user and password; nothing is connected before Login is pressed" \
+      "[ -s $SH/login.png ] && ghas '^.field. login.host=<127.0.0.1>' && ghas '^.field. login.user=<winscp>' && ghas '^.field. login.password=<winscp123>' && [ \$(connected) = 0 ] && ghas 'tabs. count=0'"
+  url "sftp://winscp:winscp123@$H/config/e2e-urls/" $OKL; chk "Login: the session in the directory of the URL" "[ \$(connected) = 1 ] && ghas '^.panel right. /config/e2e-urls\$'"
+  chk "the password is in no log" "! grep -rq winscp123 $FREESCP_LOG_DIR"
+  url "sftp://winscp:winscp123@$H/config/e2e-urls/dir%20%C3%B1" $OKL; chk "a directory without the slash at the end is opened" "ghas '^.panel right. /config/e2e-urls/dir ñ\$' && ghas 'in.txt'"
+  rm -f "$SH/copy.png"; T="setting|prefs/confirmTransfer|false;go|left|$X/here;openurl;print|right;waitidle;queueprint"
+  url "sftp://winscp:winscp123@$H/config/e2e-urls/file%20%C3%B1.txt" $OKL
+  chk "a file: its directory, the file selected, its download offered - always, also when Preferences turn that dialog off; refused: nothing" \
+      "ghas '^.panel right. /config/e2e-urls\$' && ghas '^  \\* file ñ.txt' && [ -s $SH/copy.png ] && [ -z \"\$(ls $X/here)\" ] && ghas '^.queuelist. \$'"
+  url "sftp://winscp:winscp123@$H/config/e2e-urls/file%20%C3%B1.txt" WINSCP_DIALOG_ACCEPT=login,copy; chk "...accepted: it is downloaded" "cmp -s '$HU/file ñ.txt' '$X/here/file ñ.txt'"
+  T=""; sclean
+  url "sftp://winscp:winscp123@$H/config/e2e-urls/gone.txt" $OKL;   chk "a file that is not there: said" "ghas \"'gone.txt' does not exist\" && ghas '^.panel right. /config/e2e-urls\$'"
+  url "sftp://winscp:winscp123@$H/config/e2e-urls/..%2F..%2Fetc%2Fpasswd" $OKL; chk "a name with a path in it is no name of a file there" "ghas 'does not exist' && ghas '^.panel right. /config/e2e-urls\$'"
+  # each protocol, as the form has it: saved as a site by the test
+  what() { T="openurl;siteinfo|u;siteopts|u"; url "$1" WINSCP_LOGIN_SAVE_AS=u; T=""; }
+  while IFS='|' read -r u want; do
+    what "$u"; chk "$u" "ghas '^.site. u ok=1 .* $want ' && [ \$(connected) = 0 ]"
+  done << 'URLS'
+sftp://h.example/|proto=0 tls=0 host=h.example:22
+winscp-scp://u@h.example/|proto=1 tls=0 host=h.example:22
+ftp://h.example/|proto=4 tls=0 host=h.example:21
+ftps://h.example/|proto=4 tls=1 host=h.example:990
+ftpes://h.example:2121/|proto=4 tls=1 host=h.example:2121
+dav://h.example/|proto=2 tls=0 host=h.example:80
+winscp-davs://h.example/|proto=2 tls=1 host=h.example:443
+s3://KEY@h.example/bucket/|proto=3 tls=1 host=h.example:443
+SFTP://h.example/|proto=0 tls=0 host=h.example:22
+sftp://[::1]:2222/|proto=0 tls=0 host=::1:2222
+URLS
+
+  echo "== urls: from the system, while the window is open"
+  T="openurl|sftp://winscp:winscp123@$H/config/e2e-urls/;tabs;openurl|sftp://winscp@$H/;tabs;print|right"; url nothing $OKL
+  chk "a URL event opens the Login dialog in the window that is there; each URL a tab of its own" "ghas '^.field. login.host=<127.0.0.1>' && ghas 'tabs. count=1' && ghas '^.panel right. /config/e2e-urls\$'"
+  T="loginurl|sftp://winscp@$H/;tabs"; url nothing; chk "while the empty Login dialog is open: that one makes room" "[ \$(grep -ac '^.field. login.host' $GO) = 1 ] && ghas '^.field. login.host=<127.0.0.1>'"
+  T="loginurl|sftp://winscp@$H/;tabs"; url nothing "WINSCP_DIALOG_SET=login.host=typed.example"; chk "...one in which something has been typed stays, and the URL waits" "[ \$(grep -ac '^.field. login.host' $GO) = 2 ]"
+  T="openurl|file:///etc/passwd;openurl|javascript:alert(1);openurl|http://127.0.0.1/;openurl|ssh://u@h/;openurl|mailto:x@y;tabs"; url nothing $OKL
+  chk "other addresses are not opened" "! ghas '^.field. login' && [ \$(grep -ac 'dialog. Login: The address cannot be opened' $GO) = 4 ] && [ \$(connected) = 0 ]"
+  T="tabs;wait|300;tabs"; for a in "http://h/" "file:///etc/passwd" "--help" "user@h"; do url "$a" $OKL; ghas '^.field. login' && echo "opened: $a" >> "$X/opened"; done
+  chk "nor from the command line" "[ ! -e $X/opened ]"
+  # a second process hands its URL to the first one
+  T=""; SD="$(mktemp -d /tmp/fscpu.XXXXXX)"; chmod 700 "$SD"
+  first() { env FREESCP_URL_SOCKET="$SD" "$@" WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="wait|9000;tabs" "$APP" > "$X/first.out" 2>&1 & FIRST=$!; sleep 3; }
+  first A=1; T0=$SECONDS; tmo 30 env FREESCP_URL_SOCKET="$SD" WINSCP_UITEST="openurl;wait|9000" "$APP" "sftp://winscp@$H/config/" > "$X/second.out" 2>&1; T1=$((SECONDS-T0)); wait $FIRST
+  chk "started again with a URL: the window that is open gets it, the second process ends" "[ $T1 -lt 7 ] && grep -aq '^.field. login.host=<127.0.0.1>' $X/first.out && ! grep -aq uitest $X/second.out"
+  chk "what it listened on is gone afterwards" "[ -z \"\$(ls -A $SD)\" ]"
+  chmod 755 "$SD"; first A=1; url "sftp://winscp@$H/" FREESCP_URL_SOCKET="$SD"; ls -A "$SD" > "$X/socket"; wait $FIRST
+  chk "not through a directory that others can use: it opens a window of its own" "ghas '^.field. login.host=<127.0.0.1>' && [ ! -s $X/socket ] && ! grep -aq 'login.host' $X/first.out"
+  chmod 700 "$SD"; SN="$SD/freescp-url-$(echo "$ORG" | tr 'A-Z' 'a-z')"
+  python3 -c "import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(); time.sleep(12)" "$SN" & MUTE=$!; sleep 1
+  url "sftp://winscp@$H/" FREESCP_URL_SOCKET="$SD"; kill $MUTE 2>/dev/null; wait $MUTE 2>/dev/null; chk "a window that does not answer: it opens its own" "ghas '^.field. login.host=<127.0.0.1>'"
+  first A=1; python3 - "$SN" << 'PY'
+import socket, sys
+for data in (b"", b"\n", b"x" * 100000, b"\xff\xfe\n", b"file:///etc/passwd\n", b"sftp://h%0Ax/\n"):
+    s = socket.socket(socket.AF_UNIX); s.settimeout(2)
+    try: s.connect(sys.argv[1]); s.sendall(data); s.shutdown(socket.SHUT_WR); s.recv(10)
+    except OSError: pass
+    s.close()
+PY
+  wait $FIRST; FRC=$?; chk "nonsense sent there does nothing" "[ $FRC = 0 ] && grep -aq 'tabs. count=0' $X/first.out && ! grep -aq 'login.host' $X/first.out"
+  rm -rf "$SD"
+
+  echo "== urls: hostile ones"
+  i=0; for u in "sftp://u@h%0A.example/" "sftp://u%1B%5B2J@h/" "sftp://u%00@h/" "sftp://h%00.good.example/" "sftp://u@h/a%0Arm" "sftp://good%E2%80%AEmoc.live@h/" "sftp://exam%E2%80%8Bple.com/" "sftp://u@h/%FF" \
+                "sftp:///etc/passwd" "sftp://@/" "sftp://-oProxyCommand=x/" "sftp://a%24%28touch%29/" "sftp://$(printf 'a%.0s' $(seq 1 400))/" "sftp://h/$(printf 'a%.0s' $(seq 1 9000))" \
+                "sftp://$(printf 'u%.0s' $(seq 1 2000))@h/"; do
+    i=$((i+1)); url "$u" $OKL; { [ $RC -eq 0 ] && ghas 'dialog. Login: The address cannot be opened' && ! ghas '^.field. login' && [ $(connected) = 0 ]; } || { echo "        | not refused: $(echo "$u" | cut -c1-80)"; touch "$X/let-through"; }
+  done
+  chk "control and invisible characters, no host, options, what a shell would run, very long ones ($i): refused before anything is shown" "[ ! -e $X/let-through ] && [ ! -e $X/pwned ]"
+  PW="touch%20$(echo "$X/pwned" | sed 's,/,%2F,g')"      # a command that would leave a trace
+  RAW="x-ProxyMethod=5;x-ProxyLocalCommand=$PW;x-Shell=$PW;x-SftpServer=$PW;x-PostLoginCommands=x;x-TunnelHostName=127.0.0.1;x-Tunnel=1;x-LocalDirectory=%2Fetc;x-EncryptKey=00112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210;x-AgentFwd=1;x-PublicKeyFile=%2Fetc%2Fhosts;x-name=mine"
+  what "sftp://winscp:winscp123;$RAW@$H/config/e2e-urls/;save"
+  chk "raw settings in a URL (a proxy command, a shell, a tunnel, a key file, agent forwarding, an encryption key) are not taken" "ghas '^.siteopts. u ok=1 \$' && ghas '^.site. u .*localdir=<> .*forward=0 .*key=<> proto=0 .*proxy=0 tunnel=<>' && ghas 'login.user=<winscp>' && [ ! -e $X/pwned ]"
+  T="openurl;tabs;sitesmenu"; sclean; url "sftp://winscp:winscp123;$RAW;fingerprint=ssh-ed25519-AAAA@$H/config/e2e-urls/;save" $OKL
+  chk "...nor when the user logs in; \";save\" saves nothing" "ghas 'tabs. count=1' && ! grep -a ' connect(' $UL | grep -q 'proxy=\\|tunnel=\\|key=yes' && [ ! -e $X/pwned ] && ! ghas 'mine\\|sitesmenu.*127.0.0.1'"
+  T=""; cp "$WINSCP_INI" "$X/ini"; rm -f "$WINSCP_INI"
+  FPR="$(ssh-keyscan -p 2223 -t ed25519 127.0.0.1 2>/dev/null | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' | sed 's/SHA256://;s/+/-/g;s,/,_,g')"
+  url "sftp://winscp:winscp123;fingerprint=ssh-ed25519-$FPR@$H/" WINSCP_DIALOG_ACCEPT=login WINSCP_QUERY_ANSWER=Cancel
+  chk "the right fingerprint in a URL does not make an unknown server known: the question comes, refused is refused" "[ -n '$FPR' ] && ghas '^.query. ' && ghas 'tabs. count=0' && ! grep -qs '@2223:127.0.0.1' $WINSCP_INI"
+  cp "$X/ini" "$WINSCP_INI"
+  T="savesite|Bank|$H:winscp:topsecret77;openurl;tabs"; url "sftp://winscp@$H/"
+  chk "the password of a saved site for the same host and user is not filled in" "ghas '^.field. login.password=<>' && ! ghas 'field.*topsecret77'"
+  T="siteopts|Bank|encryptKey=ff112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210;openurl;tabs;siteopts|Bank"
+  url "sftp://winscp:winscp123;x-EncryptKey=00112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210@$H/config/;save" WINSCP_LOGIN_SAVE_AS=fromurl $OKL
+  chk "the encryption key of a saved site for that host is neither used nor changed by a URL" "ghas 'tabs. count=1' && [ \$(grep -ac '^.siteopts. Bank ok=1 encryptKey=ff1122' $GO) = 2 ]"
+  T="siteopts|fromurl"; url nothing; chk "...and what the URL opened has none" "ghas '^.siteopts. fromurl ok=1 \$'"
+  T="openurl;tabs"; url "sftp://Bank/"; chk "the name of a saved site in a URL is a host name, not that site" "ghas '^.field. login.host=<\\(B\\|b\\)ank>' && ghas '^.field. login.password=<>' && ghas 'login.user=<>'"
+  T="openurl|sftp://one@h1/;openurl|sftp://two@h2/;openurl|sftp://three@h3/;tabs"; url nothing; chk "many of them: one dialog after the other, nothing is connected" "[ \$(grep -ac '^.field. login.host' $GO) = 3 ] && [ \$(connected) = 0 ]"
+  T=""; sclean
+
+  echo "== urls: registration"
+  ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+  { for s in $(grep -o 'r = { "[^}]*' "$ROOT/native/ui-qt/urllogic.h" | grep -o '"[a-z0-9]*"' | tr -d '"'); do echo $s; echo winscp-$s; done; echo winscp-http; echo winscp-https; } | sort > "$X/schemes"
+  sed -n '/CFBundleURLSchemes/,/<\/array>/s/.*<string>\(.*\)<\/string>.*/\1/p' "$ROOT/native/ui-qt/Info.plist.in" | sort > "$X/plist"
+  sed -n 's/^MimeType=//p' "$ROOT/native/scripts/package-linux.sh" | tr ';' '\n' | sed -n 's,x-scheme-handler/,,p' | sort > "$X/desktop"
+  chk "the bundle's Info.plist and the AppImage's .desktop file name the same protocols; it is started with the URL" "cmp $X/schemes $X/plist && cmp $X/schemes $X/desktop && [ \$(wc -l < $X/schemes) = 18 ] && grep -q '^Exec=winscp-qt %u' $ROOT/native/scripts/package-linux.sh"
+  if [ "$(uname)" = Darwin ]; then
+    PL="$(dirname "$APP")/../Info.plist"; [ -f "$PL" ] || PL="$BUILD/ui-qt/winscp-qt.app/Contents/Info.plist"
+    chk "the application's Info.plist is valid; other applications go first" "plutil -lint -s '$PL' && plutil -p '$PL' | grep -q '\"LSHandlerRank\" => \"Alternate\"' && plutil -p '$PL' | grep -q '\"winscp-sftp\"'"
+    gui WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="preferences.urlDefault=1" WINSCP_UITEST="prefs"; chk "Preferences > Integration: asks before it makes FreeSCP the default" "ghas 'dialog. Confirm: Do you want FreeSCP to open all URL' && ghas 'urlhandler. default for sftp,'"
+    gui WINSCP_UITEST="prefs"; chk "...and does nothing by itself" "! ghas urlhandler"
+  else
+    mkdir -p "$X/xdg/applications" "$X/bin"; printf '#!/bin/sh\necho "$@" >> "%s"\n' "$X/xdg-mime.log" > "$X/bin/xdg-mime"; chmod +x "$X/bin/xdg-mime"; DF="$X/xdg/applications/freescp-url-handler.desktop"
+    gui XDG_DATA_HOME="$X/xdg" PATH="$X/bin:$PATH" WINSCP_UITEST="prefs"; chk "nothing is registered by itself" "[ ! -e $DF ] && [ ! -e $X/xdg-mime.log ]"
+    gui XDG_DATA_HOME="$X/xdg" PATH="$X/bin:$PATH" APPIMAGE="$X/My App\$1.AppImage" WINSCP_DIALOG_SET="preferences.urlRegister=1" WINSCP_UITEST="prefs"
+    chk "Register: a .desktop file for the AppImage, no default" "ghas 'Do you want to register FreeSCP' && grep -qF 'Exec=\"$X/My App\\\\\$1.AppImage\" %u' $DF && grep -q '^MimeType=x-scheme-handler/sftp;' $DF && [ ! -e $X/xdg-mime.log ]"
+    if command -v desktop-file-validate >/dev/null; then chk "it is valid" "desktop-file-validate $DF"; fi
+    gui XDG_DATA_HOME="$X/xdg" PATH="$X/bin:$PATH" WINSCP_DIALOG_SET="preferences.urlDefault=1" WINSCP_UITEST="prefs"; chk "Make default" "grep -q '^default freescp-url-handler.desktop x-scheme-handler/sftp ' $X/xdg-mime.log"
+    gui XDG_DATA_HOME="$X/xdg" PATH="$X/bin:$PATH" WINSCP_DIALOG_SET="preferences.urlUnregister=1" WINSCP_UITEST="prefs"; chk "Unregister" "[ ! -e $DF ]"
+  fi
+  rm -rf "$HU"; sclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
 echo

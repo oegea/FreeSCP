@@ -51,8 +51,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   keys), Change Password (SSH servers other than OpenSSH; not FTP, as in WinSCP).
 - ✅ **Finding and marking**: same extension, Restore Selection, file mask editor and the search by typing are done. File colors by mask, too.
 - 🟡 **Everyday**: Edit With, Edit Link, Generate URL / Code, files on the clipboard, Path from Other Panel, Explore Directory, Clear Caches are done.
-  Not there: the command line below the panels; remote files pasted in other applications on Linux (drag them); pasting from one server to
-  another; *Generate Code...* of a transfer, and code for batch files, PowerShell and .NET (they need Windows). *Transfer Files in Clipboard* is an
+  Not there: the command line below the panels; remote files pasted in other applications on Linux (drag them); *Generate Code...* of a transfer, and code for batch files, PowerShell and .NET (they need Windows). *Transfer Files in Clipboard* is an
   empty command in WinSCP, too. *Clear Caches* is gray as long as directories are always read again.
 - ✅ **Queue**: Once Empty, Show / Hide when Empty / Hide, file list of an item.
 - 🟡 **Panels**: sort menu and columns are done. Not there: a tab with two local panels.
@@ -85,7 +84,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - 🟡 **Advanced Site Settings**: still missing are the pages TLS/SSL, WebDAV and Bugs (SSH); keyboard-interactive options,
   certificate, "Bypass authentication"; single-DES; local tunnel port; VMS options; FTP proxy types. Left out on purpose: GSSAPI (not in the
   port), PuTTY terminal settings.
-- 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Not there: window, languages, drag & drop, network, integration,
+- 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Not there: window, languages, drag & drop, network,
   storage. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
   directories. Not there: *Generate Code...*, the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
@@ -99,7 +98,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - 🟡 Speed limit: per preset; no per-queue-item change while running.
 - ✅ Queue (2026-12-28): WinSCP's own, in the background; suspend / resume, order, cancel, execute now per file.
   Progress on the Dock icon / launcher and a notification when it is empty (2026-12-29). Not there: speed limit per item (nor kept across a restart, as in WinSCP).
-- ⬜ Remote↔remote (site-to-site) transfer.
+- ✅ From one server to another (2026-12-29): Duplicate with a target session, drop on a tab, paste; via a temporary copy in the queue, as in
+  WinSCP (which does not move files between servers either). Not there: local files dropped on a tab, the drop-down history of the target path.
 
 ## Navigation / panels
 - ⬜ **Explorer mode** (single pane + tree) — only Commander now.
@@ -111,8 +111,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - 🟡 Owner / group: by name or id (SFTP-3 sends ids only: a name must be one the session has seen); no
   drop-down of the server's users and groups.
 - ⬜ Touch / set timestamps.
-- 🟡 Duplicate: files everywhere but FTP; a directory only where the server copies trees (SCP, WebDAV).
-  WinSCP falls back to a second shell session (we open one for custom commands only) or a local temporary copy.
+- ✅ Duplicate: by the server, in a separate shell session (directories over SFTP) or via a local temporary copy; Move To has still our own
+  dialog with two fields instead of WinSCP's path with a mask.
 - ✅ Custom commands (2026-12-28): remote and local, WinSCP's patterns and default list, prompts, results,
   Enter... / Last, keyboard shortcuts, Preferences > Commands. Not there: extensions (`.WinSCPextension`),
   the custom commands toolbar, stopping a remote command while it runs.
@@ -138,8 +138,12 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ✅ Connecting window with Cancel; the window keeps repainting while the engine waits (0.6.0).
 - ⬜ Translations / i18n.
 
+- 🟡 Session URLs from outside (2026-12-29): command line, macOS URL events, the desktop file on Linux; Preferences > Integration. Not there: `ssh://` (WinSCP
+  opens PuTTY), saved sites' names and WinSCP's other switches on the command line. A path without a slash at the end that is a directory is
+  opened; WinSCP offers its download.
+
 ## Out of scope (for now)
-Scripting CLI (.com) + .NET assembly · Finder/Nautilus shell extension · `sftp://` URL handler ·
+Scripting CLI (.com) + .NET assembly · Finder/Nautilus shell extension ·
 portable INI mode.
 
 ## Known deltas vs WinSCP (intentional/simplifications)

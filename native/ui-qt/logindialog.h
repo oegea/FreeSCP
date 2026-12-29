@@ -32,6 +32,9 @@ void setLoginTools(const LoginTools & t);
 // Shows the Login dialog. `preset` (optional) pre-fills the form.
 LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * preset = nullptr);
 
+// A Login dialog that is open and in which nothing has been chosen or typed yet is closed: something else is to be opened.
+void closeBlankLogin();
+
 // Colors of sessions (0xRRGGBB, 0 = none): the icon of one, and WinSCP's menu to choose one.
 QIcon sessionColorIcon(int color);
 QIcon sessionIcon(int color);          // the computer of a site or a tab, its screen in that color
