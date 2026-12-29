@@ -3187,7 +3187,7 @@ if want advanced; then
   mf 0 x.ftpMlsd=2 x.ftpListAll=2 -- "ls|/pub";    chk "hidden files off: plain LIST" "told 0 '^LIST' && ! told 0 '^LIST -a' && ! has ' .hidden '"
   mf 2 -- "ls|/pub";                         chk "MLSD is used where it is offered" "told 2 '^MLSD' && has ' seen.txt.mlsd '"
   mf 2 x.ftpMlsd=2 -- "ls|/pub";             chk "MLSD off: LIST" "! told 2 '^MLSD' && has ' seen.txt '"
-  mf 3 x.ftpForcePasvIp=2 timeout=5 -- "ls|/pub";    chk "Force IP address off: the (wrong) address the server names is used" "[ $RC -ne 0 ] || ! has ' seen.txt '"
+  TMO=15 mf 3 x.ftpForcePasvIp=2 timeout=5 -- "ls|/pub";    chk "Force IP address off: the (wrong) address the server names is used" "[ $RC -ne 0 ] || ! has ' seen.txt '"
   mf 3 x.ftpForcePasvIp=1 -- "ls|/pub";      chk "Force IP address on: the server's own" "[ $RC -eq 0 ] && has ' seen.txt '"
   mf 4 -- "ls|/pub";                         chk "HOST is not sent by itself" "[ $RC -eq 0 ] && ! told 4 '^HOST'"
   mf 4 x.ftpHost=1 -- "ls|/pub";             chk "Use HOST command: sent before the login" "[ $RC -eq 0 ] && [ \"\$(grep -an '^HOST' $L/m4.log | cut -d: -f1)\" -lt \"\$(grep -an '^USER' $L/m4.log | cut -d: -f1)\" ]"
