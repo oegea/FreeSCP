@@ -25,8 +25,10 @@
 #include "TextsCore.h"        // TUNNEL_INSTRUCTION2 (recognizing prompts asked by the tunnel)
 #include "Cryptography.h"     // AES256EncyptWithMAC & co. (master password)
 #include <algorithm>
+#include <cctype>
 #include <climits>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <csignal>
 #include <cstring>
@@ -34,9 +36,11 @@
 #include <execinfo.h>
 #include <filesystem>
 #include <fstream>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <sstream>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -176,6 +180,7 @@ struct Sess {
                                        // the engine logs in again by itself (a broken transfer, a shell session)
   ~Sess() { RemoveTempKeys(tempKeys); }
   int autoAnswers = 0;                 // prompts answered without a user (headless), per connect
+  std::string newPassword, retyped;    // a new password typed at the server's demand, see NoteNewPassword
   bool lostReported = false;           // engine::idle() has reported this session lost
   std::string lostReason;              // ... and why
   int uploadsSeen = 0;                 // see g_parallelUploads
@@ -245,6 +250,7 @@ bool g_connecting = false;
 // Authentication prompts (password, passphrase, keyboard-interactive / 2FA). Same threading rule
 // as g_queryCb: only ever called while g_connecting.
 std::function<bool(const engine::PromptRequest &, std::vector<std::string> &)> g_promptCb;
+bool g_authenticated = false;          // the login of the session being opened has succeeded (what follows may still fail)
 
 
 // The engine's server-identity questions, told apart by their help keywords (HELP_UNKNOWN_KEY,
@@ -697,6 +703,58 @@ UnicodeString PrepareKey(const std::string & keyFile, UnicodeString & passphrase
 TAutoSwitch AutoSwitch(int v) { return (v == 1) ? asOn : (v == 2) ? asOff : asAuto; }
 int FromAutoSwitch(TAutoSwitch v) { return (v == asOn) ? 1 : (v == asOff) ? 2 : 0; }
 
+const char * const kEncryptionSftpOnly = "Files can be encrypted with the SFTP protocol only. Choose SFTP, or turn off \"Encrypt files\" "
+  "for this site (with SFTP chosen: Advanced > Environment > Encryption).";
+
+// Which name on the server stands for which file is known from the listings of a connection. Another one (the queue's, the
+// panel's) may have changed it since: a file it has just uploaded would be uploaded a second time, under another name.
+// Reading the directories again for every file would be slow with many files, so what the connections have changed is noted.
+struct TNameChange { long seq; const TTerminal * by; std::string path; };
+struct TNamesRead { long seq; std::chrono::steady_clock::time_point at; };
+std::mutex g_namesMtx;
+long g_nameSeq = 0;
+std::deque<TNameChange> g_nameChanges;
+std::map<const TTerminal *, TNamesRead> g_namesRead;
+std::string NamePath(const UnicodeString & path)
+{ std::string s = ToU8(path); while (s.size() > 1 && s.back() == '/') s.pop_back(); for (char & c : s) c = (char)tolower((unsigned char)c); return s; }
+// Around an operation of `term` on these paths (full, as shown); `changes`: it may give them other names on the server.
+struct TNames
+{
+  TTerminal * term; std::vector<std::string> paths; bool changes;
+  TNames(TTerminal * t, std::initializer_list<UnicodeString> list, bool c) : term(t != nullptr && t->IsEncryptingFiles() ? t : nullptr), changes(c)
+  {
+    if (term == nullptr) return;
+    for (const UnicodeString & p : list) paths.push_back(NamePath(p));
+    const auto now = std::chrono::steady_clock::now();
+    {
+      std::lock_guard<std::mutex> lk(g_namesMtx);
+      const auto read = g_namesRead.find(term);
+      bool again = read == g_namesRead.end() || now - read->second.at > std::chrono::seconds(30) ||      // (another program's changes)
+                   (!g_nameChanges.empty() && read->second.seq + 1 < g_nameChanges.front().seq);
+      auto below = [](const std::string & a, const std::string & b) { return a == b || b == "/" || (a.size() > b.size() && a.compare(0, b.size(), b) == 0 && a[b.size()] == '/'); };
+      for (auto i = g_nameChanges.rbegin(); !again && i != g_nameChanges.rend() && i->seq > read->second.seq; ++i)
+        if (i->by != term) for (const std::string & p : paths) again = again || below(p, i->path) || below(i->path, p);
+      if (!again) return;
+      if (g_namesRead.size() > 200) g_namesRead.clear();      // (of connections that are gone)
+      g_namesRead[term] = { g_nameSeq, now };
+    }
+    if (term->Active) term->ClearCaches();
+  }
+  ~TNames()
+  {
+    if (term == nullptr || !changes) return;
+    std::lock_guard<std::mutex> lk(g_namesMtx);
+    for (const std::string & p : paths) g_nameChanges.push_back({ ++g_nameSeq, term, p });
+    while (g_nameChanges.size() > 2000) g_nameChanges.pop_front();
+  }
+};
+// Where an upload writes. (Settings that change the case of names: anywhere in the directory.)
+UnicodeString UploadedAs(const UnicodeString & dir, const std::string & source, const TCopyParamType & cp)
+{
+  const std::string s = source.substr(0, source.find_last_not_of('/') + 1);
+  return cp.FileNameCase != ncNoChange ? dir : UnixIncludeTrailingBackslash(dir) + FromU8(s.substr(s.find_last_of('/') + 1));
+}
+
 // The options of Advanced Site Settings (engine::SiteOptions).
 void ConfigureSiteOptions(TSessionData * d, const engine::ConnectOptions & o)
 {
@@ -840,6 +898,17 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
   else if (o.utf8Names == 2) d->NotUtf = asOn;    // Off
   d->FingerprintScan = false;
   ConfigureSiteOptions(d, o);
+  if (o.encryptFiles)
+  {
+    // connect() has asked for the key; without it, or with SCP (also as a fallback), files would go out readable
+    std::string error;
+    if (o.protocol != Protocol::Sftp) throw Exception(FromU8(kEncryptionSftpOnly));
+    if (!engine::validateEncryptKey(o.encryptKey, &error)) throw Exception(FromU8(error));
+    d->FSProtocol = fsSFTPonly;
+    d->EncryptKey = FromU8(o.encryptKey);
+    // The server would replace the target: contents that are encrypted under a name that is not, or the reverse
+    d->UsePosixRename = false;
+  }
 }
 
 //--- transfer settings -> TCopyParamType ---
@@ -892,6 +961,7 @@ void FillCopyParam(TCopyParamType & cp, const engine::TransferSettings & x)
   }
   cp.NewerOnly = x.newerOnly;
   cp.ExcludeHiddenFiles = x.excludeHidden;
+  cp.EncryptNewFiles = x.encryptNewFiles;
 }
 void FillCopyParam(TCopyParamType & cp) { FillCopyParam(cp, SettingsInUse(nullptr)); }
 // For downloads. SCP: the engine looks for the dot of a hidden file at the start of its whole path (TSCPFileSystem::SCPSink),
@@ -912,6 +982,24 @@ TCopyParamRuleData RuleData(const engine::TransferRule & r)
   d.HostName = FromU8(r.hostName); d.UserName = FromU8(r.userName);
   d.RemoteDirectory = FromU8(r.remoteDir); d.LocalDirectory = FromU8(r.localDir);
   return d;
+}
+
+// The server had the password changed while logging in: SSH's own request (pkNewPassword: current, new, new again), or the
+// questions PAM asks one by one ("New password: ", "Retype new password: "). Valid once the login has succeeded.
+void NoteNewPassword(Sess * self, TPromptKind kind, const engine::PromptRequest & rq, const std::vector<std::string> & answers)
+{
+  if (rq.forTunnel) return;
+  g_authenticated = false;                                  // (that was the tunnel's login)
+  if (kind == pkNewPassword && answers.size() == 3) { self->newPassword = answers[1]; return; }
+  if (kind == pkPassword) self->newPassword.clear();        // asked for the present one once more: the change was refused
+  if (kind != pkKeybInteractive || answers.size() != 1 || rq.echo[0]) return;
+  std::string label = rq.prompts[0];
+  for (char & c : label) c = (char)tolower((unsigned char)c);
+  auto says = [&](const char * w) { return label.find(w) != std::string::npos; };
+  if (!says("new") || !says("password")) return;
+  if (says("retype") || says("again") || says("confirm") || says("repeat") || says("verify") || says("re-enter") || says("reenter"))
+    self->newPassword = (answers[0] == self->retyped) ? answers[0] : std::string();
+  else { self->retyped = answers[0]; self->newPassword.clear(); }
 }
 
 // Is this prompt asked by the session's SSH tunnel (TTunnelUI prefixes its instructions)?
@@ -1198,6 +1286,56 @@ namespace { bool ConfirmCommands(ConnectOptions & o, ConnectResult & r)
   return true;
 } }
 
+// The session's password from now on, also for the connections opened for it later. (With a private key the field holds the
+// key's passphrase, which has nothing to do with it.)
+namespace { void UsePassword(Sess * s, const std::string & password)
+{
+  if (!s->params.o.keyFile.empty()) return;
+  s->params.o.password = password; s->password = FromU8(password);
+  if (s->term) s->term->SessionData->Password = FromU8(password);
+  if (s->data) s->data->Password = FromU8(password);
+} }
+
+// A site that encrypts files is not opened without its key (one that could not be read, or a workspace, which has no
+// secrets): what is uploaded would be readable on the server.
+namespace { bool AskEncryptKey(ConnectOptions & o, ConnectResult & r)
+{
+  if (!o.encryptFiles) { o.encryptKey.clear(); return true; }
+  if (o.protocol != Protocol::Sftp) { r.error = kEncryptionSftpOnly; return false; }
+  std::string error;
+  for (int i = 0; o.encryptKey.empty() || !validateEncryptKey(o.encryptKey, &error); i++)
+  {
+    if (i == 3 || !g_promptCb || g_uiInside || (std::this_thread::get_id() != g_queryThread))
+    { r.error = o.encryptKey.empty() ? "This site encrypts files, and its encryption key is not available." : error; return false; }
+    PromptRequest rq;
+    rq.name = "Encryption key";
+    rq.instructions = (o.encryptKey.empty() ? "This site encrypts files, and its encryption key is not stored." : error)
+                      + "\n\nEnter the encryption key of " + o.user + "@" + o.host + ".";
+    rq.prompts = { "Encryption &key:" }; rq.echo = { false };
+    std::vector<std::string> answers(1);
+    bool given;
+    { UiInside Inside; given = g_promptCb(rq, answers); }
+    if (!given) { r.cancelled = true; r.error = "The connection was cancelled."; return false; }
+    o.encryptKey = answers.empty() ? std::string() : answers[0];
+    while (!o.encryptKey.empty() && isspace((unsigned char)o.encryptKey.back())) o.encryptKey.pop_back();
+  }
+  return true;
+} }
+
+std::string generateEncryptKey() { ENGINE_LOCK; EnsureEngineInited(); return ToU8(BytesToHex(GenerateEncryptKey())); }
+bool validateEncryptKey(const std::string & key, std::string * error)
+{
+  ENGINE_LOCK;
+  EnsureEngineInited();
+  try
+  {
+    const bool hex = !key.empty() && key.size() % 2 == 0 && key.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos;
+    ValidateEncryptKey(hex ? HexToBytes(FromU8(key)) : RawByteString());
+    return true;
+  }
+  catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
+}
+
 ConnectResult connect(const ConnectOptions & requested)
 {
   ConnectOptions o = requested;
@@ -1215,6 +1353,7 @@ ConnectResult connect(const ConnectOptions & requested)
   if (o.proxyMethod > 3 && !o.tunnel && o.protocol != Protocol::Sftp && o.protocol != Protocol::Scp)
   { r.error = "Telnet and local proxies are supported for SFTP and SCP only."; return r; }
   if (!ConfirmCommands(o, r)) return r;
+  if (!AskEncryptKey(o, r)) return r;
   const int before = g_active;
   try
   {
@@ -1262,7 +1401,7 @@ ConnectResult connect(const ConnectOptions & requested)
         if (g_promptCb && g_connecting)   // ask the user (connect runs on the UI thread)
         {
           PromptRequest rq;
-          rq.kind = (int)Kind; rq.forTunnel = forTunnel;
+          rq.kind = (int)Kind; rq.forTunnel = forTunnel; rq.newPassword = (Kind == pkNewPassword);
           rq.name = ToU8(Name); rq.instructions = ToU8(Instructions);
           for (int i = 0; i < Results->Count; i++)
           {
@@ -1278,6 +1417,7 @@ ConnectResult connect(const ConnectOptions & requested)
           if (!Result) return;
           answers.resize(rq.prompts.size());
           for (int i = 0; i < Results->Count; i++) Results->Strings[i] = FromU8(answers[i]);
+          NoteNewPassword(self, Kind, rq, answers);
           // Remember a typed password / passphrase for the parallel-transfer connections. Anything
           // else (one-time codes, challenge answers) cannot be replayed.
           ConnectOptions & po = self->params.o;
@@ -1286,13 +1426,14 @@ ConnectResult connect(const ConnectOptions & requested)
             if (forTunnel) po.tunnelPassword = answers[0];
             else { po.password = answers[0]; self->password = FromU8(answers[0]); }
           }
-          else self->params.interactive = true;
+          else if (Kind != pkNewPassword) self->params.interactive = true;
         }
         else   // headless / off the UI thread: the stored password is the only thing we can offer
         {
           // ...and only a few times, and never to a proxy: a server that keeps rejecting it would
           // otherwise be re-answered forever (an HTTP proxy with wrong credentials looped at full speed).
-          if (Kind == pkProxyAuth || ++self->autoAnswers > 3) { Result = false; return; }
+          // Nor when the password is to be changed: the old one would have been "chosen" as the new one.
+          if (Kind == pkProxyAuth || Kind == pkNewPassword || ++self->autoAnswers > 3) { Result = false; return; }
           UnicodeString pw = forTunnel ? FromU8(self->params.o.tunnelPassword) : self->password;
           for (int i = 0; i < Results->Count; i++) Results->Strings[i] = pw;
           Result = true;
@@ -1383,14 +1524,16 @@ ConnectResult connect(const ConnectOptions & requested)
       {
         if (Str.IsEmpty()) return;
         LogLine("  info: " + ToU8(Str));
+        if (Str == LoadStr(STATUS_AUTHENTICATED)) g_authenticated = true;
         if (g_informationCb && g_connecting) { UiInside Inside; g_informationCb(ToU8(Str)); }
       };
 
-    g_cancelConnect = false; g_connectCancelled = false;
+    g_cancelConnect = false; g_connectCancelled = false; g_authenticated = false;
     g_connecting = true;            // host-key / authentication prompts may fire inside Open() (UI thread)
     try { g_terminal->Open(); } catch (...) { g_connecting = false; throw; }
     g_connecting = false;
     RememberVerifiedKeys(g_terminal.get(), self->params);
+    if (!self->newPassword.empty()) { r.newPassword = self->newPassword; UsePassword(self, self->newPassword); LogLine("  connect: the password was changed"); }
     r.ok = true;
     r.currentDir = ToU8(g_terminal->CurrentDirectory);
     self->params.valid = true;      // for parallel connections
@@ -1399,6 +1542,8 @@ ConnectResult connect(const ConnectOptions & requested)
   catch (Exception & E)
   {
     g_connecting = false;
+    // changed on the server all the same, whatever went wrong afterwards
+    if (g_authenticated && g_active >= 0 && g_active < (int)g_sess.size()) r.newPassword = g_sess[g_active]->newPassword;
     r.error = ExceptionToU8(E);
     if (g_connectCancelled) { r.cancelled = true; r.error = "The connection was cancelled."; }
     // The usual cause with an agent: it holds more keys than the server lets a client try.
@@ -1440,7 +1585,7 @@ bool TransferSettings::operator==(const TransferSettings & o) const
   auto all = [](const TransferSettings & x) {
     return std::tie(x.mode, x.textMask, x.preserveTime, x.setRights, x.rightsOctal, x.fileNameCase, x.resume, x.resumeThresholdKB,
                     x.speedLimitKB, x.fileMask, x.newerOnly, x.excludeHidden, x.addXToDirs, x.preserveTimeDirs, x.ignorePermErrors,
-                    x.preserveReadOnly, x.calculateSize, x.removeBomEof, x.excludeEmptyDirs);
+                    x.preserveReadOnly, x.calculateSize, x.removeBomEof, x.excludeEmptyDirs, x.encryptNewFiles);
   };
   return all(*this) == all(o);
 }
@@ -1448,7 +1593,7 @@ bool TransferSettings::operator==(const TransferSettings & o) const
 static_assert(tlMaskOnly == cpaIncludeMaskOnly && tlNoMode == cpaNoTransferMode && tlNoMask == cpaNoIncludeMask && tlNoTime == cpaNoPreserveTime &&
               tlNoRights == cpaNoRights && tlNoReadOnly == cpaNoPreserveReadOnly && tlNoIgnorePermErrors == cpaNoIgnorePermErrors &&
               tlNoNewerOnly == cpaNoNewerOnly && tlNoEof == cpaNoRemoveCtrlZ && tlNoBom == cpaNoRemoveBOM && tlNoTimeDirs == cpaNoPreserveTimeDirs &&
-              tlNoSize == cpaNoCalculateSize, "WinSCP's cpa* flags have changed");
+              tlNoSize == cpaNoCalculateSize && tlNoEncrypt == cpaNoEncryptNewFiles, "WinSCP's cpa* flags have changed");
 int transferLimits(TransferSide side)
 {
   if (!engineFree()) return 0;             // a transfer on the session itself holds it for long
@@ -1809,6 +1954,8 @@ std::vector<DirEntry> listRemoteDir(const std::string & utf8Path, std::string * 
           e.ownerName = ToU8(owner); e.groupName = ToU8(group);
           e.isLink = F->IsSymLink;
           if (e.isLink) e.linkTarget = ToU8(F->LinkTo);
+          e.encrypted = F->IsEncrypted;
+          e.undecryptable = !e.encrypted && g_terminal->IsEncryptingFiles() && TEncryption::IsEncryptedFileName(n);
           e.inaccessible = e.isDir && F->IsInaccesibleDirectory;
         }
         result.push_back(e);
@@ -1875,8 +2022,9 @@ int openParallelConnection(std::string * error)
     ParConn * cp = c.get();
     c->term.reset(new TTerminal(c->data.get(), Configuration));
     c->term->ActionLog->Enabled = false;      // as the engine's own secondary sessions (one XML document in a file)
-    c->term->OnPromptUser = [po, cp](TTerminal *, TPromptKind, UnicodeString, UnicodeString Instructions, TStrings *, TStrings * Results, bool & Result, void *)
-      { UnicodeString pw = FromU8(IsTunnelPrompt(cp->data.get(), Instructions) ? po.tunnelPassword : po.password);
+    c->term->OnPromptUser = [po, cp](TTerminal *, TPromptKind Kind, UnicodeString, UnicodeString Instructions, TStrings *, TStrings * Results, bool & Result, void *)
+      { if (Kind == pkNewPassword) { Result = false; return; }      // the user's to choose
+        UnicodeString pw = FromU8(IsTunnelPrompt(cp->data.get(), Instructions) ? po.tunnelPassword : po.password);
         if (Results) for (int i = 0; i < Results->Count; i++) Results->Strings[i] = pw; Result = true; };
     c->term->OnQueryUser = [](TObject *, const UnicodeString & Query, TStrings *, unsigned int Answers, const TQueryParams * Params, unsigned int & Answer, TQueryType Type, void *)
       { if ((Params != nullptr) && ((Params->Timeout > 0) || (Params->TimerEvent != nullptr))) Answer = AskServerQuery(Query, nullptr, Answers, Params, Type, false);
@@ -1898,6 +2046,8 @@ int openParallelConnection(std::string * error)
 static ParConn * poolGet(int handle)
 { return (handle >= 1 && handle <= (int)g_pool.size()) ? g_pool[handle - 1].get() : nullptr; }
 
+bool encryptingFiles() { ENGINE_LOCK; return remoteConnected() && g_terminal->IsEncryptingFiles(); }
+
 void setProgressSinkVia(int handle, const std::function<bool(const engine::TransferProgress &)> & cb)
 { ParConn * c = poolGet(handle); if (c) c->sink = cb; }
 
@@ -1913,6 +2063,7 @@ bool uploadVia(int handle, const std::string & localPathUtf8, const std::string 
     files->Add(FromU8(localPathUtf8));
     TCopyParamType cp; FillCopyParam(cp);
     g_lastTransferError.clear();
+    TNames names(c->term.get(), { UploadedAs(FromU8(remoteDirUtf8), localPathUtf8, cp) }, true);
     bool res = c->term->CopyToRemote(files.get(), UnixIncludeTrailingBackslash(FromU8(remoteDirUtf8)), &cp, cpNoConfirmation, nullptr);
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
     return res;
@@ -1930,6 +2081,7 @@ bool downloadVia(int handle, const std::string & remotePathUtf8, const std::stri
   {
     UnicodeString remote = FromU8(remotePathUtf8);
     UnicodeString dir = UnixExtractFilePath(remote);
+    TNames names(c->term.get(), { remote }, false);
     c->term->ChangeDirectory(dir);
     c->term->ReadCurrentDirectory();
     c->term->ReadDirectory(false);
@@ -2026,11 +2178,13 @@ template<class T> struct WatchedItem : T
   std::shared_ptr<std::atomic<bool>> skipped = std::make_shared<std::atomic<bool>>(false);
   std::shared_ptr<std::atomic<bool>> appending = std::make_shared<std::atomic<bool>>(false), appendBroken = std::make_shared<std::atomic<bool>>(false);   // see Appends
   std::string movedFrom;                 // a move of this local file or directory
+  UnicodeString remotePath; bool changesNames = false;
   std::shared_ptr<FileLog> files = std::make_shared<FileLog>();
 protected:
   void __fastcall DoTransferExecute(TTerminal * Terminal, TParallelOperation *) override
   {
     WatchSkipped watch(Terminal, skipped.get(), appending.get());
+    TNames names(Terminal, { remotePath }, changesNames);
     // The connection has to be opened again while a file is being appended: not to be done (RefreshQueue ends the item)
     struct Information
     {
@@ -2060,6 +2214,7 @@ void FillPlainCopyParam(TCopyParamType & cp)
   cp.Default();
   UnixFileNames(cp);
   cp.ResumeSupport = rsOff;      // a temporary copy needs no .filepart
+  cp.EncryptNewFiles = SettingsInUse(nullptr).encryptNewFiles;
 }
 }
 
@@ -2080,6 +2235,7 @@ bool uploadToRemote(const std::string & localPathUtf8, const std::string & remot
     g_directFolder = IsLocalFolder(localPathUtf8);
     std::atomic<bool> skipped{ false };
     bool res;
+    TNames names(g_terminal.get(), { UploadedAs(target, localPathUtf8, cp) }, true);
     { WatchSkipped watch(g_terminal.get(), &skipped, &g_directAppending); g_directAppending = g_directKept = g_directLeft = false;
       res = g_terminal->CopyToRemote(files.get(), target, &cp, FLAGMASK(plain || !g_transferQuestions, cpNoConfirmation) | FLAGMASK(move, cpDelete), nullptr); }
     if (left != nullptr) { left->folder = IsLocalFolder(localPathUtf8); left->any = skipped || g_directLeft || (move && StillThere(localPathUtf8)); left->kept = g_directKept; }
@@ -2118,6 +2274,7 @@ bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & 
     std::atomic<bool> skipped{ false };
     if (left != nullptr) left->folder = rf->IsDirectory;       // (rf is gone once a move has deleted it)
     bool res;
+    TNames names(g_terminal.get(), { rf->FullFileName }, move);
     { WatchSkipped watch(g_terminal.get(), &skipped, &g_directAppending); g_directAppending = g_directKept = g_directLeft = false;
       res = g_terminal->CopyToLocal(files.get(), target, &cp, FLAGMASK(plain || !g_transferQuestions, cpNoConfirmation) | FLAGMASK(move, cpDelete), nullptr); }
     if (left != nullptr) { left->any = skipped || g_directLeft; left->kept = g_directKept; }
@@ -2138,6 +2295,8 @@ bool remoteMakeDir(const std::string & nameUtf8, std::string * error)
   {
     UnicodeString dir = UnixIncludeTrailingBackslash(g_terminal->CurrentDirectory) + FromU8(nameUtf8);
     TRemoteProperties props;   // CreateDirectory asserts non-null; empty Valid = no extra props
+    if (g_terminal->IsEncryptingFiles()) { props.Valid = TValidProperties() << vpEncrypt; props.Encrypt = SettingsInUse(nullptr).encryptNewFiles; }
+    TNames names(g_terminal.get(), { dir }, true);
     g_lastTransferError.clear();
     g_terminal->CreateDirectory(dir, &props);
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
@@ -2261,6 +2420,7 @@ bool remoteDelete(const std::string & nameUtf8, std::string * error, bool altern
     // key, so "dir//" was sent and no directory could be deleted there.
     int params = alternative ? dfAlternative : 0;
     g_userDeclined = false;
+    TNames names(g_terminal.get(), { rf->FullFileName, g_terminal->SessionData->RecycleBinPath }, true);
     g_terminal->DeleteFile(UnixExcludeTrailingBackslash(rf->FullFileName), rf, &params);
     LogLine("  delete: DeleteFile returned");
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; LogLine("  delete: failed: " + g_lastTransferError); return false; }
@@ -2284,6 +2444,7 @@ bool remoteRename(const std::string & oldNameUtf8, const std::string & newNameUt
     { if (error) *error = "Moving or renaming a folder is not supported on S3 (the files in it can be moved)."; return false; }
     g_lastTransferError.clear();
     g_userDeclined = false;
+    TNames names(g_terminal.get(), { rf->FullFileName, UnixIncludeTrailingBackslash(g_terminal->CurrentDirectory) + FromU8(newNameUtf8) }, true);
     g_terminal->RenameFile(rf, FromU8(newNameUtf8));
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
     if (g_userDeclined) { if (error) *error = "Not renamed: \"" + newNameUtf8 + "\" already exists and was kept."; return false; }
@@ -2315,6 +2476,7 @@ bool remoteChmod(const std::string & nameUtf8, const std::string & octalUtf8, bo
     props.Rights.Octal = FromU8(octalUtf8);
     props.Recursive = recursive;   // apply to a directory's contents too
     g_lastTransferError.clear();
+    TNames names(g_terminal.get(), { rf->FullFileName }, false);
     g_terminal->ChangeFileProperties(UnixExcludeTrailingBackslash(rf->FullFileName), rf, &props);
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
     return true;
@@ -2500,6 +2662,7 @@ bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, st
     props.Valid = valid;
     props.Recursive = p.recursive;
     g_lastTransferError.clear();
+    TNames names(g_terminal.get(), { rf->FullFileName }, false);
     const UnicodeString full = UnixExcludeTrailingBackslash(rf->FullFileName);
     // SCP runs "chmod -R <mode>" and only then gives the top directory its x back: with a mode
     // without x (644, the usual one for files) chmod locks itself out of the directory on the first
@@ -2528,6 +2691,7 @@ bool remoteCreateLink(const std::string & nameUtf8, const std::string & targetUt
   ENGINE_LOCK;
   if (!remoteConnected()) { if (error) *error = "not connected"; return false; }
   if (nameUtf8.empty() || targetUtf8.empty()) { if (error) *error = "The link name and its target cannot be empty."; return false; }
+  if (g_terminal->IsEncryptingFiles()) { if (error) *error = "Links cannot be created while the site encrypts files."; return false; }
   if (!g_terminal->IsCapable[symbolic ? fcSymbolicLink : fcHardLink])
   { if (error) *error = symbolic ? "The server does not support symbolic links." : "The server does not support hard links."; return false; }
   try
@@ -2627,6 +2791,7 @@ bool CopyOrMove(bool move, const std::string & nameUtf8, const std::string & tar
     files->AddObject(full, rf);
     g_lastTransferError.clear();
     g_userDeclined = false;
+    TNames names(g_terminal.get(), { full, target + newName }, true);
     // the "file mask" is the new name: a mask without wildcards replaces the name as a whole
     bool ok = move ? g_terminal->MoveFiles(files.get(), target, newName, false)
                    : g_terminal->CopyFiles(files.get(), target, newName, false);
@@ -2665,7 +2830,10 @@ bool remoteCapable(Capability capability)
     case Capability::AnyCommand: c = fcAnyCommand; break;
     case Capability::TimestampChanging: c = fcTimestampChanging; break;
     case Capability::Checksum: c = fcCalculatingChecksum; break;
+    case Capability::ChangePassword: c = fcChangePassword; break;
   }
+  // a second name that is not encrypted, for contents that are
+  if (c == fcHardLink && g_terminal->IsEncryptingFiles()) return false;
   try { return g_terminal->IsCapable[c]; } catch (...) { return false; }
 }
 
@@ -2864,12 +3032,14 @@ bool shellAvailable()
 {
   ENGINE_LOCK;
   if (!remoteConnected()) return false;
+  if (g_terminal->IsEncryptingFiles()) return false;       // a shell knows neither the names nor the contents (WinSCP)
   try { return g_terminal->IsCapable[fcShellAnyCommand] || g_terminal->CommandSessionOpened; } catch (...) { return false; }
 }
 bool shellPossible()
 {
   ENGINE_LOCK;
   if (!remoteConnected()) return false;
+  if (g_terminal->IsEncryptingFiles()) return false;
   try { return g_terminal->IsCapable[fcShellAnyCommand] || g_terminal->IsCapable[fcSecondaryShell]; } catch (...) { return false; }
 }
 
@@ -3091,6 +3261,17 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
       { if (stopped || !progress(ToU8(Local))) { stopped = true; Continue = false; } };
     g_checklist = g_terminal->SynchronizeCollect(FromU8(localDir), FromU8(remoteDir), m, &cp, params, step, nullptr);
     if (stopped) { synchronizeRelease(); return out; }
+    // With the wrong key every remote file has a name of its own: "Delete files" would have deleted all that is there
+    // (or here), and the rest would have been uploaded once more.
+    if (g_terminal->IsEncryptingFiles() && g_checklist != nullptr && error != nullptr)
+      for (int i = 0; i < g_checklist->Count && error->empty(); i++)
+      {
+        const TSynchronizeChecklist::TItem * it = g_checklist->Item[i];
+        if (it->IsRemoteOnly() && TEncryption::IsEncryptedFileName(it->GetFileName()))
+          *error = "\"" + ToU8(UnixExcludeTrailingBackslash(it->Info2.Directory)) + "\" has names that cannot be decrypted with the encryption key of this session, or that are there "
+                   "twice, such as \"" + ToU8(it->GetFileName()) + "\". Nothing was compared or changed.\n\nIf the key is right, leave them out with the file mask  | *.aesctr.enc";
+      }
+    if (error && !error->empty()) { synchronizeRelease(); return out; }
     if (g_checklist != nullptr) for (int i = 0; i < g_checklist->Count; i++) out.push_back(SyncItemOf(i));
     // a directory that cannot be read is reported, not thrown: without this it compared as empty
     if (error && !g_lastTransferError.empty()) { *error = g_lastTransferError; synchronizeRelease(); out.clear(); }
@@ -3136,6 +3317,7 @@ bool synchronizeApply(std::string * error, SyncStatistics * statistics)
   {
     TCopyParamType cp; FillCopyParam(cp, g_syncSettings);
     g_lastTransferError.clear();
+    TNames names(g_terminal.get(), { FromU8(g_syncRemote) }, true);
     g_terminal->SynchronizeApply(g_checklist, &cp, g_syncParams, nullptr, nullptr, nullptr, nullptr, &st);
     report();
     // a file that could not be transferred is reported through the error query (and skipped), not thrown
@@ -3453,6 +3635,7 @@ void HookQueue(SessionQueue * q)
   q->queue->OnPromptUser = [q](TTerminal *, TPromptKind Kind, UnicodeString, UnicodeString Instructions, TStrings *, TStrings * Results, bool & Result, void *)
   {
     QueueEntry * e = g_askingEntry;
+    if (e != nullptr && Kind == pkNewPassword) { e->item.error = "The server wants the password changed. Change it and open the session again."; Result = false; return; }
     if (Kind == pkFileName)                                // "New name" in the overwrite question
     {
       Result = e != nullptr && !e->answer.newName.empty() && Results->Count == 1;
@@ -3657,6 +3840,7 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
         e->item.folder = IsLocalFolder(source);
         auto * item = new WatchedItem<TUploadQueueItem>(term, files.get(), UnixIncludeTrailingBackslash(FromU8(targetDir)), &cp, params, false);
         if (move) item->movedFrom = source;
+        item->changesNames = true; item->remotePath = UploadedAs(FromU8(targetDir), source, cp);
         e->skipped = item->skipped; e->appending = item->appending; e->appendBroken = item->appendBroken; e->files = item->files; items.push_back(item);
       }
       else
@@ -3667,6 +3851,7 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
         files->AddObject(full, rf->second);
         e->item.folder = rf->second->IsDirectory;
         auto * item = new WatchedItem<TDownloadQueueItem>(term, files.get(), IncludeTrailingBackslash(FromU8(targetDir)), &cp, params, false);
+        item->changesNames = move; item->remotePath = full;
         e->skipped = item->skipped; e->appending = item->appending; e->appendBroken = item->appendBroken; e->files = item->files; items.push_back(item);
       }
       LogLine("queue: " + std::string(upload ? "upload " : "download ") + e->item.source + " -> " + targetDir + (move ? " (move)" : ""));
@@ -3788,6 +3973,7 @@ int dragDownload(int drag, const std::string & name, const std::string & targetD
     std::unique_ptr<TStrings> files(new TStringList());
     files->AddObject(full, f->second.get());            // (the item makes its own copy)
     item = new WatchedItem<TDownloadQueueItem>(s->term.get(), files.get(), IncludeTrailingBackslash(FromU8(targetDir)), &cp, cpNoConfirmation, false);
+    item->remotePath = full;
     std::unique_ptr<QueueEntry> e(new QueueEntry());
     e->skipped = item->skipped; e->files = item->files; e->item.folder = f->second->IsDirectory;
     const int id = g_nextQueueId++;
@@ -3985,6 +4171,335 @@ void setSiteName(const std::string & name) { ENGINE_LOCK; if (g_active >= 0 && g
 ConnectOptions sessionOptions(int i)
 { ENGINE_LOCK; if (i < 0) i = g_active; return (i >= 0 && i < (int)g_sess.size()) ? g_sess[i]->params.o : ConnectOptions(); }
 
+//--- public keys on the server ---
+namespace {
+std::string FileText(const std::string & path) { std::ifstream in(path, std::ios::binary); return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()); }
+std::vector<std::string> Words(const std::string & s) { std::vector<std::string> r; std::string w; for (char c : s + " ") if (isspace((unsigned char)c)) { if (!w.empty()) r.push_back(w); w.clear(); } else w += c; return r; }
+// "algorithm Base64 comment" of a public key line (options before it are skipped). False: it is none.
+bool ParsePublicLine(const std::string & text, std::string & algorithm, std::string & key, std::string & comment)
+{
+  const std::vector<std::string> w = Words(text.substr(0, text.find('\n')));
+  for (size_t i = 0; i + 1 < w.size(); i++)
+  {
+    RawByteString b;
+    if (w[i + 1].size() < 32 || w[i + 1].compare(0, 4, "AAAA") != 0) continue;
+    try { b = DecodeBase64ToStr(FromU8(w[i + 1])); } catch (...) { continue; }
+    // the key names its algorithm itself: length, name
+    if (b.Length() < 4 + (int)w[i].size() || std::string(b.c_str() + 4, w[i].size()) != w[i]) continue;
+    algorithm = w[i]; key = w[i + 1]; comment.clear();
+    for (size_t k = i + 2; k < w.size(); k++) comment += (comment.empty() ? "" : " ") + w[k];
+    return true;
+  }
+  return false;
+}
+// The public part of a private key in OpenSSH's own format, which is not encrypted
+std::string PublicOfOpenSsh(const std::string & text)
+{
+  static const std::string Begin = "-----BEGIN OPENSSH PRIVATE KEY-----", End = "-----END";
+  const size_t from = text.find(Begin), to = (from == std::string::npos) ? from : text.find(End, from + Begin.size());
+  if (to == std::string::npos) return std::string();
+  std::string b64; for (char c : text.substr(from + Begin.size(), to - from - Begin.size())) if (!isspace((unsigned char)c)) b64 += c;
+  const RawByteString raw = DecodeBase64ToStr(FromU8(b64));
+  const std::string b(raw.c_str(), (size_t)raw.Length());
+  size_t at = 15;                                                    // "openssh-key-v1" and its NUL
+  auto number = [&](size_t i) { return i + 4 <= b.size() ? ((size_t)(unsigned char)b[i] << 24) | ((size_t)(unsigned char)b[i + 1] << 16) | ((size_t)(unsigned char)b[i + 2] << 8) | (unsigned char)b[i + 3] : (size_t)-1; };
+  for (int skip = 0; skip < 3; skip++) { const size_t n = number(at); if (n > b.size() || at + 4 + n > b.size()) return std::string(); at += 4 + n; }     // cipher, KDF, its options
+  if (number(at) != 1) return std::string();
+  at += 4;
+  const size_t n = number(at);
+  if (n > b.size() || at + 4 + n > b.size()) return std::string();
+  const std::string key = b.substr(at + 4, n);
+  const size_t name = (key.size() > 4) ? ((size_t)(unsigned char)key[2] << 8 | (unsigned char)key[3]) : 0;
+  if (name == 0 || 4 + name > key.size()) return std::string();
+  return key.substr(4, name) + " " + ToU8(EncodeStrToBase64(RawByteString(key.c_str(), (int)key.size())));
+}
+} // namespace
+
+PublicKeyLine publicKeyLine(const std::string & keyFile, const std::string & passphrase)
+{
+  ENGINE_LOCK;
+  PublicKeyLine r;
+  std::vector<std::string> temps;
+  try
+  {
+    EnsureEngineInited();
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(keyFile, ec)) { r.error = "The file \"" + keyFile + "\" does not exist."; return r; }
+    if (std::filesystem::file_size(keyFile, ec) > 1000000) { r.error = "\"" + keyFile + "\" is not a key."; return r; }
+    std::string algorithm, key;
+    const std::string text = FileText(keyFile);
+    const UnicodeString file = FromU8(keyFile);
+    const TKeyType type = KeyType(file);
+    if (type == ktSSH2 || type == ktOpenSSHPEM || type == ktOpenSSHNew || type == ktSSHCom) { UnicodeString c; r.encrypted = IsKeyEncrypted(type, file, c); }
+    if (text.find("PRIVATE KEY") == std::string::npos && ParsePublicLine(text, algorithm, key, r.comment)) {}
+    else
+    {
+      const std::string open = PublicOfOpenSsh(text);
+      if (open.empty() || !ParsePublicLine(open, algorithm, key, r.comment))
+      {
+        UnicodeString comment, pass = FromU8(passphrase), from = file;
+        bool certificate = false;
+        if (type != ktSSH2)                                          // (a .ppk says it without its passphrase)
+        {
+          if (type != ktOpenSSHPEM && type != ktOpenSSHNew && type != ktSSHCom) { r.error = "\"" + keyFile + "\" is not a key."; return r; }
+          if (IsKeyEncrypted(type, file, comment) && passphrase.empty()) { r.needsPassphrase = true; return r; }
+          try { from = PrepareKey(keyFile, pass, temps); }
+          catch (Exception & E) { r.needsPassphrase = IsKeyEncrypted(type, file, comment); r.error = ExceptionToU8(E); return r; }
+        }
+        if (!ParsePublicLine(ToU8(GetPublicKeyLine(from, comment, certificate)), algorithm, key, r.comment)) { r.error = "\"" + keyFile + "\" is not a key."; RemoveTempKeys(temps); return r; }
+      }
+      // the .pub file beside it, if it is this key's, knows the comment
+      std::string a, k, c;
+      if (ParsePublicLine(FileText(keyFile + ".pub"), a, k, c) && k == key && !c.empty()) r.comment = c;
+    }
+    if (r.comment.empty()) r.comment = std::filesystem::path(keyFile).filename().string();
+    for (char & c : r.comment) if ((unsigned char)c < 0x20 || c == 0x7F) c = ' ';
+    r.certificate = algorithm.find("-cert-") != std::string::npos;
+    r.line = algorithm + " " + key + " " + r.comment;
+  }
+  catch (Exception & E) { r.error = ExceptionToU8(E); }
+  catch (...) { r.error = "unknown error"; }
+  RemoveTempKeys(temps);
+  return r;
+}
+
+std::string sshImplementation() { ENGINE_LOCK; return remoteConnected() ? ToU8(g_terminal->GetSessionInfo().SshImplementation) : std::string(); }
+bool sshIsOpenSsh() { ENGINE_LOCK; return remoteConnected() && IsOpenSSH(g_terminal->GetSessionInfo().SshImplementation); }
+
+namespace {
+// TTerminal::UploadPublicKey downloads the file, and uploads it as a whole: a connection that breaks then leaves an account
+// nobody can log in to, and bytes that are not UTF-8 come back changed. Here the line is only added behind what is there.
+struct KeyFile
+{
+  TTerminal * term;
+  std::string dir;                                           // for the copies, on this computer
+  TQueryUserEvent query;
+  explicit KeyFile(TTerminal * t) : term(t), query(t->OnQueryUser)
+  {
+    std::string d = (std::filesystem::temp_directory_path() / "freescp-keys-XXXXXX").string();
+    if (mkdtemp(&d[0]) == nullptr) throw Exception(L"A temporary directory could not be created.");
+    dir = d;
+    // Nothing is tried again by itself: a line that has arrived although the answer got lost would be added twice
+    term->OnQueryUser = [](TObject *, const UnicodeString & Query, TStrings * More, unsigned int Answers, const TQueryParams *, unsigned int & Answer, TQueryType, void *)
+    {
+      const std::string text = ToU8(Query);             // (its first line: the others explain buttons that are not there)
+      g_lastTransferError = text.substr(0, text.find_first_of("\r\n"));
+      for (int i = 0; More != nullptr && i < More->Count; i++) g_lastTransferError += "\n" + ToU8(RemoveMainInstructionsTag(More->Strings[i]));
+      Answer = (Answers & qaAbort) ? qaAbort : (Answers & qaCancel) ? qaCancel : (Answers & qaNo) ? qaNo : (Answers & qaSkip) ? qaSkip : qaOK;
+    };
+  }
+  ~KeyFile() { term->OnQueryUser = query; std::error_code ec; std::filesystem::remove_all(dir, ec); }
+  std::unique_ptr<TRemoteFile> find(const UnicodeString & path) { return std::unique_ptr<TRemoteFile>(term->TryReadFile(path)); }
+  // The error of a file that is there, but cannot be looked at, must not be taken for "it is not there"
+  std::unique_ptr<TRemoteFile> listed(const UnicodeString & folder, const UnicodeString & name)
+  {
+    term->ExceptionOnFail = true;
+    std::unique_ptr<TRemoteFileList> l;
+    try { l.reset(term->ReadDirectoryListing(folder, TFileMasks())); } catch (...) { term->ExceptionOnFail = false; throw; }
+    term->ExceptionOnFail = false;
+    if (!l) { check(); throw Exception(FromU8("\"" + ToU8(folder) + "\" cannot be read.")); }
+    TRemoteFile * f = l->FindFile(name);
+    return std::unique_ptr<TRemoteFile>(f != nullptr ? f->Duplicate(true) : nullptr);
+  }
+  void check() { if (!g_lastTransferError.empty()) throw Exception(FromU8(g_lastTransferError)); }
+  std::string read(const UnicodeString & path)
+  {
+    std::unique_ptr<TRemoteFile> f = find(path);
+    if (!f) { check(); throw Exception(FromU8("\"" + ToU8(path) + "\" cannot be read.")); }
+    if (f->IsDirectory || f->IsSymLink) throw Exception(FromU8("\"" + ToU8(path) + "\" is not a file."));
+    if (f->Size > 4000000) throw Exception(FromU8("\"" + ToU8(path) + "\" is too large for a file of keys."));
+    f->FullFileName = path;
+    std::unique_ptr<TStrings> files(new TStringList()); files->AddObject(path, f.get());
+    TCopyParamType cp; FillPlainCopyParam(cp);
+    const std::string local = dir + "/" + ToU8(UnixExtractFileName(path));
+    std::error_code ec; std::filesystem::remove(local, ec);
+    g_lastTransferError.clear();
+    const bool ok = term->CopyToLocal(files.get(), FromU8(dir + "/"), &cp, cpNoConfirmation, nullptr);
+    check();
+    if (!ok || !std::filesystem::is_regular_file(local, ec)) throw Exception(FromU8("\"" + ToU8(path) + "\" cannot be read."));
+    return FileText(local);
+  }
+  void append(const UnicodeString & path, const std::string & text, bool fresh)
+  {
+    const std::string local = dir + "/" + ToU8(UnixExtractFileName(path));
+    { std::ofstream out(local, std::ios::binary | std::ios::trunc); out << text; if (!out.flush()) throw Exception(L"A temporary file could not be written."); }
+    std::unique_ptr<TStrings> files(new TStringList()); files->Add(FromU8(local));
+    TCopyParamType cp; FillPlainCopyParam(cp);
+    cp.PreserveTime = false; cp.EncryptNewFiles = false;
+    if (fresh) { cp.PreserveRights = true; cp.Rights.Number = TRights::rfUserRead | TRights::rfUserWrite; }
+    g_lastTransferError.clear();
+    const bool ok = term->CopyToRemote(files.get(), UnixIncludeTrailingBackslash(UnixExtractFilePath(path)), &cp, cpNoConfirmation | cpAppend, nullptr);
+    check();
+    if (!ok) throw Exception(L"The public key could not be written.");
+  }
+  // sshd ignores the file when others could change it, its directory or the home directory (StrictModes)
+  bool tighten(const UnicodeString & path, std::string & changed)
+  {
+    std::unique_ptr<TRemoteFile> f = find(path);
+    if (!f) return false;
+    const int others = TRights::rfGroupWrite | TRights::rfOtherWrite;
+    if ((f->Rights->Number & others) == 0) return true;
+    TRemoteProperties props; props.Valid = TValidProperties() << vpRights;
+    props.Rights = *f->Rights; props.Rights.Number = static_cast<unsigned short>(f->Rights->Number & ~others);
+    g_lastTransferError.clear();
+    try { term->ChangeFileProperties(path, nullptr, &props); } catch (...) { if (!term->Active) throw; }
+    g_lastTransferError.clear();
+    f = find(path);
+    if (!f || (f->Rights->Number & others) != 0) return false;
+    changed += (changed.empty() ? "" : ", ") + ToU8(path);
+    return true;
+  }
+};
+} // namespace
+
+bool installPublicKey(const std::string & line, std::string * message, std::string * error)
+{
+  ENGINE_LOCK;
+  auto fail = [&](const std::string & m) { LogLine("installPublicKey: " + m); if (error) *error = m; return false; };
+  std::string algorithm, key, comment;
+  if (!ParsePublicLine(line, algorithm, key, comment) || line.find('\n') != std::string::npos) return fail("This is not a public key.");
+  if (algorithm.find("-cert-") != std::string::npos) return fail("This key contains an OpenSSH certificate.\nIt is not supposed to be added to OpenSSH authorized_keys file.");
+  if (!remoteConnected()) return fail("not connected");
+  if (g_terminal->FSProtocol != cfsSFTP || g_terminal->IsEncryptingFiles()) return fail("A public key can be installed over SFTP only.");
+  LogLine("installPublicKey: " + algorithm + " " + comment);
+  TTerminal * term = g_terminal.get();
+  const bool autoRead = term->AutoReadDirectory;
+  struct Restore { TTerminal * t; bool r; ~Restore() { t->AutoReadDirectory = r; } } restore{ term, autoRead };
+  term->AutoReadDirectory = false;
+  try
+  {
+    g_lastTransferError.clear();
+    KeyFile work(term);
+    const UnicodeString home = UnixExcludeTrailingBackslash(term->GetHomeDirectory()), ssh = UnixIncludeTrailingBackslash(home) + UnicodeString(L".ssh");
+    const UnicodeString homeListed = home.IsEmpty() ? UnicodeString(L"/") : home;
+    if (!work.listed(homeListed, L".ssh"))
+    {
+      TRemoteProperties props; props.Valid = TValidProperties() << vpRights;
+      props.Rights.Number = TRights::rfUserRead | TRights::rfUserWrite | TRights::rfUserExec;
+      term->CreateDirectory(ssh, &props);
+      work.check();
+    }
+    UnicodeString path = ssh + UnicodeString(L"/authorized_keys");
+    std::string before, added = line + "\n";
+    const std::unique_ptr<TRemoteFile> there = work.listed(ssh, L"authorized_keys");
+    if (there)
+    {
+      // A link is followed here: the size of the link itself was taken for the end of the file it points to
+      const std::string named = ToU8(path);
+      try { path = term->AbsolutePath(path, false); } catch (Exception &) { if (!term->Active) throw; path = UnicodeString(); }
+      if (path.IsEmpty() || (there->IsSymLink && !work.find(path))) return fail("\"" + named + "\" is a link to a file that cannot be found. It was not changed.");
+      g_lastTransferError.clear();
+      before = work.read(path);
+      if (before.find('\0') != std::string::npos) return fail("\"" + ToU8(path) + "\" is not a text file. It was not changed.");
+      std::stringstream lines(before);
+      for (std::string l; std::getline(lines, l); )
+      {
+        const std::vector<std::string> w = Words(l);
+        if (w.empty() || w[0][0] == '#' || std::find(w.begin(), w.end(), key) == w.end()) continue;
+        std::string changed;
+        const bool right = work.tighten(ssh, changed) & work.tighten(path, changed);
+        if (message) *message = "\"authorized_keys\" file already contains public key line:\n" + l + (right ? "" : "\n\nThough potentially wrong permissions of \".ssh/authorized_keys\" file and/or its parent folder were detected. Please check them.");
+        return true;
+      }
+      if (!before.empty() && before.back() != '\n') added = "\n" + added;
+    }
+    try { work.append(path, added, !there); }
+    catch (Exception & E)
+    {
+      const std::string why = ExceptionToU8(E);
+      if (!term->Active) return fail(why + "\n\nThe keys that were in the file are still there. Log in again and repeat it: a key is never added twice.");
+      return fail(why);
+    }
+    const std::string after = work.read(path);
+    if (after != before + added)
+    {
+      if (after.compare(0, before.size(), before) == 0) return fail("The public key was not written completely (is the disk full?). The keys that were in the file are still there.");
+      const std::string copy = (EnsurePrivateLogDir() ? LogDir() : homeDir()) + "/authorized_keys.before";
+      { std::ofstream out(copy, std::ios::binary | std::ios::trunc); out << before; }
+      return fail("Something else has changed \"" + ToU8(path) + "\" at the same time. Please check it. What was in it before is in " + copy + ".");
+    }
+    std::string changed, text = "Public key \"" + comment + "\" was installed.\n\nYou can now login to the server using the key pair.";
+    const bool right = work.tighten(ssh, changed) & work.tighten(path, changed);
+    std::unique_ptr<TRemoteFile> h = work.find(homeListed);
+    const bool homeOpen = h && (h->Rights->Number & (TRights::rfGroupWrite | TRights::rfOtherWrite)) != 0;
+    if (!changed.empty()) text += "\n\nOthers could write to " + changed + ", and the server would have ignored the key: the permission was removed.";
+    if (!right) text += "\n\nThough potentially wrong permissions of \".ssh/authorized_keys\" file and/or its parent folder were detected. Please check them.";
+    if (homeOpen) text += "\n\nOthers can write to your home directory. Most servers ignore the key until that is changed (permissions 755).";
+    g_lastTransferError.clear();
+    LogLine("installPublicKey: OK");
+    if (message) *message = text;
+    return true;
+  }
+  catch (Exception & E) { return fail(g_lastTransferError.empty() ? ExceptionToU8(E) : g_lastTransferError); }
+  catch (...) { return fail("unknown error"); }
+}
+
+bool changePassword(std::string & newPassword, std::string * error)
+{
+  ENGINE_LOCK;
+  auto fail = [&](const std::string & m) { LogLine("changePassword: " + m); if (error) *error = m; return false; };
+  if (!remoteConnected()) return fail("not connected");
+  if (!remoteCapable(Capability::ChangePassword)) return fail("The server does not support changing the password.");
+  if (!g_promptCb) return fail("There is nobody to ask for the new password.");
+  Sess * self = &AS();
+  if (queueBusy(self->id)) return fail("Transfers of this session have not finished. They log in with the password that is about to change.");
+  LogLine("changePassword ...");
+  std::string chosen; bool rejected = false, cancelled = false, changed = false;
+  std::vector<std::string> temps;
+  try
+  {
+    std::unique_ptr<TSessionData> data(new TSessionData(L""));
+    ConfigureSessionData(data.get(), self->params.o, temps);
+    RemoveTempKeys(temps);
+    NoCaches(data.get());
+    PinVerifiedKeys(data.get(), self->params);
+    data->DisableAuthentationsExceptPassword();
+    data->ChangePassword = true;
+    data->Password = UnicodeString();       // or the engine logs in with it when the change was refused, which looks like success
+    std::unique_ptr<TTerminal> term(new TTerminal(data.get(), Configuration));
+    const std::string known = self->params.o.keyFile.empty() ? self->params.o.password : std::string();
+    term->AutoReadDirectory = false;
+    term->OnPromptUser = [&](TTerminal *, TPromptKind Kind, UnicodeString Name, UnicodeString Instructions, TStrings * Prompts, TStrings * Results, bool & Result, void *)
+    {
+      Result = false;
+      if (Results == nullptr) { Result = true; return; }
+      if (IsTunnelPrompt(data.get(), Instructions))
+      { for (int i = 0; i < Results->Count; i++) Results->Strings[i] = FromU8(self->params.o.tunnelPassword); Result = true; return; }
+      if (Kind != pkNewPassword || Results->Count != 3) { rejected = true; return; }       // it asks for the password again: the current one was wrong
+      PromptRequest rq; rq.kind = (int)Kind; rq.newPassword = true; rq.name = ToU8(Name); rq.instructions = ToU8(Instructions);
+      for (int i = 0; i < 3; i++) { rq.prompts.push_back(ToU8(Prompts->Strings[i])); rq.echo.push_back(false); }
+      std::vector<std::string> answers(3);
+      { UiInside Inside; Result = g_promptCb(rq, answers); }
+      if (!Result) { cancelled = true; chosen.clear(); return; }
+      answers.resize(3);
+      if (answers[0].empty()) answers[0] = known;                                         // "blank for previously entered password"
+      chosen = answers[1];
+      for (int i = 0; i < 3; i++) Results->Strings[i] = FromU8(answers[i]);
+    };
+    term->OnQueryUser = [](TObject *, const UnicodeString & Query, TStrings * More, unsigned int Answers, const TQueryParams * Params, unsigned int & Answer, TQueryType Type, void *)
+    { Answer = AskServerQuery(Query, More, Answers, Params, Type, false); if (Type == qtError && !IsIdentityQuery(Params)) { g_lastTransferError = ToU8(Query); Answer = (Answers & qaAbort) ? qaAbort : (Answers & qaCancel) ? qaCancel : qaOK; } };
+    term->OnInformation = [&](TTerminal *, const UnicodeString & Str, int, const UnicodeString &)
+    { if (!Str.IsEmpty()) LogLine("  info: " + ToU8(Str)); if (Str == LoadStr(STATUS_AUTHENTICATED) && !chosen.empty()) changed = true; };
+    term->Open();
+    try { term->Close(); } catch (...) {}
+  }
+  catch (Exception & E)
+  {
+    RemoveTempKeys(temps);
+    if (changed) LogLine("changePassword: changed; then: " + ExceptionToU8(E));      // the login was all it takes
+    else if (cancelled) { if (error) error->clear(); LogLine("changePassword: cancelled"); return false; }
+    else return fail(rejected ? "The password was not changed: the server did not accept the current password." : "The password was not changed.\n\n" + ExceptionToU8(E));
+  }
+  catch (...) { RemoveTempKeys(temps); return fail("The password was not changed."); }
+  if (chosen.empty()) return fail("The server did not ask for a new password.");
+  LogLine("changePassword: OK");
+  newPassword = chosen;
+  UsePassword(self, chosen);
+  // an idle queue of this session would log in with the former one
+  for (size_t i = 0; i < g_queues.size(); ) if (g_queues[i]->session == self->id && g_queues[i]->accepts) g_queues.erase(g_queues.begin() + i); else i++;
+  return true;
+}
+
 //--- Generate Session URL/Code, Generate File URL ---
 namespace {
 // The session as its site describes it: without what is only our own way of running it. No secret is left in it unless asked for.
@@ -4000,9 +4515,11 @@ std::unique_ptr<TSessionData> DataForCode(bool secrets)
   d->CacheDirectories = standard->CacheDirectories; d->CacheDirectoryChanges = standard->CacheDirectoryChanges; d->PreserveDirectoryChanges = standard->PreserveDirectoryChanges;
   d->PublicKeyFile = FromU8(o.keyFile); d->TunnelPublicKeyFile = FromU8(o.tunnelKeyFile);      // (they may have been converted)
   if (g_terminal && g_terminal->Active) { g_terminal->FillSessionDataForCode(d.get()); d->RemoteDirectory = g_terminal->CurrentDirectory; }
+  // Whoever is given the password so that they can log in has not been given the key for the files with it: it is never in here
+  d->EncryptKey = L"";
   if (!secrets)
   {
-    d->Password = L""; d->Passphrase = L""; d->NewPassword = L""; d->ProxyPassword = L""; d->TunnelPassword = L""; d->TunnelPassphrase = L""; d->EncryptKey = L"";
+    d->Password = L""; d->Passphrase = L""; d->NewPassword = L""; d->ProxyPassword = L""; d->TunnelPassword = L""; d->TunnelPassphrase = L"";
     // the engine writes these two among the ordinary settings, but they give access as a password does
     d->S3SessionToken = L""; d->FtpAccount = L"";
   }
@@ -4045,7 +4562,9 @@ std::string generateScript(bool password, std::string * error)
 {
   ENGINE_LOCK;
   if (!remoteConnected()) { if (error) *error = "not connected"; return std::string(); }
-  try { return "open " + ToU8(DataForCode(password)->GenerateOpenCommandArgs(false)) + "\n\n# Your command 1\n# Your command 2\n\nexit\n"; }
+  // (without its key the script would upload readable files, without a word)
+  const std::string encrypts = !AS().params.o.encryptFiles ? "" : "# This site encrypts files. Its key is not in this script: without -rawsettings EncryptKey=... files are uploaded unencrypted.\n";
+  try { return encrypts + "open " + ToU8(DataForCode(password)->GenerateOpenCommandArgs(false)) + "\n\n# Your command 1\n# Your command 2\n\nexit\n"; }
   catch (Exception & E) { if (error) *error = ExceptionToU8(E); return std::string(); }
 }
 
@@ -4130,6 +4649,14 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
   o.password = secret([&] { return d->Password; }, o.user + o.host);
   if (!o.keyFile.empty())
     if (const std::string p = secret([&] { return d->Passphrase; }, o.user + o.host); !p.empty()) o.password = p;
+  if (o.protocol == Protocol::Sftp && !d->EncryptKey.IsEmpty())
+  {
+    // without the key the site still says that it encrypts: connect() then asks for it
+    o.encryptFiles = true;
+    try { o.encryptKey = winScp ? FromWinScp(ToU8(d->EncryptKey), o.user + o.host) : ToU8(d->EncryptKey); } catch (...) {}
+    if (std::string ignored; !validateEncryptKey(o.encryptKey, &ignored))
+    { o.encryptKey.clear(); warn("Its encryption key is protected by a master password or damaged and was not imported. You are asked for it when you connect."); }
+  }
   o.useAgent = d->TryAgent;
   o.agentForward = d->AgentFwd;
   if (d->Tunnel)

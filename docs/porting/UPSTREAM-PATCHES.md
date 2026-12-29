@@ -311,6 +311,21 @@ All `#ifndef _WIN32`; upstream behaves the same as we did.
 - **source/core/SftpFileSystem.cpp**, `TSFTPPacket::GetFile()` (`#ifndef _WIN32`): the signed 32-bit time of SFTP version 3 is read through `long`, which
   has 64 bits here: 1960 became 2096.
 
+## File encryption
+
+All `#ifndef _WIN32`. Upstream behaves the same as we did; found with files of another key, mixed directories and a drop directory.
+
+- **source/core/Cryptography.cpp**: `DecryptFileName()` throws when the result cannot be a file name (not UTF-8, a slash, control characters): that is
+  how a wrong key shows, upstream makes a name of whatever comes out. `EncryptFileName()` refuses the same names. `~TEncryption()` does not throw
+  while another exception is on its way.
+- **source/core/Terminal.cpp**, `DecryptFileName()`: a name that cannot be decrypted (another key, or only the extension of an encrypted one) stays
+  as it is; upstream the listing of the whole directory failed.
+- **source/core/Terminal.cpp / .h**, new `DecryptFileList()`, called by **SftpFileSystem.cpp**, `ReadDirectory()`, instead of decrypting name by name:
+  what was known about a directory is forgotten when it is read again (a new file under the name of a renamed, unencrypted one was uploaded
+  unencrypted), and of several files with one decrypted name only one gets it (deleting one of them deleted another).
+- **source/core/Terminal.cpp**, `GetEncryptedFileName()`, `EncryptFileName()`: the first new file in a directory that cannot be listed was "assumed
+  not to be encrypted" and uploaded readable. Now only its parent directories are.
+
 ## Local paths in the FTP engine
 
 - **source/filezilla/FtpControlSocket.cpp** — local paths (`#ifdef _WIN32` / `#else`): the overwrite question splits the local

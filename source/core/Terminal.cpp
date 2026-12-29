@@ -9115,11 +9115,17 @@ TTerminal::TEncryptedFileNames::const_iterator __fastcall TTerminal::GetEncrypte
         throw;
       }
 
+#ifndef _WIN32
+      // Nothing is noted: a new file in a directory that cannot be read was then "known" not to be encrypted, and
+      // uploaded as it is (UPSTREAM-PATCHES.md)
+      LogEvent(2, FORMAT(L"Names of files in '%s' are not known", (FileDir)));
+#else
       if (FEncryptedFileNames.find(Path) == FEncryptedFileNames.end())
       {
         FEncryptedFileNames.insert(std::make_pair(Path, UnixExtractFileName(Path)));
         LogEvent(2, FORMAT(L"Name of file '%s' assumed not to be encrypted", (Path)));
       }
+#endif
     }
 
     FFoldersScannedForEncryptedFiles.insert(FileDir);
@@ -9160,7 +9166,11 @@ UnicodeString __fastcall TTerminal::EncryptFileName(const UnicodeString & Path, 
       }
     }
 
+#ifndef _WIN32
+    FileDir = EncryptFileName(FileDir, false); // the directories exist: one whose name is not known is not encrypted
+#else
     FileDir = EncryptFileName(FileDir, EncryptNewFiles);
+#endif
     Result = UnixCombinePathsForce(FileDir, FileName);
   }
   return Result;
@@ -9169,6 +9179,34 @@ UnicodeString __fastcall TTerminal::EncryptFileName(const UnicodeString & Path, 
 UnicodeString __fastcall TTerminal::DecryptFileName(const UnicodeString & Path, bool DecryptFullPath, bool DontCache)
 {
   UnicodeString Result = Path;
+#ifndef _WIN32
+  // A name that this key does not decrypt stays as it is on the server (as do those DecryptFileList leaves so),
+  // instead of ending the listing or becoming another name (UPSTREAM-PATCHES.md)
+  UnicodeString RawFileName = UnixExtractFileName(Path);
+  if (IsEncryptingFiles() && TEncryption::IsEncryptedFileName(RawFileName))
+  {
+    UnicodeString RawDir = DecryptFileName(UnixExtractFileDir(Path), DecryptFullPath, DontCache);
+    UnicodeString RawPath = UnixCombinePaths(RawDir, RawFileName);
+    TEncryptedFileNames::const_iterator RawIter = FEncryptedFileNames.find(RawPath);
+    bool Raw = (RawIter != FEncryptedFileNames.end()) && (RawIter->second == RawFileName);
+    if (!Raw)
+    {
+      try
+      {
+        TEncryption Encryption(FEncryptKey);
+        Encryption.DecryptFileName(RawFileName);
+      }
+      catch (Exception &)
+      {
+        Raw = true;
+      }
+    }
+    if (Raw)
+    {
+      return RawPath;
+    }
+  }
+#endif
   if (IsEncryptingFiles() && !IsUnixRootPath(Path))
   {
     UnicodeString FileName = UnixExtractFileName(Path);
@@ -9203,6 +9241,69 @@ UnicodeString __fastcall TTerminal::DecryptFileName(const UnicodeString & Path, 
   return Result;
 }
 //---------------------------------------------------------------------------
+#ifndef _WIN32
+// The names of a directory just read. What was known about it before is forgotten: a file that is gone would decide
+// whether a new one of its name is encrypted. A name is shown once: when several files decrypt to it (or one is not
+// encrypted at all), the others keep the names they have on the server - whatever was done to one of them was done to
+// the one listed last (UPSTREAM-PATCHES.md).
+void TTerminal::DecryptFileList(TRemoteFileList * FileList, const UnicodeString & Directory)
+{
+  UnicodeString Prefix = UnixIncludeTrailingBackslash(Directory);
+  TEncryptedFileNames::iterator Known = FEncryptedFileNames.lower_bound(Prefix);
+  while ((Known != FEncryptedFileNames.end()) && StartsStr(Prefix, Known->first))
+  {
+    if (UnixExtractFilePath(Known->first) == Prefix)
+    {
+      Known = FEncryptedFileNames.erase(Known);
+    }
+    else
+    {
+      ++Known;
+    }
+  }
+
+  std::map<UnicodeString, TRemoteFile *> Encrypted; // sorted: every connection has to come to the same result
+  for (int Index = 0; Index < FileList->Count; Index++)
+  {
+    TRemoteFile * File = FileList->Files[Index];
+    UnicodeString FileName = File->FileName;
+    if (IsRealFile(FileName))
+    {
+      if (TEncryption::IsEncryptedFileName(FileName))
+      {
+        Encrypted.insert(std::make_pair(FileName, File));
+      }
+      FEncryptedFileNames[Prefix + FileName] = FileName;
+    }
+  }
+
+  for (std::map<UnicodeString, TRemoteFile *>::const_iterator I = Encrypted.begin(); I != Encrypted.end(); ++I)
+  {
+    UnicodeString FileName;
+    try
+    {
+      TEncryption Encryption(FEncryptKey);
+      FileName = Encryption.DecryptFileName(I->first);
+    }
+    catch (Exception &)
+    {
+      LogEvent(FORMAT(L"Name of file '%s' cannot be decrypted with the key of this session", (Prefix + I->first)));
+      continue;
+    }
+    if (FEncryptedFileNames.find(Prefix + FileName) != FEncryptedFileNames.end())
+    {
+      LogEvent(FORMAT(L"Name of file '%s' decrypts to '%s', which there is already", (Prefix + I->first, FileName)));
+      continue;
+    }
+    FEncryptedFileNames.erase(Prefix + I->first);
+    FEncryptedFileNames[Prefix + FileName] = I->first;
+    LogEvent(2, FORMAT(L"Name of file '%s' decrypted from '%s'", (Prefix + FileName, I->first)));
+    I->second->SetEncrypted();
+    I->second->FileName = FileName;
+  }
+}
+//---------------------------------------------------------------------------
+#endif
 TRemoteFile * TTerminal::CheckRights(const UnicodeString & EntryType, const UnicodeString & FileName, bool & WrongRights)
 {
   std::unique_ptr<TRemoteFile> File;

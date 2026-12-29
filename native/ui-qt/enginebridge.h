@@ -36,6 +36,8 @@ struct DirEntry
   std::string groupName;  // remote: group alone
   bool isLink = false;    // a symbolic link (local or remote)
   std::string linkTarget; // where it points, when known
+  bool encrypted = false;     // file encryption: name (as shown) and contents are encrypted on the server
+  bool undecryptable = false; // ...or the name looks like it, but not with this key: it is shown as it is there
   bool inaccessible = false;   // a remote directory whose permissions do not let the user in
 };
 
@@ -78,6 +80,7 @@ struct ConnectResult
   std::string error;        // human-readable on failure
   std::string currentDir;   // resolved home directory on success
   bool cancelled = false;   // the user cancelled it (engine::cancelConnect)
+  std::string newPassword;  // the server had the user change an expired password while logging in: the new one
 };
 
 // File-transfer protocol for a remote session.
@@ -94,6 +97,9 @@ struct SiteOptions
   int timeOffset = 0;             // server time zone offset in minutes: SCP (listings without a zone), FTP without MLSD
   bool timeOffsetAuto = true;     // FTP: "Detect automatically"
   bool dstWin = false;            // SFTP/SCP: "Adjust remote timestamp with DST" instead of "to local conventions"
+  // Environment > Encryption (SFTP). The key is a secret of ConnectOptions; this says that there has to be one:
+  // connect() asks for a key that is missing, and never goes on without (files would be uploaded readable).
+  bool encryptFiles = false;
   // Environment > Recycle bin
   bool recycleDeleted = false, recycleOverwritten = false;
   std::string recyclePath;        // empty = /tmp (WinSCP)
@@ -146,6 +152,7 @@ template <class O, class F> void eachSiteOption(O & o, F f)
   f("timeOffsetAuto", o.timeOffsetAuto);
   f("dstWin", o.dstWin);
   f("ftpMlsd", o.ftpMlsd, 0, 2);
+  f("encryptFiles", o.encryptFiles);
   f("recycleDeleted", o.recycleDeleted);
   f("recycleOverwritten", o.recycleOverwritten);
   f("recyclePath", o.recyclePath);
@@ -202,12 +209,17 @@ bool setSiteOption(SiteOptions & o, const std::string & key, const std::string &
 std::string fullAlgorithmList(bool kex, const std::string & list);
 extern const char * const kDefaultRecyclePath;   // "/tmp"
 
+// File encryption: a new random key, and whether a typed one can be used (`error`: WinSCP's explanation).
+std::string generateEncryptKey();
+bool validateEncryptKey(const std::string & key, std::string * error);
+
 // Everything the Login dialog can configure for one connection.
 struct ConnectOptions : SiteOptions
 {
   std::string host; int port = 22;
   std::string user, password;
   std::string s3Token;            // S3: session token of temporary credentials (a secret, kept as the passwords are)
+  std::string encryptKey;         // encryptFiles: the AES-256 key, 64 hexadecimal digits (a secret, too)
   Protocol protocol = Protocol::Sftp;
   bool tls = false;               // WebDAV/S3: HTTPS. FTP: TLS (see ftpExplicitTls)
   bool ftpExplicitTls = true;     // FTP + tls: explicit (AUTH TLS, port 21) vs implicit (port 990)
@@ -277,6 +289,7 @@ struct PromptRequest
   std::string instructions;             // server-supplied text, may be empty
   std::vector<std::string> prompts;     // one label per field
   std::vector<bool> echo;               // per field: false = hide typing (password-style)
+  bool newPassword = false;             // the server wants the password changed: current, new, new again
 };
 // Asked on the thread that called connect() (the UI thread). Fill `answers` (one per prompt) and
 // return true, or return false to cancel the login. If no callback is set, every field is answered
@@ -311,6 +324,27 @@ bool agentAvailable();
 // for a path containing '%' (which ssh cannot take).
 struct TerminalKey { std::string path, error; bool temporary = false, wrongPassphrase = false; };
 TerminalKey terminalKeyFile(const std::string & keyFile, const std::string & passphrase);
+
+//--- public keys on the server (WinSCP's "Install Public Key into Server") ---
+// The line for authorized_keys ("ssh-ed25519 AAAA... comment") of a private key in any format, or of a .pub file.
+struct PublicKeyLine
+{
+  std::string line, comment, error;
+  bool needsPassphrase = false;   // it can only be read with the key's passphrase (`error`: it was a wrong one)
+  bool encrypted = false;         // the private key has a passphrase
+  bool certificate = false;       // an OpenSSH certificate: does not belong in authorized_keys
+};
+PublicKeyLine publicKeyLine(const std::string & keyFile, const std::string & passphrase);
+// Adds the line to ~/.ssh/authorized_keys of the active session's account (SFTP), if it is not there. What is in the file
+// is never rewritten, only added to. `message`: what was done, and what is to be looked at.
+bool installPublicKey(const std::string & line, std::string * message, std::string * error);
+// The server's name for itself ("OpenSSH_9.6"), and whether it uses that file.
+std::string sshImplementation();
+bool sshIsOpenSsh();
+
+// WinSCP's Change Password: logs in once more for it; the server's questions are asked with the prompt callback. Only when
+// the server has accepted it, `newPassword` is set and the session (its later connections) uses it.
+bool changePassword(std::string & newPassword, std::string * error);
 
 // Open a remote session (blocking) and make it the active one (a new tab).
 ConnectResult connect(const ConnectOptions & options);
@@ -418,6 +452,7 @@ struct TransferSettings
   bool calculateSize = true;       // add the sizes up before starting (total progress)
   bool removeBomEof = false;       // upload as text: leave out the byte-order mark and the final Ctrl+Z
   bool excludeEmptyDirs = false;
+  bool encryptNewFiles = true;     // a session that encrypts files: also those that are new on the server
   bool operator==(const TransferSettings & o) const;
   bool operator!=(const TransferSettings & o) const { return !(*this == o); }
 };
@@ -427,7 +462,7 @@ TransferSettings transferSettings();
 
 // What of the settings has no meaning somewhere: WinSCP's cpa* flags (CopyParam.h), which gray it out.
 enum TransferLimit { tlMaskOnly = 0x01, tlNoMode = 0x02, tlNoMask = 0x04, tlNoTime = 0x10, tlNoRights = 0x20, tlNoReadOnly = 0x40,
-                     tlNoIgnorePermErrors = 0x80, tlNoNewerOnly = 0x100, tlNoEof = 0x200, tlNoBom = 0x400, tlNoTimeDirs = 0x800,
+                     tlNoIgnorePermErrors = 0x80, tlNoNewerOnly = 0x100, tlNoEof = 0x200, tlNoBom = 0x400, tlNoTimeDirs = 0x800, tlNoEncrypt = 0x2000,
                      tlNoSize = 0x4000 };
 enum class TransferSide { Any, Upload, Download };
 int transferLimits(TransferSide side);     // of the active session; 0 without one, or while the engine is busy
@@ -558,8 +593,9 @@ bool heldDuplicate(int held, const std::string & nameUtf8, const std::string & t
 
 // What the active session's protocol/server can do (WinSCP disables what is not available).
 enum class Capability { ChangeMode, ChangeOwner, ChangeGroup, SymbolicLink, HardLink, RemoteCopy, RemoteMove,
-                        SpaceAvailable, Rename, AnyCommand, TimestampChanging, Checksum };
+                        SpaceAvailable, Rename, AnyCommand, TimestampChanging, Checksum, ChangePassword };
 bool remoteCapable(Capability capability);
+bool encryptingFiles();     // the active session encrypts files
 
 //--- custom commands (WinSCP's patterns: "!" the file, "!&" the selected files, "!/" the remote path, ...) ---
 // What a command works on, which decides when it can be run. `error`: the patterns are not valid.
