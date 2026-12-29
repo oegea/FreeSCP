@@ -3357,7 +3357,7 @@ if want answers; then
   echo "== answers: the connection breaks in the middle"
   # a slow transfer over a connection that is dropped and comes back
   name=sftp; rd=/config/e2e-ans; rh="$DATA/sshhome/e2e-ans"
-  BP=2262; BC="$X/ctl"; mkdir -p "$X"; echo 127.0.0.1:2223 > "$BC"; python3 "$(dirname "$0")/e2e/switchfwd.py" $BP "$BC" > /dev/null 2>&1 & BF=$!; sleep 1
+  BP=$((25200 + $$ % 800)); BC="$X/ctl"; mkdir -p "$X"; echo 127.0.0.1:2223 > "$BC"; python3 "$(dirname "$0")/e2e/switchfwd.py" $BP "$BC" > /dev/null 2>&1 & BF=$!; sleep 1
   gui WINSCP_AUTOCONNECT=127.0.0.1:$BP:winscp:winscp123:sftp WINSCP_QUERY_ANSWER=Accept WINSCP_UITEST="mainstatus"       # (its host key is known from now on)
   head -c 3000000 /dev/urandom > "$X/whole"; head -c 1000000 "$X/whole" > "$X/part"
   broken() { # broken <up/down> <answer> <what is there already>
