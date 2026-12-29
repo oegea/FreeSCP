@@ -149,7 +149,7 @@ jobs:
       - name: Every section is in a group
         run: |
           have=$(grep -oE '^if want [a-z]+' native/scripts/e2e-features.sh | awk '{print $3}' | sort -u)
-          here=$(grep -oE 'sections: "[^"]+"' .github/workflows/linux.yml | cut -d'"' -f2 | tr ' ' '\n' | sort -u)
+          here=$(grep -E '^ *- \{ name: .* sections: ' .github/workflows/linux.yml | cut -d'"' -f2 | tr ' ' '\n' | sort -u)
           diff <(echo "$have") <(echo "$here")
       - run: native/scripts/deps-linux.sh xxd time python3-venv
       - uses: actions/download-artifact@v4
