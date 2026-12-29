@@ -101,7 +101,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ⬜ Remote↔remote (site-to-site) transfer.
 
 ## Navigation / panels
-- ⬜ **Explorer mode** (single pane + tree) — only Commander now.
+- 🟡 **Explorer interface** (one panel + tree): done (Preferences > Environment > Interface). Not there: the icon and list views (always
+  *Details*, as is the Commander), *Lock*, *Open in PuTTY*, a speed limit in its Queue menu, dragging toolbars to another place.
 - 🟡 Workspaces: done; not there: "Save passwords" for sessions that are not saved sites, connecting all tabs at once.
 - 🟡 Bookmarks: of the site and shared ones, Open Directory dialog (Ctrl+O) and the Local / Remote > Bookmarks menus; no bookmark toolbar.
 - ✅ Columns: chosen, moved, widths and sort order remembered per side.

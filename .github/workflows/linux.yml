@@ -201,6 +201,7 @@ jobs:
           - { name: commands,   suite: features,    sections: "commands" }
           - { name: answers,    suite: features,    sections: "answers" }
           - { name: prefs,      suite: features,    sections: "prefs" }
+          - { name: explorer,   suite: features,    sections: "explorer" }
           - { name: transfers,  suite: features,    sections: "xfer gui agent" }
           - { name: sessions,   suite: features,    sections: "conn tunnel resume hostkey" }
           - { name: content,    suite: adversarial, sections: "content" }

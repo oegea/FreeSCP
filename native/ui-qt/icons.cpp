@@ -147,6 +147,10 @@ const QHash<QString, Draw> & table()
     { "select",  [](P & p) { p.setPen(pen(kGray, 1.0)); p.setBrush(kPaper); p.drawRect(QRectF(2, 2, 12, 12)); p.setPen(pen(kGreenDark, 2.0)); p.drawLine(QPointF(4.8, 8), QPointF(11.2, 8)); p.drawLine(QPointF(8, 4.8), QPointF(8, 11.2)); } },
     { "unselect", [](P & p) { p.setPen(pen(kGray, 1.0)); p.setBrush(kPaper); p.drawRect(QRectF(2, 2, 12, 12)); p.setPen(pen(kRedDark, 2.0)); p.drawLine(QPointF(4.8, 8), QPointF(11.2, 8)); } },
     { "selectall", [](P & p) { p.setPen(pen(kGray, 1.0)); p.setBrush(kPaper); p.drawRect(QRectF(2, 2, 12, 12)); p.setPen(pen(kBlueDark, 2.0)); p.drawPolyline(poly({ { 4.6, 8.2 }, { 7.1, 10.8 }, { 11.4, 5.2 } })); } },
+    { "selectinvert", [](P & p) { p.setPen(pen(kGray, 1.0)); p.setBrush(kPaper); p.drawRect(QRectF(2, 2, 12, 12)); p.setPen(Qt::NoPen); p.setBrush(kBlue); p.drawPolygon(poly({ { 13.4, 2.6 }, { 13.4, 13.4 }, { 2.6, 13.4 } })); } },
+    { "selectnone", [](P & p) { p.setPen(pen(kGray, 1.0)); p.setBrush(kPaper); p.drawRect(QRectF(2, 2, 12, 12)); } },
+    { "update",  [](P & p) { p.setPen(pen(kBlueDark, 1.0)); p.setBrush(kBlue.lighter(150)); p.drawEllipse(QPointF(6.6, 6.6), 5.4, 5.4); p.drawEllipse(QPointF(6.6, 6.6), 2.4, 5.4); p.drawLine(QPointF(1.4, 6.6), QPointF(11.8, 6.6));
+        arrow(p, 11.4, 6.4, 11.4, 15.2, kGreen, 3.0, 5.0); } },
     { "sync",    [](P & p) { arrow(p, 2, 5.4, 14, 5.4, kGreen, 2.4, 4.6); arrow(p, 14, 10.8, 2, 10.8, kBlue, 2.4, 4.6); } },
     { "syncupnew",     [](P & p) { arrow(p, 1.4, 8, 14.6, 8, kGreen, 3.2, 6.0); } },
     { "syncdownnew",   [](P & p) { arrow(p, 14.6, 8, 1.4, 8, kGreen, 3.2, 6.0); } },

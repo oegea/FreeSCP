@@ -101,7 +101,7 @@ QWidget * bookmarkPage(QDialog * d, QLineEdit * edit, const QString & site, cons
   return page;
 }
 
-Result openDirectory(QWidget * parent, const QString & site, bool localSide, const Choice & current, const QStringList & recent, Choice & chosen)
+Result openDirectory(QWidget * parent, const QString & site, bool localSide, const Choice & current, const QStringList & recent, Choice & chosen, bool allowProfiles)
 {
   QDialog d(parent); d.setWindowTitle("Open directory"); d.resize(500, 400);
   auto * lay = new QVBoxLayout(&d);
@@ -118,7 +118,7 @@ Result openDirectory(QWidget * parent, const QString & site, bool localSide, con
   tabs->setCurrentIndex(site.isEmpty() || sharedFirst() || (bookmarks(site).isEmpty() && !bookmarks().isEmpty()) ? shared : 0);
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel); lay->addWidget(bb);
   bool toProfiles = false;
-  if (!site.isEmpty())
+  if (!site.isEmpty() && allowProfiles)
   {
     auto * b = bb->addButton("&Location Profiles\xE2\x80\xA6", QDialogButtonBox::ResetRole); b->setObjectName("toProfiles"); b->setAutoDefault(false);
     QObject::connect(b, &QPushButton::clicked, &d, [&] { toProfiles = true; d.reject(); });
@@ -278,12 +278,12 @@ Result openProfile(QWidget * parent, const QString & site, bool localSide, const
 }
 }
 
-bool open(QWidget * parent, const QString & site, bool localSide, const Choice & current, const QStringList & recent, Choice & chosen)
+bool open(QWidget * parent, const QString & site, bool localSide, const Choice & current, const QStringList & recent, Choice & chosen, bool allowProfiles)
 {
   for (int turns = 0; turns < 100; ++turns)
   {
-    const bool withProfiles = !site.isEmpty() && useProfiles();
-    const Result r = withProfiles ? openProfile(parent, site, localSide, current, chosen) : openDirectory(parent, site, localSide, current, recent, chosen);
+    const bool withProfiles = allowProfiles && !site.isEmpty() && useProfiles();
+    const Result r = withProfiles ? openProfile(parent, site, localSide, current, chosen) : openDirectory(parent, site, localSide, current, recent, chosen, allowProfiles);
     if (r != Switched) return r == Accepted;
     setUseProfiles(!withProfiles);
   }
