@@ -1573,10 +1573,10 @@ int main(int argc, char ** argv)
     engine::ConnectOptions o = currentAsSite();
     const QString from = savedSiteNames().contains(u8(o.siteName)) ? u8(o.siteName) : QString();
     QString name = !from.isEmpty() ? from : tabName(curTab).replace('/', '_');
-    const bool any = !o.password.empty() || !o.proxyPassword.empty() || !o.tunnelPassword.empty();
+    const bool any = !o.password.empty() || !o.proxyPassword.empty() || !o.tunnelPassword.empty() || !o.s3Token.empty();
     bool savePassword = true;
     if (!askSiteName(&window, from, name, any ? &savePassword : nullptr)) return;
-    if (!savePassword) { o.password.clear(); o.proxyPassword.clear(); o.tunnelPassword.clear(); }
+    if (!savePassword) { o.password.clear(); o.proxyPassword.clear(); o.tunnelPassword.clear(); o.s3Token.clear(); }
     if (!saveSite(name, o)) { appMessage(&window, "Save session as site", "The site was not saved: its password could not be stored (master password / keychain)."); return; }
     engine::setSiteName(s8(name));
     tabInfo[curId].name = name; updateTabs();
@@ -3765,6 +3765,7 @@ int main(int argc, char ** argv)
       ok = saveSite(a.value(0), o) && loadSite(a.value(0), o);
     }
     QStringList l; const QMap<QString, QVariant> m = changedSiteOptions(o);
+    if (!o.s3Token.empty()) l << "s3Token=" + u8(o.s3Token);
     for (auto i = m.constBegin(); i != m.constEnd(); ++i) l << i.key() + "=" + i.value().toString().replace('\n', "\\n");
     fprintf(stdout, "[siteopts] %s ok=%d %s\n", a.value(0).toUtf8().constData(), ok ? 1 : 0, l.join(" ").toUtf8().constData()); fflush(stdout);
   };

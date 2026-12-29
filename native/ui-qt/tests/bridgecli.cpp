@@ -96,6 +96,7 @@ int main(int argc, char ** argv)
   }
   for (const auto & kv : opt)
     if (kv.first.compare(0, 2, "x.") == 0 && !engine::setSiteOption(o, kv.first.substr(2), kv.second)) { std::fprintf(stderr, "no site option %s\n", kv.first.c_str()); return 3; }
+  o.s3Token = opt["s3token"];                                           // s3token=<session token>
   if (opt.count("forward")) o.agentForward = (opt["forward"] != "0");  // forward=1: agent forwarding
   if (opt.count("agent")) o.useAgent = (opt["agent"] != "0");          // agent=0: do not use the ssh-agent
   if (opt.count("agentsock")) engine::setAgentSocket(opt["agentsock"]);   // instead of $SSH_AUTH_SOCK

@@ -2996,6 +2996,44 @@ PY
   chk "SCP: stored" "ghas 's2 ok=1 clearAliases=false clearNationalVars=false ignoreLsWarnings=false listingCommand=ls -gla lookupGroups=2 lsFullTime=false returnVar=status scp1=true\$'"
   advset s3 v0 "advanced.rekeyData=lots"; chk "nonsense for the data before rekey is refused" "ghas 'data before rekey' && ghas '^\[siteopts\] s3 ok=1 \$'"
   gui WINSCP_UITEST="connectsite|s1;sessioninfo"; chk "and the site connects with them" "ghas 'ChaCha20' && ghas 'zlib'"
+  echo "== advanced: S3"
+  helper "$L/s3.log" "$E2E/minis3.py" 2189 "$L/s3.log"; ready "$L/s3.log"
+  fs() { : > "$L/s3.log"; run host=127.0.0.1 port=2189 user=KEY1 pass=SECRET1 proto=s3 "$@" -- "ls|/bucket1"; }
+  s3told() { grep -q -- "$1" "$L/s3.log"; }
+  fs;                              chk "by default: region us-east-1, the bucket in the path, no token, nobody else pays" "[ $RC -eq 0 ] && has ' f.txt ' && s3told 'GET /bucket1.* host=127.0.0.1:2189 .*KEY1/[0-9]*/us-east-1/s3' && ! s3told 'payer=requester' && ! s3told 'token=[^-]'"
+  fs x.s3Region=eu-west-3;         chk "default region: it signs the requests" "[ $RC -eq 0 ] && s3told 'KEY1/[0-9]*/eu-west-3/s3' && ! s3told us-east-1"
+  fs x.s3RequesterPays=1;          chk "requester pays" "[ $RC -eq 0 ] && s3told 'GET /bucket1.*x-amz-request-payer=requester'"
+  fs s3token=TOKEN1;               chk "session token" "[ $RC -eq 0 ] && s3told 'x-amz-security-token=TOKEN1'"
+  proxylog http; fs x.s3VirtualHost=1 proxy=http:127.0.0.1:13128
+  chk "URL style Virtual Host: the bucket is asked for in the host name (seen by a proxy)" "inlog http 'bucket1.127.0.0.1'"
+  printf '[default]\naws_access_key_id=FILEKEY\naws_secret_access_key=FILESECRET\naws_session_token=FILETOKEN\n[work]\naws_access_key_id=WORKKEY\naws_secret_access_key=WORKSECRET\naws_session_token=WORKTOKEN\n' > "$L/awscred"; chmod 600 "$L/awscred"
+  ES="AWS_ACCESS_KEY_ID=ENVKEY AWS_SECRET_ACCESS_KEY=ENVSECRET AWS_SESSION_TOKEN=ENVTOKEN AWS_CONFIG_FILE=/dev/null"; FS="AWS_SHARED_CREDENTIALS_FILE=$L/awscred AWS_CONFIG_FILE=/dev/null AWS_METADATA_SERVICE_TIMEOUT=1"
+  (export $ES; fs x.s3Env=1; echo "$RC" > "$L/rc"); chk "credentials from the environment: the variables, not what is in the site" "[ \$(cat $L/rc) = 0 ] && s3told 'Credential=ENVKEY/.*token=ENVTOKEN' && ! s3told KEY1"
+  (export $FS; fs x.s3Env=1; echo "$RC" > "$L/rc"); chk "from the credentials file" "[ \$(cat $L/rc) = 0 ] && s3told 'Credential=FILEKEY/.*token=FILETOKEN'"
+  (export $FS; fs x.s3Env=1 x.s3Profile=work; echo "$RC" > "$L/rc"); chk "a profile of it" "[ \$(cat $L/rc) = 0 ] && s3told 'Credential=WORKKEY/.*token=WORKTOKEN'"
+  (export $FS; fs x.s3Env=1 x.s3Profile=nobody; echo "$RC" > "$L/rc"); chk "a profile that is not there is an error" "[ \$(cat $L/rc) = 1 ] && has 'nobody' && ! s3told GET"
+  (export AWS_ACCESS_KEY_ID=minioadmin AWS_SECRET_ACCESS_KEY=minioadmin123 AWS_SESSION_TOKEN= AWS_CONFIG_FILE=/dev/null AWS_METADATA_SERVICE_TIMEOUT=1
+   run port=9101 proto=s3 x.s3Env=1 -- "put|$L/a.txt|/testbucket" "ls|/testbucket" parallel "qget|a.txt|$L/empty" qwait "rm|a.txt"; echo "$RC" > "$L/rc")
+  chk "a real server with them: upload, parallel connection, queue" "[ \$(cat $L/rc) = 0 ] && has 'PARALLEL supported=1' && cmp -s $L/a.txt $L/empty/a.txt"; rm -f "$L/empty/a.txt"
+  # temporary credentials of the real server (AWS's AssumeRole, as MinIO answers it): worth nothing without their token
+  STS="$(curl -s -m 20 --aws-sigv4 aws:amz:us-east-1:sts --user minioadmin:minioadmin123 -d 'Action=AssumeRole&Version=2011-06-15&DurationSeconds=3600' http://127.0.0.1:9101/)"
+  sts() { printf '%s' "$STS" | tr -d '\n' | sed -n "s/.*<$1>\([^<]*\)<.*/\1/p"; }
+  if [ -n "$(sts SessionToken)" ]; then
+    TS="port=9101 proto=s3 user=$(sts AccessKeyId) pass=$(sts SecretAccessKey)"
+    run $TS "s3token=$(sts SessionToken)" -- "ls|/testbucket" parallel;    chk "temporary credentials with their session token: the real server accepts them" "[ $RC -eq 0 ] && has 'PARALLEL supported=1'"
+    run $TS -- "ls|/testbucket";                                          chk "without the token it does not" "[ $RC -ne 0 ]"
+  else skip "temporary credentials: this server gave none"; fi
+  gui WINSCP_UITEST="savesite|z0|127.0.0.1:2189:KEY1:SECRET1||||||s3;siteopts|z0"; chk "S3 sites of before: as they were" "ghas '^\[siteopts\] z0 ok=1 \$'"
+  advset z1 z0 "advanced.s3Region=eu-west-3;advanced.s3UrlStyle=1;advanced.s3RequesterPays=1;advanced.s3Token=TOK EN\n9"
+  chk "the page stores them (a token without the blanks that come with copying)" "ghas 'z1 ok=1 s3Token=TOKEN9 s3Region=eu-west-3 s3RequesterPays=true\$'"
+  : > "$L/s3.log"; gui WINSCP_UITEST="connectsite|z1;nav|right|/bucket1;print|right"; chk "and the site connects with them" "ghas f.txt && s3told 'eu-west-3/s3.*token=TOKEN9 x-amz-request-payer=requester'"
+  gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="master|set|mm;siteopts|z1;renamesite|z1|z9;siteopts|z9"
+  CONF="$(defaults read "$DOM" 2>/dev/null; cat "$HOME/.config/$ORG"/*.conf 2>/dev/null)"
+  chk "the token is a secret: encrypted by the master password, and kept when the site is renamed" "ghas 'z1 ok=1 .*s3Token=TOKEN9' && ghas 'z9 ok=1 .*s3Token=TOKEN9' && ! printf '%s' \"\$CONF\" | grep -q TOKEN9"
+  gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="master|remove|mm"
+  : > "$L/s3.log"; gui $FS WINSCP_LOGIN_SELECT_SITE=z0 WINSCP_LOGIN_ACTIONS="edit" WINSCP_DIALOG_SET="login.s3Env=1;login.s3Profile=work" WINSCP_LOGIN_SAVE_AS=z2 WINSCP_UITEST="login;siteinfo|z2;siteopts|z2;connectsite|z2;nav|right|/bucket1;tabnames"
+  chk "Login: \"Credentials from AWS environment\" and a profile; the key is not stored" "ghas 'z2 ok=1 user= pass=<>' && ghas 'z2 ok=1 s3Env=true s3Profile=work\$' && s3told 'Credential=WORKKEY/'"
+  kill $ADVPIDS 2>/dev/null; ADVPIDS=""; trap - EXIT
   #ADVANCED-END
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi

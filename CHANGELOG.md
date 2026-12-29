@@ -23,6 +23,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - FTP: account, post login commands, listing of hidden files, the address for passive mode, the HOST command.
 - SSH: compression, the order of ciphers and key exchange methods, when keys are exchanged again. SFTP: server command, protocol version, SCP
   fallback, POSIX rename, known bugs. SCP/Shell: shell, return code variable, listing command, aliases, `ls` warnings and timestamps.
+- S3: default region, URL style, requester pays, session token (kept as the passwords are), and credentials from the AWS environment or a
+  profile (in the Login dialog).
 - Import Sites takes all of these over. Commands that come with an imported site (a local proxy command, post login commands, shell...) are shown, and only
   run after you have confirmed them.
 

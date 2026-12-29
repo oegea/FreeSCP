@@ -288,6 +288,12 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
   grid->addWidget(user, 7, 0);
   grid->addWidget(pass, 7, 1, 1, 2);
   grid->setRowMinimumHeight(8, 8);
+  // S3: the access key from the environment instead of the two fields
+  auto * awsRow = new QWidget; auto * awsLay = new QHBoxLayout(awsRow); awsLay->setContentsMargins(0, 0, 0, 0);
+  auto * cbAws = new QCheckBox("&Credentials from AWS environment:"); cbAws->setObjectName("s3Env");
+  auto * awsProfile = new QComboBox; awsProfile->setObjectName("s3Profile"); awsProfile->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  awsLay->addWidget(cbAws); awsLay->addWidget(awsProfile, 1);
+  grid->addWidget(awsRow, 9, 0, 1, 3);
   grid->addWidget(cbAnonymous, 9, 0, 1, 3);
   grid->setRowMinimumHeight(11, 10);
   // Advanced settings: a button + a line saying what is configured, so a tunnel or proxy is never
@@ -333,6 +339,21 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
 
   bool loading = false;   // true while the form is being filled programmatically: no default-port side effects
   // Rebuild the Encryption choices for a protocol; key file applies to SSH protocols only.
+  auto syncAws = [&] {
+    const bool env = cbAws->isChecked() && currentProtocol() == engine::Protocol::S3;
+    awsProfile->setEnabled(env && cbAws->isEnabled());
+    user->setEnabled(!env); pass->setEnabled(!env);
+    if (env) { user->clear(); pass->clear(); }
+    user->setPlaceholderText(env ? u8(engine::s3EnvAccessKey(awsProfile->currentIndex() > 0 ? s8(awsProfile->currentText()) : std::string())) : QString());
+  };
+  auto fillProfiles = [&](const std::string & chosen) {
+    awsProfile->clear(); awsProfile->addItem("General");            // the variables, or the default profile
+    for (const std::string & x : engine::s3Profiles()) awsProfile->addItem(u8(x));
+    if (!chosen.empty() && awsProfile->findText(u8(chosen)) < 0) awsProfile->addItem(u8(chosen));
+    if (!chosen.empty()) awsProfile->setCurrentText(u8(chosen));
+  };
+  QObject::connect(cbAws, &QCheckBox::toggled, &dlg, [&] { if (cbAws->isChecked() && awsProfile->count() <= 1) fillProfiles(std::string()); syncAws(); });
+  QObject::connect(awsProfile, &QComboBox::activated, &dlg, [&](int) { syncAws(); });
   auto applyProtocol = [&](engine::Protocol pr, bool tls, bool ftpExplicit) {
     enc->blockSignals(true);
     enc->clear();
@@ -343,6 +364,8 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     enc->blockSignals(false);
     encLabel->setVisible(!isSsh(pr)); enc->setVisible(!isSsh(pr));
     cbAnonymous->setVisible(pr == engine::Protocol::Ftp);
+    awsRow->setVisible(pr == engine::Protocol::S3);
+    syncAws();
     userLabel->setText(pr == engine::Protocol::S3 ? "A&ccess key ID:" : "&Username:");
     passLabel->setText(pr == engine::Protocol::S3 ? "Secret access &key:" : "&Password:");
   };
@@ -372,6 +395,9 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     port->setValue(o.port > 0 ? o.port : defaultPort(o.protocol, o.tls, o.ftpExplicitTls));
     user->setText(u8(o.user));
     pass->setText(u8(o.password));
+    if (o.s3Env) fillProfiles(o.s3Profile); else awsProfile->clear();
+    cbAws->setChecked(o.s3Env);
+    syncAws();
     adv = o; loadedFrom = o;
     noteText->setPlainText(u8(o.note)); noteBox->setVisible(!noteText->toPlainText().trimmed().isEmpty());
     loading = false;
@@ -384,6 +410,9 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     o.port = port->value();
     o.user = s8(user->text());
     o.password = s8(pass->text());
+    o.s3Env = o.protocol == engine::Protocol::S3 && cbAws->isChecked();
+    o.s3Profile = (o.s3Env && awsProfile->currentIndex() > 0) ? s8(awsProfile->currentText()) : std::string();
+    if (o.s3Env) { o.user.clear(); o.password.clear(); }
     if (!isSsh(o.protocol)) o.keyFile.clear();
     o.tls = !isSsh(o.protocol) && currentTls();
     o.ftpExplicitTls = currentFtpExplicit();
@@ -444,7 +473,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     const bool site = (kind == NodeSite), editable = editing || kind == NodeNewSite;
     for (QLineEdit * e : { host, user, pass }) e->setReadOnly(!editable);
     port->setReadOnly(!editable); port->setButtonSymbols(editable ? QAbstractSpinBox::UpDownArrows : QAbstractSpinBox::NoButtons);
-    proto->setEnabled(editable); enc->setEnabled(editable); cbAnonymous->setEnabled(editable);
+    proto->setEnabled(editable); enc->setEnabled(editable); cbAws->setEnabled(editable); syncAws(); cbAnonymous->setEnabled(editable);
     cbAnonymous->setVisible(editable && currentProtocol() == engine::Protocol::Ftp);
     QPalette ro = dlg.palette(); if (!editable) ro.setColor(QPalette::Base, ro.color(QPalette::Window));
     for (QWidget * w : { (QWidget *)host, (QWidget *)user, (QWidget *)pass, (QWidget *)port }) w->setPalette(ro);

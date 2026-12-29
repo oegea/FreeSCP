@@ -63,7 +63,7 @@ void lock();
 // site until this is called - at the start of an action the user asked for.
 void askAgain();
 
-// The password of `site`'s field `key` ("pass", "proxyPass", "tunnelPass") in the form it is to be
+// The password of `site`'s field `key` ("pass", "proxyPass", "tunnelPass", "s3Token") in the form it is to be
 // stored in; with the keychain enabled this writes the item (and an empty password deletes it).
 // `who` ("user@host") is shown in Keychain Access. `ok` = false (and an empty result) if it cannot
 // be protected: the caller must NOT fall back to storing plain text.

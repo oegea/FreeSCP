@@ -540,6 +540,28 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   kx.lay->addStretch(1);
   tabs->addPage(kx.w, "Key exchange");
 
+  //--- S3 ---
+  Page s3(&onSave);
+  auto s3G = s3.group("Protocol options");
+  auto * s3Region = s3G.field("&Default region:", "s3Region", new QComboBox); s3Region->setEditable(true); s3Region->setMinimumWidth(230);
+  s3Region->addItems({ "af-south-1", "ap-east-1", "ap-east-2", "ap-northeast-1", "ap-northeast-2", "ap-northeast-3", "ap-south-1", "ap-south-2", "ap-southeast-1",
+    "ap-southeast-2", "ap-southeast-3", "ap-southeast-4", "ap-southeast-5", "ap-southeast-6", "ap-southeast-7", "ca-central-1", "ca-west-1", "cn-north-1",
+    "cn-northwest-1", "eu-central-1", "eu-central-2", "eu-north-1", "eu-south-1", "eu-south-2", "eu-west-1", "eu-west-2", "eu-west-3", "il-central-1",
+    "me-central-1", "me-south-1", "mx-central-1", "sa-east-1", "us-east-1", "us-east-2", "us-gov-east-1", "us-gov-west-1", "us-west-1", "us-west-2" });
+  s3Region->setCurrentText(u8(o.s3Region)); s3Region->lineEdit()->setPlaceholderText("us-east-1");
+  onSave << [&o, s3Region] { o.s3Region = s8(s3Region->currentText().trimmed()); };
+  auto * s3Style = s3G.field("&URL style:", "s3UrlStyle", new QComboBox); s3Style->addItems({ "Virtual Host", "Path" }); s3Style->setCurrentIndex(o.s3VirtualHost ? 0 : 1);
+  onSave << [&o, s3Style] { o.s3VirtualHost = (s3Style->currentIndex() == 0); };
+  s3G.check("Requester &pays", "s3RequesterPays", o.s3RequesterPays);
+  auto s3A = s3.group("Authentication");
+  auto * s3Token = new QPlainTextEdit(u8(o.s3Token)); s3Token->setMaximumHeight(90);
+  s3A.field("&Session token:", "s3Token", s3Token, true);
+  enable(s3Token, !o.s3Env);
+  // (without a stray new line, that comes with copying)
+  onSave << [&o, s3Token] { o.s3Token = o.s3Env ? std::string() : s8(s3Token->toPlainText().remove(QRegularExpression("\\s"))); };
+  s3.lay->addStretch(1);
+  tabs->addPage(s3.w, "S3");
+
   auto syncTime = [=] {
     const bool ftpTimes = ftp && fpMlsd->currentIndex() == 2;
     tzAuto->setEnabled(ftpTimes);
@@ -552,7 +574,8 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   if (sftp) order << "Environment/SFTP";
   if (sftp || scp) order << "Environment/" + shellPage;
   if (ftp) order << "Environment/FTP";
-  order << "Connection" << "Connection/Proxy" << "Connection/Tunnel" << "SSH" << "SSH/Authentication" << "Note";
+  if (o.protocol == engine::Protocol::S3) order << "Environment/S3";
+  order << "Connection" << "Connection/Proxy" << "Connection/Tunnel" << "SSH" << "SSH/Key exchange" << "SSH/Authentication" << "Note";
   tabs->arrange(order);
 
   // open on the page that has something set

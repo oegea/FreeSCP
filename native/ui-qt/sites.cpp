@@ -146,6 +146,7 @@ bool loadSite(const QString & name, engine::ConnectOptions & o)
   o.password = s8(secrets::fromStored(key, "pass", s.value("pass").toString(), top, nullptr));
   o.proxyPassword = s8(secrets::fromStored(key, "proxyPass", s.value("proxyPass").toString(), top, nullptr));
   o.tunnelPassword = s8(secrets::fromStored(key, "tunnelPass", s.value("tunnelPass").toString(), top, nullptr));
+  o.s3Token = s8(secrets::fromStored(key, "s3Token", s.value("s3Token").toString(), top, nullptr));
   s.endGroup();
   return true;
 }
@@ -217,10 +218,11 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
     value = secrets::toStored(to, key, u8(plain), whoText, top, &ok, &undo);
     return ok;
   };
-  QString pass, proxyPass, tunnelPass;
+  QString pass, proxyPass, tunnelPass, s3Token;
   if (!store("pass", o.password, who(o.user, o.host), pass)
       || !store("proxyPass", o.proxyPassword, who(o.proxyUser, o.proxyHost), proxyPass)
-      || !store("tunnelPass", o.tunnelPassword, who(o.tunnelUser, o.tunnelHost), tunnelPass))
+      || !store("tunnelPass", o.tunnelPassword, who(o.tunnelUser, o.tunnelHost), tunnelPass)
+      || !store("s3Token", o.s3Token, who(o.user, o.host), s3Token))
   {
     secrets::undoStored(undo);               // not saved means none of it, also in the keychain
     return false;
@@ -231,6 +233,7 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
   s.setValue("pass", pass);                  // as typed, encrypted, or "keychain:" (secrets.h)
   s.setValue("proxyPass", proxyPass);
   s.setValue("tunnelPass", tunnelPass);
+  if (!s3Token.isEmpty()) s.setValue("s3Token", s3Token);
   s.endGroup();
   s.sync();                                  // persist immediately (survives an abrupt close)
   return true;

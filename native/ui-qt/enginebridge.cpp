@@ -16,6 +16,7 @@
 #include "CopyParam.h"
 #include "Interface.h"
 #include "RemoteFiles.h"
+#include "S3FileSystem.h"     // S3EnvUserName, GetS3Profiles
 #include "FileSystems.h"      // dfAlternative
 #include "Exceptions.h"
 #include "TextsCore.h"        // TUNNEL_INSTRUCTION2 (recognizing prompts asked by the tunnel)
@@ -655,7 +656,13 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
                            d->Ftps = o.tls ? ftpsImplicit : ftpsNone; break;
     case Protocol::S3:     d->FSProtocol = fsS3;
                            d->Ftps = o.tls ? ftpsImplicit : ftpsNone;
-                           d->S3UrlStyle = s3usPath; d->S3DefaultRegion = L"us-east-1"; break;
+                           d->S3UrlStyle = o.s3VirtualHost ? s3usVirtualHost : s3usPath;
+                           d->S3DefaultRegion = o.s3Region.empty() ? UnicodeString(L"us-east-1") : FromU8(o.s3Region);
+                           d->S3RequesterPays = o.s3RequesterPays;
+                           d->S3CredentialsEnv = o.s3Env;
+                           if (o.s3Env) { d->S3Profile = FromU8(o.s3Profile); d->UserName = UnicodeString(); }
+                           else d->S3SessionToken = FromU8(o.s3Token);
+                           break;
     case Protocol::Ftp:    d->FSProtocol = fsFTP;
                            d->Ftps = !o.tls ? ftpsNone : (o.ftpExplicitTls ? ftpsExplicitTls : ftpsImplicit);
                            d->FtpPasvMode = o.ftpPassive; break;
@@ -675,7 +682,7 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
     d->PublicKeyFile = PrepareKey(o.keyFile, passphrase, temps);
     d->Passphrase = passphrase;
   }
-  else
+  else if (!d->S3CredentialsEnv)
   {
     d->Password = FromU8(o.password);
   }
@@ -1015,6 +1022,7 @@ ConnectResult connect(const ConnectOptions & requested)
           (o.proxyMethod ? " proxy=" + std::to_string(o.proxyMethod) + ":" + o.proxyHost + ":" + std::to_string(o.proxyPort) : std::string()) + ") ...");
   ENGINE_LOCK;
   ConnectResult r;
+  if (o.protocol == Protocol::S3 && o.s3Env) { o.user.clear(); o.password.clear(); o.s3Token.clear(); }
   if (o.host.empty()) { r.error = "Host name is empty."; LogLine("  connect: empty host"); return r; }   // engine produces a garbage message for an empty host
   if (o.tunnel && o.tunnelHost.empty()) { r.error = "SSH tunnel host name is empty."; return r; }
   if (o.proxyMethod != 0 && o.proxyMethod != 5 && o.proxyHost.empty()) { r.error = "Proxy host name is empty."; return r; }
@@ -1034,7 +1042,7 @@ ConnectResult connect(const ConnectOptions & requested)
     g_active = (int)g_sess.size() - 1;
     Sess * self = g_sess[g_active].get();   // stable: sessions are held by unique_ptr
     self->id = g_nextSessionId++;
-    self->label = o.user + "@" + o.host;
+    self->label = ((o.user.empty() && o.s3Env) ? s3EnvAccessKey(o.s3Profile) : o.user) + "@" + o.host;
     self->params.o = o;
     // Optional full SSH/SFTP protocol log (heavy — every packet). Off by default; set
     // WINSCP_SESSIONLOG=1 to capture <log dir>/freescp-session.log for diagnosing protocol issues.
@@ -1712,6 +1720,28 @@ bool remoteMakeDir(const std::string & nameUtf8, std::string * error)
   // Prefer the message the error-query captured (e.g. "Permission denied") over a bare EAbort.
   catch (Exception & E) { if (error) *error = g_lastTransferError.empty() ? ExceptionToU8(E) : g_lastTransferError; return false; }
   catch (...) { if (error) *error = g_lastTransferError.empty() ? "unknown error" : g_lastTransferError; return false; }
+}
+
+std::vector<std::string> s3Profiles()
+{
+  ENGINE_LOCK;
+  std::vector<std::string> r;
+  try
+  {
+    EnsureEngineInited();
+    std::unique_ptr<TStrings> l(GetS3Profiles());
+    for (int i = 0; i < l->Count; i++) r.push_back(ToU8(l->Strings[i]));
+  }
+  catch (Exception & E) { LogLine("s3Profiles: " + ExceptionToU8(E)); }
+  catch (...) {}
+  return r;
+}
+
+std::string s3EnvAccessKey(const std::string & profile)
+{
+  ENGINE_LOCK;
+  try { EnsureEngineInited(); return ToU8(S3EnvUserName(FromU8(profile), nullptr, true)); }
+  catch (...) { return std::string(); }
 }
 
 std::string fullAlgorithmList(bool kex, const std::string & list)
@@ -3370,6 +3400,12 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
   o.ftpForcePasvIp = FromAutoSwitch(d->FtpForcePasvIp); o.ftpHost = FromAutoSwitch(d->FtpHost);
   o.ipVersion = (d->AddressFamily == afIPv4) ? 1 : (d->AddressFamily == afIPv6) ? 2 : 0;
   o.bufferOpt = (d->SendBuf > 0) && d->SshSimple;
+  if (o.protocol == Protocol::S3)
+  {
+    o.s3Region = ToU8(d->S3DefaultRegion); o.s3VirtualHost = (d->S3UrlStyle == s3usVirtualHost); o.s3RequesterPays = d->S3RequesterPays;
+    o.s3Env = d->S3CredentialsEnv; o.s3Profile = ToU8(d->S3Profile); o.s3Token = ToU8(d->S3SessionToken);
+    if (!d->S3RoleArn.IsEmpty()) warn("Its role ARN is not supported and was not imported.");
+  }
   o.compression = d->Compression;
   {
     std::unique_ptr<TSessionData> Defaults(new TSessionData(L""));

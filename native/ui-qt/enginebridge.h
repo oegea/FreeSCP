@@ -127,6 +127,12 @@ struct SiteOptions
   std::string listingCommand = "ls -la";
   bool clearAliases = true, clearNationalVars = true, ignoreLsWarnings = true, lsFullTime = true, scp1 = false;
   int lookupGroups = 0;           // automatic switch
+  // S3
+  std::string s3Region;           // empty = us-east-1
+  bool s3VirtualHost = false;     // the bucket in the host name (WinSCP: on) instead of in the path
+  bool s3RequesterPays = false;
+  bool s3Env = false;             // credentials from the AWS environment: the variables, or
+  std::string s3Profile;          // this profile of ~/.aws/credentials and ~/.aws/config; empty = "General"
   // The site was imported (or is part of something imported) and has commands - siteCommands() - that the user has
   // not confirmed: connect() asks before anything of it runs.
   bool commandsUnseen = false;
@@ -180,6 +186,11 @@ template <class O, class F> void eachSiteOption(O & o, F f)
   f("lsFullTime", o.lsFullTime);
   f("scp1", o.scp1);
   f("lookupGroups", o.lookupGroups, 0, 2);
+  f("s3Region", o.s3Region);
+  f("s3VirtualHost", o.s3VirtualHost);
+  f("s3RequesterPays", o.s3RequesterPays);
+  f("s3Env", o.s3Env);
+  f("s3Profile", o.s3Profile);
   f("commandsUnseen", o.commandsUnseen);
 }
 // Sets the member `key` from a text (test tools). False: there is no such member.
@@ -194,6 +205,7 @@ struct ConnectOptions : SiteOptions
 {
   std::string host; int port = 22;
   std::string user, password;
+  std::string s3Token;            // S3: session token of temporary credentials (a secret, kept as the passwords are)
   Protocol protocol = Protocol::Sftp;
   bool tls = false;               // WebDAV/S3: HTTPS. FTP: TLS (see ftpExplicitTls)
   bool ftpExplicitTls = true;     // FTP + tls: explicit (AUTH TLS, port 21) vs implicit (port 990)
@@ -232,6 +244,11 @@ struct ConnectOptions : SiteOptions
   std::string siteName, note;
   int color = 0;
 };
+
+// The profiles with credentials in the AWS configuration files, and the access key ID that a session with
+// credentials from the AWS environment uses, if it is known without asking anybody.
+std::vector<std::string> s3Profiles();
+std::string s3EnvAccessKey(const std::string & profile);
 
 // What a site has run without further ado, one line each: a local proxy command (on this computer!), the Telnet
 // proxy's command, post login commands, the SFTP server, the shell, the listing command.

@@ -60,7 +60,8 @@ brought in line (see ../history/status-log-2026.md).
 - 🟡 **ssh-agent**: done (keys of the running agent through `SSH_AUTH_SOCK`, per-site switch, socket setting,
   a `.pub` file picks one key). Agent forwarding per site. Not there: choosing among the agent's keys in a list.
 - ⬜ GSSAPI/Kerberos (engine has it stubbed: NO_GSSAPI).
-- ⬜ S3: region/endpoint/session-token/path-style UI; ACLs.
+- 🟡 S3: region, URL style, session token, requester pays, credentials from the AWS environment done. Not there: role ARN, permissions (ACLs) in
+  Properties - the servers of the tests have neither.
 - 🟡 **Master password**: done, opt-in (Preferences > Security). Without it the passwords are kept in the Keychain (macOS) or the
   desktop's keyring (Linux, Secret Service) by default, one item per site. Not there: "remember the master password"; making a
   keyring on a Linux desktop that has none; tested with GNOME Keyring and KeePassXC, not with KWallet.
