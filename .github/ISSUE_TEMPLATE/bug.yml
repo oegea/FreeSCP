@@ -1,0 +1,22 @@
+name: Something does not work
+description: A bug, a crash, or something that differs from WinSCP
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: "What happened, and what did you expect?", description: "The steps that lead to it help most." }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: "FreeSCP version", placeholder: "Help > About" }
+    validations: { required: true }
+  - type: input
+    id: system
+    attributes: { label: "System", placeholder: "macOS 15 on Apple Silicon, Ubuntu 24.04 x86-64..." }
+    validations: { required: true }
+  - type: dropdown
+    id: protocol
+    attributes: { label: "Protocol", options: ["SFTP", "SCP", "FTP / FTPS", "WebDAV", "S3", "Does not matter"] }
+  - type: textarea
+    id: log
+    attributes: { label: "End of the diagnostics log", description: "Options > Open Diagnostics Log File. Remove host and user names you do not want to publish.", render: text }

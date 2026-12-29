@@ -1,0 +1,125 @@
+# Changelog
+
+What users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/); the
+[releases](https://github.com/oegea/FreeSCP/releases) have the full notes and the downloads.
+
+## Unreleased
+
+### Added
+- Folders for saved sites, and a note and a color for each site.
+- Workspaces: save the open tabs and open them again, also automatically at startup.
+- Tabs can be renamed, moved, duplicated, colored, disconnected and reconnected, and saved as a site.
+- Import Sites from FileZilla, PuTTY, OpenSSH and WinSCP.ini.
+- Files can be dropped on a folder of a list.
+
+### Changed
+- Login, Advanced Site Settings, Preferences, the toolbar, the panels and the queue are laid out like WinSCP's.
+- The private key file of a site is in Advanced > SSH > Authentication.
+- The F2-F10 bar is off by default (Options > Hot Keys Toolbar).
+- Qt 6.9.3 in the macOS app.
+
+### Fixed
+- **With two tabs open, a third login that failed sent the next commands to the server of another tab.**
+- Open Terminal, Copy Path and Home Directory used the server connected last, not the tab shown.
+- Dropping files on the panel they come from tried to copy them over themselves.
+
+## 0.8.0 - 2026-12-29
+
+### Added
+- Transfers run in the background in WinSCP's queue: suspend, resume, cancel, reorder, start now. FTP transfers several files at the
+  same time.
+
+### Fixed
+- With an OpenSSH or PEM private key: custom commands over SFTP, and transfers that lost their connection.
+
+## 0.7.2 - 2026-12-28
+
+### Security
+- FTPS accepted any certificate on the data connection (WinSCP 6.7.2).
+
+### Added
+- Custom commands, remote and local.
+
+### Fixed
+- SFTP uploads to a full disk could hang. SCP file times were in the server's time zone. First connection to the local network on
+  macOS 15.
+
+## 0.7.1 - 2026-12-28
+
+### Changed
+- Transferred files are deselected; commands work on the focused file when nothing is selected.
+
+## 0.7.0 - 2026-12-21
+
+### Security
+- Saved passwords are kept in the macOS Keychain. The settings file on Linux is readable only by its user, and the logs are private.
+- FTPS trusts the certificate authorities of the system.
+
+### Fixed
+- Renaming, moving or duplicating a remote file onto an existing name replaced it without asking.
+
+## 0.6.0 - 2026-12-19
+
+### Security
+- The host key of SSH servers is verified and remembered; before, any key was accepted.
+
+### Added
+- Connecting window with Cancel, automatic reconnect, external editors.
+
+## 0.5.2 - 2026-12-19
+
+### Added
+- Open Terminal logs in with the site's key. A site remembers its directories.
+
+## 0.5.1 - 2026-12-10
+
+### Added
+- Owner and group in Properties as in WinSCP.
+
+### Fixed
+- Three rare FTP crashes.
+
+## 0.5.0 - 2026-12-10
+
+### Added
+- Login with the keys of a running ssh-agent.
+
+## 0.4.1 - 2026-12-10
+
+### Added
+- Group column in the remote panel; a wider default window.
+
+## 0.4.0 - 2026-11-25
+
+### Added
+- WinSCP's Commander layout, Keep Remote Directory up to Date, links, Duplicate, Move To, filters, reconnect, master password.
+
+## 0.3.2 - 2026-11-24
+
+### Changed
+- Description, category and license in the AppImage's desktop entry.
+
+## 0.3.1 - 2026-11-17
+
+### Added
+- A notice when a newer version exists. It can be switched off.
+
+## 0.3.0 - 2026-11-16
+
+### Added
+- SSH tunnel, proxies, two-factor logins, FTPS, transfer settings with resume and speed limit, Find Files, directory sizes, Compare
+  Directories and Files.
+
+## 0.2.0 - 2026-11-13
+
+### Added
+- Intel Macs and Linux on ARM64. Engine of WinSCP 6.7.1.
+
+## 0.1.1 - 2026-06-23
+
+### Added
+- Linux on x86-64.
+
+## 0.1.0 - 2026-06-22
+
+First public version: SFTP, SCP, FTP, WebDAV and S3 on Macs with Apple Silicon.

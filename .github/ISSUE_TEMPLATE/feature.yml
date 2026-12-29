@@ -1,0 +1,11 @@
+name: A feature of WinSCP is missing
+description: FreeSCP replicates WinSCP; tell us what you miss
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: "What would you like to do?" }
+    validations: { required: true }
+  - type: input
+    id: winscp
+    attributes: { label: "Where is it in WinSCP?", description: "A menu, a dialog or a page of its documentation. Leave it empty if WinSCP does not have it." }

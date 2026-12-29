@@ -76,60 +76,26 @@ auto-converted) · host-key verification · drag &amp; drop (incl. from Finder) 
 built-in editor · directory **tree** · **session tabs** · synchronized browsing · bookmarks ·
 overwrite confirmation · recursive chmod · file masks · Open Terminal.
 
-New in **0.5.1** — Properties handles **owner and group as WinSCP does**: drop-down lists of the known
-users and groups, shown as `name [id]` where the server changes ownership by id (SFTP), and typed the
-same way.
-
-New in **0.5** — **ssh-agent**: SFTP and SCP sites (and SSH tunnels) log in with the keys of the agent
-you already run — ssh-agent, KeePassXC, 1Password, Secretive, gpg-agent, hardware keys — through
-`SSH_AUTH_SOCK`. No key file on disk needed. A per-site switch, a setting for the socket path, and a
-`.pub` file as the site's key to pick one key when the agent holds many.
-
-New in **0.4.1** — a **Group** column in the remote panel (next to Owner, sortable), and a wider
-default window so every column fits without scrolling.
-
-New in **0.4** — the window is laid out like WinSCP's Commander (per-panel toolbars, path caption,
-WinSCP's columns and status lines, menus in WinSCP's order, own icon set), plus:
-
-- **Keep Remote Directory up to Date** — watch a local folder and upload every change.
-- **Properties** with owner / group / special bits, for several files and recursively; **links**;
-  **Duplicate** and **Move To** on the server; panel **filter**; **Open Directory** with bookmarks
-  and recent directories; **Server and Protocol Information**.
-- **Reconnect** a lost session in the same tab · saved passwords kept in the macOS **Keychain**
-  (one item per site, nothing to type), or encrypted with AES-256 and an optional **master password**.
-- The **internal editor** keeps a file's encoding and line endings, and has find / replace, go to
-  line and reload.
-
-New in **0.3**:
-
-- **Connect anywhere** — SSH **tunnel** through a jump host, **proxies** (SOCKS4, SOCKS5, HTTP),
-  **two-factor / keyboard-interactive** login prompts, **FTPS** (explicit and implicit TLS), FTP
-  active mode, UTF-8 file-name switch.
-- **Transfer Settings** — binary / text / automatic mode, keep timestamps, set permissions, change
-  name case, include/exclude **file masks**, newer-only, **speed limit**, and interrupted transfers
-  **resume** where they stopped.
-- **Find Files** (local and remote, WinSCP masks) · **Calculate Directory Sizes** ·
-  **Compare Directories** · **Compare Files** side by side (local vs remote).
-- **Synchronize** now decides by real timestamps: correct time zones, timestamps preserved on every
-  protocol that can carry them.
-- Sturdier: FTP time-outs and keep-alive, clean errors when a server dies or a directory cannot be
-  read, no more idle CPU use while waiting on the network.
+Also: saved sites, SSH tunnels, proxies, two-factor logins, ssh-agent, passwords in the macOS Keychain or behind a master
+password, transfer settings (masks, resume, speed limit), Find Files, Compare Directories and Files, Synchronize, Keep
+Remote Directory up to Date, automatic reconnect and custom commands. The [changelog](CHANGELOG.md) says what came when.
 
 What is still missing compared with WinSCP is tracked in
 [`docs/porting/ROADMAP.md`](docs/porting/ROADMAP.md).
 
-## Build (macOS, Apple Silicon)
+## Build
+
+[docs/development.md](docs/development.md) has the steps for macOS and Linux. In short, on a Mac:
 
 ```sh
 brew install qt cmake ninja nasm autoconf automake libtool pkg-config openssl
-cd native
-cmake -B build -G Ninja -DCMAKE_PREFIX_PATH=$(brew --prefix qt)
-cmake --build build
-ctest --test-dir build        # rtlcompat + engine unit tests
+cmake -S native -B native/build -G Ninja -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
+cmake --build native/build
 ```
 
-(Linux follows the same shape — the platform layer is POSIX/`__APPLE__`/`__linux__`-clean; build the
-vendored libs + Qt6 there. See `docs/porting/STATUS.md`.)
+## Contribute
+
+Bug reports, ideas and code are welcome: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Run
 
@@ -151,14 +117,14 @@ native/putty       PuTTY unix backend (sockets/select/entropy)
 native/neon|libs3|filezilla   native builds of the vendored protocol libs
 native/ui-qt       the Qt 6 GUI + enginebridge (the UI↔engine boundary)
 native/scripts     build, packaging and end-to-end test scripts (e2e/ = test servers)
-docs/porting       PLAN / STATUS / ROADMAP / LEARNINGS / UPSTREAM-PATCHES
+docs               architecture, development, testing, decisions (adr/), notes of the port (porting/)
 ```
 
 ## Status & license
 
 All five protocols work end-to-end (connect / list / transfer / file ops) and are exercised by the
 suites in `native/scripts` (`e2e-ssh.sh`, `e2e-features.sh`, `e2e-adversarial.sh`) against real
-servers; see `docs/porting/STATUS.md`. GPLv3, inherited from
+servers; see [docs/testing.md](docs/testing.md). GPLv3, inherited from
 WinSCP. FreeSCP is an independent port and is not affiliated with or endorsed by Martin Přikryl /
 WinSCP.
 

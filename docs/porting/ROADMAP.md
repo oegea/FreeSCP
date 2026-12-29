@@ -43,7 +43,7 @@ commands work on the **focused file** when nothing is selected · refresh keeps 
 **workspaces** (save, open, automatic) · session tabs: rename, duplicate, color, move, disconnect / reconnect, save
 as site, a site's name as caption · **Import Sites** (FileZilla, PuTTY, OpenSSH config, WinSCP.ini) · Login, Advanced
 Site Settings, Preferences, main toolbar, queue and panels compared with WinSCP's forms and screenshots and
-brought in line (see STATUS).
+brought in line (see ../history/status-log-2026.md).
 
 ## High value, next
 - 🟡 **Drag OUT of folders** — drag-out works for files; remote *directories* aren't exported yet

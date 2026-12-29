@@ -71,7 +71,7 @@ etc), so the WINSCP branches that were written for Windows must be `_WIN32`-guar
 
 Result: all 26 portable `libs/neon/src/*.c` compile on clang/arm64; `native/neon/CMakeLists.txt`
 produces `libneon.a`. (Linking into the engine + the WebDAV/S3 TUs is the next Phase 4 step; see
-STATUS.md.)
+../history/status-log-2026.md.)
 
 ## Phase 4 — Terminal.cpp WebDAV Open() un-guarded
 
@@ -135,8 +135,8 @@ All keep the Windows build intact.
 ## Linux x86-64 port (clang 18 + libstdc++ + GNU ld) — guarded source/ edits
 
 Surfaced bringing up the **Linux x64** build. All keep Windows and macOS byte-identical (guarded or a
-true no-op there). Most of the Linux work is in `native/` (no source edit) — see STATUS.md's Linux
-section. The two new `source/` touches (plus the defs.h `_WIN32` tightening above):
+true no-op there). Most of the Linux work is in `native/` (no source edit) — see the Linux
+section of ../history/status-log-2026.md. The two new `source/` touches (plus the defs.h `_WIN32` tightening above):
 
 - **source/core/Exceptions.h** — `ExtException::FMoreMessages` now has a `= nullptr` member
   initializer (UNGUARDED — correct everywhere, same class as the `FOperationProgress` fix above).

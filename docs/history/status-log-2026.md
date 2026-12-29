@@ -1,3 +1,5 @@
+> **Archive.** The work log until 2026-12-29. Present state: [CHANGELOG](../../CHANGELOG.md) and [ROADMAP](../porting/ROADMAP.md).
+
 # Port status — single source of truth for progress
 
 Update this whenever a target starts/stops building. Verify by actually building.

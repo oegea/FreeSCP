@@ -6,7 +6,7 @@
 //     __property UnicodeString Name = {read=GetName, write=SetName};
 //
 // We cannot make clang parse `__property ... = {read=..., write=...}`. The port
-// strategy (see docs/porting/PLAN.md, Phase 1) is a codegen pass that rewrites such
+// strategy (see docs/history/plan-2026-06.md, Phase 1) is a codegen pass that rewrites such
 // declarations into the proxy members below. These templates are the *runtime* the
 // rewrite targets; this header de-risks that mechanism (it compiles & behaves on clang).
 //
