@@ -45,6 +45,17 @@ as site, a site's name as caption · **Import Sites** (FileZilla, PuTTY, OpenSSH
 Site Settings, Preferences, main toolbar, queue and panels compared with WinSCP's forms and screenshots and
 brought in line (see ../history/status-log-2026.md).
 
+## Commands of WinSCP that are missing (compared with NonVisual.dfm, 2026-12-29)
+Of its 300 commands 154 have the same caption here; most of the others are one command repeated for each panel.
+- ⬜ **Security**: file encryption (the engine encrypts files on SFTP servers), Install Public Key into Server, Change Password.
+- ⬜ **Finding and marking**: file colors by mask, Select / Unselect Files with Same Extension, Restore Selection, file mask editor.
+- ⬜ **Everyday**: Edit With, Generate URL / Code, copy and paste files with the clipboard, Transfer Files in Clipboard, Path from Other Panel, Explore
+  Directory (open in Finder), command line below the panels, Edit Link, Clear Caches.
+- ⬜ **Queue**: Once Empty (sleep, shut down), Hide when Empty, file list of an item.
+- ⬜ **Panels**: sort menu, show / hide / reset / size columns (extension, link target), file sizes in bytes or short, a tab with two local panels.
+- ⬜ **Synchronize**: moved files found and moved on the server instead of uploaded again.
+- ⬜ **Location profiles**, extensions (`.WinSCPextension`).
+
 ## High value, next
 - 🟡 **Drag OUT** — files and folders. macOS: file promises, downloaded by the queue after the drop. Linux: local copies made when the
   drag begins; what is not ready within a second has to be dragged again. Not there: a drop that tells its directory on Linux (XDS on X11,

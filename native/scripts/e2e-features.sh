@@ -1251,7 +1251,10 @@ if want panels; then
   ( sleep 4; echo deep >> "$KL/sub/s.txt"; echo top > "$KL/top.txt" ) &
   gui $AC WINSCP_KEEP_MS=11000 WINSCP_DIALOG_SET="keepuptodate.subdirs=0" WINSCP_UITEST="$KN"
   wait
-  chk "without 'Update subdirectories' only the directory's own files are watched" "[ -f $HK/top.txt ] && [ \"\$(cat $HK/sub/s.txt)\" = s ]"
+  # (failed once in some 150 runs, with "Upload top.txt" in the log: what both sides of the shared directory saw then)
+  SEEN="$(ls "$HK" 2>&1 | tr '\n' ' ')<$(cat "$HK/sub/s.txt" 2>&1)>"
+  if [ ! -f "$HK/top.txt" ] || [ "$(cat "$HK/sub/s.txt")" != s ]; then SEEN="$SEEN in the container: $(docker exec freescp-e2e-sshd sh -c 'ls -la /config/e2e-keep; cat /config/e2e-keep/sub/s.txt' 2>&1 | tr '\n' ' ')"; fi
+  chk "without 'Update subdirectories' only the directory's own files are watched ($SEEN)" "[ -f $HK/top.txt ] && [ \"\$(cat $HK/sub/s.txt)\" = s ]"
   keepsetup; echo pre > "$KL/pre-existing.txt"
   gui $AC WINSCP_KEEP_MS=6000 WINSCP_DIALOG_SET="keepuptodate.initial=1;keepuptodate.subdirs=1" WINSCP_UITEST="$KN"
   chk "'Synchronize when starting' uploads what already differs" "[ \"\$(cat $HK/pre-existing.txt 2>/dev/null)\" = pre ] && ghas 'Upload  pre-existing.txt'"
