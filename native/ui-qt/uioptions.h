@@ -16,6 +16,10 @@ struct UiOptions
   // Interface
   enum { ThemeAutomatic, ThemeLight, ThemeDark };
   int theme = ThemeAutomatic;
+  bool explorer = false;                             // WinSCP's Explorer interface instead of the Commander; from the next start
+  bool explorerFullPath = true;                      // Explorer: the whole path in the address bar
+  int toolbarSize = 0;                               // of the toolbars' icons: 0 = normal, 1 = large, 2 = very large
+  bool toolbarText = true;                           // a text beside some of them ("selective text labels")
   // Panels
   enum { SizeBytes, SizeKilobytes, SizeShort };
   int sizeFormat = SizeKilobytes;
@@ -47,6 +51,7 @@ namespace theme {
 // One of UiOptions::Theme...; at once, in all windows.
 void apply(int theme);
 void renew();             // after the colors have changed
+QString outlines();       // for scripted checks: the contrast of the controls' outlines, and whether they are drawn as by Qt
 }
 
 #endif

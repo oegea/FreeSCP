@@ -17,6 +17,7 @@ class QAction;
 class QCheckBox;
 class QLabel;
 class QLineEdit;
+class QMenu;
 class QPlainTextEdit;
 class QWidget;
 
@@ -36,6 +37,9 @@ public:
 
   bool save();
   bool reload();
+  // The Encoding button: reads the file again as UTF-8 or ISO-8859-1, and saves it so from then on. Asks when there are changes.
+  bool changeEncoding(editorlogic::Encoding encoding);
+  QString encodingMenu() const;               // "*UTF-8, ISO-8859-1", for scripted checks
   bool isModified() const;
   QString text() const;                       // with "\n" line ends
   void setText(const QString & text);         // as if typed: marks the document modified
@@ -56,6 +60,8 @@ protected:
 private:
   EditorWindow(QWidget * parent, const QString & title);
   bool load(const QByteArray & bytes, QString * refusal);
+  bool show_(const QByteArray & bytes, const editorlogic::FileKind & kind, QString * refusal);
+  void fillEncodings();
   QByteArray encoded(bool * cancelled);
   void updateTitle();
   void updateStatus();
@@ -67,6 +73,9 @@ private:
   QWidget * FReplaceRow = nullptr;
   QCheckBox * FCase = nullptr;
   QAction * FWrap = nullptr;
+  QMenu * FEncodings = nullptr;
+  bool FChosen = false;                       // the user has said which encoding it is
+  QByteArray FBytes;                          // the file as it was read or saved last
   QLabel * FPos = nullptr, * FEnc = nullptr;
   editorlogic::FileKind FKind;
 };

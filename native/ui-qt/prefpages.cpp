@@ -60,6 +60,8 @@ void loadInterface(QSettings & s)
 {
   UiOptions u;
   u.theme = qBound(0, s.value("interface/theme", u.theme).toInt(), 2);
+  u.explorer = s.value("interface/explorer", u.explorer).toBool(); u.explorerFullPath = s.value("explorer/fullPath", u.explorerFullPath).toBool();
+  u.toolbarSize = qBound(0, s.value("toolbars/size", u.toolbarSize).toInt(), 2); u.toolbarText = s.value("toolbars/text", u.toolbarText).toBool();
   u.sizeFormat = qBound(0, s.value("panels/sizeFormat", u.sizeFormat).toInt(), 2);
   u.panelFontName = s.value("panels/fontName").toString(); u.panelFontSize = qBound(4, s.value("panels/fontSize", 12).toInt(), 72);
   u.editorFontName = s.value("editor/fontName").toString(); u.editorFontSize = qBound(4, s.value("editor/fontSize", 12).toInt(), 96);
@@ -127,10 +129,27 @@ PrefPage interfacePage()
   auto * combo = new QComboBox; combo->setObjectName("theme"); combo->addItems({ "Automatic", "Light", "Dark" }); combo->setCurrentIndex(gUi.theme);
   auto * label = new QLabel("Interface &theme:"); label->setBuddy(combo);
   row->addWidget(label); row->addStretch(1); row->addWidget(combo);
-  lay->addWidget(box); lay->addStretch(1);
+  lay->addWidget(box);
+  // WinSCP's two interfaces
+  auto * ui = new QGroupBox("User Interface"); auto * g = new QGridLayout(ui);
+  auto * commander = new QRadioButton("&Commander"), * explorer = new QRadioButton("&Explorer");
+  commander->setObjectName("commander"); explorer->setObjectName("explorer"); (gUi.explorer ? explorer : commander)->setChecked(true);
+  auto * about = new QLabel(QString::fromUtf8("\xE2\x80\xA2 two panels (left for local directory, right for remote directory)\n\xE2\x80\xA2 keyboard shortcuts like in Norton Commander (and other similar programs as Total Commander, Midnight Commander...)\n\xE2\x80\xA2 drag & drop to/from both panels"));
+  auto * aboutExplorer = new QLabel(QString::fromUtf8("\xE2\x80\xA2 only remote directory\n\xE2\x80\xA2 keyboard shortcuts like in Windows File Explorer\n\xE2\x80\xA2 drag & drop"));
+  auto * full = new QCheckBox("&Show full path on address bar"); full->setObjectName("explorerFullPath"); full->setChecked(gUi.explorerFullPath);      // (WinSCP: on a page of its own)
+  for (QLabel * l : { about, aboutExplorer }) { l->setTextFormat(Qt::PlainText); l->setWordWrap(true); }
+  g->addWidget(commander, 0, 0, Qt::AlignTop); g->addWidget(about, 0, 1); g->addWidget(explorer, 1, 0, Qt::AlignTop); g->addWidget(aboutExplorer, 1, 1); g->addWidget(full, 2, 1);
+  g->setColumnStretch(1, 1); g->setHorizontalSpacing(24); g->setVerticalSpacing(14);
+  static const bool running = gUi.explorer;               // the one of this start
+  auto * later = new QLabel("Changes will apply on the next start."); later->setObjectName("interfaceLater");
+  auto sync = [=] { full->setEnabled(explorer->isChecked()); later->setVisible(explorer->isChecked() != running); };
+  sync(); QObject::connect(explorer, &QRadioButton::toggled, page, sync);
+  lay->addWidget(ui); lay->addWidget(later); lay->addStretch(1);
   PrefPage p; p.name = "Interface"; p.widget = page;
   p.apply = [=](QSettings & s) {
     s.setValue("interface/theme", combo->currentIndex());
+    gUi.explorer = explorer->isChecked(); s.setValue("interface/explorer", gUi.explorer);
+    gUi.explorerFullPath = full->isChecked(); s.setValue("explorer/fullPath", gUi.explorerFullPath);
     if (combo->currentIndex() == gUi.theme) return;
     gUi.theme = combo->currentIndex(); theme::apply(gUi.theme);
   };

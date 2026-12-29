@@ -1,0 +1,197 @@
+//---------------------------------------------------------------------------
+// toolbars.cpp - see toolbars.h.
+//---------------------------------------------------------------------------
+#include "toolbars.h"
+
+#include <QAbstractButton>
+#include <QAction>
+#include <QLabel>
+#include <QMainWindow>
+#include <QMenu>
+#include <QSettings>
+#include <QStringList>
+#include <QToolBar>
+#include <QToolButton>
+#include <QWidget>
+
+#include "uioptions.h"
+
+int Toolbars::iconPixels() { return gUi.toolbarSize >= 2 ? 24 : gUi.toolbarSize == 1 ? 20 : 16; }      // WinSCP: the images of 100, 125 and 150 %
+
+Toolbars::Bar * Toolbars::bar(const QString & key)
+{
+  for (Bar & b : FBars) if (b.key == key) return &b;
+  return nullptr;
+}
+
+void Toolbars::load()
+{
+  if (!FLoaded) FHidden = QSettings().value(FKey + "hiddenButtons").toStringList();
+  FLoaded = true;
+}
+
+void Toolbars::define(const QString & key, const QString & caption, bool shownByDefault)
+{
+  load();
+  FBars << Bar { key, caption, QSettings().value(FKey + key, shownByDefault).toBool() };
+}
+
+void Toolbars::addRow(QToolBar * row)
+{
+  row->toggleViewAction()->setVisible(false);      // (not in the menu Qt makes for the docks)
+  addRow(static_cast<QWidget *>(row));
+}
+
+void Toolbars::addRow(QWidget * row)
+{
+  FRows << Row { row, {} };
+  row->setContextMenuPolicy(Qt::CustomContextMenu);
+  QObject::connect(row, &QWidget::customContextMenuRequested, row, [this, row](const QPoint & at) { QMenu m; fillContextMenu(&m, row); m.exec(row->mapToGlobal(at)); });
+}
+
+void Toolbars::addItem(Item item)
+{
+  if (const auto * b = qobject_cast<QToolButton *>(item.widget.data())) item.text = b->toolButtonStyle() != Qt::ToolButtonIconOnly;
+  FRows.last().items << item;
+}
+
+void Toolbars::add(const QString & bar, const QString & name, const QString & caption, QAction * action)
+{
+  auto * row = qobject_cast<QToolBar *>(FRows.last().widget.data());
+  addItem(Item { bar, name, caption, action, row != nullptr ? row->widgetForAction(action) : nullptr });
+}
+
+void Toolbars::add(const QString & bar, const QString & name, const QString & caption, QWidget * widget) { addItem(Item { bar, name, caption, nullptr, widget }); }
+
+bool Toolbars::shown(const QString & key) const { const Bar * b = bar(key); return b == nullptr || b->on; }
+
+void Toolbars::setShown(const QString & key, bool on)
+{
+  if (Bar * b = bar(key)) { b->on = on; QSettings().setValue(FKey + key, on); }
+  apply();
+}
+
+void Toolbars::setButtonShown(const QString & bar, const QString & name, bool on)
+{
+  FHidden.removeAll(bar + "." + name); if (!on) FHidden << bar + "." + name;
+  if (FHidden.isEmpty()) QSettings().remove(FKey + "hiddenButtons"); else QSettings().setValue(FKey + "hiddenButtons", FHidden);
+  apply();
+}
+
+bool Toolbars::visible(const Item & i) const { return shown(i.bar) && buttonShown(i.bar, i.name); }
+
+void Toolbars::apply()
+{
+  const QSize size(iconPixels(), iconPixels());
+  QList<QToolBar *> lines;
+  for (const Row & row : FRows)
+  {
+    if (row.widget.isNull()) continue;
+    auto * bar = qobject_cast<QToolBar *>(row.widget.data());
+    if (bar != nullptr) bar->setIconSize(size);
+    // a separator only between buttons that can be seen
+    bool before = false, any = false;
+    const Item * pending = nullptr;
+    auto show = [](const Item & i, bool on) { if (i.action) i.action->setVisible(on); else if (i.widget) i.widget->setVisible(on); };
+    for (const Item & i : row.items)
+    {
+      if (i.bar.isEmpty()) { show(i, false); if (before) pending = &i; continue; }
+      bool on = visible(i);
+      if (qobject_cast<QLabel *>(i.widget.data()) != nullptr && !gUi.toolbarText) on = false;     // WinSCP hides the labels, too
+      show(i, on);
+      if (auto * b = qobject_cast<QToolButton *>(i.widget.data()))
+      {
+        if (bar == nullptr) b->setIconSize(size);
+        if (i.text) b->setToolButtonStyle(gUi.toolbarText ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
+      }
+      if (!on) continue;
+      if (pending != nullptr) { show(*pending, true); pending = nullptr; }
+      before = any = true;
+    }
+    if (bar == nullptr) row.widget->setVisible(any); else if (any) lines << bar;
+  }
+  // The rows of the main window, one below the other. Only those shown are in it: a hidden one still counts as a line for the style.
+  if (lines != FLines || !FPlaced)
+  {
+    FLines = lines; FPlaced = true;
+    for (const Row & row : FRows)
+      if (auto * bar = qobject_cast<QToolBar *>(row.widget.data()))
+        if (auto * window = qobject_cast<QMainWindow *>(bar->parentWidget())) { window->removeToolBarBreak(bar); window->removeToolBar(bar); }
+    for (QToolBar * bar : lines)
+      if (auto * window = qobject_cast<QMainWindow *>(bar->parentWidget()))
+      { if (bar != lines.first()) window->addToolBarBreak(); window->addToolBar(bar); bar->show(); }
+  }
+  for (const QPointer<QAbstractButton> & b : FSized) if (b) b->setIconSize(size);
+  if (onChanged) onChanged();
+}
+
+void Toolbars::fillMenu(QMenu * menu, const QStringList & bars, bool options)
+{
+  for (const QString & key : bars)
+  {
+    if (key.isEmpty()) { menu->addSeparator(); continue; }
+    const Bar * b = bar(key); if (b == nullptr) continue;
+    QAction * a = menu->addAction(b->caption, [this, key] { setShown(key, !shown(key)); });
+    a->setCheckable(true); a->setChecked(b->on);
+  }
+  if (!options) return;
+  menu->addSeparator();
+  QAction * t = menu->addAction("Sho&w Selective Text Labels", [this] { gUi.toolbarText = !gUi.toolbarText; QSettings().setValue("toolbars/text", gUi.toolbarText); apply(); });
+  t->setCheckable(true); t->setChecked(gUi.toolbarText);
+  QMenu * s = menu->addMenu("T&oolbar Icons Size");
+  static const char * const sizes[] = { "&Normal", "&Large", "&Very Large" };
+  for (int i = 0; i < 3; ++i)
+  {
+    QAction * a = s->addAction(sizes[i], [this, i] { gUi.toolbarSize = i; QSettings().setValue("toolbars/size", i); apply(); });
+    a->setCheckable(true); a->setChecked(gUi.toolbarSize == i);
+  }
+}
+
+void Toolbars::fillButtons(QMenu * menu, QWidget * row)
+{
+  for (const Row & r : FRows)
+  {
+    if (r.widget != row) continue;
+    for (const Item & i : r.items)
+    {
+      if (i.bar.isEmpty()) { menu->addSeparator(); continue; }
+      const auto * button = qobject_cast<QToolButton *>(i.widget.data());
+      const QString caption = i.caption.isEmpty() && button != nullptr ? QString(button->text()).remove('&').remove(QChar(0x2026)) : i.caption;      // (Upload or Download, as it is now)
+      if (!shown(i.bar) || caption.isEmpty()) continue;
+      QAction * a = menu->addAction(QString(caption).replace("&", "&&"), [this, i] { setButtonShown(i.bar, i.name, !buttonShown(i.bar, i.name)); });
+      if (button != nullptr) a->setIcon(button->icon());
+      a->setCheckable(true); a->setChecked(buttonShown(i.bar, i.name));
+    }
+  }
+}
+
+void Toolbars::fillContextMenu(QMenu * menu, QWidget * row)
+{
+  QStringList bars;
+  for (const Row & r : FRows) if (r.widget == row) for (const Item & i : r.items) if (!i.bar.isEmpty() && !bars.contains(i.bar)) bars << i.bar;
+  // WinSCP: all the toolbars of the window, or those of the panel
+  const bool panel = !bars.isEmpty() && bars.first().contains('/');
+  const QString prefix = panel ? bars.first().section('/', 0, 0) + "/" : QString();
+  QStringList all;
+  for (const Bar & b : FBars) if (panel ? b.key.startsWith(prefix) : !b.key.contains('/')) all << b.key;
+  fillMenu(menu, all);
+  fillButtons(menu->addMenu("&Customize Toolbar"), row);
+  if (moreMenu) { menu->addSeparator(); moreMenu(menu, row); }
+}
+
+QString Toolbars::describe() const
+{
+  QStringList out;
+  for (const Row & r : FRows)
+  {
+    QStringList row;
+    for (const Item & i : r.items)
+    {
+      const bool on = i.action ? i.action->isVisible() : i.widget && !i.widget->isHidden();
+      const auto * b = qobject_cast<QToolButton *>(i.widget.data());
+      if (on) row << (i.bar.isEmpty() ? QString("|") : i.name + (b != nullptr && b->toolButtonStyle() != Qt::ToolButtonIconOnly ? "+text" : "") + (b != nullptr && !b->isEnabled() ? "-" : ""));
+    }
+    out << QString("%1: %2").arg(r.widget && !r.widget->isHidden() ? "shown" : "hidden", row.join(" "));
+  }
+  return QString("size=%1 text=%2\n  ").arg(iconPixels()).arg(gUi.toolbarText ? 1 : 0) + out.join("\n  ");
+}

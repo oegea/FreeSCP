@@ -4,10 +4,25 @@
 #include "uioptions.h"
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QLineEdit>
+#include <QPainter>
 #include <QPalette>
+#include <QPixmap>
+#include <QPlainTextEdit>
 #include <QPointer>
+#include <QProxyStyle>
+#include <QRadioButton>
+#include <QSpinBox>
+#include <QStyleFactory>
 #include <QStyleHints>
+#include <QStyleOption>
 #include <QWidget>
+
+#include <memory>
+
+#include "panellogic.h"
 
 namespace {
 
@@ -30,6 +45,52 @@ QPalette own(bool dark)
   p.setColor(QPalette::Disabled, QPalette::Base, window); p.setColor(QPalette::Disabled, QPalette::Highlight, dark ? c(0x50) : c(0xb8)); p.setColor(QPalette::Disabled, QPalette::HighlightedText, dark ? c(0xb0) : c(0x50));
   return p;
 }
+
+// Fusion draws the outline of check boxes, radio buttons and input fields in the color of the window, darkened: in a dark window
+// there is nothing to see. For these it is told of a lighter window there. In a light one it draws as always.
+struct OutlineStyle : QProxyStyle
+{
+  using QProxyStyle::QProxyStyle;
+  static bool dark(const QPalette & p) { return p.color(QPalette::Window).lightness() < 128; }
+  // the color a third as bright again (Fusion: darker(140)) is told from the window by 3:1, the least there should be; a disabled one by less
+  static QPalette lighter(QPalette p, bool enabled, bool thin)
+  {
+    const int window = int(p.color(QPalette::Window).rgb() & 0xFFFFFF), text = int(p.color(QPalette::Active, QPalette::WindowText).rgb() & 0xFFFFFF);
+    int line = text;
+    for (int step = 1; step < 20; ++step)
+      if (const int c = panellogic::mixed(window, text, step / 20.0); panellogic::contrast(c, window) >= (enabled ? 3.3 : 2.0) * (thin ? 1.35 : 1)) { line = c; break; }
+    p.setColor(QPalette::Window, QColor(QRgb(line)).lighter(140));
+    return p;
+  }
+  // thin: a circle, smoothed
+  template <class Option> static Option changed(const Option * o, bool thin = false) { Option c(*o); c.palette = lighter(o->palette, o->state & State_Enabled, thin); return c; }
+  mutable bool FInside = false;               // a combo box draws its frame through here again, with the changed colors
+  void drawPrimitive(PrimitiveElement e, const QStyleOption * o, QPainter * p, const QWidget * w) const override
+  {
+    if (!FInside && dark(o->palette))
+    {
+      if (e == PE_IndicatorCheckBox || e == PE_IndicatorRadioButton)
+      {
+        if (const auto * b = qstyleoption_cast<const QStyleOptionButton *>(o)) { const auto c = changed(b, e == PE_IndicatorRadioButton); QProxyStyle::drawPrimitive(e, &c, p, w); return; }
+        // (in a list it comes as an entry of it)
+        const QStyleOption c = changed(o); QStyleOptionButton b; static_cast<QStyleOption &>(b) = c; b.version = QStyleOptionButton::Version; b.type = QStyleOptionButton::Type;
+        QProxyStyle::drawPrimitive(e, &b, p, w); return;
+      }
+      if (e == PE_FrameLineEdit || (e == PE_Frame && w != nullptr && w->inherits("QAbstractScrollArea")))
+        if (const auto * f = qstyleoption_cast<const QStyleOptionFrame *>(o)) { const auto c = changed(f); QProxyStyle::drawPrimitive(e, &c, p, w); return; }
+    }
+    QProxyStyle::drawPrimitive(e, o, p, w);
+  }
+  void drawComplexControl(ComplexControl e, const QStyleOptionComplex * o, QPainter * p, const QWidget * w) const override
+  {
+    if (dark(o->palette))
+    {
+      if (const auto * c = qstyleoption_cast<const QStyleOptionComboBox *>(o); c != nullptr && e == CC_ComboBox) { const auto x = changed(c); FInside = true; QProxyStyle::drawComplexControl(e, &x, p, w); FInside = false; return; }
+      if (const auto * s = qstyleoption_cast<const QStyleOptionSpinBox *>(o); s != nullptr && e == CC_SpinBox) { const auto x = changed(s); FInside = true; QProxyStyle::drawComplexControl(e, &x, p, w); FInside = false; return; }
+    }
+    QProxyStyle::drawComplexControl(e, o, p, w);
+  }
+};
 
 } // namespace
 
@@ -64,6 +125,35 @@ void theme::renew()
 
 void theme::apply(int theme)
 {
+  // (only Fusion - Linux, mostly; macOS and other styles draw controls of their own)
+  static bool styled = false;
+  if (!styled && QApplication::style()->objectName().compare("fusion", Qt::CaseInsensitive) == 0) QApplication::setStyle(new OutlineStyle(QStyleFactory::create("Fusion")));
+  styled = true;
   setColors(theme);
   renew();
+}
+
+QString theme::outlines()
+{
+  QString out;
+  const std::unique_ptr<QStyle> plain(QStyleFactory::create("Fusion"));
+  QWidget box; box.resize(200, 60);
+  const int window = int(box.palette().color(QPalette::Window).rgb() & 0xFFFFFF);
+  auto * check = new QCheckBox(&box); auto * ticked = new QCheckBox(&box); ticked->setChecked(true); auto * radio = new QRadioButton(&box);
+  auto * combo = new QComboBox(&box); auto * editable = new QComboBox(&box); editable->setEditable(true);
+  const QList<std::pair<const char *, QWidget *>> all { { "check", check }, { "ticked", ticked }, { "radio", radio }, { "edit", new QLineEdit(&box) }, { "spin", new QSpinBox(&box) },
+                                                        { "combo", combo }, { "editcombo", editable }, { "text", new QPlainTextEdit(&box) } };
+  for (bool enabled : { true, false })
+    for (const auto & one : all)
+    {
+      QWidget * w = one.second; w->setEnabled(enabled); w->resize(120, 30);
+      auto draw = [&] { QPixmap pm(w->size()); pm.fill(QColor(QRgb(window))); w->render(&pm, QPoint(), QRegion(), QWidget::DrawChildren); return pm.toImage().convertToFormat(QImage::Format_RGB32); };
+      const QImage now = draw();
+      w->setStyle(plain.get()); const bool same = draw() == now; w->setStyle(nullptr);
+      // from the left, half-way down: what stands out most in the first pixels is the outline (the field behind it is next to the window's color)
+      double most = 1;
+      for (int x = 0; x < 5; ++x) most = qMax(most, panellogic::contrast(int(now.pixel(x, now.height() / 2) & 0xFFFFFF), window));
+      out += QString("[outline] %1 %2 contrast=%3 qt=%4\n").arg(one.first, enabled ? "enabled" : "disabled").arg(most, 0, 'f', 1).arg(same ? "same" : "other");
+    }
+  return out;
 }

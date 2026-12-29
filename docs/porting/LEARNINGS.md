@@ -782,3 +782,12 @@ through the application, too.
 - Heimdal ignores a ticket cache that others can read, and says "no credentials". `cp` of a 0644 file is such a one.
 - In the AppImage `libgssapi_krb5.so.2` is Ubuntu 22.04's: Qt Network is linked with it, so it was in the bundle before.
 - zsh: `-v $D:$D:ro` mounts something else (`:r` is a modifier). Write `"${D}:${D}:ro"`.
+
+## 28. Shortcuts, toolbars (2026-12-29)
+
+- **A key bound twice does nothing**: Qt reports it as ambiguous and runs neither action. `QKeySequence(QKeySequence::Refresh)` is Ctrl+R on some
+  platforms and F5 on others, and both were bound already. The scripted command `clashes` lists keys and mnemonics used twice.
+- A hidden `QToolBar` still counts as a line of the main window: the style draws the last visible one as if another followed (two rows of
+  pixels). `Toolbars::apply()` takes hidden ones out of the window.
+- `QAction::setVisible(false)` hides it in the menus, too. What a toolbar can hide needs an action of its own there.
+- Do not edit `e2e-features.sh` while it runs: the shell reads it piece by piece and goes on in the middle of a line. Run a copy.

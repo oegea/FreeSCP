@@ -103,7 +103,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   WinSCP (which does not move files between servers either). Not there: local files dropped on a tab, the drop-down history of the target path.
 
 ## Navigation / panels
-- ⬜ **Explorer mode** (single pane + tree) — only Commander now.
+- 🟡 **Explorer interface** (one panel + tree): done (Preferences > Environment > Interface). Not there: the icon and list views (always
+  *Details*, as is the Commander), *Lock*, *Open in PuTTY*, a speed limit in its Queue menu, dragging toolbars to another place.
 - 🟡 Workspaces: done; not there: "Save passwords" for sessions that are not saved sites, connecting all tabs at once.
 - 🟡 Bookmarks: of the site and shared ones, Open Directory dialog (Ctrl+O) and the Local / Remote > Bookmarks menus; no bookmark toolbar.
 - ✅ Columns: chosen, moved, widths and sort order remembered per side.
@@ -116,9 +117,9 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   dialog with two fields instead of WinSCP's path with a mask.
 - ✅ Custom commands (2026-12-28): remote and local, WinSCP's patterns and default list, prompts, results,
   Enter... / Last, keyboard shortcuts, Preferences > Commands. Not there: extensions (`.WinSCPextension`),
-  the custom commands toolbar, stopping a remote command while it runs.
-- 🟡 Internal editor: encodings detected (UTF-8 / BOM / UTF-16 / ISO-8859-1), only the default one is selectable; no
-  "save in another encoding".
+  stopping a remote command while it runs.
+- ✅ Internal editor: encodings detected (UTF-8 / BOM / UTF-16 / ISO-8859-1), and the Encoding button with WinSCP's two (read again and
+  saved in it). As in WinSCP, a file is not converted from one to the other.
 - ✅ Editor list (0.6.0): Preferences > Editors as in WinSCP - internal editor, an external editor's
   command (`!.!`, a macOS `.app` opened with `open -a`) or the associated application, chosen by
   file mask; F4 uses the first match, a remote file is uploaded on every save; Edit With. Not done: text-only editors, the external editor options (text mode, separate process).
@@ -126,7 +127,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 
 ## UI / polish
 - ✅ Theme (automatic, light, dark), fonts of the panels and the editor (2026-12-29).
-- 🟡 Toolbars: WinSCP's arrangement, own icons; not configurable, no bookmark bar.
+- ✅ Toolbars: WinSCP's arrangement, own icons; shown and hidden with their buttons, three icon sizes, text labels. Not there: dragging them
+  to another place (nor *Lock Toolbars*). WinSCP has no command that resets them, either.
 - 🟡 Free space: in Server and Protocol Information (SFTP, WebDAV); not in the status bar.
 - ⬜ Full Preferences (WinSCP has ~15 pages: Storage, Logging, Integration, Editors list, presets…).
 - ✅ Reconnect (0.6.0): WinSCP's error with "Reconnect" pressed by itself, Preferences > Endurance

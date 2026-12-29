@@ -141,6 +141,7 @@ public:
     s.setValue("keepuptodate/delete", FDelete->isChecked()); s.setValue("keepuptodate/subdirs", FSubdirs->isChecked());
     s.setValue("keepuptodate/initial", FInitial->isChecked());
     FWatching = true; FStopping = false;
+    if (FCtx.started) FCtx.started(FRoot);
     for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FSubdirs, FInitial, FStart, FTransfer->box(), FTransfer->buttons()[0], FTransfer->buttons()[1] }) w->setEnabled(false);
     FStop->setEnabled(true);
     int n = 0;

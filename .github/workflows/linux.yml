@@ -203,6 +203,7 @@ jobs:
           - { name: answers,    suite: features,    sections: "answers" }
           - { name: prefs,      suite: features,    sections: "prefs" }
           - { name: between,    suite: features,    sections: "between urls" }
+          - { name: explorer,   suite: features,    sections: "explorer toolbars" }
           - { name: transfers,  suite: features,    sections: "xfer gui agent" }
           - { name: kerberos,   suite: features,    sections: "kerberos" }
           - { name: sessions,   suite: features,    sections: "conn tunnel resume hostkey" }

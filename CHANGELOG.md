@@ -6,6 +6,9 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 ## Unreleased
 
 ### Added
+- **WinSCP's Explorer interface**: the remote panel alone, with the directory tree beside it, an address bar, its own menus and toolbars, and
+  the keys of a file explorer (F5 refreshes, Ctrl+T downloads, Ctrl+D makes a folder). Downloads go to the directory you say, the last one is
+  proposed. Choose it in Preferences > Environment > Interface; it applies on the next start. The Commander stays the default.
 - **Transfer settings presets**, as in WinSCP: Text, Binary, New and updated files only, Exclude directories and your own (Preferences >
   Transfer). Choose one in the toolbar, or give it a rule - hostname, username, remote or local directory - and it is selected by itself.
 - The Upload / Download, Synchronize and Keep Remote Directory up to Date dialogs have a list with the presets next to *Transfer settings...*
@@ -63,6 +66,12 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - **Queue**: the files of an item (*File List*), *Once Empty* (disconnect, sleep, shut down - with a minute to cancel it), *Show / Hide when
   Empty / Hide*.
 - **Bookmarks of a site** besides the shared ones, and **location profiles**: a local and a remote directory that are opened together.
+- **Toolbars** can be shown and hidden, and so can each of their buttons (Options > Toolbars, Left Panel, Right Panel, or a right-click on a
+  toolbar > Customize Toolbar); *Toolbar Icons Size* (normal, large, very large) and *Show Selective Text Labels*. New ones, off at first:
+  Sessions and Tabs, Sort, Custom Commands, Update. The tabs, the status bars and the queue's toolbar can be hidden, too.
+- Queue > *Reset Columns Layout*.
+- Internal editor: the **Encoding** button reads the file again as UTF-8 or ISO-8859-1 and saves it so. It asks when there are changes, and a file
+  that is no text in that encoding stays as it was.
 - **A search box in Preferences** and in Advanced Site Settings, as in WinSCP: it lists where the text is, leaves only those pages in the tree
   and marks it there (Ctrl+F).
 - **Session log** (Preferences > Logging): to a file of your choice with WinSCP's patterns (`!S`, `!Y`, `!T`...), in four levels, append or
@@ -107,11 +116,18 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - *Copy Path to Clipboard* in the Files menu is now File Names > *Copy to Clipboard* (Ctrl+Shift+C: names) and *... (Include Paths)*
   (Ctrl+Alt+C); for the URL there is *Generate File URL*.
 - Sorting by size or date begins with the largest and the newest, as in WinSCP.
+- The directory tree of a panel follows the panel, lists a folder when it is opened, and takes files dropped on its folders.
+- *Hot Keys Toolbar* is in Options > Toolbars now, as in WinSCP.
 - With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
 
 ### Fixed
 - S3 on macOS: files with names that are not plain ASCII (accents, Chinese...) could not be uploaded or downloaded in the application.
 - Duplicating or moving a remote file whose name has a `*` or `?` in it gave it another name.
+- Ctrl+R (Cmd+R) did not refresh the panel on macOS and some Linux desktops, and F5 did not copy on others: the key was taken twice.
+- Dark theme on Linux: the outlines of check boxes, radio buttons and input fields could hardly be seen.
+- The directory tree kept showing the folders of the former server after changing the tab.
+- With the keyboard in the directory tree, Delete was for the file the list stood on.
+- Internal editor: Unicode paragraph separators in a file became line ends when it was saved. Such a file is not opened anymore.
 - SFTP: files from before 1970 were shown with dates after 2038.
 - **Moving files with a file mask (or "New and updated files only") in a session with one-time codes deleted also the files that had been
   left out**, without transferring them.

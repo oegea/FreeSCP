@@ -27,7 +27,7 @@ void setUseProfiles(bool on);
 
 struct Choice { QString local, remote; };         // what to open; one of them may be empty
 // `site` "" = no session: only the shared bookmarks, no profiles. `localSide`: the panel it was opened from.
-bool open(QWidget * parent, const QString & site, bool localSide, const Choice & current, const QStringList & recent, Choice & chosen);
+bool open(QWidget * parent, const QString & site, bool localSide, const Choice & current, const QStringList & recent, Choice & chosen, bool allowProfiles = true);
 }
 
 #endif
