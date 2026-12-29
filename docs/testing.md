@@ -22,7 +22,8 @@ server directories. Do not edit the script while it runs.
 
 ## CI
 
-Every pull request (documentation only: not):
+Every pull request (one that changes only documentation is not built). `main` accepts a pull request only when the checks
+**Linux** and **macOS** pass; each stands for all the jobs of its workflow:
 
 - **Linux**, x86-64 and ARM64: build, unit tests, `e2e-ssh.sh`, an AppImage; then all of `e2e-features.sh` and `e2e-adversarial.sh` in
   parallel jobs. A failed check fails the job; its summary lists the failed and the skipped ones.

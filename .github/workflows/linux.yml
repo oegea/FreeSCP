@@ -19,20 +19,42 @@ on:
     branches: ["ci-*"]
     tags: ["v*"]
   pull_request:
-    paths-ignore: ["**.md", "docs/**"]
 
 # Pull requests run code that nobody has reviewed yet: read-only here; only the job that attaches the
 # files to a release may write.
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: linux-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Documentation only: nothing to build. (Not "paths-ignore": the required check below has to report.)
+  scope:
+    name: What changed
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          code=true
+          if [ -n "$PR" ]; then
+            files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
+            if [ -n "$files" ] && ! grep -qvE '\.md$|^docs/' <<< "$files"; then code=false; fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   appimage:
     name: AppImage (${{ matrix.arch }})
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -190,3 +212,20 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
         run: gh release upload "$TAG" $(find . -name 'FreeSCP-Linux-*.AppImage') --clobber
+
+  # The one check that main requires. "skipped" counts only when there was nothing to build.
+  gate:
+    name: Linux
+    needs: [scope, appimage, features]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          SCOPE: ${{ needs.scope.result }}
+          CODE: ${{ needs.scope.outputs.code }}
+          RESULTS: "${{ needs.appimage.result }} ${{ needs.features.result }}"
+        run: |
+          echo "scope=$SCOPE code=$CODE results=$RESULTS"
+          [ "$SCOPE" = success ] || exit 1
+          [ "$CODE" = false ] && exit 0
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done

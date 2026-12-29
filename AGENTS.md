@@ -67,6 +67,8 @@ scope ([ADR 6](docs/adr/0006-replicate-winscp.md)).
 | New screens compared with WinSCP's | | yes, with screenshots | |
 | The signed app, both architectures | | | yes, [releasing.md](docs/releasing.md) |
 
+- `main` is protected on GitHub: changes only by pull request, with the checks **Linux** and **macOS** green, no force-push, also for
+  the maintainer. Do not switch the protection off to get something in.
 - **Nothing is merged or published with a failed check**, whoever wrote it and however unrelated it looks. No exception for "flaky":
   find out why, and fix the program or the check. Running it again without a reason found is not a fix.
 - **A check is not weakened, skipped or deleted to get a green run.** If the behaviour changed on purpose, the check changes with it

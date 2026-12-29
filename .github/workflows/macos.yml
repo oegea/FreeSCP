@@ -9,18 +9,40 @@ on:
     branches: ["ci-*"]
     tags: ["v*"]
   pull_request:
-    paths-ignore: ["**.md", "docs/**"]
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: macos-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Documentation only: nothing to build. (Not "paths-ignore": the required check below has to report.)
+  scope:
+    name: What changed
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          code=true
+          if [ -n "$PR" ]; then
+            files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
+            if [ -n "$files" ] && ! grep -qvE '\.md$|^docs/' <<< "$files"; then code=false; fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   universal:
     name: Universal app (arm64 + x86_64)
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -75,3 +97,20 @@ jobs:
           name: FreeSCP-macOS-unsigned
           path: native/build-universal/dist/FreeSCP-macOS-unsigned.tar
           if-no-files-found: error
+
+  # The one check that main requires. "skipped" counts only when there was nothing to build.
+  gate:
+    name: macOS
+    needs: [scope, universal]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          SCOPE: ${{ needs.scope.result }}
+          CODE: ${{ needs.scope.outputs.code }}
+          RESULTS: "${{ needs.universal.result }}"
+        run: |
+          echo "scope=$SCOPE code=$CODE results=$RESULTS"
+          [ "$SCOPE" = success ] || exit 1
+          [ "$CODE" = false ] && exit 0
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done

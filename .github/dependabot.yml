@@ -1,0 +1,10 @@
+# Keeps the actions used by the workflows up to date. (The libraries in libs/ follow WinSCP.)
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: next
+    schedule: { interval: monthly }
+    commit-message: { prefix: ci }
+    groups:
+      actions: { patterns: ["*"] }

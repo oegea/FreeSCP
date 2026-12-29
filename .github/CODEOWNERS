@@ -1,0 +1,10 @@
+# Who is asked to review a pull request (https://docs.github.com/articles/about-code-owners)
+*                        @oegea
+
+# Changes here deserve a second look: what runs in CI and in releases, passwords and keys, WinSCP's own files
+/.github/                @oegea
+/native/scripts/         @oegea
+/native/ui-qt/secrets.*  @oegea
+/native/ui-qt/keychain.* @oegea
+/source/                 @oegea
+/libs/                   @oegea
