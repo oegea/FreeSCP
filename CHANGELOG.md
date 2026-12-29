@@ -3,7 +3,7 @@
 What users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/); the
 [releases](https://github.com/oegea/FreeSCP/releases) have the full notes and the downloads.
 
-## Unreleased
+## 0.8.1 - 2026-12-29
 
 ### Added
 - Folders for saved sites, and a note and a color for each site.
