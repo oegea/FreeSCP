@@ -434,7 +434,13 @@ int main(int argc, char ** argv)
   queueLay->addLayout(queueBtns); queueLay->addWidget(queueView);
   queueDock->setWidget(queueWidget);
   window.addDockWidget(Qt::BottomDockWidgetArea, queueDock);
-  queueDock->hide();
+  queueDock->setVisible(gUi.queueView == UiOptions::QueueShow);
+  auto showQueue = [queueDock] { if (gUi.queueView != UiOptions::QueueHide) queueDock->show(); };     // when transfers start (Preferences > Transfer > Background)
+  // WinSCP's "Beep when work finishes, if it lasted more than"
+  auto operationComplete = [](qint64 ms) {
+    if (!gUi.beep || ms <= gUi.beepAfter * Q_INT64_C(1000)) return;
+    if (uiScripted()) { fprintf(stdout, "[beep]\n"); fflush(stdout); } else QApplication::beep();
+  };
 
   auto fmtSpeed = [](qint64 cps) -> QString { return cps > 0 ? u8(engine::formatSize(cps)) + "/s" : QString(); };
   auto fmtEta = [](qint64 secs) -> QString {
@@ -445,9 +451,10 @@ int main(int argc, char ** argv)
   // ones what else shows here (local copies, uploads of the editor, size calculations).
   static QHash<int, QStandardItem *> queueRows;
   static int nextOtherRow = -1;
+  static QElapsedTimer queueAge; queueAge.start();
   static QueueRun queueRun;                              // for the Dock icon and the notification
   // What the row stands for is kept beside the texts: its id, status, size, percent (first item), file name.
-  enum { QIdRole = Qt::UserRole, QStatusRole, QSizeRole, QPercentRole, QNameRole };
+  enum { QIdRole = Qt::UserRole, QStatusRole, QSizeRole, QPercentRole, QNameRole, QEndedRole };     // QEndedRole: when it completed
   auto showProgress = [&](QStandardItem * first) {
     const int row = first->row(), pct = first->data(QPercentRole).toInt();
     const QString st = first->data(QStatusRole).toString();
@@ -495,7 +502,7 @@ int main(int argc, char ** argv)
   auto queuePercent = [&](int id, int percent) { queueRun.progress(id, percent); if (QStandardItem * f = queueRows.value(id)) { f->setData(percent, QPercentRole); showProgress(f); } };
   auto queueStatus = [&](int id, const QString & s) {
     queueRun.state(id, s == "done" ? QueueRun::Done : s.startsWith("failed") ? QueueRun::Failed : s == "cancelled" ? QueueRun::Cancelled : s.startsWith("skipped") ? QueueRun::Skipped : QueueRun::Unfinished);
-    if (QStandardItem * f = queueRows.value(id)) { f->setData(s, QStatusRole); if (s == "done") f->setData(100, QPercentRole); showProgress(f); queueCaption(); } };
+    if (QStandardItem * f = queueRows.value(id)) { f->setData(s, QStatusRole); f->setData(s == "done" || s == "cancelled" || s.startsWith("skipped") ? QVariant(queueAge.elapsed()) : QVariant(), QEndedRole); if (s == "done") f->setData(100, QPercentRole); showProgress(f); queueCaption(); } };
 
   // The Dock icon or launcher entry while transfers run, and WinSCP's "Transfer queue is empty." when they have
   // ended - unless the user is looking.
@@ -527,6 +534,7 @@ int main(int argc, char ** argv)
     if (!empty.isValid()) empty.start();
     if (empty.elapsed() < 1000) return;                  // files dropped one after the other
     const QString text = u8(queueRun.summary());
+    if (!text.isEmpty()) operationComplete(running.elapsed() - empty.elapsed());
     queueRun.items.clear(); running.invalidate(); empty.invalidate();
     const bool looking = testActive >= 0 ? testActive == 1 : uiScripted() || QGuiApplication::applicationState() == Qt::ApplicationActive;
     if (text.isEmpty() || looking || !gNotifications) return;
@@ -537,7 +545,7 @@ int main(int argc, char ** argv)
   // Single-file upload that shows in the transfer queue (used by editor save + edit-and-watch).
   // Runs on a worker so the UI stays responsive; refreshes the remote panel on success.
   auto enqueueUpload = [&](const QString & localPath, const QString & remoteDir, const QString & opName) {
-    queueDock->show();
+    showQueue();
     int row = queueAdd(opName, localPath, remoteDir, QFileInfo(localPath).size());
     queueStatus(row, "active");
     std::string lp = s8(localPath), rd = s8(remoteDir);
@@ -595,16 +603,24 @@ int main(int argc, char ** argv)
   QObject::connect(btnDown, &QToolButton::clicked, &window, [&, moveInQueue] { moveInQueue(false); });
   QObject::connect(cbProcess, &QToolButton::toggled, &window, [](bool on) { engine::setQueueEnabled(on); });
   engine::setQueueLimit(gParallelMax);
-  QObject::connect(btnClear, &QToolButton::clicked, [&]{
+  auto dropQueueRow = [&](int r) {
+    const int id = queueModel->item(r, 0)->data(Qt::UserRole).toInt();
+    if (id > 0) engine::queueRemove(id);
+    queueState.remove(id); queueRows.remove(id); queueModel->removeRow(r);
+    if (queueModel->rowCount() == 0 && gUi.queueView == UiOptions::QueueHideWhenEmpty) queueDock->hide();
+  };
+  QObject::connect(btnClear, &QToolButton::clicked, [&, dropQueueRow]{
     for (int r = queueModel->rowCount() - 1; r >= 0; --r) {
       const QString st = queueModel->item(r, 0)->data(QStatusRole).toString();
-      if (st != "done" && !st.startsWith("failed") && !st.startsWith("cancelled") && !st.startsWith("skipped")) continue;
-      const int id = queueModel->item(r, 0)->data(Qt::UserRole).toInt();
-      if (id > 0) engine::queueRemove(id);
-      queueState.remove(id); queueRows.remove(id); queueModel->removeRow(r);
+      if (st == "done" || st.startsWith("failed") || st.startsWith("cancelled") || st.startsWith("skipped")) dropQueueRow(r);
     }
-    if (queueModel->rowCount() == 0) queueDock->hide();     // WinSCP: hidden when empty
   });
+  // "Display completed transfers in queue for". Not the failed ones (WinSCP drops them, too): the message about them says to look here.
+  auto dropOldRows = [&, dropQueueRow] {
+    if (gUi.queueKeep < 0) return;
+    for (int r = queueModel->rowCount() - 1; r >= 0; --r)
+      if (const QVariant ended = queueModel->item(r, 0)->data(QEndedRole); ended.isValid() && queueAge.elapsed() - ended.toLongLong() >= gUi.queueKeep * Q_INT64_C(1000)) dropQueueRow(r);
+  };
   queueView->setContextMenuPolicy(Qt::CustomContextMenu);
   QObject::connect(queueView, &QWidget::customContextMenuRequested, &window, [&](const QPoint & pos) {
     typedef engine::QueueItem Q;
@@ -861,7 +877,7 @@ int main(int argc, char ** argv)
     b->from = from; b->to = to; b->fromDir = fromDir; b->toDir = toDir; b->upload = upload; b->move = move;
     b->session = engine::shownSessionId(); b->total = (int)ids.size();
     batches << b;
-    queueDock->show();
+    showQueue();
     for (size_t i = 0; i < ids.size(); ++i)
     {
       const qint64 size = from != nullptr ? from->sizeOf(names[(int)i]) : (QFileInfo(u8(sources[i])).isDir() ? 0 : QFileInfo(u8(sources[i])).size());
@@ -968,7 +984,7 @@ int main(int argc, char ** argv)
     if (exportsWaiting.isEmpty() || gTransferRunning.load() || engine::insideEngine() || reconnecting) return;
     const std::shared_ptr<DragExport> x = exportsWaiting.takeFirst();
     const int row = queueAdd("Download", x->remoteDir + (x->remoteDir.endsWith('/') ? "" : "/") + x->name, x->dir, right->path() == x->remoteDir ? right->sizeOf(x->name) : 0);
-    queueDock->show();
+    showQueue();
     if (engine::shownSessionId() != x->session || right->path() != x->remoteDir)
     {
       const QString e = endExport(*x, false, false, "The panel does not show this directory anymore.");
@@ -1027,7 +1043,7 @@ int main(int argc, char ** argv)
     }
     ++b->total;
     batchOf.insert(id, b);
-    queueDock->show();
+    showQueue();
     queueAdd("Download", x->remoteDir + (x->remoteDir.endsWith('/') ? "" : "/") + x->name, x->dir,
              engine::shownSessionId() == x->session && right->path() == x->remoteDir ? right->sizeOf(x->name) : 0, id);
     return id;
@@ -1144,7 +1160,7 @@ int main(int argc, char ** argv)
   };
 
   auto * queueTimer = new QTimer(&window);
-  QObject::connect(queueTimer, &QTimer::timeout, &window, [&, pollQueue, pumpExports, updateDesktop] { pollQueue(); pumpExports(); updateDesktop(); });
+  QObject::connect(queueTimer, &QTimer::timeout, &window, [&, pollQueue, pumpExports, updateDesktop, dropOldRows] { pollQueue(); pumpExports(); updateDesktop(); dropOldRows(); });
   queueTimer->start(200);
 
   // `own`: the transfer settings chosen for this transfer. Whichever they are, they are fixed here: a preset chosen
@@ -1170,7 +1186,7 @@ int main(int argc, char ** argv)
     // A copy on this computer, or a session whose login cannot be repeated for a second connection
     // (one-time codes): one after the other, on the session itself.
     const QString op = srcRemote ? "Download" : (dstRemote ? "Upload" : "Copy");
-    queueDock->show();
+    showQueue();
     std::vector<int> rows; std::vector<std::string> names;
     for (const QString & f : files) { rows.push_back(queueAdd(isMove ? "Move" : op, u8(engine::joinPath(s8(from->path()), s8(f))), toDir, from->sizeOf(f))); names.push_back(s8(f)); }
     gTransferRunning = true;
@@ -1240,12 +1256,14 @@ int main(int argc, char ** argv)
   // Drag files from one panel, drop on the other -> transfer (copy).
   // Onto a folder of the list: into that folder (WinSCP); within one panel it moves them there.
   std::function<void(FilePanel *, const QStringList &, const QString &)> moveIntoFolder;     // set below
+  std::function<void(FilePanel *, FilePanel *, const QStringList &, const QString &)> dropConfirmed;     // asks first; set below
   auto folderPath = [](FilePanel * p, const QString & folder) {
     return folder.isEmpty() ? p->path() : folder == ".." ? u8(engine::parentDir(s8(p->path()))) : u8(engine::joinPath(s8(p->path()), s8(folder))); };
   auto dropped = [&, folderPath](FilePanel * src, FilePanel * dest, const QStringList & f, const QString & folder) {
     if (f.isEmpty()) return;
     if (src == dest) { if (!folder.isEmpty() && moveIntoFolder) moveIntoFolder(dest, f, folderPath(dest, folder)); return; }
-    startTransfer(src, dest, f, false, folderPath(dest, folder));
+    if (gUi.confirmDrop && dropConfirmed) dropConfirmed(src, dest, f, folderPath(dest, folder));
+    else startTransfer(src, dest, f, false, folderPath(dest, folder));
   };
   left->onDropFiles  = [&, dropped](FilePanel * src, const QStringList & f, const QString & folder) { dropped(src, left, f, folder); };
   right->onDropFiles = [&, dropped](FilePanel * src, const QStringList & f, const QString & folder) { dropped(src, right, f, folder); };
@@ -1269,7 +1287,7 @@ int main(int argc, char ** argv)
       queueTransfer(nullptr, dest, names, sources, QString(), true, false, toDir, xfer);
       return;
     }
-    queueDock->show();
+    showQueue();
     std::vector<int> rows; std::vector<std::string> srcs, nm;
     for (const QString & p : absPaths) {
       QFileInfo fi(p);                                    // files AND folders (engine recurses dirs)
@@ -1881,16 +1899,18 @@ int main(int argc, char ** argv)
   // WinSCP-style Copy/Move dialog: shows the count + an editable target directory. Returns the target
   // (empty = cancelled). If the user changes the target, the dest panel is navigated there first so
   // the transfer + the post-transfer refresh both target it. `xfer`: the transfer settings, of this transfer only.
-  auto showCopyDialog = [&](bool move, const QStringList & files, FilePanel * from, FilePanel * to, engine::TransferSettings & xfer) -> QString {
+  auto showCopyDialog = [&](bool move, const QStringList & files, FilePanel * from, FilePanel * to, engine::TransferSettings & xfer, const QString & dropDir = QString()) -> QString {
+    // dropDir: dropped there (Preferences > Environment > Confirmations has a box of its own for that)
+    const bool drop = !dropDir.isEmpty();
     xfer = engine::transferSettings();
-    if (!QSettings().value("prefs/confirmTransfer", true).toBool()) return to->path();
+    if (!drop && !QSettings().value("prefs/confirmTransfer", true).toBool()) return to->path();
     const QString op = to->isRemote() ? "Upload" : from->isRemote() ? "Download" : move ? "Move" : "Copy";
     const bool deletes = move && (to->isRemote() || from->isRemote());
     QDialog d(&window); d.setWindowTitle(deletes ? op + " and Delete" : op); d.setMinimumWidth(520);
     auto * lay = new QVBoxLayout(&d);
     const QString what = files.size() == 1 ? QString("%1 '%2'").arg(from->sizeOf(files.first()) > 0 ? "file" : "", files.first()).trimmed() : QString("%1 files").arg(files.size());
     auto * label = new QLabel(QString("%1 %2 to %3 directory:").arg(deletes ? op + " and delete" : op, what, to->isRemote() ? "remote" : "local")); label->setTextFormat(Qt::PlainText);
-    auto * edit = new QLineEdit(to->path()); edit->selectAll();
+    auto * edit = new QLineEdit(drop ? dropDir : to->path()); edit->selectAll();
     lay->addWidget(label); lay->addWidget(edit);
     // How the files will be transferred, and a way to change it right here (as in WinSCP).
     const bool remote = to->isRemote() || from->isRemote();
@@ -1907,7 +1927,7 @@ int main(int argc, char ** argv)
     if (!qEnvironmentVariableIsEmpty("WINSCP_COPY_TARGET")) edit->setText(qEnvironmentVariable("WINSCP_COPY_TARGET"));   // scripted runs
     if (execDialog(d, "copy") != QDialog::Accepted) return QString();
     if (choice != nullptr) { xfer = choice->settings(); choice->accepted(); }
-    if (never->isChecked()) QSettings().setValue("prefs/confirmTransfer", false);
+    if (never->isChecked()) { if (drop) gUi.confirmDrop = false; QSettings().setValue(drop ? "prefs/confirmDrop" : "prefs/confirmTransfer", false); }
     return edit->text();
   };
   // A directory as typed in a dialog -> the path the panel will show for it: relative to the panel's
@@ -1917,6 +1937,14 @@ int main(int argc, char ** argv)
     if (t.isEmpty()) return panel->path();
     if (!t.startsWith('/')) t = panel->path() + (panel->path().endsWith('/') ? "" : "/") + t;
     return u8(panellogic::normalizePath(s8(t)));
+  };
+  dropConfirmed = [&, resolveTarget](FilePanel * src, FilePanel * dest, const QStringList & files, const QString & dir) {
+    if (busy()) return;
+    if (src->isRemote() && dest->isRemote()) { startTransfer(src, dest, files, false, dir); return; }      // says that it cannot
+    engine::TransferSettings xfer;
+    const QString target = showCopyDialog(false, files, src, dest, xfer, dir);
+    if (target.isEmpty()) { window.statusBar()->showMessage("Transfer cancelled"); return; }
+    startTransfer(src, dest, files, false, resolveTarget(dest, target), &xfer);
   };
   auto doCopy = [&] {
     FilePanel * dst = (active == left) ? right : left;
@@ -2060,6 +2088,7 @@ int main(int argc, char ** argv)
                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
     engine::logLine("[ui] doDelete: " + std::to_string(sel.size()) + " item(s) remote=" + (active->isRemote() ? "1" : "0") + " in '" + s8(active->path()) + "'");
     int ok = 0; std::string err, lastErr;
+    QElapsedTimer clock; clock.start();
     for (const QString & f : sel) {
       bool r = active->isRemote() ? engine::remoteDelete(s8(f), &err) : engine::localDelete(s8(active->path()), s8(f), &err);
       if (r) ++ok; else lastErr = err;
@@ -2067,6 +2096,7 @@ int main(int argc, char ** argv)
     engine::logLine("[ui] doDelete done: " + std::to_string(ok) + "/" + std::to_string(sel.size()) + (lastErr.empty() ? "" : (" lastErr=" + lastErr)));
     active->refresh();
     window.statusBar()->showMessage(QString("Deleted %1/%2 item(s)").arg(ok).arg(sel.size()));
+    operationComplete(clock.elapsed());
     if (ok < sel.size()) appMessage(&window, "Delete", "Some items could not be deleted:\n" + u8(lastErr));
   };
   // Properties (F9) of the selected entries: permissions, and on servers that allow it owner and group.
@@ -2259,7 +2289,8 @@ int main(int argc, char ** argv)
     QString f = sel.first();
     const QString localPath = fileForOutside(f, "Open");
     if (localPath.isEmpty()) return;
-    QDesktopServices::openUrl(QUrl::fromLocalFile(localPath));
+    if (uiScripted()) { fprintf(stdout, "[open] %s\n", localPath.toUtf8().constData()); fflush(stdout); }
+    else QDesktopServices::openUrl(QUrl::fromLocalFile(localPath));
     window.statusBar()->showMessage(active->isRemote() ? ("Opened " + f + " (auto-uploads on save)") : ("Opened " + f));
   };
   // F4 with an external editor or the associated application (Preferences > Editors).
@@ -2398,6 +2429,7 @@ int main(int argc, char ** argv)
     rq.options.direction = active->isRemote() ? 1 : 0;       // WinSCP: from the panel in use to the other one
     if (!showSynchronizeDialog(&window, rq, engine::remoteCapable(engine::Capability::TimestampChanging), engine::remoteCapable(engine::Capability::Checksum))) return;
 
+    qint64 took = 0;                         // without the time the user takes to answer
     // On a worker thread, with a window that says where it is and can stop it (the engine asks nothing here).
     auto work = [&](const QString & title, const std::function<void(const std::function<bool(const QString &)> & step)> & job) -> bool {
       auto stop = std::make_shared<std::atomic<bool>>(false);
@@ -2408,6 +2440,7 @@ int main(int argc, char ** argv)
       QObject::connect(bb, &QDialogButtonBox::rejected, &w, [&, stop] { stop->store(true); text->setText("Cancelling\xE2\x80\xA6"); bb->setEnabled(false); });
       QObject::connect(&w, &QDialog::rejected, &w, [stop] { stop->store(true); });
       gTransferRunning = true;
+      QElapsedTimer clock; clock.start();
       QEventLoop loop;
       std::thread t([&] {
         job([&, stop](const QString & at) { QMetaObject::invokeMethod(text, [text, at, stop] { if (!stop->load()) text->setText(at); }, Qt::QueuedConnection); return !stop->load(); });
@@ -2416,6 +2449,7 @@ int main(int argc, char ** argv)
       w.show();
       loop.exec();
       t.join();
+      took += clock.elapsed();
       gTransferRunning = false;
       return !stop->load();
     };
@@ -2441,7 +2475,8 @@ int main(int argc, char ** argv)
     log("Synchronize: " + QString(done).replace('\n', ", "));
     if (!finished) appMessage(&window, "Synchronize", "Synchronization was cancelled.\n\n" + done);
     else if (!ok) { if (engine::sessionLost()) offerReconnect(u8(err)); else appMessage(&window, "Synchronize", "Not everything was synchronized.\n\n" + u8(err) + "\n\n" + done); }
-    else appMessage(&window, "Synchronize", "Synchronization was completed.\n\n" + done);
+    else if (gUi.syncSummary) { operationComplete(took); appMessage(&window, "Synchronize", "Synchronization was completed.\n\n" + done); }
+    else { operationComplete(took); window.statusBar()->showMessage("Synchronization was completed."); }
   };
 
   //--- Keep Remote Directory up to Date -------------------------------------------
@@ -2960,6 +2995,8 @@ int main(int argc, char ** argv)
       left->applyOptions(); right->applyOptions();
       for (int r = 0; r < queueModel->rowCount(); ++r) showProgress(queueModel->item(r, 0));
     }
+    if (gUi.queueView != was.queueView)
+      queueDock->setVisible(gUi.queueView == UiOptions::QueueShow || (gUi.queueView == UiOptions::QueueHideWhenEmpty && queueModel->rowCount() > 0));
     left->refresh(); right->refresh();
   };
 
@@ -3263,7 +3300,14 @@ int main(int argc, char ** argv)
   shortcut(Qt::Key_F3, doOpen);
   shortcut(Qt::Key_F4, doEdit);
   shortcut(Qt::Key_F5, doCopy);
-  left->onFileOpen = doEdit; right->onFileOpen = doEdit;   // double-click a file -> internal editor (F3 = OS editor)
+  // Double-click (or Enter) on a file: Preferences > Panels
+  auto fileDoubleClicked = [&] {
+    if (gUi.doubleClick == UiOptions::DoubleClickOpen) doOpen();
+    else if (gUi.doubleClick == UiOptions::DoubleClickEdit) doEdit();
+    else if (gUi.confirmDoubleClickCopy) doCopy();
+    else startTransfer(active, active == left ? right : left, active->operandItems(), false);
+  };
+  left->onFileOpen = fileDoubleClicked; right->onFileOpen = fileDoubleClicked;
   shortcut(Qt::Key_F6, doMove);
   shortcut(Qt::Key_F7, doMkdir);
   shortcut(Qt::Key_F8, doDelete);
@@ -3348,7 +3392,17 @@ int main(int argc, char ** argv)
     for (const QPointer<EditorWindow> & e : open)
       if (e) { e->close(); QApplication::processEvents(); if (e && e->isVisible()) { e->raise(); return false; } }
     if (leaving) return true;
+    const bool transfers = gTransferRunning.load() || engine::queueBusy(0);
     if (!mayEndTransfers(0)) return false;
+    // (what has just been asked about the transfers says it already)
+    if (gUi.confirmClosing && !transfers)
+    {
+      int open = 0; QString name;
+      for (int i = 0; i < tabBar->count(); ++i) if (!engine::sessionDormant(i)) { ++open; name = tabName(i); }
+      const QString without = QSettings().value("workspace/auto", false).toBool() ? QString() : QString(" without saving a workspace");
+      if (open > 0 && appMessage(&window, "Confirm", (open == 1 ? QString("Terminate session '%1' and close application").arg(name) : QString("Terminate all sessions and close application")) + without + "?",
+                                 QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok) != QMessageBox::Ok) return false;
+    }
     // WinSCP: the automatic workspace, unless no tab is open
     QSettings st;
     const bool automatic = st.value("workspace/auto", false).toBool() && tabBar->count() > 0 && !gTransferRunning.load();
@@ -3712,6 +3766,21 @@ int main(int argc, char ** argv)
     fprintf(stdout, "[editor] reloaded=%d\n", (e && e->reload()) ? 1 : 0); fflush(stdout);
   };
   uiCmd["editlook"] = [&](const QStringList &) { EditorWindow * e = lastEditor(); fprintf(stdout, "[editlook] %s\n", e ? e->look().toUtf8().constData() : "no editor"); fflush(stdout); };
+  // dblclick|<side>|<name> : with the mouse     queueview : is the queue list shown?
+  uiCmd["dblclick"] = [&](const QStringList & a) {
+    FilePanel * p = side(a.value(0)); QTableView * v = p->view();
+    for (int r = 0; r < v->model()->rowCount(); ++r)
+    {
+      const QModelIndex ix = v->model()->index(r, 0);
+      if (ix.data().toString() != a.value(1)) continue;
+      v->scrollTo(ix); const QPointF at = v->visualRect(ix).center();
+      for (QEvent::Type t : { QEvent::MouseButtonPress, QEvent::MouseButtonRelease, QEvent::MouseButtonDblClick, QEvent::MouseButtonRelease })
+      { QMouseEvent e(t, at, v->viewport()->mapToGlobal(at), Qt::LeftButton, t == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier); QApplication::sendEvent(v->viewport(), &e); }
+      return;
+    }
+    fprintf(stdout, "[dblclick] no %s\n", a.value(1).toUtf8().constData()); fflush(stdout);
+  };
+  uiCmd["queueview"] = [&](const QStringList &) { fprintf(stdout, "[queueview] %s rows=%d\n", queueDock->isHidden() ? "hidden" : "shown", queueModel->rowCount()); fflush(stdout); };
   // look : theme, panel font and row height as they are drawn
   uiCmd["look"] = [&](const QStringList &) {
     QApplication::processEvents();

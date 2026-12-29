@@ -36,6 +36,7 @@ struct DirEntry
   std::string groupName;  // remote: group alone
   bool isLink = false;    // a symbolic link (local or remote)
   std::string linkTarget; // where it points, when known
+  bool inaccessible = false;   // a remote directory whose permissions do not let the user in
 };
 
 // Engine version/banner (proves winscpcore is linked and callable).

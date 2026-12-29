@@ -30,6 +30,12 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - **Light or dark theme** whatever the system uses (Preferences > Environment > Interface); also on Linux desktops that have no such setting.
 - Panels: a font of your choice, and file sizes in bytes, kilobytes or a short format (Preferences > Panels).
 - Internal editor: font, colors, tabulator size, word wrap and the encoding of new files (Preferences > Editors > Internal editor).
+- What a double-click on a file does: open, copy or edit it (Preferences > Panels).
+- Preferences > Environment: confirmations for dragging files to the other panel, for closing FreeSCP with open sessions, for the separate shell
+  session and the summary after synchronizing; a beep when something that took long has finished.
+- Transfer queue: always shown, hidden when empty or always hidden; completed transfers can disappear after a while (Preferences > Transfer >
+  Background). Failed ones stay.
+- Remote directories you have no permission to enter can be left out of the panel (Preferences > Panels > Remote).
 
 ### Changed
 - The transfer settings you had are now the *Default* preset; files are transferred as before.

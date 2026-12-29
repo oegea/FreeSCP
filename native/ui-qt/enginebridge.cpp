@@ -1530,6 +1530,7 @@ std::vector<DirEntry> listRemoteDir(const std::string & utf8Path, std::string * 
           e.ownerName = ToU8(owner); e.groupName = ToU8(group);
           e.isLink = F->IsSymLink;
           if (e.isLink) e.linkTarget = ToU8(F->LinkTo);
+          e.inaccessible = e.isDir && F->IsInaccesibleDirectory;
         }
         result.push_back(e);
       }

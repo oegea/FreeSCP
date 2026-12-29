@@ -23,6 +23,8 @@ struct PrefPage
 
 PrefPage panelsPage(QDialog * dialog);
 PrefPage interfacePage();
+PrefPage remotePanelPage();
+PrefPage backgroundPage();
 PrefPage internalEditorPage(QDialog * dialog);
 void loadInterface(QSettings & s);           // gUi
 PrefPage loggingPage(QDialog * dialog);

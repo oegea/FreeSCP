@@ -1063,6 +1063,7 @@ private:
     {
       const engine::DirEntry & e = FAll[i];
       if (!e.isParent && !e.name.empty() && e.name[0] == '.' && !gShowHidden) { ++FHiddenCount; continue; }
+      if (e.inaccessible && !gUi.showInaccessible) { ++FHiddenCount; continue; }
       if (!e.isParent && !match[i]) { ++FFilteredCount; continue; }
       FEntries.push_back(e);
     }

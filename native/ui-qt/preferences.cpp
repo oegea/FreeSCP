@@ -27,6 +27,7 @@
 #include "secrets.h"
 #include "transferdialog.h"
 #include "uicommon.h"
+#include "uioptions.h"
 #include "updatecheck.h"
 
 //--- Preferences > Editors (WinSCP's editor list; externaleditor.h) ---------
@@ -177,16 +178,25 @@ bool show(Context & context)
   auto * cbWork = new QCheckBox("Automatically save &workspace when closing, and open it at startup"); cbWork->setObjectName("workspaceAuto");
   cbWork->setChecked(QSettings().value("workspace/auto", false).toBool());
   auto * confBox = new QGroupBox("Confirmations"); auto * confLay = new QVBoxLayout(confBox);
-  confLay->addWidget(cbTrf); confLay->addWidget(cbOvr); confLay->addWidget(cbDel); envLay->addWidget(confBox);
+  confLay->addWidget(cbTrf); confLay->addWidget(cbOvr); confLay->addWidget(cbDel);
+  auto confirm = [&](const char * text, const char * name, bool on) { auto * c = new QCheckBox(text); c->setObjectName(name); c->setChecked(on); confLay->addWidget(c); return c; };
+  auto * cbDrop = confirm("D&rag && drop operations", "confirmDrop", gUi.confirmDrop);
+  auto * cbClose = confirm("Closing sessions when exiting appli&cation", "confirmClosing", gUi.confirmClosing);
+  auto * cbShell = confirm("Opening separate &shell session", "confirmShell", QSettings().value("prefs/confirmCommandSession", true).toBool());
+  auto * cbSync = confirm("Sync&hronization summary", "syncSummary", gUi.syncSummary);
+  envLay->addWidget(confBox);
   auto * noteBox = new QGroupBox("Notifications"); auto * noteLay = new QVBoxLayout(noteBox);
   auto * cbNote = new QCheckBox("Show &notifications when background transfers finish"); cbNote->setObjectName("notifications"); cbNote->setChecked(gNotifications);
+  auto * cbBeep = new QCheckBox("&Beep when work finishes, if it lasted more than"); cbBeep->setObjectName("beep"); cbBeep->setChecked(gUi.beep);
+  auto * spBeep = new QSpinBox; spBeep->setObjectName("beepAfter"); spBeep->setRange(0, 999); spBeep->setValue(gUi.beepAfter); spBeep->setSuffix(" s"); spBeep->setEnabled(gUi.beep);
+  QObject::connect(cbBeep, &QCheckBox::toggled, spBeep, &QWidget::setEnabled);
+  auto * beepRow = new QHBoxLayout; beepRow->addWidget(cbBeep); beepRow->addWidget(spBeep); beepRow->addStretch(1); noteLay->addLayout(beepRow);
   noteLay->addWidget(cbNote); envLay->addWidget(noteBox);
   auto * workBox = new QGroupBox("Workspace"); auto * workLay = new QVBoxLayout(workBox); workLay->addWidget(cbWork); envLay->addWidget(workBox);
   envLay->addStretch(1);
   tabs->addPage(envTab, "Environment");
 
   // --- Transfer ---
-  auto * spinPar = new QSpinBox; spinPar->setRange(1, 9); spinPar->setValue(gParallelMax);
   auto xferStore = std::make_shared<presets::Store>(presets::store());
   tabs->addPage(presets::preferencesPage(&d, xferStore, context.here), "Transfer");
   const int transferPage = tabs->count() - 1;
@@ -362,13 +372,9 @@ bool show(Context & context)
   auto * upTab = new QWidget; auto * upLay = new QVBoxLayout(upTab);
   upLay->addWidget(cbUpd); upLay->addWidget(updHint); upLay->addStretch(1);
   tabs->addPage(upTab, "Updates");
-  auto * bgTab = new QWidget; auto * bgLay = new QVBoxLayout(bgTab);
-  auto * bgBox = new QGroupBox("Background transfers"); auto * bgRow = new QHBoxLayout(bgBox);
-  auto * bgLabel = new QLabel("&Maximal number of transfers at the same time:"); bgLabel->setBuddy(spinPar);
-  spinPar->setFixedWidth(70); bgRow->addWidget(bgLabel); bgRow->addStretch(1); bgRow->addWidget(spinPar); bgLay->addWidget(bgBox); bgLay->addStretch(1);
-  tabs->addPage(bgTab, "Background");
-  addPage(loggingPage(&d)); addPage(interfacePage()); addPage(internalEditorPage(&d));
-  tabs->arrange({ "Environment", "Environment/Interface", "Panels", "Editors", "Editors/Internal editor", "Transfer", "Transfer/Background", "Transfer/Endurance", "Security", "Logging", "Commands", "Updates" });
+  addPage(backgroundPage());
+  addPage(loggingPage(&d)); addPage(interfacePage()); addPage(internalEditorPage(&d)); addPage(remotePanelPage());
+  tabs->arrange({ "Environment", "Environment/Interface", "Panels", "Panels/Remote", "Editors", "Editors/Internal editor", "Transfer", "Transfer/Background", "Transfer/Endurance", "Security", "Logging", "Commands", "Updates" });
   tabs->setCurrentIndex(context.page == Page::Commands ? commandsPage : context.page == Page::Transfer ? transferPage : 0);
   { bool okIdx = false; const int forced = qEnvironmentVariable("WINSCP_PREFS_TAB").toInt(&okIdx);   // dev: render a given page
     if (okIdx && forced >= 0 && forced < tabs->count()) tabs->setCurrentIndex(forced); }
@@ -385,14 +391,17 @@ bool show(Context & context)
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   if (execDialog(d, "preferences") != QDialog::Accepted) return false;
   gConfirmDelete = cbDel->isChecked();
-  gConfirmOverwrite = cbOvr->isChecked(); gParallelMax = spinPar->value(); engine::setQueueLimit(gParallelMax);
+  gConfirmOverwrite = cbOvr->isChecked();
   updates::setEnabled(cbUpd->isChecked());
   QSettings s;
   s.setValue("ssh/agentSocket", agEdit->text().trimmed());
   engine::setAgentSocket(s8(agEdit->text().trimmed()));
-  s.setValue("prefs/confirmTransfer", cbTrf->isChecked());
+  s.setValue("prefs/confirmTransfer", cbTrf->isChecked()); s.setValue("prefs/confirmCommandSession", cbShell->isChecked());
+  gUi.confirmDrop = cbDrop->isChecked(); gUi.confirmClosing = cbClose->isChecked(); gUi.syncSummary = cbSync->isChecked(); gUi.beep = cbBeep->isChecked(); gUi.beepAfter = spBeep->value();
+  s.setValue("prefs/confirmDrop", gUi.confirmDrop); s.setValue("prefs/confirmClosing", gUi.confirmClosing); s.setValue("prefs/syncSummary", gUi.syncSummary);
+  s.setValue("prefs/beep", gUi.beep); s.setValue("prefs/beepAfter", gUi.beepAfter);
   s.setValue("prefs/confirmDelete", gConfirmDelete);
-  s.setValue("prefs/confirmOverwrite", gConfirmOverwrite); s.setValue("prefs/parallelMax", gParallelMax);
+  s.setValue("prefs/confirmOverwrite", gConfirmOverwrite);
   gNotifications = cbNote->isChecked(); s.setValue("prefs/notifications", gNotifications);
   s.setValue("workspace/auto", cbWork->isChecked());
   gEditors = *edItems; saveEditors(gEditors);

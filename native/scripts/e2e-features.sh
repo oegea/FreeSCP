@@ -3115,6 +3115,54 @@ if want prefs; then
   gui WINSCP_UITEST="$EF;editlook;editappend|señal;editsave"; chk "... and after a restart; the default encoding is what a plain text gets" "ghas ' 17 text=#102030 background=#fffff0 tab=3 wrap=1' && LC_ALL=C grep -q \$'se\\xf1al' $PL/t.txt"
   printf 'ma\xc3\xb1ana\n' > "$PL/t.txt"; gui WINSCP_UITEST="$EF;editinfo"; chk "... a file that is UTF-8 stays UTF-8" "ghas 'encoding=UTF-8 '"
   setprefs "editorTextColor=default;editorBackground=#101010" "$EF;editlook"; chk "a dark background alone: the text is light" "ghas 'text=#ffffff background=#101010'"
+
+  echo "== prefs: double-click, inaccessible directories, confirmations, beep, queue list"
+  sclean; R="$DATA/sshhome/e2e-prefs"; RB="$DATA/run"; C1="docker exec -u root freescp-e2e-sshd"
+  rm -rf "${R:?}" "$PD/to"; mkdir -p "$R" "$PD/to"; echo remote > "$R/r.txt"; head -c 3000000 /dev/urandom > "$R/slow.bin"
+  NV="nav|right|/config/e2e-prefs;nav|left|$PD/to"
+  gui $AC WINSCP_UITEST="$NV;dblclick|right|r.txt;editinfo"; chk "double-click edits, as before" "ghas 'editor. encoding=' && ! ghas '^.open'"
+  gui $AC WINSCP_DIALOG_SET="preferences.doubleClick=Open" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="$NV;prefs;dblclick|right|r.txt;editinfo"
+  chk "Open: at once" "ghas '^.open. /.*r.txt' && ghas 'editor. none'"
+  gui $AC WINSCP_UITEST="$NV;dblclick|right|r.txt"; chk "... and after a restart" "ghas '^.open. /.*r.txt'"
+  setprefs "doubleClick=Copy" ""
+  gui $AC WINSCP_DIALOG_SHOTS="$PD/shots" WINSCP_UITEST="$NV;dblclick|right|r.txt;waitidle"; chk "Copy: asks first (Cancel copies nothing)" "[ -s $PD/shots/copy.png ] && [ ! -e $PD/to/r.txt ]"
+  gui $AC WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="$NV;dblclick|right|r.txt;waitidle"; chk "... OK copies, the original stays" "cmp -s $PD/to/r.txt $R/r.txt"
+  setprefs "confirmDoubleClickCopy=0" ""; rm -f "$PD/to/r.txt" "$PD/shots/copy.png"
+  gui $AC WINSCP_DIALOG_SHOTS="$PD/shots" WINSCP_UITEST="$NV;dblclick|right|r.txt;waitidle"; chk "Copy without asking" "[ ! -e $PD/shots/copy.png ] && cmp -s $PD/to/r.txt $R/r.txt"
+
+  # (/root there is root's alone)
+  gui $AC WINSCP_UITEST="nav|right|/;print|right"; chk "directories that cannot be entered are shown, as before" "ghas ' root/' && ghas ' etc/'"
+  gui $AC WINSCP_DIALOG_SET="preferences.showInaccessible=0" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="nav|right|/;prefs;print|right;status|right"
+  chk "... or not: only that one is gone, and counted as hidden" "! ghas ' root/' && ghas ' etc/' && ghas ' home/' && ghas ' init' && ghas '1 hidden'"
+
+  sclean; DR="$NV;clearsel|right;select|right|r.txt;drop|right|left"; rm -f "$PD/to/r.txt"
+  gui $AC WINSCP_UITEST="$DR;waitidle"; chk "dropping on the other panel copies without a question, as before" "cmp -s $PD/to/r.txt $R/r.txt"
+  setprefs "confirmDrop=1" ""; rm -f "$PD/to/r.txt"
+  gui $AC WINSCP_UITEST="$DR;waitidle"; chk "Drag & drop operations confirmed: Cancel copies nothing" "[ $RC -eq 0 ] && [ ! -e $PD/to/r.txt ]"
+  gui $AC WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="$DR;waitidle"; chk "... OK copies" "cmp -s $PD/to/r.txt $R/r.txt"
+
+  gui $AC WINSCP_UITEST="closewindow"; chk "closing with a session open: no question, as before" "ghas 'closewindow. closed' && ! ghas 'Terminate'"
+  setprefs "confirmClosing=1" ""
+  gui $AC WINSCP_MESSAGE_CANCEL=1 WINSCP_UITEST="closewindow;mainstatus"; chk "confirmed: WinSCP's question, Cancel keeps everything" "ghas \"Terminate session 'winscp@127.0.0.1' and close application without saving a workspace?\" && ghas 'closewindow. stays' && ghas \"protocol='SFTP\""
+  gui $AC WINSCP_UITEST="connect|127.0.0.1:21:winscp:winscp123:ftp;closewindow"; chk "... with several" "ghas 'Terminate all sessions and close application without saving a workspace?' && ghas 'closewindow. closed'"
+  gui WINSCP_UITEST="closewindow"; chk "... none without a session" "! ghas Terminate && ghas 'closewindow. closed'"
+
+  SLOW="$NV;setxfer|speed=1000;clearsel|right;select|right|slow.bin;xfer|right|left;waitidle;wait|1500"
+  rm -f "$PD/to/slow.bin"; gui $AC WINSCP_UITEST="$SLOW"; chk "no beep, as before" "cmp -s $PD/to/slow.bin $R/slow.bin && ! ghas '^.beep'"
+  setprefs "beep=1;beepAfter=1" ""; rm -f "$PD/to/slow.bin"; gui $AC WINSCP_UITEST="$SLOW"; chk "a beep when a transfer of 3 s ends, for more than 1 s" "[ \$(grep -c '^.beep' $GO) = 1 ]"
+  setprefs "beep=1;beepAfter=60" ""; rm -f "$PD/to/slow.bin"; gui $AC WINSCP_UITEST="$SLOW"; chk "... not for more than 60 s" "cmp -s $PD/to/slow.bin $R/slow.bin && ! ghas '^.beep'"
+
+  sclean; QX="clearsel|right;select|right|r.txt;xfer|right|left;queueview;waitidle"
+  rm -f "$PD/to/r.txt"; gui $AC WINSCP_UITEST="$NV;queueview;$QX;wait|600;queueview;queue|clear;queueview"
+  chk "the queue list: shown when a transfer starts, keeps it, hidden when empty - as before" "[ \"\$(grep '^.queueview' $GO | tr '\\n' ' ')\" = '[queueview] hidden rows=0 [queueview] shown rows=1 [queueview] shown rows=1 [queueview] hidden rows=0 ' ]"
+  setprefs "queueShow=1;queueKeep=Never" "queueview"; chk "Show: at once, also when empty" "ghas '^.queueview. shown rows=0'"
+  rm -f "$PD/to/r.txt"; gui $AC WINSCP_UITEST="$NV;$QX;wait|600;queueview"; chk "Never: a completed transfer goes at once, the list stays" "[ \"\$(grep '^.queueview' $GO | tail -1)\" = '[queueview] shown rows=0' ] && cmp -s $PD/to/r.txt $R/r.txt"
+  setprefs "queueHide=1" ""; rm -f "$PD/to/r.txt"; gui $AC WINSCP_UITEST="$NV;$QX"; chk "Hide: not even while transfers run" "ghas '^.queueview. hidden' && ! ghas '^.queueview. shown' && cmp -s $PD/to/r.txt $R/r.txt"
+  chmod 000 "$R/r.txt"; setprefs "queueHideWhenEmpty=1" ""; $C1 chown root /config/e2e-prefs/r.txt; rm -f "$PD/to/r.txt"
+  gui $AC WINSCP_UITEST="$NV;$QX;wait|600;queueview;queueprint"; chk "a failed one stays, and with it the list" "[ \"\$(grep '^.queueview' $GO | tail -1)\" = '[queueview] shown rows=1' ] && ghas 'r.txt=failed'"
+  setprefs "queueKeep=15 seconds" ""; echo again > "$R/s.txt"
+  gui $AC WINSCP_UITEST="$NV;clearsel|right;select|right|s.txt;xfer|right|left;waitidle;wait|9000;queueview;wait|8000;queueview"; chk "15 seconds: there after 9, gone after 17" "[ \"\$(grep '^.queueview' $GO | tr '\\n' ' ')\" = '[queueview] shown rows=1 [queueview] hidden rows=0 ' ]"
+  $C1 rm -rf /config/e2e-prefs
   sclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 

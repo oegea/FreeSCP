@@ -63,6 +63,15 @@ void loadInterface(QSettings & s)
   u.editorTabSize = qBound(1, s.value("editor/tabSize", u.editorTabSize).toInt(), 99);
   u.editorWordWrap = s.value("editor/wordWrap", u.editorWordWrap).toBool();
   u.editorEncoding = qBound(0, s.value("editor/encoding", u.editorEncoding).toInt(), 1);
+  u.doubleClick = qBound(0, s.value("panels/doubleClick", u.doubleClick).toInt(), 2);
+  u.confirmDoubleClickCopy = s.value("panels/confirmDoubleClickCopy", u.confirmDoubleClickCopy).toBool();
+  u.showInaccessible = s.value("panels/showInaccessible", u.showInaccessible).toBool();
+  u.confirmClosing = s.value("prefs/confirmClosing", u.confirmClosing).toBool();
+  u.confirmDrop = s.value("prefs/confirmDrop", u.confirmDrop).toBool();
+  u.syncSummary = s.value("prefs/syncSummary", u.syncSummary).toBool();
+  u.beep = s.value("prefs/beep", u.beep).toBool(); u.beepAfter = qBound(0, s.value("prefs/beepAfter", u.beepAfter).toInt(), 999);
+  u.queueView = qBound(0, s.value("queue/view", u.queueView).toInt(), 2);
+  u.queueKeep = qBound(-1, s.value("queue/keepDone", u.queueKeep).toInt(), 86400);
   gUi = u;
   engine::setPanelSizeFormat(gUi.sizeFormat);
 }
@@ -134,7 +143,14 @@ PrefPage panelsPage(QDialog *)
   auto * bySize = new QCheckBox("Compare by &size (mark files whose sizes differ)"); bySize->setChecked(gCompareBySize);
   auto * hint = new QLabel("Files that exist in one panel only are always marked."); hint->setForegroundRole(QPalette::PlaceholderText);
   cmpLay->addWidget(byTime); cmpLay->addWidget(bySize); cmpLay->addWidget(hint);
-  lay->addWidget(common); lay->addWidget(font.box); lay->addWidget(cmp); lay->addStretch(1);
+  auto * dbl = new QGroupBox("Double-click"); auto * dl = new QGridLayout(dbl);
+  auto * action = new QComboBox; action->setObjectName("doubleClick"); action->addItems({ "Open", "Copy", "Edit" }); action->setCurrentIndex(gUi.doubleClick);
+  auto * actionLabel = new QLabel("&Operation to perform on double-click:"); actionLabel->setBuddy(action);
+  auto * ask = new QCheckBox("&Confirm copy on double-click operation"); ask->setObjectName("confirmDoubleClickCopy"); ask->setChecked(gUi.confirmDoubleClickCopy);
+  dl->addWidget(actionLabel, 0, 0); dl->addWidget(action, 0, 1); dl->addWidget(ask, 1, 0, 1, 2); dl->setColumnStretch(0, 1);
+  auto sync = [=] { ask->setEnabled(action->currentIndex() == UiOptions::DoubleClickCopy); };
+  sync(); QObject::connect(action, &QComboBox::currentIndexChanged, page, sync);
+  lay->addWidget(common); lay->addWidget(dbl); lay->addWidget(font.box); lay->addWidget(cmp); lay->addStretch(1);
   PrefPage p; p.name = "Panels"; p.widget = page;
   p.apply = [=](QSettings & s) {
     gShowHidden = hidden->isChecked(); gAltColors = alt->isChecked(); gCompareByTime = byTime->isChecked(); gCompareBySize = bySize->isChecked();
@@ -143,6 +159,45 @@ PrefPage panelsPage(QDialog *)
     gUi.sizeFormat = size->currentIndex(); gUi.panelFontName = font.family(); gUi.panelFontSize = font.size->value();
     s.setValue("panels/sizeFormat", gUi.sizeFormat); s.setValue("panels/fontName", gUi.panelFontName); s.setValue("panels/fontSize", gUi.panelFontSize);
     engine::setPanelSizeFormat(gUi.sizeFormat);
+    gUi.doubleClick = action->currentIndex(); gUi.confirmDoubleClickCopy = ask->isChecked();
+    s.setValue("panels/doubleClick", gUi.doubleClick); s.setValue("panels/confirmDoubleClickCopy", gUi.confirmDoubleClickCopy);
+  };
+  return p;
+}
+
+PrefPage remotePanelPage()
+{
+  auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
+  auto * box = new QGroupBox("Remote panel"); auto * v = new QVBoxLayout(box);
+  auto * show = new QCheckBox("Show in&accessible directories"); show->setObjectName("showInaccessible"); show->setChecked(gUi.showInaccessible);
+  v->addWidget(show); lay->addWidget(box); lay->addStretch(1);
+  PrefPage p; p.name = "Remote"; p.widget = page;
+  p.apply = [=](QSettings & s) { gUi.showInaccessible = show->isChecked(); s.setValue("panels/showInaccessible", gUi.showInaccessible); };
+  return p;
+}
+
+PrefPage backgroundPage()
+{
+  auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
+  auto * box = new QGroupBox("Background transfers"); auto * g = new QGridLayout(box);
+  auto * limit = new QSpinBox; limit->setObjectName("transferLimit"); limit->setRange(1, 9); limit->setValue(gParallelMax);
+  auto * limitLabel = new QLabel("&Maximal number of transfers at the same time:"); limitLabel->setBuddy(limit);
+  static const int kKeep[] = { 0, 15, 60, 15 * 60, 60 * 60, -1 };
+  auto * keep = new QComboBox; keep->setObjectName("queueKeep"); keep->addItems({ "Never", "15 seconds", "1 minute", "15 minutes", "1 hour", "Forever" });
+  keep->setCurrentIndex(5); for (int i = 0; i < 6; ++i) if (kKeep[i] == gUi.queueKeep) keep->setCurrentIndex(i);
+  auto * keepLabel = new QLabel("Display &completed transfers in queue for:"); keepLabel->setBuddy(keep);
+  auto * keepHint = new QLabel("Failed ones stay until they are deleted from the queue."); keepHint->setForegroundRole(QPalette::PlaceholderText);
+  g->addWidget(limitLabel, 0, 0); g->addWidget(limit, 0, 1); g->addWidget(keepLabel, 1, 0); g->addWidget(keep, 1, 1); g->addWidget(keepHint, 2, 0, 1, 2); g->setColumnStretch(0, 1);
+  auto * view = new QGroupBox("Queue list"); auto * v = new QVBoxLayout(view);
+  QRadioButton * r[] = { new QRadioButton("&Show"), new QRadioButton("Hide &when empty"), new QRadioButton("&Hide") };
+  const char * const names[] = { "queueShow", "queueHideWhenEmpty", "queueHide" };
+  for (int i = 0; i < 3; ++i) { r[i]->setObjectName(names[i]); r[i]->setChecked(i == gUi.queueView); v->addWidget(r[i]); }
+  lay->addWidget(box); lay->addWidget(view); lay->addStretch(1);
+  PrefPage p; p.name = "Background"; p.widget = page;
+  p.apply = [=, show = r[0], hide = r[2]](QSettings & s) {
+    gParallelMax = limit->value(); s.setValue("prefs/parallelMax", gParallelMax); engine::setQueueLimit(gParallelMax);
+    gUi.queueKeep = kKeep[keep->currentIndex()]; s.setValue("queue/keepDone", gUi.queueKeep);
+    gUi.queueView = show->isChecked() ? UiOptions::QueueShow : hide->isChecked() ? UiOptions::QueueHide : UiOptions::QueueHideWhenEmpty; s.setValue("queue/view", gUi.queueView);
   };
   return p;
 }

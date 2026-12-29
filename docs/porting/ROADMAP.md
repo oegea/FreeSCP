@@ -82,8 +82,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ⬜ **Advanced Site Settings**: recycle bin, encryption, SFTP, shell, key exchange, bugs; IPv4 / IPv6; time zone; "Remember last used
   directory", synchronized browsing per site, directory cache and symbolic link options; keyboard-interactive options, certificate, agent
   forwarding, GSSAPI; proxy: Telnet / local command, localhost, DNS at the proxy; local tunnel port.
-- 🟡 **Preferences**: search box, logging, theme, fonts, size format and internal editor are there (2026-12-29). Not there: window, languages, file colors, drag & drop, network, integration,
-  storage; more confirmations, "beep when work finishes", double-click operation, queue options.
+- 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep and queue list are there (2026-12-29). Not there: window, languages, file colors, drag & drop, network, integration,
+  storage. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
   directories. Not there: *Generate Code...*, the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
 - ⬜ **Synchronize**: selected files only, move detection, commands and size calculation in the checklist.
