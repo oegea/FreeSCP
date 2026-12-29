@@ -152,7 +152,7 @@ void load()
   gEndurance.reopenTimeout = gReopenTimeoutMs;
   engine::setEndurance(gEndurance);
   gEditors = loadEditors();
-  loadLogging(s);
+  loadLogging(s); loadInterface(s);
 }
 
 bool show(Context & context)
@@ -161,9 +161,12 @@ bool show(Context & context)
   auto * outer = new QVBoxLayout(&d);
   auto * tabs = new NavPages; outer->addWidget(tabs, 1);
 
+  // the pages of prefpages.cpp, and their places
+  QList<PrefPage> pages; QList<int> places;
+  auto addPage = [&](const PrefPage & p) { places << tabs->count(); pages << p; tabs->addPage(p.widget, p.name); };
+
   // --- Environment ---
   auto * envTab = new QWidget; auto * envLay = new QVBoxLayout(envTab);
-  auto * cbHidden = new QCheckBox("Show hidden files"); cbHidden->setChecked(gShowHidden);
   auto * cbTrf = new QCheckBox("&Transferring of files"); cbTrf->setObjectName("confirmTransfer"); cbTrf->setChecked(QSettings().value("prefs/confirmTransfer", true).toBool());
   auto * cbOvr = new QCheckBox("&Overwriting of files"); cbOvr->setChecked(gConfirmOverwrite);
   auto * cbDel = new QCheckBox("&Deleting of files (recommended)"); cbDel->setChecked(gConfirmDelete);
@@ -232,20 +235,7 @@ bool show(Context & context)
   enLay->addWidget(enBox); enLay->addStretch(1);
   tabs->addPage(enTab, "Endurance");
 
-  // --- Panels ---
-  auto * pnTab = new QWidget; auto * pnLay = new QVBoxLayout(pnTab);
-  auto * cbAlt = new QCheckBox("Alternating row colors"); cbAlt->setChecked(gAltColors);
-  auto * cmpBox = new QGroupBox("Compare directories");
-  auto * cmpLay = new QVBoxLayout(cmpBox);
-  auto * cbCmpTime = new QCheckBox("Compare by &time (mark the newer file)"); cbCmpTime->setChecked(gCompareByTime);
-  auto * cbCmpSize = new QCheckBox("Compare by &size (mark files whose sizes differ)"); cbCmpSize->setChecked(gCompareBySize);
-  auto * cmpHint = new QLabel("Files that exist in one panel only are always marked.");
-  cmpHint->setStyleSheet("color: gray;");
-  cmpLay->addWidget(cbCmpTime); cmpLay->addWidget(cbCmpSize); cmpLay->addWidget(cmpHint);
-  auto * comBox = new QGroupBox("Common"); auto * comLay = new QVBoxLayout(comBox);
-  comLay->addWidget(cbHidden); comLay->addWidget(cbAlt);
-  pnLay->addWidget(comBox); pnLay->addWidget(cmpBox); pnLay->addStretch(1);
-  tabs->addPage(pnTab, "Panels");
+  addPage(panelsPage(&d));
 
   // --- Editors: WinSCP's editor list ---
   auto * edTab = new QWidget; auto * edLay = new QVBoxLayout(edTab);
@@ -377,10 +367,8 @@ bool show(Context & context)
   auto * bgLabel = new QLabel("&Maximal number of transfers at the same time:"); bgLabel->setBuddy(spinPar);
   spinPar->setFixedWidth(70); bgRow->addWidget(bgLabel); bgRow->addStretch(1); bgRow->addWidget(spinPar); bgLay->addWidget(bgBox); bgLay->addStretch(1);
   tabs->addPage(bgTab, "Background");
-  // the pages of prefpages.cpp
-  QList<PrefPage> pages { loggingPage(&d) };
-  for (const PrefPage & p : pages) tabs->addPage(p.widget, p.name);
-  tabs->arrange({ "Environment", "Panels", "Editors", "Transfer", "Transfer/Background", "Transfer/Endurance", "Security", "Logging", "Commands", "Updates" });
+  addPage(loggingPage(&d)); addPage(interfacePage()); addPage(internalEditorPage(&d));
+  tabs->arrange({ "Environment", "Environment/Interface", "Panels", "Editors", "Editors/Internal editor", "Transfer", "Transfer/Background", "Transfer/Endurance", "Security", "Logging", "Commands", "Updates" });
   tabs->setCurrentIndex(context.page == Page::Commands ? commandsPage : context.page == Page::Transfer ? transferPage : 0);
   { bool okIdx = false; const int forced = qEnvironmentVariable("WINSCP_PREFS_TAB").toInt(&okIdx);   // dev: render a given page
     if (okIdx && forced >= 0 && forced < tabs->count()) tabs->setCurrentIndex(forced); }
@@ -391,24 +379,22 @@ bool show(Context & context)
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
     for (int i = 0; i < pages.size(); ++i)
       if (const QString problem = pages[i].check ? pages[i].check() : QString(); !problem.isEmpty())
-      { tabs->setCurrentIndex(tabs->count() - (int)pages.size() + i); appMessage(&d, "Preferences", problem); return; }
+      { tabs->setCurrentIndex(places[i]); appMessage(&d, "Preferences", problem); return; }
     d.accept();
   });
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   if (execDialog(d, "preferences") != QDialog::Accepted) return false;
-  gShowHidden = cbHidden->isChecked(); gConfirmDelete = cbDel->isChecked();
-  gConfirmOverwrite = cbOvr->isChecked(); gParallelMax = spinPar->value(); engine::setQueueLimit(gParallelMax); gAltColors = cbAlt->isChecked();
-  gCompareByTime = cbCmpTime->isChecked(); gCompareBySize = cbCmpSize->isChecked();
+  gConfirmDelete = cbDel->isChecked();
+  gConfirmOverwrite = cbOvr->isChecked(); gParallelMax = spinPar->value(); engine::setQueueLimit(gParallelMax);
   updates::setEnabled(cbUpd->isChecked());
   QSettings s;
   s.setValue("ssh/agentSocket", agEdit->text().trimmed());
   engine::setAgentSocket(s8(agEdit->text().trimmed()));
   s.setValue("prefs/confirmTransfer", cbTrf->isChecked());
-  s.setValue("prefs/showHidden", gShowHidden); s.setValue("prefs/confirmDelete", gConfirmDelete);
+  s.setValue("prefs/confirmDelete", gConfirmDelete);
   s.setValue("prefs/confirmOverwrite", gConfirmOverwrite); s.setValue("prefs/parallelMax", gParallelMax);
   gNotifications = cbNote->isChecked(); s.setValue("prefs/notifications", gNotifications);
-  s.setValue("prefs/altColors", gAltColors); s.setValue("workspace/auto", cbWork->isChecked());
-  s.setValue("prefs/compareByTime", gCompareByTime); s.setValue("prefs/compareBySize", gCompareBySize);
+  s.setValue("workspace/auto", cbWork->isChecked());
   gEditors = *edItems; saveEditors(gEditors);
   *context.commands = *ccItems; customcommands::save(*context.commands);
   gEndurance.reopenAuto = cbXfer->isChecked() ? spXfer->value() * 1000 : 0;

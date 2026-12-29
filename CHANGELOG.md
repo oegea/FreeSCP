@@ -27,6 +27,10 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - **Session log** (Preferences > Logging): to a file of your choice with WinSCP's patterns (`!S`, `!Y`, `!T`...), in four levels, append or
   overwrite, with a maximal size and number of files; and an XML log of what is changed on the servers. Only you can read the files, and
   passwords are not in them unless you ask for it. If a log cannot be written, FreeSCP says so and the session goes on.
+- **Light or dark theme** whatever the system uses (Preferences > Environment > Interface); also on Linux desktops that have no such setting.
+- Panels: a font of your choice, and file sizes in bytes, kilobytes or a short format (Preferences > Panels).
+- Internal editor: font, colors, tabulator size, word wrap and the encoding of new files (Preferences > Editors > Internal editor).
+
 ### Changed
 - The transfer settings you had are now the *Default* preset; files are transferred as before.
 - *Transfer settings...* in those dialogs is for that one transfer. To keep it: *Set as Default* or *Save as Preset...* in its list.

@@ -21,6 +21,10 @@ struct PrefPage
   std::function<void(QSettings &)> apply;    // OK: takes effect and is stored
 };
 
+PrefPage panelsPage(QDialog * dialog);
+PrefPage interfacePage();
+PrefPage internalEditorPage(QDialog * dialog);
+void loadInterface(QSettings & s);           // gUi
 PrefPage loggingPage(QDialog * dialog);
 void loadLogging(QSettings & s);
 

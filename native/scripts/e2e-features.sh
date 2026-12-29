@@ -3084,6 +3084,37 @@ if want prefs; then
   gui WINSCP_UITEST="savesite|e2e-log/x y|127.0.0.1:2223:winscp:winscp123|proxy-s3cret|tunnel-s3cret;master|set|M4ster-s3cret;connectsite|e2e-log/x y;mainstatus"
   chk "a saved site with a master password: neither is in a log" "ghas \"protocol='SFTP\" && $LS $LD/m winscp123 M4ster-s3cret proxy-s3cret tunnel-s3cret && $LS $FREESCP_LOG_DIR/freescp.log winscp123 M4ster-s3cret"
   chk "!S is the site's name" "[ -s \"$LD/m/e2e-log-x-y.log\" ]"
+
+  echo "== prefs: interface, panel font, sizes, internal editor"
+  sclean; PL="$PD/files"; mkdir -p "$PL"; head -c 1234567 /dev/zero > "$PL/a.bin"; head -c 999 /dev/zero > "$PL/b.bin"; printf 'x' > "$PL/c.bin"; printf 'one\ttwo\n' > "$PL/t.txt"
+  gui WINSCP_UITEST="look"; chk "the default theme is the system's, as before" "ghas '^.look. window=light'"
+  setprefs "theme=Dark" "look;nav|left|$PL;print|left"; chk "Dark: at once" "ghas '^.look. window=dark text=light'"
+  gui WINSCP_UITEST="look"; chk "... and after a restart" "ghas '^.look. window=dark text=light'"
+  gui WINSCP_DIALOG_SET="preferences.theme=Light" WINSCP_UITEST="prefs;look"; chk "Cancel leaves it" "ghas '^.look. window=dark'"
+  setprefs "theme=Light" look; chk "Light: at once" "ghas '^.look. window=light text=dark'"
+  setprefs "theme=Automatic" look; chk "Automatic: the system's again" "ghas '^.look. window=light'"
+  sizes() { sed -n '/^\[panel left/,/^\[/p' "$GO" | grep -E '[abc]\.bin' | awk -F' \\| ' '{print $2}' | tr '\n' ';'; }
+  gui WINSCP_UITEST="nav|left|$PL;print|left"; chk "sizes in kilobytes, as before" "[ \"\$(sizes)\" = '1,206 KB;1 KB;1 KB;' ]"
+  gui WINSCP_DIALOG_SET="preferences.sizeFormat=Bytes" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="nav|left|$PL;prefs;print|left"; chk "in bytes, at once" "[ \"\$(sizes)\" = '1,234,567;999;1;' ]"
+  gui WINSCP_UITEST="nav|left|$PL;print|left"; chk "... and after a restart" "[ \"\$(sizes)\" = '1,234,567;999;1;' ]"
+  setprefs "sizeFormat=Short format" "nav|left|$PL;print|left"; chk "short" "[ \"\$(sizes)\" = '1.17 MB;999 B;1 B;' ]"
+  setprefs "sizeFormat=Kilobytes" ""
+  gui WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="look;prefs"; ROW0=$(sed -n 's/^\[look\].*row=//p' "$GO")
+  FONT="$(sed -n 's/^\[field\] preferences.panelFont=<\([^>]*\)> items=<\(.*\)>$/\1|\2/p' "$GO" | awk -F'|' '{ for (i = 2; i <= NF; i++) if ($i != $1 && $i !~ /[^A-Za-z ]/) { print $i; exit } }')"
+  if [ -z "$FONT" ]; then skip "panel font: this machine has one font only"; else
+    gui WINSCP_DIALOG_SET="preferences.panelFontOwn=1;preferences.panelFont=$FONT;preferences.panelFontSize=22" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="nav|left|$PL;select|left|b.bin;prefs;look;print|left"
+    chk "a panel font of one's own ($FONT, 22): at once, with higher rows; the selection stays" "ghas \"^.look. .*font=$FONT 22 \" && [ \$(sed -n 's/^\\[look\\].*row=//p' $GO) -gt $ROW0 ] && ghas '^  . b.bin' && ghas '^  \\* *b.bin'"
+    gui WINSCP_UITEST=look; chk "... and after a restart" "ghas \"^.look. .*font=$FONT 22 \""
+    setprefs "panelFontOwn=0" look; chk "... and back" "[ \"\$(sed -n 's/^\\[look\\].*row=//p' $GO)\" = '$ROW0' ]"
+  fi
+  EF="nav|left|$PL;focus|left|t.txt;activate|left;edit|left|t.txt"
+  gui WINSCP_UITEST="$EF;editlook;editinfo"; chk "the editor as before: tabulators of 8, no wrapping, UTF-8" "ghas 'tab=8 wrap=0' && ghas 'encoding=UTF-8 '"
+  gui WINSCP_DIALOG_SET="preferences.editorWrap=1;preferences.editorTabSize=3;preferences.editorTextColor=#102030;preferences.editorBackground=#fffff0;preferences.editorEncoding=1;preferences.editorFontOwn=1;preferences.editorFontSize=17" \
+    WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="$EF;prefs;editlook"
+  chk "font, colors, tabulators, wrapping: at once in an open editor" "ghas ' 17 text=#102030 background=#fffff0 tab=3 wrap=1'"
+  gui WINSCP_UITEST="$EF;editlook;editappend|señal;editsave"; chk "... and after a restart; the default encoding is what a plain text gets" "ghas ' 17 text=#102030 background=#fffff0 tab=3 wrap=1' && LC_ALL=C grep -q \$'se\\xf1al' $PL/t.txt"
+  printf 'ma\xc3\xb1ana\n' > "$PL/t.txt"; gui WINSCP_UITEST="$EF;editinfo"; chk "... a file that is UTF-8 stays UTF-8" "ghas 'encoding=UTF-8 '"
+  setprefs "editorTextColor=default;editorBackground=#101010" "$EF;editlook"; chk "a dark background alone: the text is light" "ghas 'text=#ffffff background=#101010'"
   sclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 

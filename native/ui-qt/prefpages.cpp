@@ -9,9 +9,12 @@
 #include <QCoreApplication>
 #include <QDialog>
 #include <QFileDialog>
+#include <QFontComboBox>
+#include <QFontInfo>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -21,8 +24,12 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include "colorbutton.h"
+#include "editor.h"
+#include "filepanel.h"
 #include "preferences.h"
 #include "uicommon.h"
+#include "uioptions.h"
 
 namespace preferences {
 
@@ -42,6 +49,130 @@ QString sizeText(qint64 bytes)
   for (const auto & u : { std::make_pair(30, "G"), std::make_pair(20, "M"), std::make_pair(10, "K") })
     if (bytes > 0 && bytes % (Q_INT64_C(1) << u.first) == 0) return QString::number(bytes >> u.first) + u.second;
   return QString::number(bytes);
+}
+
+//--- Interface, Panels, Internal editor ---------------------------------------
+void loadInterface(QSettings & s)
+{
+  UiOptions u;
+  u.theme = qBound(0, s.value("interface/theme", u.theme).toInt(), 2);
+  u.sizeFormat = qBound(0, s.value("panels/sizeFormat", u.sizeFormat).toInt(), 2);
+  u.panelFontName = s.value("panels/fontName").toString(); u.panelFontSize = qBound(4, s.value("panels/fontSize", 12).toInt(), 72);
+  u.editorFontName = s.value("editor/fontName").toString(); u.editorFontSize = qBound(4, s.value("editor/fontSize", 12).toInt(), 96);
+  u.editorTextColor = qBound(-1, s.value("editor/textColor", -1).toInt(), 0xFFFFFF); u.editorBackground = qBound(-1, s.value("editor/background", -1).toInt(), 0xFFFFFF);
+  u.editorTabSize = qBound(1, s.value("editor/tabSize", u.editorTabSize).toInt(), 99);
+  u.editorWordWrap = s.value("editor/wordWrap", u.editorWordWrap).toBool();
+  u.editorEncoding = qBound(0, s.value("editor/encoding", u.editorEncoding).toInt(), 1);
+  gUi = u;
+  engine::setPanelSizeFormat(gUi.sizeFormat);
+}
+
+namespace {
+// "Use custom font": which one and how large, with an example of it.
+struct FontChoice
+{
+  QGroupBox * box; QCheckBox * own; QFontComboBox * name; QSpinBox * size;
+  FontChoice(const QString & title, const QString & object, const QString & current, int currentSize, const QFont & standard)
+  {
+    box = new QGroupBox(title); auto * v = new QVBoxLayout(box);
+    own = new QCheckBox("&Use custom font"); own->setObjectName(object + "Own"); own->setChecked(!current.isEmpty());
+    name = new QFontComboBox; name->setObjectName(object); name->setEditable(false); name->setMaximumWidth(280);
+    size = new QSpinBox; size->setObjectName(object + "Size"); size->setRange(4, 72); size->setSuffix(" pt");
+    const QFont f = current.isEmpty() ? standard : QFont(current);
+    // (the system's own font is not in the list on macOS: one that looks like it)
+    const bool fixed = QFontInfo(standard).fixedPitch();
+    for (const QString & n : { QFontInfo(f).family(), QString(fixed ? "Menlo" : "Helvetica Neue"), QString(fixed ? "DejaVu Sans Mono" : "DejaVu Sans"), QString(fixed ? "Courier New" : "Arial") })
+      if (const int i = name->findText(n, Qt::MatchFixedString); i >= 0) { name->setCurrentIndex(i); break; }
+    size->setValue(current.isEmpty() ? QFontInfo(standard).pointSize() : currentSize);
+    auto * example = new QLabel("AaBbCc 123  index.html"); example->setMargin(6); example->setAutoFillBackground(true); example->setBackgroundRole(QPalette::Base); example->setForegroundRole(QPalette::Text);
+    auto * row = new QHBoxLayout; row->addWidget(name, 1); row->addWidget(size); row->addStretch(1);
+    v->addWidget(own); v->addLayout(row); v->addWidget(example);
+    // (not through `this`: the controls live longer than this structure)
+    auto show = [o = own, n = name, z = size, standard, example] {
+      n->setEnabled(o->isChecked()); z->setEnabled(o->isChecked());
+      QFont e = standard; if (o->isChecked()) { e = QFont(n->currentFont().family()); e.setPointSize(z->value()); }
+      example->setFont(e);
+    };
+    show();
+    QObject::connect(own, &QCheckBox::toggled, box, show); QObject::connect(name, &QFontComboBox::currentFontChanged, box, show); QObject::connect(size, &QSpinBox::valueChanged, box, show);
+  }
+  QString family() const { return own->isChecked() ? name->currentFont().family() : QString(); }
+};
+} // namespace
+
+PrefPage interfacePage()
+{
+  auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
+  auto * box = new QGroupBox("Theme"); auto * row = new QHBoxLayout(box);
+  auto * combo = new QComboBox; combo->setObjectName("theme"); combo->addItems({ "Automatic", "Light", "Dark" }); combo->setCurrentIndex(gUi.theme);
+  auto * label = new QLabel("Interface &theme:"); label->setBuddy(combo);
+  row->addWidget(label); row->addStretch(1); row->addWidget(combo);
+  lay->addWidget(box); lay->addStretch(1);
+  PrefPage p; p.name = "Interface"; p.widget = page;
+  p.apply = [=](QSettings & s) {
+    s.setValue("interface/theme", combo->currentIndex());
+    if (combo->currentIndex() == gUi.theme) return;
+    gUi.theme = combo->currentIndex(); theme::apply(gUi.theme);
+  };
+  return p;
+}
+
+PrefPage panelsPage(QDialog *)
+{
+  auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
+  auto * common = new QGroupBox("Common"); auto * cl = new QVBoxLayout(common);
+  auto * hidden = new QCheckBox("&Show hidden files (" + QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_H).toString(QKeySequence::NativeText) + ")"); hidden->setObjectName("showHidden"); hidden->setChecked(gShowHidden);
+  auto * alt = new QCheckBox("Alternating row colors"); alt->setObjectName("altColors"); alt->setChecked(gAltColors);
+  auto * size = new QComboBox; size->setObjectName("sizeFormat"); size->addItems({ "Bytes", "Kilobytes", "Short format" }); size->setCurrentIndex(gUi.sizeFormat);
+  auto * sizeLabel = new QLabel("Show file si&zes in:"); sizeLabel->setBuddy(size);
+  auto * sizeRow = new QHBoxLayout; sizeRow->addWidget(sizeLabel); sizeRow->addStretch(1); sizeRow->addWidget(size);
+  cl->addWidget(hidden); cl->addWidget(alt); cl->addLayout(sizeRow);
+  auto standard = [] { const QString own = gUi.panelFontName; gUi.panelFontName.clear(); const QFont f = denseFont(QApplication::font("QTableView")); gUi.panelFontName = own; return f; };
+  const FontChoice font("Panel font", "panelFont", gUi.panelFontName, gUi.panelFontSize, standard());
+  auto * cmp = new QGroupBox("Compare directory criteria"); auto * cmpLay = new QVBoxLayout(cmp);
+  auto * byTime = new QCheckBox("Compare by &time (mark the newer file)"); byTime->setChecked(gCompareByTime);
+  auto * bySize = new QCheckBox("Compare by &size (mark files whose sizes differ)"); bySize->setChecked(gCompareBySize);
+  auto * hint = new QLabel("Files that exist in one panel only are always marked."); hint->setForegroundRole(QPalette::PlaceholderText);
+  cmpLay->addWidget(byTime); cmpLay->addWidget(bySize); cmpLay->addWidget(hint);
+  lay->addWidget(common); lay->addWidget(font.box); lay->addWidget(cmp); lay->addStretch(1);
+  PrefPage p; p.name = "Panels"; p.widget = page;
+  p.apply = [=](QSettings & s) {
+    gShowHidden = hidden->isChecked(); gAltColors = alt->isChecked(); gCompareByTime = byTime->isChecked(); gCompareBySize = bySize->isChecked();
+    s.setValue("prefs/showHidden", gShowHidden); s.setValue("prefs/altColors", gAltColors);
+    s.setValue("prefs/compareByTime", gCompareByTime); s.setValue("prefs/compareBySize", gCompareBySize);
+    gUi.sizeFormat = size->currentIndex(); gUi.panelFontName = font.family(); gUi.panelFontSize = font.size->value();
+    s.setValue("panels/sizeFormat", gUi.sizeFormat); s.setValue("panels/fontName", gUi.panelFontName); s.setValue("panels/fontSize", gUi.panelFontSize);
+    engine::setPanelSizeFormat(gUi.sizeFormat);
+  };
+  return p;
+}
+
+PrefPage internalEditorPage(QDialog * dialog)
+{
+  auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
+  auto * box = new QGroupBox("Display"); auto * g = new QGridLayout(box);
+  auto * wrap = new QCheckBox("&Wrap long lines"); wrap->setObjectName("editorWrap"); wrap->setChecked(gUi.editorWordWrap);
+  auto * tab = new QSpinBox; tab->setObjectName("editorTabSize"); tab->setRange(1, 99); tab->setValue(gUi.editorTabSize);
+  auto * tabLabel = new QLabel("&Tabulator size:"); tabLabel->setBuddy(tab);
+  auto * enc = new QComboBox; enc->setObjectName("editorEncoding"); enc->addItems({ "UTF-8", "ISO-8859-1" }); enc->setCurrentIndex(gUi.editorEncoding);
+  auto * encLabel = new QLabel("Default en&coding:"); encLabel->setBuddy(enc);
+  auto * encHint = new QLabel("The encoding of a file is recognized. This one is for files that have nothing but ASCII characters, or are new."); encHint->setWordWrap(true); encHint->setForegroundRole(QPalette::PlaceholderText);
+  g->addWidget(wrap, 0, 0, 1, 2); g->addWidget(tabLabel, 1, 0); g->addWidget(tab, 1, 1); g->addWidget(encLabel, 2, 0); g->addWidget(enc, 2, 1); g->addWidget(encHint, 3, 0, 1, 2); g->setColumnStretch(0, 1);
+  const FontChoice font("Font", "editorFont", gUi.editorFontName, gUi.editorFontSize, defaultEditorFont());
+  auto * text = new ColorButton("Text color", gUi.editorTextColor, true, dialog); text->setObjectName("editorTextColor");
+  auto * back = new ColorButton("Background color", gUi.editorBackground, true, dialog); back->setObjectName("editorBackground");
+  auto * colors = new QHBoxLayout; colors->addWidget(text); colors->addWidget(back); colors->addStretch(1);
+  static_cast<QVBoxLayout *>(font.box->layout())->addLayout(colors);
+  lay->addWidget(box); lay->addWidget(font.box); lay->addStretch(1);
+  PrefPage p; p.name = "Internal editor"; p.widget = page;
+  p.apply = [=](QSettings & s) {
+    gUi.editorWordWrap = wrap->isChecked(); gUi.editorTabSize = tab->value(); gUi.editorEncoding = enc->currentIndex();
+    gUi.editorFontName = font.family(); gUi.editorFontSize = font.size->value(); gUi.editorTextColor = text->color(); gUi.editorBackground = back->color();
+    s.setValue("editor/wordWrap", gUi.editorWordWrap); s.setValue("editor/tabSize", gUi.editorTabSize); s.setValue("editor/encoding", gUi.editorEncoding);
+    s.setValue("editor/fontName", gUi.editorFontName); s.setValue("editor/fontSize", gUi.editorFontSize); s.setValue("editor/textColor", gUi.editorTextColor); s.setValue("editor/background", gUi.editorBackground);
+    for (QWidget * w : QApplication::topLevelWidgets()) if (auto * e = dynamic_cast<EditorWindow *>(w)) e->applyOptions();
+  };
+  return p;
 }
 
 //--- Logging ---------------------------------------------------------------

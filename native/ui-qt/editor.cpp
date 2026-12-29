@@ -13,6 +13,7 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSettings>
 #include <QStatusBar>
 #include <QStringConverter>
 #include <QTextBlock>
@@ -24,6 +25,7 @@
 
 #include "icons.h"
 #include "uicommon.h"
+#include "uioptions.h"
 
 using editorlogic::Encoding;
 using editorlogic::Eol;
@@ -42,9 +44,6 @@ EditorWindow::EditorWindow(QWidget * parent, const QString & title) : QMainWindo
   auto * lay = new QVBoxLayout(central);
   lay->setContentsMargins(0, 0, 0, 0); lay->setSpacing(0);
   FEdit = new QPlainTextEdit;
-  FEdit->setLineWrapMode(QPlainTextEdit::NoWrap);
-  { QFont f = QFontDatabase::systemFont(QFontDatabase::FixedFont); if (f.pointSizeF() < 11) f.setPointSizeF(11); FEdit->setFont(f); }
-  FEdit->setTabStopDistance(8 * FEdit->fontMetrics().horizontalAdvance(' '));
   FEdit->setFrameShape(QFrame::NoFrame);
   lay->addWidget(FEdit, 1);
 
@@ -129,7 +128,12 @@ EditorWindow::EditorWindow(QWidget * parent, const QString & title) : QMainWindo
   tb->addSeparator();
   QAction * wrap = tb->addAction(appIcon("wrap"), "Word Wrap"); wrap->setCheckable(true);
   wrap->setToolTip("Word wrap"); wrap->setPriority(QAction::LowPriority);     // no shortcut: Ctrl/Cmd+W closes windows
-  connect(wrap, &QAction::toggled, this, [this](bool w) { FEdit->setLineWrapMode(w ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap); });
+  connect(wrap, &QAction::toggled, this, [this](bool w) {
+    FEdit->setLineWrapMode(w ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
+    if (w != gUi.editorWordWrap) { gUi.editorWordWrap = w; QSettings().setValue("editor/wordWrap", w); }     // as in WinSCP: for the next one, too
+  });
+  FWrap = wrap;
+  applyOptions();
   auto * esc = new QAction(this); esc->setShortcut(Qt::Key_Escape);
   connect(esc, &QAction::triggered, this, [this] { if (FFindBar->isVisible()) { FFindBar->hide(); FEdit->setFocus(); } });
   addAction(esc);
@@ -143,10 +147,42 @@ EditorWindow::EditorWindow(QWidget * parent, const QString & title) : QMainWindo
   resize(820, 600);
 }
 
+QFont defaultEditorFont()
+{
+  QFont f = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+  if (f.pointSizeF() < 11) f.setPointSizeF(11);
+  return f;
+}
+
+void EditorWindow::applyOptions()
+{
+  QFont f = defaultEditorFont();
+  if (!gUi.editorFontName.isEmpty()) { f = QFont(gUi.editorFontName); f.setPointSize(qBound(4, gUi.editorFontSize, 96)); }
+  FEdit->setFont(f);
+  FEdit->setTabStopDistance(qBound(1, gUi.editorTabSize, 99) * QFontMetricsF(f).horizontalAdvance(' '));
+  QPalette p;
+  if (gUi.editorBackground >= 0)
+  {
+    const QColor c = QColor(QRgb(gUi.editorBackground)); p.setColor(QPalette::Base, c);
+    p.setColor(QPalette::Text, c.lightness() < 128 ? Qt::white : Qt::black);     // the theme's text need not be readable on it
+  }
+  if (gUi.editorTextColor >= 0) p.setColor(QPalette::Text, QColor(QRgb(gUi.editorTextColor)));
+  FEdit->setPalette(p);
+  FEdit->setLineWrapMode(gUi.editorWordWrap ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap); FWrap->setChecked(gUi.editorWordWrap);
+}
+
+QString EditorWindow::look() const
+{
+  const QPalette p = FEdit->palette();
+  return QString("font=%1 %2 text=%3 background=%4 tab=%5 wrap=%6").arg(FEdit->font().family()).arg(FEdit->font().pointSize())
+    .arg(p.color(QPalette::Text).name(), p.color(QPalette::Base).name())
+    .arg(qRound(FEdit->tabStopDistance() / QFontMetricsF(FEdit->font()).horizontalAdvance(' '))).arg(FEdit->lineWrapMode() != QPlainTextEdit::NoWrap ? 1 : 0);
+}
+
 bool EditorWindow::load(const QByteArray & bytes, QString * refusal)
 {
   const std::string raw(bytes.constData(), static_cast<size_t>(bytes.size()));
-  const editorlogic::FileKind k = editorlogic::detect(raw);
+  const editorlogic::FileKind k = editorlogic::detect(raw, gUi.editorEncoding == 1 ? Encoding::Latin1 : Encoding::Utf8);
   if (k.binary)
   {
     if (refusal) *refusal = "This does not look like a text file. The editor only opens text files, because saving would change a binary file.";

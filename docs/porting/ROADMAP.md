@@ -52,7 +52,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ⬜ **Everyday**: Edit With, Generate URL / Code, copy and paste files with the clipboard, Transfer Files in Clipboard, Path from Other Panel, Explore
   Directory (open in Finder), command line below the panels, Edit Link, Clear Caches.
 - ⬜ **Queue**: Once Empty (sleep, shut down), Hide when Empty, file list of an item.
-- ⬜ **Panels**: sort menu, show / hide / reset / size columns (extension, link target), file sizes in bytes or short, a tab with two local panels.
+- ⬜ **Panels**: sort menu, show / hide / reset / size columns (extension, link target), a tab with two local panels.
 - ⬜ **Synchronize**: moved files found and moved on the server instead of uploaded again.
 - ⬜ **Location profiles**, extensions (`.WinSCPextension`).
 
@@ -82,8 +82,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ⬜ **Advanced Site Settings**: recycle bin, encryption, SFTP, shell, key exchange, bugs; IPv4 / IPv6; time zone; "Remember last used
   directory", synchronized browsing per site, directory cache and symbolic link options; keyboard-interactive options, certificate, agent
   forwarding, GSSAPI; proxy: Telnet / local command, localhost, DNS at the proxy; local tunnel port.
-- 🟡 **Preferences**: search box and logging are there (2026-12-29). Not there: interface, window, languages, file colors, internal editor, drag & drop, network, integration,
-  storage; more confirmations, "beep when work finishes", double-click operation, panel font, size format, queue options.
+- 🟡 **Preferences**: search box, logging, theme, fonts, size format and internal editor are there (2026-12-29). Not there: window, languages, file colors, drag & drop, network, integration,
+  storage; more confirmations, "beep when work finishes", double-click operation, queue options.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
   directories. Not there: *Generate Code...*, the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
 - ⬜ **Synchronize**: selected files only, move detection, commands and size calculation in the checklist.
@@ -114,8 +114,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ✅ Custom commands (2026-12-28): remote and local, WinSCP's patterns and default list, prompts, results,
   Enter... / Last, keyboard shortcuts, Preferences > Commands. Not there: extensions (`.WinSCPextension`),
   the custom commands toolbar, stopping a remote command while it runs.
-- 🟡 Internal editor: encodings detected (UTF-8 / BOM / UTF-16 / ISO-8859-1), not selectable; no
-  "save in another encoding", no colour / font options.
+- 🟡 Internal editor: encodings detected (UTF-8 / BOM / UTF-16 / ISO-8859-1), only the default one is selectable; no
+  "save in another encoding".
 - ✅ Editor list (0.6.0): Preferences > Editors as in WinSCP - internal editor, an external editor's
   command (`!.!`, a macOS `.app` opened with `open -a`) or the associated application, chosen by
   file mask; F4 uses the first match, a remote file is uploaded on every save. Not done: "Edit with"
@@ -123,7 +123,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - 🟡 Compare Files: read-only side-by-side view done; no merge / external diff tool hook (WinSCP does this through extensions).
 
 ## UI / polish
-- ⬜ **Dark theme** (option) + font/color config.
+- ✅ Theme (automatic, light, dark), fonts of the panels and the editor (2026-12-29).
 - 🟡 Toolbars: WinSCP's arrangement, own icons; not configurable, no bookmark bar.
 - 🟡 Free space: in Server and Protocol Information (SFTP, WebDAV); not in the status bar.
 - ⬜ Full Preferences (WinSCP has ~15 pages: Storage, Logging, Integration, Editors list, presets…).

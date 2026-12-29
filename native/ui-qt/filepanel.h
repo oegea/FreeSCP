@@ -56,6 +56,7 @@
 
 #include "enginebridge.h"
 #include "uicommon.h"
+#include "uioptions.h"
 #include "icons.h"
 #include "panellogic.h"
 #include "localops.h"
@@ -69,8 +70,10 @@ inline const char * const kFlatButtons =
 
 // The font of the file lists and other dense views: a notch smaller than the platform's default on
 // macOS (13 pt there; WinSCP's lists are compact).
+// ... or the one chosen in Preferences > Panels.
 inline QFont denseFont(const QFont & base)
 {
+  if (!gUi.panelFontName.isEmpty()) { QFont own(gUi.panelFontName); own.setPointSize(qBound(4, gUi.panelFontSize, 72)); return own; }
   QFont f = base;
 #ifdef Q_OS_MACOS
   if (f.pointSizeF() > 12.0) f.setPointSizeF(12.0);
@@ -101,7 +104,7 @@ inline int panelTimeWidth()
   const QString timeLong = u8(panellogic::withSeconds(s8(QLocale::system().timeFormat(QLocale::ShortFormat))));
   const QDateTime dt(QDate(2028, 9, 28), QTime(20, 58, 58));
   const QString sample = QLocale::system().toString(dt.date(), datePattern) + " " + QLocale::system().toString(dt.time(), timeLong);
-  return QFontMetrics(QApplication::font()).horizontalAdvance(sample) + 16;     // + the cell's margins
+  return qMax(QFontMetrics(QApplication::font()).horizontalAdvance(sample), QFontMetrics(denseFont(QApplication::font())).horizontalAdvance(sample)) + 16;     // + the cell's margins
 }
 
 // The caption above the list: shows the path; a click turns it into an edit box.
@@ -307,7 +310,6 @@ public:
     FView = new QTableView;
     FModel = new QStandardItemModel(this);
     FView->setModel(FModel);
-    FView->setFont(denseFont(FView->font()));
     FView->setSelectionBehavior(QAbstractItemView::SelectRows);
     FView->setSelectionMode(QAbstractItemView::ExtendedSelection);
     FView->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -319,7 +321,6 @@ public:
     FView->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     FView->verticalHeader()->setVisible(false);
     FView->verticalHeader()->setMinimumSectionSize(1);
-    FView->verticalHeader()->setDefaultSectionSize(qMax(18, FView->fontMetrics().height() + 4));   // compact rows, like WinSCP
     FView->setIconSize(QSize(16, 16));
     FView->installEventFilter(this);
     FView->viewport()->installEventFilter(this);     // drag start + drop target
@@ -338,7 +339,6 @@ public:
     FTree = new QTreeView; FTreeModel = new QStandardItemModel(this);
     FTree->setModel(FTreeModel); FTree->setHeaderHidden(true); FTree->setEditTriggers(QAbstractItemView::NoEditTriggers);
     FTree->setFrameShape(QFrame::NoFrame);
-    FTree->setFont(denseFont(FTree->font()));
     FTree->hide();
     QObject::connect(FTree, &QTreeView::expanded, this, [this](const QModelIndex & ix){ treeExpand(ix); });
     QObject::connect(FTree, &QTreeView::clicked, this, [this](const QModelIndex & ix){
@@ -392,8 +392,7 @@ public:
     hh->setHighlightSections(false);
     hh->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);   // WinSCP: plain, left-aligned captions
     hh->setMinimumSectionSize(30);
-    { QFont f = denseFont(hh->font()); f.setBold(false); hh->setFont(f); }
-    hh->setFixedHeight(qMax(20, hh->fontMetrics().height() + 6));
+    applyOptions();
     QObject::connect(hh, &QHeaderView::sectionClicked, [this](int col) { sortByColumn(col); });
     QObject::connect(hh, &QHeaderView::sectionResized, [this](int col, int, int w) {
       if (FConfiguring || col < 0 || col >= (int)FColumns.size() || col == (int)FColumns.size() - 1) return;
@@ -402,6 +401,35 @@ public:
     FRemote = true;      // force the first configuration
     setLocal();
     updateNavButtons();
+  }
+
+  // Font and the format of the sizes (Preferences > Panels); the listing is drawn again as it is.
+  void applyOptions()
+  {
+    const QFont f = denseFont(QApplication::font("QTableView"));
+    FView->setFont(f); FTree->setFont(f);
+    FView->verticalHeader()->setDefaultSectionSize(qMax(18, QFontMetrics(f).height() + 4));   // compact rows, like WinSCP
+    auto * hh = FView->horizontalHeader();
+    QFont h = denseFont(QApplication::font("QHeaderView")); h.setBold(false); hh->setFont(h);
+    hh->setFixedHeight(qMax(20, QFontMetrics(h).height() + 6));
+    // a size in bytes is longer
+    for (int i = 0; i < (int)FColumns.size(); ++i)
+      if (const int w = defaultWidth(FColumns[i]); (FColumns[i] == ColSize || FColumns[i] == ColChanged) && FView->columnWidth(i) < w && i + 1 < (int)FColumns.size()) FView->setColumnWidth(i, w);
+    redraw();
+  }
+  // Renders the listing again, with the selection and the focused entry as they are.
+  void redraw()
+  {
+    QItemSelectionModel * sm = FView->selectionModel();
+    if (!sm || FEntries.empty()) return;
+    QItemSelection was = sm->selection(); const int row = FView->currentIndex().row(), top = FView->verticalScrollBar()->value();
+    QList<QPair<int, int>> ranges; for (const QItemSelectionRange & r : was) ranges << qMakePair(r.top(), r.bottom());
+    renderEntries();
+    QItemSelection again; for (const auto & r : ranges) again.select(FModel->index(r.first, 0), FModel->index(r.second, FModel->columnCount() - 1));
+    sm->select(again, QItemSelectionModel::ClearAndSelect);
+    if (row >= 0) sm->setCurrentIndex(FModel->index(row, 0), QItemSelectionModel::NoUpdate);
+    FView->verticalScrollBar()->setValue(top);
+    updateStatus();
   }
 
   QString path() const { return FPath; }
@@ -871,6 +899,12 @@ public:
   void goUp() { if (FPath == "/") return; const QString before = FPath; navigate(u8(engine::parentDir(s8(FPath)))); if (FPath != before && onLeaveDir) onLeaveDir(); }
 
 protected:
+  // light <-> dark: the colors of the entries were made for the other one
+  void changeEvent(QEvent * ev) override
+  {
+    if (ev->type() == QEvent::PaletteChange) QTimer::singleShot(0, this, [this] { redraw(); });
+    QWidget::changeEvent(ev);
+  }
   bool eventFilter(QObject * obj, QEvent * ev) override
   {
     if (ev->type() == QEvent::FocusIn && onActivated) onActivated();
@@ -995,7 +1029,7 @@ private:
   }
   static int defaultWidth(Column c)
   {
-    switch (c) { case ColName: return 180; case ColSize: return 72; case ColType: return 118;
+    switch (c) { case ColName: return 180; case ColSize: return gUi.sizeFormat == UiOptions::SizeBytes ? 104 : 72; case ColType: return 118;
                  case ColChanged: return qMax(132, panelTimeWidth()); case ColRights: return 80; case ColOwner: return 66; case ColGroup: return 60; }
     return 80;
   }

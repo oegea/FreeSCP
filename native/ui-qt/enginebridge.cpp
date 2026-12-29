@@ -845,11 +845,24 @@ std::string formatSize(std::int64_t bytes)
 }
 
 // ... and the sizes in the panels (FormatPanelBytes, its default "Kilobytes"): whole KB, rounded up
+static std::atomic<int> g_panelSizeFormat(1);
+void setPanelSizeFormat(int format) { g_panelSizeFormat = format; }
 std::string formatPanelSize(std::int64_t bytes)
 {
-  std::string n = std::to_string(bytes <= 0 ? 0 : (bytes + 1023) / 1024);
-  for (int i = (int)n.size() - 3; i > 0; i -= 3) n.insert((size_t)i, ",");
-  return n + " KB";
+  if (bytes < 0) bytes = 0;
+  auto grouped = [](std::int64_t v) { std::string n = std::to_string(v); for (int i = (int)n.size() - 3; i > 0; i -= 3) n.insert((size_t)i, ","); return n; };
+  if (g_panelSizeFormat == 0) return grouped(bytes);
+  if (g_panelSizeFormat == 1) return grouped((bytes + 1023) / 1024) + " KB";
+  // BaseUtils.pas, FormatBytes, fbShort: three digits, cut off and not rounded
+  if (bytes < 1024) return std::to_string(bytes) + " B";
+  int shift = 10; const char * unit = "KB";
+  if (bytes >= (std::int64_t)1000 * 1024 * 1024) { shift = 30; unit = "GB"; }
+  else if (bytes >= (std::int64_t)1000 * 1024) { shift = 20; unit = "MB"; }
+  const std::int64_t one = (std::int64_t)1 << shift, whole = bytes / one, hundredths = (bytes % one) * 100 / one;
+  char fraction[8] = "";
+  if (whole < 10) std::snprintf(fraction, sizeof(fraction), ".%02d", (int)hundredths);
+  else if (whole < 100) std::snprintf(fraction, sizeof(fraction), ".%d", (int)(hundredths / 10));
+  return grouped(whole) + fraction + " " + unit;
 }
 
 bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8)

@@ -59,6 +59,7 @@ std::string parentDir(const std::string & utf8Path);
 std::string joinPath(const std::string & dir, const std::string & name);
 std::string formatSize(std::int64_t bytes);        // "28.0 KB"
 std::string formatPanelSize(std::int64_t bytes);   // "29 KB": the Size column of a panel
+void setPanelSizeFormat(int format);               // ... or 0 = bytes "28,672", 2 = short "28.0 KB" (1 = kilobytes, the default)
 
 // Copy a local file (real file operation via the platform layer). Returns true on success.
 bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8);

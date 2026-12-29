@@ -105,6 +105,7 @@
 
 #include "enginebridge.h"
 #include "preferences.h"
+#include "uioptions.h"
 #include "syncdialog.h"
 #include "uicommon.h"
 #include "logindialog.h"
@@ -184,6 +185,7 @@ int main(int argc, char ** argv)
   (void)QCoreApplication::libraryPaths();
   launcherenv::restore();
   preferences::load();
+  theme::apply(gUi.theme);
   QStringList presetProblems;            // said when the window is there
   presets::setStore(presets::load(&presetProblems), false);
 
@@ -2947,11 +2949,17 @@ int main(int argc, char ** argv)
     preferences::Context c;
     c.parent = prefsParent != nullptr ? prefsParent : &window; c.page = prefsPage; c.commands = &gCommands; c.shortcutsInUse = shortcutsInUse();
     if (curTab >= 0 && right->isRemote()) c.here = &here;
+    const UiOptions was = gUi;
     if (!preferences::show(c)) return;
     actHidden->setChecked(gShowHidden);
     if (commandsChanged) commandsChanged();
     if (c.presetsChanged) autoSelectPreset();
     left->view()->setAlternatingRowColors(gAltColors); right->view()->setAlternatingRowColors(gAltColors);
+    if (gUi.sizeFormat != was.sizeFormat || gUi.panelFontName != was.panelFontName || gUi.panelFontSize != was.panelFontSize)
+    {
+      left->applyOptions(); right->applyOptions();
+      for (int r = 0; r < queueModel->rowCount(); ++r) showProgress(queueModel->item(r, 0));
+    }
     left->refresh(); right->refresh();
   };
 
@@ -3703,6 +3711,14 @@ int main(int argc, char ** argv)
     EditorWindow * e = lastEditor();
     fprintf(stdout, "[editor] reloaded=%d\n", (e && e->reload()) ? 1 : 0); fflush(stdout);
   };
+  uiCmd["editlook"] = [&](const QStringList &) { EditorWindow * e = lastEditor(); fprintf(stdout, "[editlook] %s\n", e ? e->look().toUtf8().constData() : "no editor"); fflush(stdout); };
+  // look : theme, panel font and row height as they are drawn
+  uiCmd["look"] = [&](const QStringList &) {
+    QApplication::processEvents();
+    const QPalette p = window.palette(); const QTableView * v = right->view();
+    fprintf(stdout, "[look] window=%s text=%s font=%s %d row=%d\n", p.color(QPalette::Window).lightness() < 128 ? "dark" : "light", p.color(QPalette::WindowText).lightness() < 128 ? "dark" : "light",
+            v->font().family().toUtf8().constData(), v->font().pointSize(), v->verticalHeader()->defaultSectionSize()); fflush(stdout);
+  };
   uiCmd["editshot"] = [&](const QStringList & a) { if (EditorWindow * e = lastEditor()) { e->showFindBar(true); QApplication::processEvents(); e->grab().save(a.value(0)); } };
   uiCmd["closewindow"] = [&](const QStringList &) { window.close(); QApplication::processEvents(); };   // as the window's close button / F10
   uiCmd["editclose"] = [&](const QStringList &) { if (EditorWindow * e = lastEditor()) { e->close(); QApplication::processEvents(); } };
@@ -3806,9 +3822,7 @@ int main(int argc, char ** argv)
     QWidget * f = window.focusWidget();
     fprintf(stdout, "[whichpanel] active=%s keyboard=%s\n", active == left ? "left" : "right", f == left->view() ? "left" : f == right->view() ? "right" : "none"); fflush(stdout); };
   uiCmd["dark"] = [&](const QStringList &) {            // the system's dark mode, for screenshots
-#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
-    app.styleHints()->setColorScheme(Qt::ColorScheme::Dark);
-#endif
+    theme::apply(UiOptions::ThemeDark);
   };
   // appactive|0 / 1 : another application is in front / FreeSCP is   desktop : what the Dock icon shows   dockshot|<file>
   uiCmd["appactive"] = [&](const QStringList & a) { testActive = a.value(0).toInt(); };

@@ -302,6 +302,10 @@ static void testEditorLogic()
       if (std::string(t).find('\n') != std::string::npos) assert(detect(file).eol == e);
     }
   assert(std::string(encodingName(Encoding::Latin1)) == "ISO-8859-1" && std::string(eolName(Eol::CrLf)) == "CR/LF");
+  // the default encoding: only for what does not tell
+  assert(detect("abc\n", Encoding::Latin1).encoding == Encoding::Latin1 && detect("", Encoding::Latin1).encoding == Encoding::Latin1);
+  assert(detect("ma\xC3\xB1", Encoding::Latin1).encoding == Encoding::Utf8 && detect("ma\xF1", Encoding::Utf8).encoding == Encoding::Latin1);
+  assert(detect("\xEF\xBB\xBF" "abc", Encoding::Latin1).encoding == Encoding::Utf8Bom);
   std::printf("editor logic: ok\n");
 }
 

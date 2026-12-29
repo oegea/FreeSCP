@@ -201,6 +201,7 @@ inline void applyDialogPresets(QDialog & d, const QString & name)
     const QString key = kv.section('=', 0, 0), value = kv.section('=', 1);
     if (key.section('.', 0, 0) != name) continue;
     const QString obj = key.section('.', 1);
+    if (auto * w = d.findChild<QWidget *>(obj); w != nullptr && w->property("color").isValid()) { w->setProperty("color", value); continue; }     // ColorButton
     if (auto * e = d.findChild<QLineEdit *>(obj)) { e->setText(value); continue; }
     if (auto * c = d.findChild<QCheckBox *>(obj)) { c->setChecked(value != "0"); continue; }
     if (auto * r = d.findChild<QRadioButton *>(obj)) { if (value != "0") r->setChecked(true); continue; }
