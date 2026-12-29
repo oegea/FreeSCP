@@ -6,6 +6,7 @@
 // floods the event loop nor blocks the worker.
 //---------------------------------------------------------------------------
 #include "finddialog.h"
+#include "editmask.h"
 #include "filepanel.h"
 #include "uicommon.h"
 #include "enginebridge.h"
@@ -62,7 +63,7 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
   mask->setToolTip("File mask, for example:  *.txt    *.log; *.tmp    *.jpg | thumb*    *>1M");
   auto * dirEdit = new QLineEdit(ctx.startDir);
   auto * lMask = new QLabel("File &mask:"); lMask->setBuddy(mask); auto * lDir = new QLabel("Sear&ch in:"); lDir->setBuddy(dirEdit);
-  form->addWidget(lMask, 0, 0); form->addWidget(mask, 1, 0); form->addWidget(lDir, 2, 0); form->addWidget(dirEdit, 3, 0);
+  form->addWidget(lMask, 0, 0); { mask->setObjectName("mask"); auto * row = new QHBoxLayout; row->addWidget(mask, 1); row->addWidget(editMaskButton(mask)); form->addLayout(row, 1, 0); } form->addWidget(lDir, 2, 0); form->addWidget(dirEdit, 3, 0);
   body->addWidget(filterBox, 0, 0);
 
   auto * table = new QTableView;
@@ -111,7 +112,7 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
     if (holding) { holding = false; if (ctx.release) ctx.release(); }
     running = false;
     startBtn->setText("&Start");
-    mask->setEnabled(true); dirEdit->setEnabled(true);
+    mask->setEnabled(true); if (auto * b = d.findChild<QPushButton *>("maskEdit")) b->setEnabled(true); dirEdit->setEnabled(true);
   };
 
   auto drain = [&] {
@@ -187,7 +188,7 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
     state = std::make_shared<SearchState>();
     running = true;
     startBtn->setText("&Stop");
-    mask->setEnabled(false); dirEdit->setEnabled(false);
+    mask->setEnabled(false); if (auto * b = d.findChild<QPushButton *>("maskEdit")) b->setEnabled(false); dirEdit->setEnabled(false);
     status->setText("Searching\xE2\x80\xA6");
     const std::string dir = s8(dirEdit->text().trimmed());
     const bool remote = ctx.remote;

@@ -3115,6 +3115,20 @@ if want commands; then
     chk "macOS: pasted in Finder they are downloaded there; what is there already is not replaced; nothing of ours is left" \
         "[ \"\$(ls -A $X/finder | wc -l | tr -d ' ')\" = 3 ] && [ \"\$(cat '$X/finder/r ñ.txt')\" = mine ] && [ \"\$(cat '$X/finder/r ñ 2.txt')\" = r ] && cmp -s $H/rd/q.txt $X/finder/rd/q.txt && [ ! -e \"\$(cat $X/fake)\" ]"
   fi
+  echo "== commands: file mask editor"
+  sclean; cclean; mkdir "$X/temp" "$X/keep"; for f in a.html b.css c.bak temp/t.html keep/k.html; do echo x > "$X/$f"; done
+  ME="WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_DUMP=1"
+  # (a ';' cannot be given to a scripted dialog: lists with ',')
+  gui $ME "WINSCP_DIALOG_SET=select.mask=*.html, a?.css | *.bak, temp/;select.maskEdit=1" WINSCP_DIALOG_ACCEPT=editmask WINSCP_UITEST="$L;activate|left;selectdialog|left"
+  chk "a mask is taken apart into its four lists" "ghas 'editmask.includeFiles=<\*.html\\\\na?.css>' && ghas 'editmask.excludeFiles=<\*.bak>' && ghas 'editmask.includeDirectories=<>' && ghas 'editmask.excludeDirectories=<temp/*>' && [ -s $SH/editmask.png ]"
+  gui $ME "WINSCP_DIALOG_SET=select.mask=nothing;select.maskEdit=1;editmask.includeFiles=*.html\n b.css \n\n;editmask.excludeFiles=c*;select.dirs=0" WINSCP_DIALOG_ACCEPT=select,editmask WINSCP_UITEST="$L;activate|left;selectdialog|left;print|left"
+  chk "and put together again: Select Files uses it" "ghas 'select.mask=<\*.html; b.css | c\*>' && [ \"\$(marked left)\" = 'a.html,b.css,' ]"
+  gui $ME "WINSCP_DIALOG_SET=filter.maskEdit=1;editmask.includeFiles=x;editmask.excludeDirectories=x;editmask.clear=1;editmask.excludeAll=1" WINSCP_DIALOG_ACCEPT=filter,editmask WINSCP_UITEST="$L;activate|left;filter|left|dialog;print|left"
+  chk "Filter: Clear, All (do not recurse)" "ghas 'filter.mask=<| \*/>' && ghas 'editmask.includeFiles=<>' && [ \"\$(names left)\" = 'a.html,b.css,c.bak,' ]"
+  gui $ME "WINSCP_DIALOG_SET=filter.mask=*.css;filter.maskEdit=1;editmask.includeFiles=*>12zz" WINSCP_DIALOG_ACCEPT=editmask WINSCP_UITEST="$L;activate|left;filter|left|dialog"
+  chk "a mask that is not valid is refused, the field stays as it was" "ghas 'dialog. Edit file mask: The file mask is not valid' && ghas 'filter.mask=<\*.css>'"
+  gui $AC $ME "WINSCP_DIALOG_SET=copy.transferSettings=1;transfersettings.fileMaskEdit=1;editmask.includeFiles=*.html;editmask.excludeDirectories=temp" WINSCP_DIALOG_ACCEPT=copy,transfersettings,editmask WINSCP_UITEST="$N;selectall|left;copy|left;waitidle"
+  chk "in the transfer settings: that is what is transferred" "[ \"\$(cd $H && find . -type f | sort | tr '\n' ' ')\" = './a.html ./keep/k.html ' ]"
   sclean; cclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 

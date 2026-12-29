@@ -1227,6 +1227,31 @@ std::string defaultTextMask()
   TCopyParamType cp; cp.Default();
   return ToU8(cp.AsciiFileMask.Masks);
 }
+bool splitFileMask(const std::string & mask, FileMaskParts & parts, std::string * error)
+{
+  try
+  {
+    TFileMasks m; m.Masks = FromU8(mask);
+    auto get = [](TStrings * s) { std::vector<std::string> v; for (int i = 0; i < s->Count; i++) v.push_back(ToU8(s->Strings[i])); return v; };
+    parts.includeFiles = get(m.IncludeFileMasksStr); parts.excludeFiles = get(m.ExcludeFileMasksStr);
+    parts.includeDirectories = get(m.IncludeDirectoryMasksStr); parts.excludeDirectories = get(m.ExcludeDirectoryMasksStr);
+    return true;
+  }
+  catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
+}
+bool composeFileMask(const FileMaskParts & parts, std::string & mask, std::string * error)
+{
+  try
+  {
+    auto put = [](const std::vector<std::string> & v) { std::unique_ptr<TStrings> s(new TStringList()); for (const std::string & x : v) s->Add(FromU8(x)); return s; };
+    const auto a = put(parts.includeFiles), b = put(parts.excludeFiles), c = put(parts.includeDirectories), d = put(parts.excludeDirectories);
+    const UnicodeString r = TFileMasks::ComposeMaskStr(a.get(), b.get(), c.get(), d.get());
+    TFileMasks check; check.Masks = r;
+    mask = ToU8(r);
+    return true;
+  }
+  catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
+}
 bool validateFileMask(const std::string & mask, std::string * error)
 {
   try { TFileMasks m; m.Masks = FromU8(mask); return true; }

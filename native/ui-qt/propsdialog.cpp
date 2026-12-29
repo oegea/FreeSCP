@@ -2,6 +2,7 @@
 // propsdialog.cpp — see propsdialog.h.
 //---------------------------------------------------------------------------
 #include "propsdialog.h"
+#include "editmask.h"
 
 #include <QCompleter>
 #include <QComboBox>
@@ -296,7 +297,8 @@ bool maskDialog(QWidget * parent, const QString & title, const QString & prompt,
   auto * label = new QLabel(prompt);
   auto * edit = new QLineEdit(mask); edit->setObjectName("mask"); edit->setMinimumWidth(360);
   label->setBuddy(edit);
-  lay->addWidget(label); lay->addWidget(edit);
+  auto * row = new QHBoxLayout; row->addWidget(edit, 1); row->addWidget(editMaskButton(edit));
+  lay->addWidget(label); lay->addLayout(row);
   auto * hint = new QLabel(kMaskHint); hint->setStyleSheet("color: gray;");
   lay->addWidget(hint);
   QCheckBox * cbDirs = nullptr;

@@ -308,6 +308,10 @@ std::string transferRuleInfo(const TransferRule & rule, const std::string & sepa
 std::string defaultTextMask();
 // Is `mask` a valid file mask? On failure `error` gets the reason.
 bool validateFileMask(const std::string & mask, std::string * error = nullptr);
+// The masks a file mask consists of, and back (WinSCP's file mask editor). False: not valid.
+struct FileMaskParts { std::vector<std::string> includeFiles, excludeFiles, includeDirectories, excludeDirectories; };
+bool splitFileMask(const std::string & mask, FileMaskParts & parts, std::string * error = nullptr);
+bool composeFileMask(const FileMaskParts & parts, std::string & mask, std::string * error = nullptr);
 // Which of `entries` match the WinSCP file mask `mask` ("*.txt", "*.jpg; *.png | thumb*", "*>1M", a
 // trailing "/" for directories): matches[i] for entries[i]. An empty mask matches everything.
 // Returns false (and everything matching) for an invalid mask.

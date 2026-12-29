@@ -24,6 +24,7 @@
 #include <QSpinBox>
 #include <QAbstractButton>
 #include <QPushButton>
+#include <QPlainTextEdit>
 
 inline QString u8(const std::string & s) { return QString::fromUtf8(s.c_str(), static_cast<qsizetype>(s.size())); }
 inline std::string s8(const QString & s) { QByteArray b = s.toUtf8(); return std::string(b.constData(), static_cast<size_t>(b.size())); }
@@ -202,6 +203,7 @@ inline void applyDialogPresets(QDialog & d, const QString & name)
     if (key.section('.', 0, 0) != name) continue;
     const QString obj = key.section('.', 1);
     if (auto * e = d.findChild<QLineEdit *>(obj)) { e->setText(value); continue; }
+    if (auto * e = d.findChild<QPlainTextEdit *>(obj)) { e->setPlainText(QString(value).replace("\\n", "\n")); continue; }
     if (auto * c = d.findChild<QCheckBox *>(obj)) { c->setChecked(value != "0"); continue; }
     if (auto * r = d.findChild<QRadioButton *>(obj)) { if (value != "0") r->setChecked(true); continue; }
     if (auto * c = d.findChild<QComboBox *>(obj))
@@ -241,6 +243,9 @@ inline int execDialog(QDialog & d, const QString & name)
         for (QLineEdit * e : d.findChildren<QLineEdit *>())
           if (!e->objectName().isEmpty() && !e->objectName().startsWith("qt_"))
             fprintf(stdout, "[field] %s.%s=<%s>\n", name.toUtf8().constData(), e->objectName().toUtf8().constData(), e->text().toUtf8().constData());
+        for (QPlainTextEdit * e : d.findChildren<QPlainTextEdit *>())
+          if (!e->objectName().isEmpty())
+            fprintf(stdout, "[field] %s.%s=<%s>\n", name.toUtf8().constData(), e->objectName().toUtf8().constData(), e->toPlainText().replace('\n', "\\n").toUtf8().constData());
         fflush(stdout);
       }
       if (!accept) { d.reject(); return; }
