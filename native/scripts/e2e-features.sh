@@ -3560,7 +3560,8 @@ if want encrypt; then
   chk "with a master password the key is stored encrypted, like the passwords" "[ \$(grep -ac 'encryptKey=$EKU' $GO) = 2 ] && conf encryptKey && ! conf $EK"
   gui WINSCP_AUTOCONNECT_SITE=e1 WINSCP_UITEST="siteopts|e1;print|right"
   chk "without the master password: the site still says that it encrypts, and does not connect without its key" "ghas '^\[siteopts\] e1 ok=1 encryptFiles=true' && ghas '\[autoconnect\] failed' && ! ghas '^\[panel right\] /config'"
-  gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="master|remove|mm;siteopts|e1"; chk "...and is there again when it is removed" "ghas \"encryptKey=$EKU\""
+  gui WINSCP_UITEST="siteopts|e1|sftpMaxVersion=3"; chk "...saving the site without it keeps the key that could not be read" "ghas '^\[siteopts\] e1 ok=1 .*sftpMaxVersion=3'"
+  gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="siteopts|e1|sftpMaxVersion=-1;master|remove|mm;siteopts|e1"; chk "...and it is there again when the master password is removed" "[ \$(grep -ac '^\[siteopts\].*encryptKey=$EKU' $GO) = 2 ] && ghas \"encryptKey=$EKU\""
 
   eclean; mkdir "$EH/g" "$L/gl"; echo local > "$L/gl/up ñ.txt"; printf 'line\n' > "$L/ed.txt"; EX put $EK "$L/ed.txt" "$EH/g" ed.txt > /dev/null; EX put $EK "$L/ed.txt" "$EH/g" ed.e2eext > /dev/null; echo readable > "$EH/g/plain.txt"; esettle
   ES="WINSCP_AUTOCONNECT_SITE=e1"; N="nav|left|$L/gl;nav|right|$ER/g"

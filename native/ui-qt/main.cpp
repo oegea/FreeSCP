@@ -1469,7 +1469,7 @@ int main(int argc, char ** argv)
   };
   left->onListError = listError; right->onListError = listError;
   // File encryption has no check of its own: names that make no sense are all there is to tell a wrong key by.
-  // Said once for a session, and again after it has been opened anew.
+  // Said once for a session.
   right->onUndecryptable = [&](int n) {
     static QSet<int> told;
     const int session = engine::shownSessionId();
