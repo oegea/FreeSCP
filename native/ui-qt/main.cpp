@@ -1042,8 +1042,9 @@ int main(int argc, char ** argv)
           std::string src = engine::joinPath(srcDir, names[i]);
           std::string err; bool r;
           if (!srcRemote && !dstRemote) r = engine::copyFile(src, engine::joinPath(dstDir, names[i]));
-          else r = srcRemote ? engine::downloadFromRemote(src, dstDir, &err, false, &xfer) : engine::uploadToRemote(src, dstDir, &err, false, &xfer);
-          if (r && isMove) r = srcRemote ? engine::remoteDelete(names[i], &err) : engine::localDelete(srcDir, names[i], &err);
+          else r = srcRemote ? engine::downloadFromRemote(src, dstDir, &err, false, &xfer, isMove) : engine::uploadToRemote(src, dstDir, &err, false, &xfer, isMove);
+          // (the engine deletes what it has moved: a file the settings leave out counts as done, and must stay)
+          if (r && isMove && !srcRemote && !dstRemote) r = engine::localDelete(srcDir, names[i], &err);
           bool cancelled = cancel->load();
           if (r && !cancelled)      // done: no longer selected; what failed or was cancelled stays selected
             QMetaObject::invokeMethod(&window, [from, srcDir, name = names[i]]{ from->operationDone(u8(srcDir), u8(name)); }, Qt::QueuedConnection);

@@ -1617,7 +1617,7 @@ void FillPlainCopyParam(TCopyParamType & cp)
 }
 
 bool uploadToRemote(const std::string & localPathUtf8, const std::string & remoteDirUtf8,
-                    std::string * error, bool plain, const TransferSettings * settings)
+                    std::string * error, bool plain, const TransferSettings * settings, bool move)
 {
   LogLine("uploadToRemote('" + localPathUtf8 + "' -> '" + remoteDirUtf8 + "') ...");
   ENGINE_LOCK;
@@ -1630,7 +1630,7 @@ bool uploadToRemote(const std::string & localPathUtf8, const std::string & remot
     TCopyParamType cp; if (plain) FillPlainCopyParam(cp); else FillCopyParam(cp, SettingsInUse(settings));
     UnicodeString target = UnixIncludeTrailingBackslash(FromU8(remoteDirUtf8));
     LogLine("  upload: CopyToRemote ...");
-    bool res = g_terminal->CopyToRemote(files.get(), target, &cp, cpNoConfirmation, nullptr);
+    bool res = g_terminal->CopyToRemote(files.get(), target, &cp, cpNoConfirmation | FLAGMASK(move, cpDelete), nullptr);
     LogLine("  upload: CopyToRemote returned res=" + std::string(res ? "1" : "0"));
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; LogLine("  upload: failed: " + g_lastTransferError); return false; }  // skipped-on-error
     LogLine("  upload: OK");
@@ -1641,7 +1641,7 @@ bool uploadToRemote(const std::string & localPathUtf8, const std::string & remot
 }
 
 bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & localDirUtf8,
-                        std::string * error, bool plain, const TransferSettings * settings)
+                        std::string * error, bool plain, const TransferSettings * settings, bool move)
 {
   LogLine("downloadFromRemote('" + remotePathUtf8 + "' -> '" + localDirUtf8 + "') ...");
   ENGINE_LOCK;
@@ -1662,7 +1662,7 @@ bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & 
     UnicodeString target = IncludeTrailingBackslash(FromU8(localDirUtf8));
     g_lastTransferError.clear();
     LogLine("  download: CopyToLocal ...");
-    bool res = g_terminal->CopyToLocal(files.get(), target, &cp, cpNoConfirmation, nullptr);
+    bool res = g_terminal->CopyToLocal(files.get(), target, &cp, cpNoConfirmation | FLAGMASK(move, cpDelete), nullptr);
     LogLine("  download: CopyToLocal returned res=" + std::string(res ? "1" : "0"));
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; LogLine("  download: failed: " + g_lastTransferError); return false; }
     LogLine("  download: OK");

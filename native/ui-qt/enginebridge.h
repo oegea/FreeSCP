@@ -316,11 +316,11 @@ bool matchFileMask(const std::string & mask, const std::vector<DirEntry> & entri
 // `plain` = an internal transfer of exactly this file (edit / open / compare / drag-out / new file):
 // binary, no file mask, no renaming, no speed limit, no .filepart - the user's Transfer Settings
 // are for the transfers they start, and e.g. a mask of "*.jpg" must not stop F4 from opening a .txt.
-// `settings`: of this transfer (null = the ones in use).
+// `settings`: of this transfer (null = the ones in use). `move`: the source is deleted, as far as it was transferred.
 bool uploadToRemote(const std::string & localPathUtf8, const std::string & remoteDirUtf8,
-                    std::string * error = nullptr, bool plain = false, const TransferSettings * settings = nullptr);
+                    std::string * error = nullptr, bool plain = false, const TransferSettings * settings = nullptr, bool move = false);
 bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & localDirUtf8,
-                        std::string * error = nullptr, bool plain = false, const TransferSettings * settings = nullptr);
+                        std::string * error = nullptr, bool plain = false, const TransferSettings * settings = nullptr, bool move = false);
 
 // Remote file operations on the live SFTP session (TTerminal). `name` is the entry name in the
 // current remote directory (rename/delete look it up in the live listing). Return true on success.

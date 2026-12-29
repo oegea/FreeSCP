@@ -3,6 +3,26 @@
 What users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/); the
 [releases](https://github.com/oegea/FreeSCP/releases) have the full notes and the downloads.
 
+## Unreleased
+
+### Added
+- **Transfer settings presets**, as in WinSCP: Text, Binary, New and updated files only, Exclude directories and your own (Preferences >
+  Transfer). Choose one in the toolbar, or give it a rule - hostname, username, remote or local directory - and it is selected by itself.
+- The Upload / Download, Synchronize and Keep Remote Directory up to Date dialogs have a list with the presets next to *Transfer settings...*
+- Transfer settings: timestamps of directories, add X to directories, ignore permission errors, remove BOM and EOF marks, preserve
+  read-only, calculate total size, exclude empty directories, lower case 8.3.
+
+### Changed
+- The transfer settings you had are now the *Default* preset; files are transferred as before.
+- *Transfer settings...* in those dialogs is for that one transfer. To keep it: *Set as Default* or *Save as Preset...* in its list.
+- When transfers are resumed is set in Preferences > Transfer > Endurance, for all presets.
+- Synchronizing by time always keeps the files' time, and ignores "New and updated files only", as WinSCP does.
+- Transfer settings that cannot be read (damaged, or saved by a newer version) are no longer replaced by the defaults without a word.
+
+### Fixed
+- **Moving files with a file mask (or "New and updated files only") in a session with one-time codes deleted also the files that had been
+  left out**, without transferring them.
+
 ## 0.8.1 - 2026-12-29
 
 ### Added

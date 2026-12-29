@@ -72,15 +72,16 @@ brought in line (see ../history/status-log-2026.md).
   forwarding, GSSAPI; proxy: Telnet / local command, localhost, DNS at the proxy; local tunnel port.
 - ⬜ **Preferences**: search box; interface, window, languages, file colors, internal editor, drag & drop, network, logging, integration,
   storage; more confirmations, notifications, double-click operation, panel font, size format, queue options.
-- ⬜ **Transfer settings**: presets, BOM / EOF marks, ignore permission errors, calculate total size, empty directories.
+- ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
+  directories. Not there: *Generate Code...*, the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
 - ⬜ **Synchronize**: selected files only, move detection, commands and size calculation in the checklist.
 - ⬜ **Open directory**: bookmarks per site and shared ones, location profiles. **Properties**: checksum tab, Calculate.
 - ⬜ File mask editor ("Edit..."), Help buttons, drop-down histories in the dialogs.
 
 ## Transfer
-- 🟡 Transfer settings: done globally; **presets** and per-site / per-transfer settings still to do.
+- ✅ Transfer settings: presets, autoselected by host, user and directory, and settings for one transfer.
 - 🟡 Resume: automatic via `.filepart` (verified on SFTP); no explicit "Resume / Append" choice in the overwrite prompt; FTP REST untested.
-- 🟡 Speed limit: global setting done; no per-queue-item change while running.
+- 🟡 Speed limit: per preset; no per-queue-item change while running.
 - ✅ Queue (2026-12-28): WinSCP's own, in the background; suspend / resume, order, cancel, execute now per file.
   Not there: speed limit per item, "once empty" actions, a completion notification (nor kept across a restart, as in WinSCP).
 - ⬜ Remote↔remote (site-to-site) transfer.
@@ -134,7 +135,7 @@ portable INI mode.
   command is `lpr`. Results of a remote command open in a plain window, not in a console.
 - Updates: installed when the user asks for it, never by themselves (WinSCP can, for donors).
 - File names are transferred verbatim: no `%XX` replacement of the characters Windows forbids.
-- Transfer Settings are one global set (no presets); a file excluded by the mask shows "done".
+- A file excluded by the mask shows "done" in the queue.
 - Sync browsing mirror is relative + no-ops if the subdir doesn't exist (WinSCP is similar).
 - Every selected file is a queue item of its own, and all transfers go to the queue. WinSCP makes one item of
   the selection, and transfers in the foreground unless told otherwise.
