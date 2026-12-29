@@ -282,3 +282,8 @@ All `#ifndef _WIN32`; upstream behaves the same as we did.
 - **source/core/Terminal.cpp**, `#ifndef _WIN32`: `OpenTunnel()` reserves the local port it chooses (`ReserveTunnelPort`) until
   `CloseTunnel()`. Upstream checks that it is free, but binds it only after the tunnel has authenticated; parallel transfers could choose the
   same one. `IsListenerFree()` sets `SO_REUSEADDR`: on Unix a port is refused for up to a minute after its last connection.
+
+- **source/filezilla/FtpControlSocket.cpp** — local paths (`#ifdef _WIN32` / `#else`): the overwrite question splits the local
+  path at the last `/` instead of `\\`. The whole path was taken for the file's name, and a new name typed there was created in the
+  working directory of the process. `:` is no longer replaced by `_` in local paths: it is allowed here (and the whole path was
+  searched, directories too).
