@@ -758,3 +758,12 @@ crashed after merging another. Always `std::unique_ptr<TSessionData> d(new TSess
 - A log that cannot be written is reported by the engine through the same handler as a failed operation (`IsLoggingFailure`).
 - Do not reflect logging settings from `Configuration->OnChange`: it runs under the configuration's lock, and a session that writes to its
   log takes the two locks in the other order.
+
+## 27. Shortcuts, toolbars (2026-12-29)
+
+- **A key bound twice does nothing**: Qt reports it as ambiguous and runs neither action. `QKeySequence(QKeySequence::Refresh)` is Ctrl+R on some
+  platforms and F5 on others, and both were bound already. The scripted command `clashes` lists keys and mnemonics used twice.
+- A hidden `QToolBar` still counts as a line of the main window: the style draws the last visible one as if another followed (two rows of
+  pixels). `Toolbars::apply()` takes hidden ones out of the window.
+- `QAction::setVisible(false)` hides it in the menus, too. What a toolbar can hide needs an action of its own there.
+- Do not edit `e2e-features.sh` while it runs: the shell reads it piece by piece and goes on in the middle of a line. Run a copy.
