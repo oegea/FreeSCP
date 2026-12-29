@@ -14,6 +14,9 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - **Remote recycle bin** for a site (Advanced > Environment > Recycle bin): deleted files, and with SFTP overwritten ones, are moved to a
   directory of the server. What cannot be moved there is not deleted. Shift+Delete deletes for good.
 - A site's daylight saving time mode and time zone offset (Advanced > Environment), and MLSD on or off (Advanced > Environment > FTP).
+- Advanced > Environment > Directories: *Remember last used directory*, *Synchronize browsing* for a site, caches of visited directories and
+  directory changes, *Resolve symbolic links* and *Follow symbolic links to directories* (in transfers; deleting a link never touches what
+  it points to).
 
 ### Fixed
 - A site whose second password the Keychain refused was not saved, but its first password had been changed already.

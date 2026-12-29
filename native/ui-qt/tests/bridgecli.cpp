@@ -184,9 +184,9 @@ int main(int argc, char ** argv)
     std::vector<std::string> a = split(c, '|');
     const std::string & cmd = a[0];
     std::string err; bool ok = true;
-    if (cmd == "ls")
+    if (cmd == "ls" || cmd == "lsc")   // lsc: going to that directory in a panel (the site's directory cache may answer)
     {
-      auto list = engine::listRemoteDir(arg(a, 1), &err);
+      auto list = engine::listRemoteDir(arg(a, 1), &err, cmd == "lsc");
       ok = err.empty();
       std::printf("LS %s : %zu entries\n", engine::remoteCurrentDir().c_str(), list.size());
       for (const auto & e : list)
@@ -285,6 +285,7 @@ int main(int argc, char ** argv)
       ok = rr.ok; err = rr.error;
       std::printf("RECONNECT ok=%d cwd=%s sessions=%d active=%d\n", rr.ok ? 1 : 0, rr.currentDir.c_str(), engine::sessionCount(), engine::activeSession());
     }
+    else if (cmd == "touchhost") { std::FILE * f = std::fopen(arg(a, 1).c_str(), "w"); ok = (f != nullptr); if (f) { std::fputs("x", f); std::fclose(f); } }   // a file somebody else makes meanwhile
     else if (cmd == "sleep") std::this_thread::sleep_for(std::chrono::seconds(std::atoi(arg(a, 1, "1").c_str())));
     else if (cmd == "mkdir") ok = engine::remoteMakeDir(arg(a, 1), &err);
     else if (cmd == "rename") { engine::listRemoteDir(std::string()); ok = engine::remoteRename(arg(a, 1), arg(a, 2), &err); }   // rename|old|new

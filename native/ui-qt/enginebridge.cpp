@@ -171,10 +171,12 @@ struct Sess {
   int autoAnswers = 0;                 // prompts answered without a user (headless), per connect
   bool lostReported = false;           // engine::idle() has reported this session lost
   std::string lostReason;              // ... and why
+  int uploadsSeen = 0;                 // see g_parallelUploads
   int id = 0;                          // see engine::activeSessionId()
   bool dormant = false;                // not connected on purpose: see engine::addDormantSession()
 };
 int g_nextSessionId = 1;
+std::atomic<int> g_parallelUploads(0);     // files the parallel connections wrote: a session's directory cache does not know
 std::vector<std::unique_ptr<Sess>> g_sess;
 int g_active = -1;
 Sess & AS() { static Sess empty; return (g_active >= 0 && g_active < (int)g_sess.size()) ? *g_sess[g_active] : empty; }
@@ -575,11 +577,26 @@ void ConfigureSiteOptions(TSessionData * d, const engine::ConnectOptions & o)
   d->TimeDifferenceAuto = o.timeOffsetAuto;
   d->DSTMode = o.dstWin ? dstmWin : dstmUnix;
   d->FtpUseMlsd = AutoSwitch(o.ftpMlsd);
+  d->UpdateDirectories = o.rememberDir; d->SynchronizeBrowsing = o.syncBrowsing;     // (the interface's business)
+  // The cache is only ever used for going to another directory (listRemoteDir): a panel refreshed after an
+  // upload showed the directory without the file.
+  d->CacheDirectories = o.cacheDirs;
+  d->CacheDirectoryChanges = o.cacheDirChanges && (o.cacheDirs || o.protocol != engine::Protocol::Scp);
+  d->PreserveDirectoryChanges = o.cachePermanent;
+  d->ResolveSymlinks = o.resolveLinks;
+  d->FollowDirectorySymlinks = o.followLinks;
   d->DeleteToRecycleBin = o.recycleDeleted;
   d->OverwrittenToRecycleBin = o.recycleOverwritten;
   // Never empty while it is in use: the engine then deletes for good, without a word
   if (o.recycleDeleted || o.recycleOverwritten || !o.recyclePath.empty())
     d->RecycleBinPath = FromU8(o.recyclePath.empty() ? engine::kDefaultRecyclePath : o.recyclePath);
+}
+
+// A connection of its own that only transfers: what it would have cached the panels change meanwhile.
+void NoCaches(TSessionData * d)
+{
+  d->CacheDirectories = false;
+  d->CacheDirectoryChanges = false;
 }
 
 // Session settings shared by the primary connection, the parallel-transfer connections and reconnects. The
@@ -652,10 +669,6 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
   else if (o.utf8Names == 2) d->NotUtf = asOn;    // Off
   d->FingerprintScan = false;
   ConfigureSiteOptions(d, o);
-  // Always read fresh listings: with the cache on, a panel refresh after an upload/op could show a
-  // stale directory (the uploaded file appeared missing). The GUI re-lists on every navigate anyway.
-  d->CacheDirectories = false;
-  d->CacheDirectoryChanges = false;
 }
 
 //--- transfer settings -> TCopyParamType ---
@@ -1331,7 +1344,9 @@ void debugDropConnection()
 }
 std::string remoteCurrentDir() { ENGINE_LOCK; return remoteConnected() ? ToU8(g_terminal->CurrentDirectory) : std::string(); }
 
-std::vector<DirEntry> listRemoteDir(const std::string & utf8Path, std::string * error)
+bool remoteResolvesLinks() { ENGINE_LOCK; return !remoteConnected() || g_terminal->ResolvingSymlinks; }
+
+std::vector<DirEntry> listRemoteDir(const std::string & utf8Path, std::string * error, bool mayUseCache)
 {
   ENGINE_LOCK;
   std::vector<DirEntry> result;
@@ -1340,12 +1355,15 @@ std::vector<DirEntry> listRemoteDir(const std::string & utf8Path, std::string * 
   g_lastTransferError.clear();
   try
   {
+    TSessionData * data = g_terminal->SessionData;
+    const bool caches = data->CacheDirectories || data->CacheDirectoryChanges;
+    if (caches && AS().uploadsSeen != g_parallelUploads) { AS().uploadsSeen = g_parallelUploads; g_terminal->ClearCaches(); }
     if (!utf8Path.empty() && (FromU8(utf8Path) != g_terminal->CurrentDirectory))
     {
       g_terminal->ChangeDirectory(FromU8(utf8Path));
       g_terminal->ReadCurrentDirectory();
     }
-    g_terminal->ReadDirectory(false);
+    if (caches && !mayUseCache) g_terminal->ReloadDirectory(); else g_terminal->ReadDirectory(false);
     TRemoteFileList * Files = g_terminal->Files;
     if (Files != nullptr)
       for (int i = 0; i < Files->Count; i++)
@@ -1433,6 +1451,7 @@ int openParallelConnection(std::string * error)
     c->data.reset(new TSessionData(L""));
     const engine::ConnectOptions po = g_lastParams.o;   // includes a password typed at the login prompt
     ConfigureSessionData(c->data.get(), po, c->tempKeys);
+    NoCaches(c->data.get());
     PinVerifiedKeys(c->data.get(), g_lastParams);   // the server the user verified, no other
     ParConn * cp = c.get();
     c->term.reset(new TTerminal(c->data.get(), Configuration));
@@ -1474,6 +1493,7 @@ bool uploadVia(int handle, const std::string & localPathUtf8, const std::string 
     TCopyParamType cp; FillCopyParam(cp);
     g_lastTransferError.clear();
     bool res = c->term->CopyToRemote(files.get(), UnixIncludeTrailingBackslash(FromU8(remoteDirUtf8)), &cp, cpNoConfirmation, nullptr);
+    ++g_parallelUploads;
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
     return res;
   }
@@ -2250,6 +2270,7 @@ bool runRemoteCommand(const std::string & command, const std::vector<std::string
   try
   {
     g_lastTransferError.clear();
+    struct Forget { ~Forget() { try { if (g_terminal && g_terminal->Active) g_terminal->ClearCaches(); } catch (...) {} } } forget;   // it may change any directory
     const UnicodeString cmd = FromU8(command);
     TCaptureOutputEvent capture = [&output](const UnicodeString & Line, TCaptureOutputType Type)
     { if (Type == cotOutput || Type == cotError) output.push_back(ToU8(Line)); };
@@ -3219,6 +3240,9 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
   o.timeOffsetAuto = d->TimeDifferenceAuto;
   o.dstWin = (d->DSTMode == dstmWin);
   o.ftpMlsd = FromAutoSwitch(d->FtpUseMlsd);
+  o.rememberDir = d->UpdateDirectories; o.syncBrowsing = d->SynchronizeBrowsing;
+  o.cacheDirs = d->CacheDirectories; o.cacheDirChanges = d->CacheDirectoryChanges; o.cachePermanent = d->PreserveDirectoryChanges;
+  o.resolveLinks = d->ResolveSymlinks; o.followLinks = d->FollowDirectorySymlinks;
   o.recycleDeleted = d->DeleteToRecycleBin; o.recycleOverwritten = d->OverwrittenToRecycleBin;
   o.recyclePath = ToU8(d->RecycleBinPath);
   // WinSCP deletes for good when the box is ticked and the path is empty: importing it as "/tmp" is the safe reading

@@ -2742,6 +2742,72 @@ if want advanced; then
   chk "and that is what happens" "[ \"\$(C1 $A/gbin/g-20*.txt)\" = G ] && [ ! -e $A/g/g.txt ] && [ ! -e $A/g/h.txt ] && ! ls $A/gbin/h-* >/dev/null 2>&1"
   gui WINSCP_UITEST="siteopts|v2|recyclePath=/nope;connectsite|v2;nav|right|/config/e2e-adv/g;select|right|i.txt;delete|right"
   chk "a bin that does not work: said so, and the file is still there" "ghas 'they were not deleted' && [ -f $A/g/i.txt ]"
+  echo "== advanced: directories - caches"
+  grepn() { grep -ac -- "$1" "$2"; }
+  export WINSCP_SESSIONLOG=1
+  mkdir -p "$A/ca/one" "$A/ca/two"; echo 1 > "$A/ca/one/first.txt"; echo p > "$L/p1.txt"; echo p > "$L/p2.txt"; echo p > "$L/p3.txt"; sleep 1
+  R=/config/e2e-adv/ca; H="$A/ca/one/meanwhile.txt"
+  run $SSH -- "lsc|$R/one" "lsc|$R/two" "touchhost|$H" "sleep|2" "lsc|$R/one"; rm -f "$H"
+  chk "no cache unless the site has it: what appeared meanwhile is shown" "[ $RC -eq 0 ] && has ' meanwhile.txt '"
+  H="$A/ca/one/mean2.txt"
+  for p in sftp scp; do
+    H="$A/ca/one/mean-$p.txt"
+    run $SSH proto=$p x.cacheDirs=1 -- "lsc|$R/one" "lsc|$R/two" "touchhost|$H" "sleep|2" "lsc|$R/one" "cc|true" "lsc|$R/two" "lsc|$R/one"
+    chk "$p, visited directories cached: shown as it was, and again from the server after a remote command" "[ \$(grepn ' mean-$p.txt ' $OUT) = 1 ]"
+    H="$A/ca/one/mear-$p.txt"
+    run $SSH proto=$p x.cacheDirs=1 -- "lsc|$R/one" "lsc|$R/two" "touchhost|$H" "sleep|2" "lsc|$R/one" "sleep|1" "ls|$R/one"
+    chk "$p: Refresh reads it again" "[ \$(grepn ' mear-$p.txt ' $OUT) = 1 ]"
+  done
+  run $SSH x.cacheDirs=1 x.cacheDirChanges=1 -- "lsc|$R/one" "lsc|$R/two" "put|$L/p1.txt|$R/one" "lsc|$R/one" "lsc|$R/two" "parallel|$L/p2.txt|$R/one" "lsc|$R/one" "lsc|$R/two" "qput|$L/p3.txt|$R/one" qwait "lsc|$R/one" "rename|p1.txt|q1.txt" "lsc|$R/two" "lsc|$R/one"
+  chk "our own uploads (also of parallel connections and of the queue) and renames are never hidden by the cache" \
+      "[ $RC -eq 0 ] && [ \$(grepn ' p1.txt ' $OUT) = 3 ] && [ \$(grepn ' p2.txt ' $OUT) = 3 ] && [ \$(grepn ' p3.txt ' $OUT) = 2 ] && [ \$(grepn ' q1.txt ' $OUT) = 1 ]"
+  : > "$LOG"; run $SSH x.cacheDirChanges=1 x.cachePermanent=1 -- "lsc|$R" "lsc|$R/one" "lsc|$R" "lsc|$R/one"; N1=$(grepn 'Cached directory change via' "$LOG")
+  : > "$LOG"; run $SSH x.cacheDirChanges=1 x.cachePermanent=1 -- "lsc|$R/one"; N2=$(grepn 'Cached directory change via' "$LOG")
+  : > "$LOG"; run $SSH x.cacheDirChanges=1 -- "lsc|$R/one"; N3=$(grepn 'Cached directory change via' "$LOG")
+  : > "$LOG"; run $SSH -- "lsc|$R" "lsc|$R/one" "lsc|$R" "lsc|$R/one"; N4=$(grepn 'Cached directory change via' "$LOG")
+  chk "directory changes are remembered ($N1), in the next session only with the permanent cache ($N2, without $N3), and not at all by default ($N4)" "[ $N1 -ge 1 ] && [ $N2 = 1 ] && [ $N3 = 0 ] && [ $N4 = 0 ]"
+  run $SSH x.cacheDirs=1 x.cacheDirChanges=1 x.cachePermanent=1 -- "ls|$R/gone" ; mkdir -p "$A/ca/gone"; sleep 1
+  run $SSH x.cacheDirChanges=1 x.cachePermanent=1 -- "ls|$R/gone" "ls|$R"; rm -rf "$A/ca/gone"; sleep 2
+  run $SSH x.cacheDirChanges=1 x.cachePermanent=1 -- "ls|$R/gone" "ls|$R/one"
+  chk "a remembered directory that is gone is an error, not an empty directory" "[ $RC -eq 2 ] && has 'FAIL ls|$R/gone' && has 'OK   ls|$R/one'"
+
+  echo "== advanced: directories - symbolic links"
+  mkdir -p "$A/ln/dir" "$A/ln/target"; echo inside > "$A/ln/target/inside.txt"; ln -s ../target "$A/ln/dir/todir"; ln -s ../target/inside.txt "$A/ln/dir/tofile"; echo plain > "$A/ln/dir/plain.txt"; sleep 1
+  mkdir -p "$AF/ln/target" "$AF/ln/dir"; echo inside > "$AF/ln/target/inside.txt"; echo plain > "$AF/ln/dir/plain.txt"; ln -s ../target "$AF/ln/dir/todir"; chmod -R a+rwX "$AF/ln"
+  R=/config/e2e-adv/ln
+  for p in sftp scp; do
+    run $SSH proto=$p -- "ls|$R/dir";                   chk "$p: links are resolved: the one to a directory is a directory" "has '^  d .* todir ' && has '^  - .* tofile '"
+    run $SSH proto=$p x.resolveLinks=0 -- "ls|$R/dir" "ls|$R/dir/todir";  chk "$p: not resolved: both are just links; it can be entered" "has '^  - .* todir ' && has ' inside.txt '"
+  done
+  for e in "sftp|$SSH|/config/e2e-adv/ln|$A/ln" "ftp|$FTP|/home/winscp/e2e-adv/ln|$AF/ln" "scp|$SSH proto=scp|/config/e2e-adv/ln|$A/ln"; do
+    IFS='|' read -r n opts R H <<< "$e"
+    mkdir -p "$L/nf-$n" "$L/fo-$n"
+    run $opts -- "ls|$R" "get|$R/dir|$L/nf-$n"; run $opts x.followLinks=1 -- "ls|$R" "get|$R/dir|$L/fo-$n"
+    # (with SCP the server's scp -r always goes into them)
+    chk "$n: a directory is downloaded without what is behind its links to directories, with \"Follow\" with it" "{ [ $n = scp ] || [ ! -e $L/nf-$n/dir/todir/inside.txt ]; } && [ -f $L/nf-$n/dir/plain.txt ] && [ \"\$(C1 $L/fo-$n/dir/todir/inside.txt)\" = inside ]"
+    mkdir -p "$H/del-$n"; chmod 777 "$H/del-$n"; ln -s ../target "$H/del-$n/todir"; ln -s target "$H/lone-$n"; sleep 1
+    run $opts x.followLinks=1 -- "ls|$R" "rm|del-$n" "ls|$R" "rm|lone-$n"; sleep 1
+    chk "$n: deleting with \"Follow\" removes the links, never what they point to" "[ $RC -eq 0 ] && [ ! -e $H/del-$n ] && [ ! -L $H/lone-$n ] && [ \"\$(C1 $H/target/inside.txt)\" = inside ]"
+  done
+  mkdir -p "$A/ln/mirror"; ln -s ../target "$A/ln/mirror/todir"; sleep 1
+  run $SSH x.followLinks=1 -- "sync|$L/empty|/config/e2e-adv/ln/mirror|up|delete"; sleep 1
+  chk "Synchronize with delete and \"Follow\" neither" "[ \"\$(C1 $A/ln/target/inside.txt)\" = inside ]"
+  unset WINSCP_SESSIONLOG
+
+  echo "== advanced: directories - the interface"
+  advset d1 v0 "advanced.rememberDir=1;advanced.cacheDirs=1;advanced.cacheDirChanges=1;advanced.cachePermanent=1;advanced.resolveLinks=0;advanced.followLinks=1;advanced.syncBrowsing=1"
+  chk "the page stores all of them" "ghas 'd1 ok=1 cacheDirChanges=true cacheDirs=true cachePermanent=true followLinks=true rememberDir=true resolveLinks=false syncBrowsing=true\$'"
+  advset d2 v0 "advanced.rememberDir=1"; advset d3 v0 "advanced.resolveLinks=0"
+  mkdir -p "$L/br/sub/deep" "$A/br/sub/deep"; sleep 1
+  gui WINSCP_UITEST="connectsite|d2;nav|right|/config/e2e-adv/br/sub;nav|left|$L/br;tabdo|close|0;siteinfo|d2;connectsite|d2;paths;nav|right|/config/e2e-adv/ca;closewindow"
+  chk "Remember last used directory: closing the tab stores where the panels were, the next session starts there" "ghas 'd2 ok=1 .*remotedir=</config/e2e-adv/br/sub> localdir=<$L/br>' && ghas 'left=<$L/br> right=</config/e2e-adv/br/sub>'"
+  gui WINSCP_UITEST="siteinfo|d2;siteinfo|v0"; chk "closing the window too" "ghas 'd2 ok=1 .*pass=<winscp123>.*remotedir=</config/e2e-adv/ca>'"
+  gui WINSCP_UITEST="connectsite|v0;nav|right|/config/e2e-adv/br;tabdo|close|0;siteinfo|v0"; chk "without the option the site stays as it is" "ghas 'v0 ok=1 .*remotedir=<> localdir=<>'"
+  gui WINSCP_UITEST="siteopts|d1|rememberDir=0;connectsite|d1;nav|right|/config/e2e-adv/br;nav|left|$L/br;paths;enter|right|sub;paths;connectsite|v0;nav|right|/config/e2e-adv/br;nav|left|$L/br;paths;enter|right|sub;paths;tab|0;paths"
+  chk "Synchronize browsing of the site: the other panel follows; it is off in the tab of another site, and on again back in the first" \
+      "[ \"\$(grep -a '^.paths' $GO | sed 's|$L|L|; s|/config/e2e-adv|R|' | cut -d' ' -f2- | tr '\n' '/')\" = 'left=<L/br> right=<R/br> sync=1/left=<L/br/sub> right=<R/br/sub> sync=1/left=<L/br> right=<R/br> sync=0/left=<L/br> right=<R/br/sub> sync=0/left=<L/br/sub> right=<R/br/sub> sync=1/' ]"
+  gui WINSCP_UITEST="paths|1;connectsite|v0;paths;tabdo|close|0;paths"; chk "switched on by hand it stays on for the tabs of sites without the option, as before" "[ \$(grep -ac 'sync=1' $GO) = 3 ]"
+  gui WINSCP_UITEST="connectsite|d3;nav|right|/config/e2e-adv/ln/dir;enter|right|todir;paths"; chk "links not resolved: a double click still opens the directory behind one" "ghas 'right=</config/e2e-adv/ln/dir/todir>'"
   #ADVANCED-END
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi

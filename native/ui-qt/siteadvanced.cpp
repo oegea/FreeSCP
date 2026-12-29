@@ -315,10 +315,32 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   });
   auto * drBox = new QGroupBox("Directories"); auto * drBoxLay = new QVBoxLayout(drBox);
   auto * drRl = new QLabel("&Remote directory:"); drRl->setBuddy(drRemote); auto * drLl = new QLabel("&Local directory:"); drLl->setBuddy(drLocal);
+  auto * drRemember = new QCheckBox("Re&member last used directory"); drRemember->setObjectName("rememberDir"); drRemember->setChecked(o.rememberDir);
+  auto * drSync = new QCheckBox("&Synchronize browsing"); drSync->setObjectName("syncBrowsing"); drSync->setChecked(o.syncBrowsing);
+  drBoxLay->addWidget(drSync);
   drBoxLay->addWidget(drRl); drBoxLay->addWidget(drRemote); drBoxLay->addWidget(drLl); drBoxLay->addWidget(drLocalRow);
+  drBoxLay->addWidget(drRemember);
+  auto * roBox = new QGroupBox("Directory reading options"); auto * roLay = new QVBoxLayout(roBox);
+  auto option = [&](const char * text, const char * name, bool & v, int indent = 0) {
+    auto * c = new QCheckBox(text); c->setObjectName(name); c->setChecked(v);
+    auto * r = new QHBoxLayout; r->addSpacing(indent); r->addWidget(c); roLay->addLayout(r);
+    onSave << [c, &v] { v = c->isChecked(); };
+    return c; };
+  auto * roCache = option("Cache &visited remote directories", "cacheDirs", o.cacheDirs);
+  auto * roChanges = option("Cache &directory changes", "cacheDirChanges", o.cacheDirChanges);
+  auto * roPermanent = option("&Permanent cache", "cachePermanent", o.cachePermanent, 18);
+  auto * roResolve = option("Resolve symbolic li&nks", "resolveLinks", o.resolveLinks);
+  auto * roFollow = option("&Follow symbolic links to directories", "followLinks", o.followLinks);
+  roCache->setToolTip("A directory visited before is shown as it was read then. Refresh reads it again.");
+  roFollow->setToolTip("Transfers of a directory go into the links to directories it contains. Deleting never does.");
+  roResolve->setEnabled(sftp || scp); roFollow->setEnabled(sftp || scp || ftp);
+  auto syncCache = [=] {
+    roChanges->setEnabled(!scp || roCache->isChecked());
+    roPermanent->setEnabled(roChanges->isEnabled() && roChanges->isChecked()); };
+  QObject::connect(roCache, &QCheckBox::toggled, &d, syncCache); QObject::connect(roChanges, &QCheckBox::toggled, &d, syncCache); syncCache();
   auto * drHint = new QLabel("The directories the panels open when the session connects.");
   drHint->setWordWrap(true); drHint->setStyleSheet("color: gray;");
-  drLay->addWidget(drBox); drLay->addWidget(drHint); drLay->addStretch(1);
+  drLay->addWidget(drBox); drLay->addWidget(drHint); drLay->addWidget(roBox); drLay->addStretch(1);
   tabs->addPage(drTab, "Directories");
 
   //--- Note (with the color, which WinSCP has beside the buttons of this dialog) ---
@@ -402,6 +424,8 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   o.timeOffset = tzHours->value() * 60 + tzMinutes->value();
   o.timeOffsetAuto = tzAuto->isChecked();
   o.dstWin = dstWin->isChecked();
+  o.rememberDir = drRemember->isChecked();
+  o.syncBrowsing = drSync->isChecked();
   if (o.recyclePath == engine::kDefaultRecyclePath) o.recyclePath.clear();
   o.ftpPassive = cbPassive->isChecked();
   o.serverCrLf = eolCombo->currentIndex() == 1;

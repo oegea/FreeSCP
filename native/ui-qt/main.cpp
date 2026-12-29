@@ -488,6 +488,7 @@ int main(int argc, char ** argv)
   static QString connHost, connUser; static int connPort = 22; static bool connSsh = false;  // for Open Terminal
   left->onHome  = [&] { left->navigate(u8(engine::homeDir())); };
   right->onHome = [&] { right->navigate(right->isRemote() ? remoteHome : u8(engine::homeDir())); };
+  // Whether it is on belongs to the tab when its site says so (Advanced > Directories), else to the window.
   // Synchronized browsing: entering/leaving a dir in one panel mirrors to the other.
   left->onEnterDir  = [&](const QString & n) { if (actSync->isChecked()) right->enterSubdir(n); };
   left->onLeaveDir  = [&] { if (actSync->isChecked()) right->upOne(); };
@@ -1183,10 +1184,26 @@ int main(int argc, char ** argv)
   static QHash<int, QString> tabLook, homes;   // by session: the icon set, the home directory on the server
   // What a tab is besides its session (engine::sessionIdAt): the panels' directories while another tab is
   // shown, the name it was given ("" = the site's name or user@host) and its color.
-  struct TabInfo { QString remote, local, name; int color = 0; };
+  struct TabInfo { QString remote, local, name; int color = 0; bool ownSync = false, sync = false; };
   static QHash<int, TabInfo> tabInfo;
   static int curId = 0;                       // the session of the tab shown (tabs can be moved)
   auto tabId = [&](int i) { return tabBar->tabData(i).toInt(); };
+  // Synchronize Browsing: of the tab, if its site has it set; else of the window, as it was switched by hand
+  static bool windowSync = false, showingSync = false;
+  QObject::connect(actSync, &QAction::toggled, [&](bool on) {
+    if (showingSync) return;
+    if (tabInfo.contains(curId) && tabInfo[curId].ownSync) tabInfo[curId].sync = on; else windowSync = on; });
+  auto showSync = [&] {
+    const TabInfo t = tabInfo.value(curId);
+    showingSync = true; actSync->setChecked(t.ownSync ? t.sync : windowSync); showingSync = false; };
+  // "Remember last used directory" (WinSCP: when the session is closed): the directories of tab `i` go to its site
+  auto rememberDirs = [&](int i) {
+    if (i < 0 || i >= tabBar->count() || engine::sessionDormant(i)) return;
+    const engine::ConnectOptions o = engine::sessionOptions(i);
+    if (!o.rememberDir || o.siteName.empty()) return;
+    const TabInfo t = tabInfo.value(tabId(i));
+    rememberSiteDirectories(u8(o.siteName), t.remote, t.local, t.ownSync ? t.sync : windowSync);
+  };
   auto keepPaths = [&] {                      // the panels are about to show another tab
     if (curTab >= 0 && curTab < tabBar->count() && right->isRemote()) { TabInfo & t = tabInfo[tabId(curTab)]; t.remote = right->path(); t.local = left->path(); }
   };
@@ -1232,6 +1249,7 @@ int main(int argc, char ** argv)
     const int id = engine::sessionIdAt(engine::sessionCount() - 1);
     TabInfo t; t.name = !name.isEmpty() ? name : u8(o.siteName); t.color = o.color;
     t.remote = u8(o.remoteDir); t.local = u8(o.localDir);
+    t.ownSync = t.sync = o.syncBrowsing;
     tabInfo[id] = t;
     const bool was = tabSwitching; tabSwitching = true;
     const int i = tabBar->addTab(u8(o.user) + "@" + u8(o.host));
@@ -1245,7 +1263,7 @@ int main(int argc, char ** argv)
     const int i = addTab(o, QString());
     tabSwitching = true; tabBar->setCurrentIndex(i); tabSwitching = false;
     curTab = i; curId = tabId(i);
-    keepPaths(); updateTabs();
+    keepPaths(); showSync(); updateTabs();
   };
   // What the window knows of the active session's server (Open Terminal, Home Directory...)
   auto takeSession = [&] {
@@ -1288,6 +1306,7 @@ int main(int argc, char ** argv)
   auto activateTab = [&](int i) {
     engine::switchSession(i);
     curTab = i; curId = tabId(i);
+    showSync();
     const TabInfo st = tabInfo.value(curId);
     takeSession();
     right->setRemote(u8(engine::sessionLabel(i)));
@@ -1358,6 +1377,7 @@ int main(int argc, char ** argv)
     const int id = engine::sessionIdAt(i);
     if (!mayEndTransfers(id)) return;
     keepPaths();                              // of the tab shown, which may be another one
+    rememberDirs(i);
     tabSwitching = true;
     engine::closeSession(i);
     tabBar->removeTab(i);
@@ -1370,7 +1390,7 @@ int main(int argc, char ** argv)
       return;
     }
     if (tabBar->count() == 0) {
-      curTab = -1; curId = 0; left->setTint(0); right->setTint(0);
+      curTab = -1; curId = 0; showSync(); left->setTint(0); right->setTint(0);
       right->setLocal(); right->navigate(u8(engine::homeDir()));
       actDisconnect->setEnabled(false); window.setWindowTitle("FreeSCP");
       readSessionStatus(); refreshPanelRoles();
@@ -1535,7 +1555,7 @@ int main(int argc, char ** argv)
   };
   auto doDisconnectSession = [&] {
     if (busy() || curTab < 0 || engine::sessionDormant() || !mayEndTransfers(curId)) return;
-    keepPaths();
+    keepPaths(); rememberDirs(curTab);
     engine::disconnectSession();
     lostTabs.remove(curId);
     right->showNothing(tabInfo.value(curId).remote);
@@ -3373,6 +3393,8 @@ int main(int argc, char ** argv)
     const bool automatic = st.value("workspace/auto", false).toBool() && tabBar->count() > 0 && !gTransferRunning.load();
     if (automatic) { st.setValue("workspace/autoName", workspaceName()); storeWorkspace(workspaceName()); }
     st.setValue("workspace/openAtStart", automatic);
+    keepPaths();
+    for (int i = 0; i < tabBar->count(); ++i) rememberDirs(i);
     return true;
   };
   window.installEventFilter(closeGuard);
@@ -3804,6 +3826,10 @@ int main(int argc, char ** argv)
     fprintf(stdout, "[queue] %s %s\n", a.value(0).toUtf8().constData(), x && x->isEnabled() ? "pressed" : "disabled"); fflush(stdout);
     if (x && x->isEnabled()) x->click();
   };
+  uiCmd["enter"] = [&](const QStringList & a) { side(a.value(0))->onActivated(); side(a.value(0))->testActivate(a.value(1)); };   // enter|right|<name>
+  uiCmd["paths"] = [&](const QStringList & a) {         // paths[|0|1] : where the panels are (first switch Synchronize Browsing)
+    if (!a.isEmpty()) actSync->setChecked(a[0] == "1");
+    fprintf(stdout, "[paths] left=<%s> right=<%s> sync=%d\n", left->path().toUtf8().constData(), right->path().toUtf8().constData(), actSync->isChecked() ? 1 : 0); fflush(stdout); };
   uiCmd["whichpanel"] = [&](const QStringList &) {      // the active one, and the one with the keyboard
     QWidget * f = window.focusWidget();
     fprintf(stdout, "[whichpanel] active=%s keyboard=%s\n", active == left ? "left" : "right", f == left->view() ? "left" : f == right->view() ? "right" : "none"); fflush(stdout); };

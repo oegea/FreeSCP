@@ -261,6 +261,19 @@ void deleteSite(const QString & name)
   s.sync();
 }
 
+void rememberSiteDirectories(const QString & name, const QString & remote, const QString & local, bool syncBrowsing)
+{
+  QSettings s;
+  if (name.isEmpty() || !savedSiteNames().contains(name)) return;
+  s.beginGroup("sites/" + siteKey(name));
+  if (!s.value("rememberDir", false).toBool()) return;
+  if (!remote.isEmpty()) s.setValue("remoteDir", remote);
+  if (!local.isEmpty()) s.setValue("localDir", local);
+  if (syncBrowsing) s.setValue("syncBrowsing", true); else s.remove("syncBrowsing");
+  s.endGroup();
+  s.sync();
+}
+
 int siteColor(const QString & name) { return QSettings().value("sites/" + siteKey(name) + "/color", 0).toInt() & 0xFFFFFF; }
 QString siteSearchText(const QString & name)
 { QSettings s; s.beginGroup("sites/" + siteKey(name)); return s.value("host").toString() + "\n" + s.value("user").toString() + "\n" + s.value("note").toString(); }

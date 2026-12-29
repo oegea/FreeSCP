@@ -96,6 +96,12 @@ struct SiteOptions
   // Environment > Recycle bin
   bool recycleDeleted = false, recycleOverwritten = false;
   std::string recyclePath;        // empty = /tmp (WinSCP)
+  // Environment > Directories
+  bool rememberDir = false;       // the panels' directories are stored with the site when it is closed (WinSCP: on)
+  bool syncBrowsing = false;      // the interface's Synchronize Browsing, for this session
+  bool cacheDirs = false, cacheDirChanges = false, cachePermanent = false;   // (WinSCP: all on)
+  bool resolveLinks = true;
+  bool followLinks = false;       // transfers go into links to directories
 };
 // f(key, member) for a switch or a text, f(key, member, min, max) for a number.
 template <class O, class F> void eachSiteOption(O & o, F f)
@@ -107,6 +113,13 @@ template <class O, class F> void eachSiteOption(O & o, F f)
   f("recycleDeleted", o.recycleDeleted);
   f("recycleOverwritten", o.recycleOverwritten);
   f("recyclePath", o.recyclePath);
+  f("rememberDir", o.rememberDir);
+  f("syncBrowsing", o.syncBrowsing);
+  f("cacheDirs", o.cacheDirs);
+  f("cacheDirChanges", o.cacheDirChanges);
+  f("cachePermanent", o.cachePermanent);
+  f("resolveLinks", o.resolveLinks);
+  f("followLinks", o.followLinks);
 }
 // Sets the member `key` from a text (test tools). False: there is no such member.
 bool setSiteOption(SiteOptions & o, const std::string & key, const std::string & value);
@@ -270,7 +283,11 @@ void setQueryCallback(const std::function<int(const ServerQuery &)> & cb);
 // List the remote directory (empty path = current/home). Sorted dirs-first; includes "..".
 // On failure (cannot change to / read the directory) returns what could be read - usually nothing -
 // and sets `error` to the engine's message; the session stays in its previous directory.
-std::vector<DirEntry> listRemoteDir(const std::string & utf8Path, std::string * error = nullptr);
+// `mayUseCache`: going to another directory, which a site with "Cache visited remote directories" shows as it
+// was read before; everything else (a refresh, looking before an operation) always asks the server.
+std::vector<DirEntry> listRemoteDir(const std::string & utf8Path, std::string * error = nullptr, bool mayUseCache = false);
+// Does the active session look where symbolic links point to? (If not, a link may be a directory.)
+bool remoteResolvesLinks();
 
 //--- protecting stored passwords with a master password ---
 // WinSCP's own scheme (Cryptography.cpp): AES-256 with a key derived from the master password and a

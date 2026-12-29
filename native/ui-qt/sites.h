@@ -32,6 +32,8 @@ bool renameSite(const QString & from, const QString & to);
 
 // The engine::SiteOptions of `o` that differ from the defaults, by their keys.
 QMap<QString, QVariant> changedSiteOptions(const engine::ConnectOptions & o);
+// "Remember last used directory": stores only these, if the site (still) wants it.
+void rememberSiteDirectories(const QString & name, const QString & remote, const QString & local, bool syncBrowsing);
 int siteColor(const QString & name);             // without reading (and asking for) its passwords
 QString siteSearchText(const QString & name);     // host, user and note
 QString siteFolder(const QString & name);        // "a/b/c" -> "a/b"
