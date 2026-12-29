@@ -66,6 +66,8 @@ When asked to "update to the latest WinSCP", follow this:
        libs/openssl libs/neon libs/expat libs/libs3 > /tmp/winscp-upstream.diff
    git log --oneline $OLD..$NEW -- source/core source/putty source/filezilla libs/   # commit list
    ```
+   (Except the first part of `source/windows/GUIConfiguration.{h,cpp}`: the transfer settings presets are compiled from it, see
+   `native/ui-qt/CMakeLists.txt`.)
    (Ignore `source/forms`, `source/windows`, `source/components`, `source/packages`, `dotnet/`,
    `deployment/` — Windows-only, not in the FreeSCP build.)
 4. **Triage impact** before applying. For each upstream change, classify:

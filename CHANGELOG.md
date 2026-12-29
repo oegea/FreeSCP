@@ -6,6 +6,11 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 ## Unreleased
 
 ### Added
+- **Transfer settings presets**, as in WinSCP: Text, Binary, New and updated files only, Exclude directories and your own (Preferences >
+  Transfer). Choose one in the toolbar, or give it a rule - hostname, username, remote or local directory - and it is selected by itself.
+- The Upload / Download, Synchronize and Keep Remote Directory up to Date dialogs have a list with the presets next to *Transfer settings...*
+- Transfer settings: timestamps of directories, add X to directories, ignore permission errors, remove BOM and EOF marks, preserve
+  read-only, calculate total size, exclude empty directories, lower case 8.3.
 - SSH agent forwarding for a site (Advanced > SSH > Authentication > Allow agent forwarding), also in Open Terminal. Off by default.
 - **Linux: saved passwords are kept in the desktop's keyring** (GNOME Keyring, KWallet, KeePassXC), as in the Keychain on macOS. Those stored
   so far are moved there at start. Without a keyring everything stays as it was; *Preferences > Security* says how passwords are stored
@@ -19,10 +24,20 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - A notification when the transfer queue is empty and another application is in front (Preferences > Environment turns it off).
 
 ### Changed
+- The transfer settings you had are now the *Default* preset; files are transferred as before.
+- *Transfer settings...* in those dialogs is for that one transfer. To keep it: *Set as Default* or *Save as Preset...* in its list.
+- When transfers are resumed is set in Preferences > Transfer > Endurance, for all presets.
+- Synchronizing by time always keeps the files' time, and ignores "New and updated files only", as WinSCP does.
+- Transfer settings that cannot be read (damaged, or saved by a newer version) are no longer replaced by the defaults without a word.
 - Dragging a large remote file to the other panel no longer waits until it has been downloaded once for nothing.
 - Local folders can be dragged to other applications, not only files.
 
 ### Fixed
+- **Moving files with a file mask (or "New and updated files only") in a session with one-time codes deleted also the files that had been
+  left out**, without transferring them.
+- What the transfer settings leave out of a transfer or a move is shown in the queue as *Skipped* and stays selected; it was shown as
+  completed.
+- SCP: "Exclude hidden files" had no effect on downloads.
 - A site whose second password the Keychain refused was not saved, but its first password had been changed already.
 
 ## 0.8.1 - 2026-12-29

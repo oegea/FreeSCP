@@ -10,7 +10,7 @@
 
 struct QueueRun
 {
-  enum State { Unfinished, Done, Failed, Cancelled };
+  enum State { Unfinished, Done, Failed, Cancelled, Skipped };     // Skipped: left out by the transfer settings
   // `counted`: the user started it as a transfer (not e.g. what an editor saves)
   struct Item { State state = Unfinished; int percent = 0; bool counted = true; };
   std::map<int, Item> items;
@@ -31,10 +31,11 @@ struct QueueRun
   // "" = nothing worth telling (everything was cancelled)
   std::string summary() const
   {
-    const int ok = count(Done), failed = count(Failed);
-    if (ok + failed == 0) return std::string();
+    const int ok = count(Done), failed = count(Failed), skipped = count(Skipped);
+    if (ok + failed + skipped == 0) return std::string();
     std::string s = std::to_string(ok) + (ok == 1 ? " item transferred" : " items transferred");
     if (failed > 0) s += ", " + std::to_string(failed) + " failed";
+    if (skipped > 0) s += ", " + std::to_string(skipped) + " skipped";
     return s + ".";
   }
 };

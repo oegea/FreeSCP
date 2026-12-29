@@ -618,6 +618,8 @@ int main()
     assert(r.summary() == "1 item transferred, 1 failed.");
     r.state(1, QueueRun::Failed);
     assert(r.summary() == "0 items transferred, 2 failed.");
+    r.state(1, QueueRun::Skipped); r.state(2, QueueRun::Done);          // left out by the transfer settings: ended, too
+    assert(r.unfinished() == 0 && r.summary() == "1 item transferred, 1 skipped.");
     r.state(1, QueueRun::Cancelled); r.state(2, QueueRun::Cancelled);
     assert(r.summary().empty());
   }

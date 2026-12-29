@@ -261,7 +261,7 @@ struct TransferSettings
   bool preserveTime = true;        // keep the source file's modification time
   bool setRights = false;          // upload: set these permissions on uploaded files...
   std::string rightsOctal = "644"; //   (directories also get x where r is set)
-  int fileNameCase = 0;            // 0 = no change, 1 = UPPER CASE, 2 = lower case
+  int fileNameCase = 0;            // 0 = no change, 1 = UPPER CASE, 2 = lower case, 3 = lower case 8.3
   int resume = 1;                  // transfer to a temporary ".filepart" and resume an interrupted transfer:
                                    //   0 = all files, 1 = files above resumeThresholdKB, 2 = never
   std::int64_t resumeThresholdKB = 100;
@@ -269,9 +269,38 @@ struct TransferSettings
   std::string fileMask;            // include/exclude mask ("*.jpg; *.png | *.tmp"), empty = everything
   bool newerOnly = false;          // transfer only files newer than the target
   bool excludeHidden = false;      // skip hidden (dot) files
+  bool addXToDirs = true;          // with setRights: directories also get x where r is set
+  bool preserveTimeDirs = false;   // with preserveTime: also of directories
+  bool ignorePermErrors = false;   // upload: a file whose permissions or time cannot be set is not a failure
+  bool preserveReadOnly = false;   // download: a file nobody may write is read-only here, too
+  bool calculateSize = true;       // add the sizes up before starting (total progress)
+  bool removeBomEof = false;       // upload as text: leave out the byte-order mark and the final Ctrl+Z
+  bool excludeEmptyDirs = false;
+  bool operator==(const TransferSettings & o) const;
+  bool operator!=(const TransferSettings & o) const { return !(*this == o); }
 };
+// The settings of what is started from now on without settings of its own (the preset in use).
 void setTransferSettings(const TransferSettings & settings);
 TransferSettings transferSettings();
+
+// What of the settings has no meaning somewhere: WinSCP's cpa* flags (CopyParam.h), which gray it out.
+enum TransferLimit { tlMaskOnly = 0x01, tlNoMode = 0x02, tlNoMask = 0x04, tlNoTime = 0x10, tlNoRights = 0x20, tlNoReadOnly = 0x40,
+                     tlNoIgnorePermErrors = 0x80, tlNoNewerOnly = 0x100, tlNoEof = 0x200, tlNoBom = 0x400, tlNoTimeDirs = 0x800,
+                     tlNoSize = 0x4000 };
+enum class TransferSide { Any, Upload, Download };
+int transferLimits(TransferSide side);     // of the active session; 0 without one, or while the engine is busy
+// "Transfer type: Text; Set permissions: rw-r--r--; ..." as WinSCP says it, and whether anything of it can be used
+std::string transferInfo(const TransferSettings & settings, const std::string & separator, int limits = 0);
+bool transferUsable(const TransferSettings & settings, int limits);
+
+// WinSCP's transfer settings presets (TCopyParamList) and when one is selected by itself (TCopyParamRule): masks,
+// an empty one matches everything.
+struct TransferRule { std::string hostName, userName, remoteDir, localDir; };
+struct TransferPreset { std::string name; TransferSettings settings; bool hasRule = false; TransferRule rule; };
+std::vector<TransferPreset> defaultTransferPresets();
+bool validatePresetName(const std::string & name, std::string * error);
+int matchTransferRule(const std::vector<TransferPreset> & presets, const TransferRule & where);   // the first one, or -1
+std::string transferRuleInfo(const TransferRule & rule, const std::string & separator);
 // The engine's default text-file mask (shown when the user has not set one).
 std::string defaultTextMask();
 // Is `mask` a valid file mask? On failure `error` gets the reason.
@@ -282,16 +311,22 @@ bool validateFileMask(const std::string & mask, std::string * error = nullptr);
 bool matchFileMask(const std::string & mask, const std::vector<DirEntry> & entries, std::vector<bool> & matches,
                    std::string * error = nullptr);
 
+// What the transfer settings left out (file mask, newer files only, hidden files, empty directories) of a file or
+// directory: the file itself, or something in it as far as that is known - of a moved directory always, as it then stays.
+// That is no error, but it has not been transferred, or not moved, and the user has to see it.
+struct LeftOut { bool any = false, folder = false; };
+
 // Transfer a single file over the live SFTP session (TTerminal CopyToRemote/CopyToLocal).
 // localPath/remotePath are full paths; the target is a directory. Returns true on success;
 // on failure `error` (if non-null) gets a human-readable message.
 // `plain` = an internal transfer of exactly this file (edit / open / compare / drag-out / new file):
 // binary, no file mask, no renaming, no speed limit, no .filepart - the user's Transfer Settings
 // are for the transfers they start, and e.g. a mask of "*.jpg" must not stop F4 from opening a .txt.
+// `settings`: of this transfer (null = the ones in use). `move`: the source is deleted, as far as it was transferred.
 bool uploadToRemote(const std::string & localPathUtf8, const std::string & remoteDirUtf8,
-                    std::string * error = nullptr, bool plain = false);
+                    std::string * error = nullptr, bool plain = false, const TransferSettings * settings = nullptr, bool move = false, LeftOut * left = nullptr);
 bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & localDirUtf8,
-                        std::string * error = nullptr, bool plain = false);
+                        std::string * error = nullptr, bool plain = false, const TransferSettings * settings = nullptr, bool move = false, LeftOut * left = nullptr);
 
 // Remote file operations on the live SFTP session (TTerminal). `name` is the entry name in the
 // current remote directory (rename/delete look it up in the live listing). Return true on success.
@@ -473,7 +508,7 @@ ConnectOptions sessionOptions(int i = -1);   // what tab i was opened with, a pa
 // waits for a transfer, and it may be called while the engine is busy (insideEngine).
 struct QueueItem
 {
-  enum State { Waiting, Connecting, Active, Suspended, Done, Failed, Cancelled };
+  enum State { Waiting, Connecting, Active, Suspended, Done, Failed, Cancelled, Skipped };   // Skipped: see LeftOut
   int id = 0;
   int session = 0;              // activeSessionId() of the session it belongs to
   bool upload = false, move = false;
@@ -483,13 +518,15 @@ struct QueueItem
   int percent = 0;
   std::int64_t transferred = 0, cps = 0, secondsLeft = 0;
   std::string error;
+  bool folder = false;          // the source is a directory
 };
 // False for a login that cannot be repeated without the user (one-time codes): transfers then use
 // the session itself (uploadToRemote / downloadFromRemote).
 bool queueSupported();
 // Adds transfers of the active session, one item each: local paths, or names of entries of the current
-// remote directory. The transfer settings are taken as they are now. Returns their ids, or none.
-std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, bool move, std::string * error = nullptr);
+// remote directory. They keep `settings` (null = the ones in use now), whatever is changed later. Returns their ids, or none.
+std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, bool move, std::string * error = nullptr,
+                          const TransferSettings * settings = nullptr);
 // Which of these transfers would write to (or read) what an unfinished one is still writing: two
 // connections writing one file would mix them - the second even "resumes" the first one's partial file.
 std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> & sources, const std::string & targetDir);
@@ -554,9 +591,10 @@ struct SyncOptions
 };
 // Compares the directories and keeps the checklist; every item WinSCP's checklist shows, also those that are not
 // checked. `progress` is called with the directory being read; it returns false to stop (the result is then empty
-// and `error` too).
+// and `error` too). `settings`: of this synchronization, for the comparison (masks) and synchronizeApply (null = the ones in use).
 std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std::string & remoteDir, const SyncOptions & o,
-                                         const std::function<bool(const std::string & dir)> & progress, std::string * error);
+                                         const std::function<bool(const std::string & dir)> & progress, std::string * error,
+                                         const TransferSettings * settings = nullptr);
 // Checks an item (or not), and optionally turns its direction round. Returns the item as it is then.
 SyncItem synchronizeSet(int index, bool checked, bool reverse = false);
 struct SyncStatistics { std::int64_t uploaded = 0, uploadedBytes = 0, downloaded = 0, downloadedBytes = 0, deletedLocal = 0, deletedRemote = 0; };
@@ -565,7 +603,8 @@ struct SyncStatistics { std::int64_t uploaded = 0, uploadedBytes = 0, downloaded
 // checklist for synchronizeApply(). On failure returns empty + sets error.
 // `subdirs` = false compares the two directories' own files only.
 std::vector<SyncItem> synchronizeCollect(const std::string & localDir, const std::string & remoteDir,
-                                         int mode, bool del, std::string * error = nullptr, bool subdirs = true);
+                                         int mode, bool del, std::string * error = nullptr, bool subdirs = true,
+                                         const TransferSettings * settings = nullptr);
 bool synchronizeApply(std::string * error = nullptr, SyncStatistics * statistics = nullptr);    // execute what is checked
 void synchronizeRelease();                                // free the checklist
 

@@ -10,6 +10,8 @@
 #   proxy    SOCKS4 / SOCKS5 / HTTP proxies, with and without authentication (all protocols)
 #   ftps     FTP over TLS, explicit and implicit; active mode
 #   xfer     Transfer Settings: timestamps, text mode, permissions, name case, masks, speed limit
+#   presets  Transfer settings presets: the toolbar's list, autoselection rules with several tabs, the settings of
+#            one transfer (Upload / Download, Synchronize), queued items, Preferences, old / damaged / newer settings
 #   resume   interrupted uploads/downloads continue from the .filepart
 #   find     Find Files and directory sizes, local and remote                (all protocols)
 #   sync     Synchronize: both directions, mirror with delete (time-based decisions)
@@ -66,7 +68,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites update}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites update presets}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -707,7 +709,7 @@ if want gui; then
   printf 'a\nb\n' > "$W/gl/note.txt"; head -c 2000 /dev/urandom > "$W/gl/img.bin"; echo x > "$W/gl/skip.tmp"
   gui WINSCP_UITEST="setxfer|mode=auto|speed=250|mask=^ *.tmp|rights=640;printxfer"
   gui WINSCP_UITEST="printxfer"
-  chk "transfer settings are remembered across restarts" "ghas 'Transfer type: Automatic' && ghas 'speed limit: 250 KB/s' && ghas 'Set permissions: 640'"
+  chk "transfer settings are remembered across restarts" "ghas 'Transfer type: Automatic' && ghas 'speed limit: 250 KB/s' && ghas 'Set permissions: rw-r-----, Add X to directories'"
   gui $AC WINSCP_AC_CRLF=1 WINSCP_UITEST="nav|left|$W/gl;nav|right|/config/e2e-g;select|left|*;xfer|left;waitidle"
   chk "an upload from the panels honours them (text for .txt, mask, permissions)" \
       "[ \"\$(xxd -p $H/note.txt)\" = 610d0a620d0a ] && cmp -s $W/gl/img.bin $H/img.bin && [ ! -e $H/skip.tmp ] && [ \"\$(perm $H/note.txt)\" = 640 ]"
@@ -2463,6 +2465,11 @@ if want dragout; then
         "ghas '^\\[promise\\] tree=' && ghas '^\\[promise\\] with:colon é.txt=' && ghas '^\\[promise\\] broken!' && ghas '^\\[promise\\] one.txt!' && diff -r '$H/tree' '$DD/tree' && [ \"\$(cat '$DD/one.txt')\" = mine ]"
   fi
 
+  # what the transfer settings leave out: said, nothing that looks complete, and the Dock icon does not wait for ever
+  LX="$W/dragskip"; rm -rf "$LX" "$DATA/sshhome/e2e-ds"; mkdir -p "$LX" "$DATA/sshhome/e2e-ds/d"; echo a > "$DATA/sshhome/e2e-ds/d/a.txt"; echo b > "$DATA/sshhome/e2e-ds/d/b.bak"; echo c > "$DATA/sshhome/e2e-ds/c.bak"; chmod -R a+rwX "$DATA/sshhome/e2e-ds"
+  gui WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp WINSCP_UITEST="setxfer|mask=^*.bak;nav|right|/config/e2e-ds;select|right|*;appactive|0;dragto|$LX;waitidle;queueprint;wait|2500;desktop;setxfer|defaults=1"
+  chk "a file mask: the folder comes without what it leaves out (not said, as in WinSCP), a file left out is reported, the Dock icon is clear" \
+      "[ \"\$(cd $LX && find . -type f | sort | tr '\n' ' ')\" = './d/a.txt ' ] && ghas ' d=done' && ghas 'c.bak=failed: Nothing was transferred' && ghas '^.desktop. nothing'"
   echo "== dragout: local copies for the drag (where files cannot be promised)"
   gui $AC WINSCP_UITEST="nav|right|/config/e2e-drag;select|right|tree;dragurls;dragend|outside|taken;setxfer|speed=1000;select|right|big.bin;dragurls;dragend|outside;waitidle;wait|300;mainstatus;dragurls;setxfer|defaults=1"
   chk "a small directory is offered at once; a large file when it is dragged again" "[ \"\$(grep -a '^\\[dragurls\\]' $GO | sed 's/.*dragout.[0-9]*//' | tr '\\n' ' ')\" = '/tree> [dragurls] <> /big.bin> ' ] && ghas 'dragend\\] The files are being downloaded'"
@@ -2743,6 +2750,215 @@ PY
   fi
   offer; chmod 555 "$U/apps"; up; chk "a folder that cannot be written: the download page instead" "ghas '\[update\] open https://freescp.com' && [ \"\$(marker)\" = old ]"; chmod 755 "$U/apps"
   rm -rf "$U"; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+# Transfer settings presets: which one is applied is always checked by what arrives
+if want presets; then
+  echo "== presets: settings the engine knows"
+  X="${W:?}/pr"; mkdir -p "$X/up/tree/empty" "$X/up/tree/sub" "$X/down" "$X/ro" "$X/sy" "$X/2fa"
+  H="${DATA:?}/sshhome/e2e-pr"; HF="${DATA:?}/ftphome/e2e-pr"        # this section's own directories on the servers
+  printf 'one\ntwo\n' > "$X/up/lf.txt"; printf 'one\r\ntwo\r\n' > "$X/crlf"; printf '\xef\xbb\xbfone\ntwo\n\x1a' > "$X/up/bom.txt"; printf '\xef\xbb\xbfone\n' > "$X/up/bom2.txt"
+  echo s > "$X/up/tree/sub/s.txt"; echo a > "$X/up/tree/sub/ABCDEFGH.TXT"; echo a > "$X/up/tree/sub/LongerThan8.TXT"; touch -t 202001010101 "$X/up/tree/sub" "$X/up/tree"
+  prclean() { rm -rf "${H:?}" "${HF:?}"; mkdir -p "$H" "$HF"; chmod 777 "$H" "$HF"; }
+  for P in sftp scp; do
+    prclean; run $SSH proto=$P crlf=1 -- "set|mode=text|bom=1" "put|$X/up/bom.txt|/config/e2e-pr"
+    chk "$P: BOM and EOF marks removed from an uploaded text" "[ $RC -eq 0 ] && cmp -s $X/crlf $H/bom.txt"
+    prclean; run $SSH proto=$P crlf=1 -- "set|mode=binary|bom=1" "put|$X/up/bom.txt|/config/e2e-pr"
+    chk "$P: ...but never from a binary one" "[ $RC -eq 0 ] && cmp -s $X/up/bom.txt $H/bom.txt"
+  done
+  prclean; run $FTP -- "set|mode=text|bom=1" "put|$X/up/bom2.txt|/home/winscp/e2e-pr"
+  chk "ftp: BOM removed from an uploaded text" "[ $RC -eq 0 ] && [ \"\$(cat $HF/bom2.txt)\" = one ]"
+  prclean; mkdir "$H/2nd"; chmod 777 "$H/2nd"
+  run $SSH -- "put|$X/up/tree|/config/e2e-pr" "set|emptydirs=exclude|timedirs=1|case=lower83" "put|$X/up/tree|/config/e2e-pr/2nd"
+  chk "empty directories excluded" "[ $RC -eq 0 ] && [ -d $H/tree/empty ] && [ -f $H/2nd/tree/sub/s.txt ] && [ ! -e $H/2nd/tree/empty ]"
+  chk "directories keep their time only when asked" "[ \"\$(mt $H/2nd/tree/sub)\" = \"\$(mt $X/up/tree/sub)\" ] && [ \"\$(mt $H/tree/sub)\" != \"\$(mt $X/up/tree/sub)\" ]"
+  chk "lower case 8.3: only names of that form" "ls $H/2nd/tree/sub | grep -qx abcdefgh.txt && ls $H/2nd/tree/sub | grep -qx LongerThan8.TXT"
+  run $SSH -- "set|emptydirs=exclude|size=0" "get|/config/e2e-pr/tree|$X/down"
+  chk "download without calculating the size and without empty directories" "[ $RC -eq 0 ] && cmp -s $X/up/tree/sub/s.txt $X/down/tree/sub/s.txt && [ ! -e $X/down/tree/empty ]"
+  prclean; mkdir "$H/keep"; run $SSH -- "set|rights=640|addx=0" "put|$X/up/lf.txt|/config/e2e-pr"
+  chk "set permissions" "[ $RC -eq 0 ] && [ \"\$(perm $H/lf.txt)\" = 640 ]"
+  chmod 444 "$H/lf.txt"
+  for P in sftp scp; do mkdir -p "$X/ro/$P"; run $SSH proto=$P -- "set|readonly=1" "get|/config/e2e-pr/lf.txt|$X/ro/$P"
+    chk "$P: read-only files stay read-only here when asked" "[ $RC -eq 0 ] && [ ! -w $X/ro/$P/lf.txt ] && cmp -s $X/up/lf.txt $X/ro/$P/lf.txt"; done
+
+  echo "== presets: the application (offscreen)"
+  GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  marked() { awk -v side="$1" '$0 ~ "panel " side {p=1; next} /^\[panel/{p=0} p && /^  \*/{print $2}' "$GO" | tr '\n' ','; }
+  used() { sed -n 's/.*presets\] current=<\([^>]*\)>.*/\1/p' "$GO" | tr '\n' ' '; }     # the presets in use, one for each "presets"
+  CONF="$HOME/.config/${ORG:?}/WinSCP.conf"        # the settings of this test run only
+  sclean() { if [ "$(uname)" = Darwin ]; then defaults delete "${DOM:?}" >/dev/null 2>&1; else rm -f "${CONF:?}"; fi; true; }
+  sdump() { if [ "$(uname)" = Darwin ]; then defaults read "$DOM" 2>/dev/null; else cat "$CONF" 2>/dev/null; fi; }
+  # sfile <group/key=value>... : a settings file with just this (the keys of a group together)
+  sfile() {
+    sclean; local g="" kv k
+    [ "$(uname)" = Darwin ] || mkdir -p "$(dirname "$CONF")"
+    for kv in "$@"; do k="${kv%%=*}"
+      if [ "$(uname)" = Darwin ]; then defaults write "$DOM" "${k//\//.}" -string "${kv#*=}"
+      else [ "${k%%/*}" = "$g" ] || { g="${k%%/*}"; echo "[$g]" >> "$CONF"; }; k="${k#*/}"; printf '%s="%s"\n' "${k//\//\\}" "${kv#*=}" >> "$CONF"; fi; done
+    sleep 1
+  }
+  AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp WINSCP_AC_CRLF=1"; U="nav|left|$X/up;nav|right|/config/e2e-pr"
+  sclean; prclean
+  gui WINSCP_UITEST="presets"
+  chk "WinSCP's presets are there, Default is in use" "ghas 'current=<Default> shown=<Default> menu=\*Default , Text , Binary , New and updated files only , Exclude directories , Configure rules= settings=<Transfer type: Binary>'"
+  for P in sftp scp; do
+    PC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:$P"; prclean
+    gui $PC WINSCP_AC_CRLF=1 WINSCP_UITEST="$U;preset|Text;select|left|lf.txt;xfer|left;waitidle;presets"
+    chk "$P: Text chosen in the toolbar: text" "cmp -s $X/crlf $H/lf.txt && ghas 'current=<Text> shown=<Text> menu=Default , \*Text , '"
+    gui $PC WINSCP_AC_CRLF=1 WINSCP_UITEST="setxfer|mode=text;$U;preset|Binary;select|left|bom.txt;xfer|left;waitidle;preset|Default;select|left|bom2.txt;xfer|left;waitidle;setxfer|defaults=1"
+    chk "$P: Binary: untouched; back to Default: its own settings (text here)" "cmp -s $X/up/bom.txt $H/bom.txt && [ \"\$(xxd -p $H/bom2.txt)\" = efbbbf6f6e650d0a ]"
+    prclean; gui $PC WINSCP_UITEST="$U;preset|Exclude directories;selectall|left;xfer|left;waitidle"
+    chk "$P: Exclude directories" "[ -f $H/lf.txt ] && [ ! -e $H/tree ]"
+  done
+  # over FTP the server converts line ends: what shows the preset there is the byte-order mark and the name
+  prclean; gui WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp WINSCP_DIALOG_ACCEPT=preferences,transferpreset \
+    WINSCP_DIALOG_SET="transferpreset.description=Strip;transferpreset.modeText=1;transferpreset.removeBom=1;transferpreset.caseUpper=1;preferences.presetAdd=1" \
+    WINSCP_UITEST="configurepresets;nav|left|$X/up;nav|right|/home/winscp/e2e-pr;select|left|bom.txt;xfer|left;waitidle;preset|Strip;select|left|bom2.txt;xfer|left;waitidle;nav|left|$X/down;select|right|bom.txt;xfer|right;waitidle"
+  chk "ftp: Default, then a preset of one's own, both ways" "ls $HF | grep -qx bom.txt && cmp -s $X/up/bom.txt $HF/bom.txt && ls $HF | grep -qx BOM2.TXT && [ \"\$(cat $HF/BOM2.TXT)\" = one ] && ls $X/down | grep -qx BOM.TXT"
+  gui WINSCP_UITEST="presets"; chk "presets are kept, the one in use is not (WinSCP): Default after a restart" "ghas 'current=<Default> .*Exclude directories , Strip , Configure'"
+
+  echo "== presets: autoselection"
+  sfile transferPresets/version=1 transferPresets/count=4 \
+    transferPresets/0/name=Plain transferPresets/0/mode=0 \
+    transferPresets/1/name=UpperJumper transferPresets/1/mode=0 transferPresets/1/fileNameCase=1 transferPresets/1/hasRule=true "transferPresets/1/ruleUser=jump*" \
+    transferPresets/2/name=TextDir transferPresets/2/mode=1 transferPresets/2/hasRule=true transferPresets/2/ruleHost=127.0.0.1 "transferPresets/2/ruleRemoteDir=/config/e2e-pr/text*" \
+    transferPresets/3/name=LocalDir transferPresets/3/mode=0 transferPresets/3/fileNameCase=1 transferPresets/3/hasRule=true "transferPresets/3/ruleLocalDir=$X/up/tree*"
+  prclean; mkdir -p "$H/text/deep"; chmod -R 777 "$H"
+  # (what it leaves in the other server's /tmp is a directory of its own, removed at the end)
+  gui $AC WINSCP_UITEST="$U;connect|127.0.0.1:2224:jumper:jump456:sftp;presets;tab|0;presets;nav|left|$X/up;select|left|lf.txt;xfer|left;waitidle;tab|1;presets;nav|right|/tmp;mkdir|right|e2e-pr;nav|right|/tmp/e2e-pr;nav|left|$X/up;select|left|lf.txt;xfer|left;waitidle;print|right;nav|right|/tmp;select|right|e2e-pr;delete|right"
+  chk "the user name's rule: selected with its tab, and not left behind in the other one [$(used)]" \
+      "[ \"\$(used)\" = 'UpperJumper Default UpperJumper ' ] && ghas \"'UpperJumper' was automatically selected\" && ghas 'Username: jump\*' && ghas 'Returned back to default transfer settings'"
+  chk "and that is how the files are transferred" "cmp -s $X/up/lf.txt $H/lf.txt && ls $H | grep -qx lf.txt && ghas ' LF.TXT'"
+  gui $AC WINSCP_UITEST="$U;select|left|bom2.txt;xfer|left;waitidle;nav|right|/config/e2e-pr/text;presets;select|left|lf.txt;xfer|left;waitidle;nav|right|/config/e2e-pr/text/deep;presets;nav|right|/config/e2e-pr;presets;nav|left|$X/up/tree/sub;presets"
+  chk "the remote directory's rule (with its subdirectories), then the local directory's [$(used)]" \
+      "cmp -s $X/up/bom2.txt $H/bom2.txt && cmp -s $X/crlf $H/text/lf.txt && [ \"\$(used)\" = 'TextDir TextDir Default LocalDir ' ]"
+  gui $AC WINSCP_UITEST="$U;preset|Plain;nav|right|/config/e2e-pr/text;presets;preset|Default;nav|right|/config/e2e-pr/text/deep;presets;nav|right|/config/e2e-pr;presets"
+  chk "as in WinSCP: one chosen by hand stays while the same rule applies; after it, the one chosen before it [$(used)]" "[ \"\$(used)\" = 'TextDir Default Plain ' ]"
+  gui $AC WINSCP_DIALOG_SET="preferences.presetList=3;preferences.presetRemove=1" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="$U/text;presets;configurepresets;presets"
+  chk "the preset in use is removed: Default [$(used)]" "[ \"\$(used)\" = 'TextDir Default ' ] && ! grep -a 'current=<Default>' $GO | grep -q TextDir"
+
+  echo "== presets: queued transfers keep theirs"
+  sclean; prclean
+  gui $AC WINSCP_UITEST="$U;queue|process;preset|Text;select|left|lf.txt;xfer|left;preset|Binary;select|left|bom2.txt;xfer|left;preset|Default;setxfer|case=upper;wait|500;queueprint;queue|process;waitidle;setxfer|defaults=1"
+  chk "waiting in the queue: a preset chosen, or the default changed, meanwhile is not for them" \
+      "ghas 'queuelist\] lf.txt=queued , bom2.txt=queued' && cmp -s $X/crlf $H/lf.txt && cmp -s $X/up/bom2.txt $H/bom2.txt && [ \"\$(ls $H | tr '\n' ' ')\" = 'bom2.txt lf.txt ' ]"
+
+  echo "== presets: for one transfer"
+  sclean; prclean
+  gui $AC WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="copy.preset:Text=1" WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="$U;select|left|lf.txt;copy|left;waitidle;presets;select|left|bom2.txt;xfer|left;waitidle"
+  chk "a preset chosen in the Upload dialog is for that upload only" "cmp -s $X/crlf $H/lf.txt && ghas 'presets\] current=<Default> .*settings=<Transfer type: Binary>' && cmp -s $X/up/bom2.txt $H/bom2.txt"
+  prclean; gui $AC WINSCP_DIALOG_SET="copy.transferSettings=1;transfersettings.caseUpper=1;transfersettings.setRights=1;transfersettings.rights=600" WINSCP_DIALOG_ACCEPT=copy,transfersettings WINSCP_UITEST="$U;select|left|lf.txt;copy|left;waitidle;presets"
+  chk "Transfer settings... there: also" "ls $H | grep -qx LF.TXT && [ \"\$(perm $H/LF.TXT)\" = 600 ] && ghas 'settings=<Transfer type: Binary>'"
+  prclean; gui $AC WINSCP_DIALOG_SET="copy.transferSettings=1;transfersettings.caseUpper=1" WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="$U;select|left|lf.txt;copy|left;waitidle"
+  chk "cancelled there: as before" "ls $H | grep -qx lf.txt"
+  prclean; gui $AC WINSCP_DIALOG_SET="copy.preset:Text=1;copy.setDefault=1" WINSCP_UITEST="$U;select|left|lf.txt;copy|left;presets"
+  chk "a cancelled dialog changes no default" "ghas 'settings=<Transfer type: Binary>' && [ ! -e $H/lf.txt ]"
+  gui $AC WINSCP_DIALOG_SET="copy.preset:Text=1;copy.setDefault=1" WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="$U;select|left|lf.txt;copy|left;waitidle"; gui WINSCP_UITEST=presets
+  chk "Set as Default: from then on" "cmp -s $X/crlf $H/lf.txt && ghas 'current=<Default> .*settings=<Transfer type: Text>'"
+  sclean; gui $AC WINSCP_DIALOG_SET="copy.preset:Text=1;copy.savePreset=1;transferpreset.description=Mine" WINSCP_DIALOG_ACCEPT=transferpreset WINSCP_UITEST="$U;select|left|lf.txt;copy|left;presets;preset|Mine;presets"
+  chk "Save as Preset: there at once, with those settings" "ghas 'Exclude directories , Mine , Configure' && ghas 'current=<Mine> .*settings=<Transfer type: Text>'"
+  sclean; prclean; touch -t 202506070809 "$X/up/lf.txt"; cp -p "$X/up/lf.txt" "$X/sy/"
+  gui $AC WINSCP_DIALOG_SET="synchronize.preset:Text=1;synchronize.remote=1" WINSCP_DIALOG_ACCEPT=synchronize,checklist WINSCP_UITEST="setxfer|time=0;nav|left|$X/sy;nav|right|/config/e2e-pr;sync|left;presets;setxfer|defaults=1"
+  chk "Synchronize: a preset for this one only" "cmp -s $X/crlf $H/lf.txt && ghas 'settings=<Transfer type: Binary; Do not preserve timestamp'"
+  prclean; gui $AC WINSCP_DIALOG_SET="synchronize.remote=1" WINSCP_DIALOG_ACCEPT=synchronize,checklist WINSCP_UITEST="setxfer|time=0|newer=1;nav|left|$X/sy;nav|right|/config/e2e-pr;sync|left;sync|left;setxfer|defaults=1"
+  chk "Synchronize by time keeps the time whatever the settings say (WinSCP): the second one finds nothing" "[ \"\$(mt $H/lf.txt)\" = \"\$(mt $X/sy/lf.txt)\" ] && ghas 'already synchronized'"
+  prclean; gui $AC WINSCP_KEEP_MS=4000 WINSCP_DIALOG_SET="keepuptodate.initial=1;keepuptodate.preset:Text=1" WINSCP_UITEST="nav|left|$X/sy;nav|right|/config/e2e-pr;keepuptodate;presets"
+  chk "Keep remote directory up to date: also" "cmp -s $X/crlf $H/lf.txt && ghas 'settings=<Transfer type: Binary>'"
+  if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
+    gui WINSCP_AUTOCONNECT=127.0.0.1:2231:twofa:pw-secret:sftp "WINSCP_PROMPT_ANSWERS=pw-secret|246810" WINSCP_DIALOG_SET="copy.transferSettings=1;transfersettings.caseUpper=1" WINSCP_DIALOG_ACCEPT=copy,transfersettings \
+        WINSCP_UITEST="nav|left|$X/2fa;select|right|hello.txt;copy|right;waitidle"
+    chk "a session without a queue (one-time code): also" "ls $X/2fa | grep -qx HELLO.TXT"
+    # a move there used to delete also what the mask had left out: gone from both sides
+    KR="${DATA:?}/kbroot/e2e-pr"; rm -rf "${KR:?}"; mkdir -p "$KR/there" "$X/mv/dir"; chmod -R 777 "$KR"; for x in mv mv/dir; do echo keep > "$X/$x/k.tmp"; echo go > "$X/$x/g.txt"; done
+    TF="WINSCP_AUTOCONNECT=127.0.0.1:2231:twofa:pw-secret:sftp"; tree() { (cd "$1" && find . -type f | sort | tr '\n' ' '); }
+    gui $TF "WINSCP_PROMPT_ANSWERS=pw-secret|246810" WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="setxfer|mask=^ *.tmp;nav|left|$X/mv;nav|right|/e2e-pr/there;selectall|left;move|left;waitidle;setxfer|defaults=1"
+    chk "moving there: what the mask leaves out stays where it is" "[ \"\$(tree $X/mv)\" = './dir/k.tmp ./k.tmp ' ] && [ \"\$(tree $KR/there)\" = './dir/g.txt ./g.txt ' ]"
+    for x in there there/dir; do echo keep > "$KR/$x/k.tmp"; done; mkdir -p "$X/mv2"
+    gui $TF "WINSCP_PROMPT_ANSWERS=pw-secret|246810" WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="setxfer|mask=^ *.tmp;nav|left|$X/mv2;nav|right|/e2e-pr/there;selectall|right;move|right;waitidle;setxfer|defaults=1"
+    chk "...and back" "[ \"\$(tree $KR/there)\" = './dir/k.tmp ./k.tmp ' ] && [ \"\$(tree $X/mv2)\" = './dir/g.txt ./g.txt ' ]"
+    rm -rf "${KR:?}"
+  else skip "one-time code (asyncssh)"; fi
+
+  echo "== presets: moving - what the settings leave out is never deleted"
+  # both sides are looked at after each one: source and target hold files of the same name with different contents
+  sfile prefs/confirmOverwrite=false
+  contents() { (cd "$1" && find . -mindepth 1 | sort | while read -r f; do if [ -d "$f" ]; then printf '%s/ ' "$f"; else printf '%s=%s ' "$f" "$(cat "$f")"; fi; done); }
+  # everything that was at the source is still there, or has arrived
+  nothinglost() { local f; for f in old.txt new.txt .hid d/old.txt d/new.txt d/.hid; do grep -qs "^src-$f\$" "$1/$f" "$2/$f" || { echo "        | lost: $f"; return 1; }; done
+                  for f in emp d/emp; do [ -d "$1/$f" ] || [ -d "$2/$f" ] || { echo "        | lost: $f/"; return 1; }; done; }
+  KR="${DATA:?}/kbroot/e2e-pr"
+  for e in "sftp|127.0.0.1:2223:winscp:winscp123:sftp|/config/e2e-pr|$H" "scp|127.0.0.1:2223:winscp:winscp123:scp|/config/e2e-pr|$H" "no queue|127.0.0.1:2231:twofa:pw-secret:sftp|/e2e-pr|$KR"; do
+    IFS='|' read -r name ac r h <<< "$e"
+    [ "$name" != "no queue" ] || [ "${E2E_HAVE_KBDINT:-0}" = 1 ] || { skip "without a queue (asyncssh)"; continue; }
+    for dir in up down; do for c in newer hidden empty; do
+      LS="$X/left"; rm -rf "${LS:?}" "${h:?}/mv"; mkdir -p "$LS" "$h/mv"
+      if [ $dir = up ]; then S="$LS"; T="$h/mv"; from=left; else S="$h/mv"; T="$LS"; from=right; fi
+      mkdir -p "$S/d/emp" "$S/emp" "$T/d"
+      for f in old.txt new.txt .hid d/old.txt d/new.txt d/.hid; do echo "src-$f" > "$S/$f"; done
+      for f in old.txt d/old.txt; do echo target > "$T/$f"; touch -t 202001010101 "$S/$f"; done
+      # (only the newer file of the same name is in the way of "newer"; the others would be overwritten)
+      [ $c = newer ] || rm -f "$T/old.txt" "$T/d/old.txt"
+      chmod -R 777 "$h/mv"
+      [ $dir = up ] || sleep 2               # what is made on this side of the mount is seen by the server a moment later
+      case $c in newer) set='newer=1';; hidden) set='hidden=exclude';; empty) set='emptydirs=exclude';; esac
+      gui WINSCP_AUTOCONNECT=$ac "WINSCP_PROMPT_ANSWERS=pw-secret|246810" WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="setxfer|$set;nav|left|$LS;nav|right|$r/mv;selectall|$from;move|$from;waitidle;queueprint;refresh|$from;print|$from;setxfer|defaults=1"
+      case $c in newer) one=old.txt;; hidden) one=.hid;; empty) one=emp;; esac
+      case "$name$dir$c" in scpupnewer|scpdownempty)   # SCP cannot tell: as in WinSCP, all is transferred
+        chk "$name, $dir, $c: nothing is lost" "nothinglost $S $T"; continue;; esac
+      chk "$name, $dir, $c: what is left out stays where it is, also in a folder; nothing is lost [$(contents "$S")| $(contents "$T")]" \
+          "nothinglost $S $T && [ -e $S/$one ] && [ ! -e $S/new.txt ] && { [ $c = newer ] || [ ! -e $T/$one ]; } && { [ $c != newer ] || { [ \"\$(cat $T/old.txt)\" = target ] && [ \"\$(cat $T/d/old.txt)\" = target ]; }; } && [ -e $S/d/$one ]"
+      chk "$name, $dir, $c: ...and is shown as skipped, and still selected" "grep -aEq 'queuelist\].* $one=skipped: ' $GO && grep -aEq '(^| )d=skipped: all or some' $GO && grep -aq 'queuelist\] .*new.txt=done' $GO && marked $from | tr ',' '\n' | sed 's,/\$,,' | grep -qx -- '$one'"
+    done; done
+  done
+  gui $AC WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="setxfer|mask=*.nothing;$U;select|left|lf.txt;copy|left;waitidle;queueprint;mainstatus;print|left;setxfer|defaults=1"
+  chk "a copy that leaves the file out: also shown as skipped" "ghas 'lf.txt=skipped: left out by the transfer settings' && ghas '^  \* lf.txt'"
+  rm -rf "${KR:?}"
+
+  echo "== presets: Preferences"
+  sclean; AD="preferences.presetAdd=1;transferpreset.description"; PT="WINSCP_DIALOG_ACCEPT=preferences,transferpreset"; PU="configurepresets;presets"
+  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="$AD=&text" $PT WINSCP_UITEST="$PU"; chk "a name twice (no matter the case) is refused" "ghas \"with description '&text' already exists\""
+  chk "both dialogs render" "[ -s $SH/preferences.png ] && [ -s $SH/transferpreset.png ]"
+  gui WINSCP_DIALOG_SET="$AD=a/b" $PT WINSCP_UITEST="$PU"; chk "a name with / is refused" "ghas 'Name cannot contain' && ! ghas 'menu=.*a/b'"
+  gui WINSCP_DIALOG_SET="$AD=Mine;transferpreset.hasRule=1" $PT WINSCP_UITEST="$PU"; chk "a rule without a mask is refused" "ghas 'not specified any autoselection rule mask' && ! ghas 'menu=.*Mine'"
+  gui WINSCP_DIALOG_SET="$AD=Mine;transferpreset.fileMask=*>12zz" $PT WINSCP_UITEST="$PU"; chk "a mask that is not valid is refused" "ghas 'file mask is not valid' && ! ghas 'menu=.*Mine'"
+  gui WINSCP_DIALOG_SET="$AD=Mine" WINSCP_DIALOG_ACCEPT=transferpreset WINSCP_UITEST="$PU"; chk "Preferences cancelled: nothing is kept" "ghas 'menu=' && ! ghas 'menu=.*Mine'"
+  gui WINSCP_DIALOG_SET="preferences.presetList=2;$AD=Mine;transferpreset.hasRule=1;transferpreset.ruleHost=*.example.com" $PT WINSCP_UITEST="configurepresets"; gui WINSCP_UITEST=presets
+  chk "Add: before the selected one, with its rule" "ghas 'Default , Text , Mine , Binary' && ghas 'rules=Mine(Hostname: \*.example.com)'"
+  gui WINSCP_DIALOG_SET="preferences.presetList=3;preferences.presetUp=1;preferences.presetDown=1;preferences.presetList=1;preferences.presetDown=1" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="configurepresets"; gui WINSCP_UITEST=presets
+  chk "Up and Down" "ghas 'Default , Mine , Text , Binary , New and'"
+  gui WINSCP_DIALOG_SET="preferences.presetList=1;preferences.presetDuplicate=1;transferpreset.description=Second" $PT WINSCP_UITEST="configurepresets"
+  gui WINSCP_DIALOG_SET="preferences.presetList=1;preferences.presetRemove=1;preferences.presetEdit=1;transferpreset.caseUpper=1" $PT WINSCP_UITEST="configurepresets"; gui WINSCP_UITEST="preset|Text;presets"
+  chk "Duplicate goes to the end with its rule; Remove; Edit" "ghas 'menu=Default , \*Text , Binary , New and updated files only , Exclude directories , Second , Configure rules=Second(Hostname: \*.example.com)' && ghas 'settings=<Transfer type: Text; Filename modification: Upper case>'"
+  gui WINSCP_DIALOG_SET="preferences.presetEdit=1;transfersettings.modeAuto=1;transfersettings.speed=77;preferences.resumeOff=1" WINSCP_DIALOG_ACCEPT=preferences,transfersettings WINSCP_UITEST="configurepresets"; gui WINSCP_UITEST=presets
+  chk "Edit on Default; resuming is set in Endurance" "ghas 'settings=<Transfer type: Automatic; Transfer speed limit: 77 KB/s>' && sdump | grep -Eq 'resume\"* *= *\"*2'"
+
+  echo "== presets: settings files"
+  prclean; sfile transfer/mode=1 transfer/speedLimitKB=400 "transfer/fileMask=| *.tmp" transfer/setRights=true transfer/rights=640 transfer/preserveTime=true transfer/resume=1 transfer/resumeThresholdKB=100
+  gui $AC WINSCP_UITEST="presets;$U;select|left|lf.txt;xfer|left;waitidle"
+  chk "of an older version: its settings are the Default preset, files go as before" \
+      "ghas 'current=<Default> .*menu=\*Default , Text , .*settings=<Transfer type: Text; Set permissions: rw-r-----, Add X to directories; File mask: | \*.tmp; Transfer speed limit: 400 KB/s>' && cmp -s $X/crlf $H/lf.txt && [ \"\$(perm $H/lf.txt)\" = 640 ] && ! ghas 'dialog\] Transfer settings'"
+  prclean; sfile transfer/mode=7 transfer/fileNameCase=1
+  gui $AC WINSCP_UITEST="presets;$U;select|left|lf.txt;xfer|left;waitidle"
+  chk "a value that is not known: said, and defaults for all of it - binary, not the nearest mode" "ghas 'dialog\] Transfer settings: The default transfer settings cannot be read' && ghas 'settings=<Transfer type: Binary>' && cmp -s $X/up/lf.txt $H/lf.txt"
+  gui WINSCP_UITEST="presets"; chk "...said again at the next start, the file is left as it was" "ghas 'cannot be read' && sdump | grep -Eq 'mode\"* *= *\"*7'"
+  gui WINSCP_UITEST="setxfer|speed=9"; gui WINSCP_UITEST="presets"
+  chk "...until they are saved; what was there is kept aside" "! ghas 'cannot be read' && ghas 'speed limit: 9 KB' && sdump | grep -q 'transferUnreadable'"
+  sfile transfer/version=2 transfer/mode=1; gui WINSCP_UITEST="presets"; chk "default settings of a newer version" "ghas 'saved by a newer version' && ghas 'settings=<Transfer type: Binary>'"
+  sfile transferPresets/version=99 transferPresets/count=1 transferPresets/0/name=Future transferPresets/0/mode=1; gui WINSCP_UITEST="presets"
+  chk "presets of a newer version: said, the predefined ones" "ghas 'presets cannot be read' && ghas 'saved by a newer version' && ghas 'Default , Text , Binary' && ! ghas 'menu=.*Future'"
+  sfile transferPresets/version=1 transferPresets/count=many transferPresets/0/name=X transferPresets/0/mode=1; gui WINSCP_UITEST="presets"; chk "a damaged list: also" "ghas 'presets cannot be read' && ghas 'Default , Text , Binary'"
+  sfile transferPresets/version=1 transferPresets/count=5 transferPresets/0/name=Good transferPresets/0/mode=1 transferPresets/1/name=BadMode transferPresets/1/mode=9 \
+    transferPresets/2/name=BadRule transferPresets/2/mode=0 transferPresets/2/hasRule=true "transferPresets/2/ruleHost=*>12zz" transferPresets/3/name=good transferPresets/3/mode=0
+  gui WINSCP_UITEST="presets"
+  chk "damaged presets in a good list: each is named and left out, the others work" "ghas 'BadMode. cannot be read' && ghas 'BadRule. cannot be read' && ghas 'good. cannot be read' && ghas '#5. cannot be read' && ghas 'menu=\*Default , Good , Configure rules= '"
+  if [ "$(uname)" != Darwin ]; then
+    mkdir -p "$(dirname "$CONF")"; printf '[transfer]\nmode=1\n\001\002 no line of a settings file\n[transferPresets\ncount=2\n' > "$CONF"; gui WINSCP_UITEST="presets"
+    chk "a settings file that is no settings file" "ghas 'is damaged' && ghas 'settings=<Transfer type: Binary>'"
+  fi
+  sclean; prclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
 echo

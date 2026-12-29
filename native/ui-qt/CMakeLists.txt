@@ -19,8 +19,23 @@ endif()
 # winscpcore_flags). Exposes a clean std-only header to the Qt code. It now pulls the SSH-side
 # engine headers (Terminal/SecureShell -> PuTTY), so it needs the putty include set + WINSCP/
 # NO_GSSAPI defines and the genprops shadow headers (like the winscpcore_ssh group).
-add_library(enginebridge STATIC enginebridge.cpp)
+# The transfer settings presets are WinSCP's own classes (TCopyParamRule, TCopyParamList): the first part of
+# source/windows/GUIConfiguration.cpp, up to TGUIConfiguration itself, which needs the Windows interface.
+set(WIN_DIR ${CMAKE_SOURCE_DIR}/../source/windows)
+set(GEN_WIN_DIR ${CMAKE_BINARY_DIR}/geninclude/windows)
+set(GENPROPS ${CMAKE_SOURCE_DIR}/tools/genprops.py)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_custom_command(OUTPUT ${GEN_WIN_DIR}/GUIConfiguration.h
+  COMMAND ${Python3_EXECUTABLE} ${GENPROPS} ${WIN_DIR}/GUIConfiguration.h ${GEN_WIN_DIR}/GUIConfiguration.h
+  DEPENDS ${WIN_DIR}/GUIConfiguration.h ${GENPROPS} COMMENT "genprops GUIConfiguration.h" VERBATIM)
+add_custom_command(OUTPUT ${GEN_WIN_DIR}/CopyParamPresets.cpp
+  COMMAND ${Python3_EXECUTABLE} ${GENPROPS} ${WIN_DIR}/GUIConfiguration.cpp ${GEN_WIN_DIR}/CopyParamPresets.cpp
+          "__fastcall TGUIConfiguration::TGUIConfiguration"
+  DEPENDS ${WIN_DIR}/GUIConfiguration.cpp ${GENPROPS} COMMENT "genprops GUIConfiguration.cpp (presets)" VERBATIM)
+
+add_library(enginebridge STATIC enginebridge.cpp ${GEN_WIN_DIR}/CopyParamPresets.cpp ${GEN_WIN_DIR}/GUIConfiguration.h)
 add_dependencies(enginebridge winscpcore_genheaders)
+target_include_directories(enginebridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/winpch ${GEN_WIN_DIR})
 target_link_libraries(enginebridge PRIVATE winscpcore_flags)
 target_compile_definitions(enginebridge PRIVATE WINSCP NO_GSSAPI)
 target_include_directories(enginebridge PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
