@@ -5,6 +5,7 @@
 #include "syncdialog.h"
 #include "filepanel.h"
 #include "icons.h"
+#include "transferdialog.h"
 #include "uicommon.h"
 
 #include <QDateTime>
@@ -41,8 +42,7 @@ static void saveSyncOptions(const SyncRequest & rq)
   s.setValue("caseSensitive", o.caseSensitive); s.setValue("preview", rq.preview);
 }
 
-bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, bool checksum,
-                           const std::function<void(QWidget *)> & editTransfer, const std::function<QString()> & transferText)
+bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, bool checksum)
 {
   QDialog d(parent);
   d.setWindowTitle("Synchronize");
@@ -87,15 +87,18 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
   auto * two = new QHBoxLayout; two->addWidget(optBox, 1); two->addWidget(cmpBox, 1); lay->addLayout(two);
   auto * cbSave = check("&Use same options next time", "saveOptions", false);
   lay->addWidget(cbSave);
-  auto * trBox = new QGroupBox("Transfer settings"); auto * trLay = new QVBoxLayout(trBox);
-  auto * trText = new QLabel(transferText()); trText->setWordWrap(true); trText->setTextFormat(Qt::PlainText); trLay->addWidget(trText);
-  lay->addWidget(trBox);
+  // for this synchronization; what it cannot use depends on the direction (TFullSynchronizeDialog::ActualCopyParamAttrs)
+  using Side = engine::TransferSide;
+  const int limits[3] = { engine::transferLimits(Side::Any), engine::transferLimits(Side::Upload), engine::transferLimits(Side::Download) };
+  auto * transfer = new TransferChoice(&d, false, [=] {
+    return (mode[2]->isChecked() ? engine::tlMaskOnly : limits[dir[0]->isChecked() ? 0 : dir[1]->isChecked() ? 1 : 2])
+           | (cbTime->isChecked() ? engine::tlNoTime : 0) | engine::tlNoNewerOnly; });
+  lay->addWidget(transfer->box());
 
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
   bb->button(QDialogButtonBox::Ok)->setObjectName("dialogOk");
-  auto * trBtn = bb->addButton("Transfer &settings\xE2\x80\xA6", QDialogButtonBox::ResetRole); trBtn->setAutoDefault(false);
+  for (QPushButton * b : transfer->buttons()) bb->addButton(b, QDialogButtonBox::ResetRole);
   lay->addWidget(bb);
-  QObject::connect(trBtn, &QPushButton::clicked, &d, [&] { editTransfer(&d); trText->setText(transferText()); });
 
   // TFullSynchronizeDialog::UpdateControls
   auto sync = [&] {
@@ -108,9 +111,11 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
     cbDelete->setEnabled(!both && !times); cbExisting->setEnabled(!times);
     cbTime->setEnabled(!both && !times); cbSize->setEnabled(!both); cbSum->setEnabled(checksum && !both && !times);
     cbSize->setText(times ? "Same si&ze only" : "File si&ze");
+    transfer->refresh();
     bb->button(QDialogButtonBox::Ok)->setEnabled(!edLocal->text().trimmed().isEmpty() && !edRemote->text().trimmed().isEmpty());
   };
   for (QRadioButton * r : dir + mode) QObject::connect(r, &QRadioButton::toggled, &d, sync);
+  QObject::connect(cbTime, &QCheckBox::toggled, &d, sync);
   for (QLineEdit * e : { edLocal, edRemote }) QObject::connect(e, &QLineEdit::textChanged, &d, sync);
   sync();
   auto criteria = [&] { return dir[0]->isChecked() || mode[2]->isChecked() || cbTime->isChecked() || cbSize->isChecked() || cbSum->isChecked(); };
@@ -128,7 +133,7 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
   o.mode = mode[2]->isChecked() ? 2 : mode[1]->isChecked() ? 1 : 0;
   o.del = cbDelete->isChecked(); o.existingOnly = cbExisting->isChecked();
   o.byTime = cbTime->isChecked(); o.bySize = cbSize->isChecked(); o.byChecksum = cbSum->isChecked(); o.caseSensitive = cbCase->isChecked();
-  rq.preview = cbPreview->isChecked();
+  rq.preview = cbPreview->isChecked(); rq.transfer = transfer->settings();
   if (cbSave->isChecked()) saveSyncOptions(rq);
   return true;
 }

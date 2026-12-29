@@ -15,6 +15,8 @@
 #include <QSpacerItem>
 #include <QPixmap>
 #include <QTimer>
+#include <QTreeWidget>
+#include <QAction>
 #include <QLineEdit>
 #include <QCheckBox>
 #include <QRadioButton>
@@ -59,6 +61,7 @@ inline QMessageBox::StandardButton appMessage(
   if (uiScripted())
   {
     fprintf(stderr, "[dialog] %s: %s\n", title.toUtf8().constData(), text.toUtf8().constData());
+    if ((buttons & QMessageBox::Ok) && !qEnvironmentVariableIsEmpty("WINSCP_MESSAGE_OK")) return QMessageBox::Ok;
     if (def != QMessageBox::NoButton) return def;
     for (QMessageBox::StandardButton b : { QMessageBox::Ok, QMessageBox::Yes, QMessageBox::Save, QMessageBox::Close, QMessageBox::Cancel })
       if (buttons & b) return b;
@@ -214,6 +217,9 @@ inline void applyDialogPresets(QDialog & d, const QString & name)
     }
     if (auto * t = d.findChild<QPlainTextEdit *>(obj)) { t->setPlainText(QString(value).replace("\\n", "\n")); continue; }
     if (auto * sp = d.findChild<QSpinBox *>(obj)) { sp->setValue(value.toInt()); continue; }
+    if (auto * b = d.findChild<QAbstractButton *>(obj)) { b->click(); continue; }           // may open another dialog
+    if (auto * a = d.findChild<QAction *>(obj)) { a->trigger(); continue; }                 // an entry of a button's menu
+    if (auto * t = d.findChild<QTreeWidget *>(obj)) { t->setCurrentItem(t->topLevelItem(value.toInt())); continue; }
     fprintf(stderr, "[dialog] %s: no field named %s\n", name.toUtf8().constData(), obj.toUtf8().constData());
   }
 }
@@ -224,8 +230,8 @@ inline int execDialog(QDialog & d, const QString & name)
   if (!dir.isEmpty() || uiScripted())      // scripted without a shots directory: just do not wait for a human
   {
     const bool accept = qEnvironmentVariable("WINSCP_DIALOG_ACCEPT").split(',').contains(name);
-    QTimer::singleShot(60, &d, [&d, name] { applyDialogPresets(d, name); });
-    QTimer::singleShot(250, &d, [&d, dir, name, accept] {
+    // (what is pressed in it may open another dialog, which has to be over first)
+    QTimer::singleShot(60, &d, [&d, dir, name, accept] { applyDialogPresets(d, name); QTimer::singleShot(190, &d, [&d, dir, name, accept] {
       if (!dir.isEmpty()) d.grab().save(dir + "/" + name + ".png");
       // WINSCP_DIALOG_DUMP=1: what the named fields hold (and a drop-down's choices), for scripted checks
       if (!qEnvironmentVariableIsEmpty("WINSCP_DIALOG_DUMP"))
@@ -247,7 +253,7 @@ inline int execDialog(QDialog & d, const QString & name)
       // run as they do for a user; if it refuses (the message went to the diagnostics output), cancel.
       if (auto * ok = d.findChild<QPushButton *>("dialogOk")) { ok->click(); if (d.isVisible()) d.reject(); }
       else d.done(QDialog::Accepted);
-    });
+    }); });
   }
   return d.exec();
 }

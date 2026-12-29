@@ -730,3 +730,9 @@ call `Prompt` only after the user did: a normal time limit takes that for a serv
 nothing instead of "found, but locked"; "no such item" is only true when the default keyring is open. The host's libsecret is
 not an option in the AppImage: its older GLib is loaded first, and a newer libsecret may need more. Tests: never on the session bus (it starts the user's keyring by itself), but on a
 `dbus-daemon` of their own without service directories, and the application gets that address (`FREESCP_KEYCHAIN`).
+
+**m. File promises cannot be tried without a real drag.** `NSFilePromiseReceiver` reads the names from any pasteboard, but in our
+trials (macOS 26, one process and two) it never asked the provider to write a file. The tests therefore call the provider's
+delegate themselves (`dragout::collect`); that Finder does it has to be checked by hand. Two things Qt does for its own drags and
+nobody does for ours: the view must be sent the release of the button (else `QApplication::mouseButtons()` says "pressed" for ever and
+the queue stops refreshing the panels), and the pasteboard needs the type `com.trolltech.qt.MimeTypeName`, or Qt's views do not see the drag.

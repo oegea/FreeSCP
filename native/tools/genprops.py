@@ -464,14 +464,20 @@ def process(text):
 
 
 def main():
-    if len(sys.argv) != 3:
-        sys.stderr.write('usage: genprops.py <in.h> <out.h>\n')
+    if len(sys.argv) not in (3, 4):
+        sys.stderr.write('usage: genprops.py <in> <out> [<only what comes before the line that starts with this>]\n')
         return 2
     out_dir = os.path.dirname(sys.argv[2])
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
     with open(sys.argv[1], 'r', encoding='utf-8', errors='surrogateescape') as f:
         src = f.read()
+    if len(sys.argv) == 4:
+        end = src.find('\n' + sys.argv[3])
+        if end < 0:
+            sys.stderr.write('genprops.py: %s has no line "%s"\n' % (sys.argv[1], sys.argv[3]))
+            return 1
+        src = src[:end + 1]
     with open(sys.argv[2], 'w', encoding='utf-8', errors='surrogateescape') as f:
         f.write(process(src))
     return 0

@@ -9,13 +9,33 @@ if(NOT Qt6_FOUND)
 endif()
 
 set(CMAKE_AUTOMOC ON)
+if(APPLE)
+  enable_language(OBJCXX)
+else()
+  find_package(Qt6 REQUIRED COMPONENTS DBus)   # part of qt6-base
+endif()
 
 # enginebridge: the ONLY UI code compiled with engine flags (-fshort-wchar -fms-extensions via
 # winscpcore_flags). Exposes a clean std-only header to the Qt code. It now pulls the SSH-side
 # engine headers (Terminal/SecureShell -> PuTTY), so it needs the putty include set + WINSCP/
 # NO_GSSAPI defines and the genprops shadow headers (like the winscpcore_ssh group).
-add_library(enginebridge STATIC enginebridge.cpp)
+# The transfer settings presets are WinSCP's own classes (TCopyParamRule, TCopyParamList): the first part of
+# source/windows/GUIConfiguration.cpp, up to TGUIConfiguration itself, which needs the Windows interface.
+set(WIN_DIR ${CMAKE_SOURCE_DIR}/../source/windows)
+set(GEN_WIN_DIR ${CMAKE_BINARY_DIR}/geninclude/windows)
+set(GENPROPS ${CMAKE_SOURCE_DIR}/tools/genprops.py)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_custom_command(OUTPUT ${GEN_WIN_DIR}/GUIConfiguration.h
+  COMMAND ${Python3_EXECUTABLE} ${GENPROPS} ${WIN_DIR}/GUIConfiguration.h ${GEN_WIN_DIR}/GUIConfiguration.h
+  DEPENDS ${WIN_DIR}/GUIConfiguration.h ${GENPROPS} COMMENT "genprops GUIConfiguration.h" VERBATIM)
+add_custom_command(OUTPUT ${GEN_WIN_DIR}/CopyParamPresets.cpp
+  COMMAND ${Python3_EXECUTABLE} ${GENPROPS} ${WIN_DIR}/GUIConfiguration.cpp ${GEN_WIN_DIR}/CopyParamPresets.cpp
+          "__fastcall TGUIConfiguration::TGUIConfiguration"
+  DEPENDS ${WIN_DIR}/GUIConfiguration.cpp ${GENPROPS} COMMENT "genprops GUIConfiguration.cpp (presets)" VERBATIM)
+
+add_library(enginebridge STATIC enginebridge.cpp ${GEN_WIN_DIR}/CopyParamPresets.cpp ${GEN_WIN_DIR}/GUIConfiguration.h)
 add_dependencies(enginebridge winscpcore_genheaders)
+target_include_directories(enginebridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/winpch ${GEN_WIN_DIR})
 target_link_libraries(enginebridge PRIVATE winscpcore_flags)
 target_compile_definitions(enginebridge PRIVATE WINSCP NO_GSSAPI)
 target_include_directories(enginebridge PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -31,7 +51,13 @@ set(WINSCP_ICNS ${CMAKE_CURRENT_SOURCE_DIR}/winscp.icns)
 set(CMAKE_AUTORCC ON)
 # Single source of truth for the app version (shown in About + baked into the bundle).
 set(FREESCP_VERSION "0.8.1")
-add_executable(winscp-qt MACOSX_BUNDLE main.cpp translate.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp siteadvanced.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp finddialog.cpp diffview.cpp
+if(APPLE)
+  set(DESKTOP_SOURCES dragout_mac.mm desktopstatus_mac.mm)
+  set_source_files_properties(${DESKTOP_SOURCES} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+else()
+  set(DESKTOP_SOURCES dragout.cpp desktopstatus.cpp)
+endif()
+add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp translate.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp siteadvanced.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp finddialog.cpp diffview.cpp
   icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp localnetwork.cpp customcommands.cpp resources.qrc ${WINSCP_ICNS})
 target_compile_definitions(winscp-qt PRIVATE FREESCP_VERSION="${FREESCP_VERSION}")
 if(APPLE)
@@ -62,7 +88,8 @@ target_link_libraries(winscp-qt PRIVATE
 if(APPLE)
   target_sources(winscp-qt PRIVATE keychain.cpp)
   target_link_libraries(winscp-qt PRIVATE "-framework Security" "-framework CoreFoundation"   # keychain.cpp
-    "-framework Network")   # localnetwork.cpp
+    "-framework Network"   # localnetwork.cpp
+    "-framework AppKit" "-framework UniformTypeIdentifiers" "-framework UserNotifications")   # *_mac.mm
 else()
   find_package(Qt6 REQUIRED COMPONENTS DBus)
   target_sources(winscp-qt PRIVATE keyring.cpp)
