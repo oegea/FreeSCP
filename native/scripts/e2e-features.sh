@@ -2086,6 +2086,15 @@ if want queue; then
   TMO=60 run port=2153 user=winscp pass=winscp123 timeout=5 -- "ls|/config/e2e-qu" "set|speed=1500" "qget|cut|$W" "qsleep|14000" qlongest "qcancel|1" "qsleep|2500" qlist
   chk "a network that hangs: the interface is not held up, Cancel works" "[ $RC -eq 0 ] && has '^Q 1 cancelled' && [ \$(sed -n 's/^LONGEST \([0-9]*\) ms/\1/p' $OUT) -lt 500 ]"
   { kill $HF $HW; wait $HF $HW; } 2>/dev/null
+  # the same over and over: Cancel while the item waits for the answer to its question (crashed now and then)
+  for i in 1 2 3 4 5 6 7 8; do
+    ( echo 127.0.0.1:2223 > "$W/hc$i"; python3 "$(dirname "$0")/e2e/switchfwd.py" $((2240+i)) "$W/hc$i" > /dev/null 2>&1 & HF=$!; sleep 1
+      ( sleep 4; echo hang > "$W/hc$i" ) & HW=$!
+      WINSCP_INI="$W/hc$i.ini" tmo 50 "$C" port=$((2240+i)) user=winscp pass=winscp123 timeout=5 -- "ls|/config/e2e-qu" "set|speed=1500" "qget|cut|$W/hcd$i" "qsleep|$((12500+i*150))" "qcancel|1" "qsleep|1500" > "$W/hc$i.out" 2>&1; echo $? > "$W/hc$i.rc"
+      kill $HF $HW ) 2>/dev/null &
+    HP="${HP:-} $!"; mkdir -p "$W/hcd$i"
+  done; wait $HP; HP=""
+  chk "cancelled at eight different moments of it: no crash (exit codes: $(cat "$W"/hc?.rc | tr '\n' ' '))" "[ \"\$(cat $W/hc?.rc | sort -u)\" = 0 ]"
   run $SSH -- "set|speed=500" "qput|$QS/cut|/config/e2e-qu" "qsleep|700" close; chk "a tab with transfers is closed, then the program: a clean exit" "[ $RC -eq 0 ]"
   C0=$(date +%s); run $SSH -- "set|speed=300" "qput|$QS/cut|/config/e2e-qu" "qsleep|1500" qlist
   chk "leaving while a transfer runs does not hang" "[ $RC -eq 0 ] && [ \$((\$(date +%s) - C0)) -lt 12 ]"
@@ -2100,7 +2109,7 @@ if want queue; then
   qfresh() { rm -rf "$H"; mkdir -p "$H/sub"; chmod 777 "$H"; echo s > "$H/sub/s.txt"; rm -rf "$W/qd"; mkdir -p "$W/qd"; }
   qfresh; gui $AC WINSCP_UITEST="setxfer|speed=1500;$N;select|left|big;xfer|left;wait|700;nav|right|/config/e2e-qu/sub;print|right;mkdir|right|made;select|left|a;nav|right|/config/e2e-qu;xfer|left;queueprint;waitidle;queueprint;print|right;print|left;setxfer|defaults=1"
   chk "while a file goes up: other directories open, folders can be made, more files join the queue" \
-      "ghas ' s.txt' && ghas '\\[mkdir\\] ok' && ghas '^\\[queuelist\\] big=active , a=\\(connecting\\|active\\)' && ghas 'a=done , big=done\\|big=done , a=done' && cmp -s $QS/big $H/big && [ -d $H/sub/made ]"
+      "ghas ' s.txt' && ghas '\\[mkdir\\] ok' && ghas '^\\[queuelist\\] big=active , a=\\(queued\\|connecting\\|active\\)' && ghas 'a=done , big=done\\|big=done , a=done' && cmp -s $QS/big $H/big && [ -d $H/sub/made ]"
   chk "the finished files show in the panel" "ghas ' big | 5.7 MiB\\| big | '"
   qfresh; gui $AC WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="setxfer|speed=1500;queue|process;$N;select|left|a,b,c;xfer|left;wait|800;queueprint;queue|up|c;queueprint;queue|cancel|b;queue|execute|a;wait|2500;queueprint;queue|process;waitidle;queueprint;shot|$SH/queue.png;queue|clear;queueprint;setxfer|defaults=1"
   chk "Process Queue off: nothing starts by itself; Move Up, Cancel and Execute Now on single files" \

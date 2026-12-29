@@ -268,3 +268,7 @@ All `#ifndef _WIN32`; upstream behaves the same as we did.
 - **source/core/Queue.cpp** — `ItemDelete` (`#ifndef _WIN32`): an item already handed to a terminal that has not
   started on it, or that the terminal is just leaving, was deleted under it / had a null `FTerminalItem`.
   It now returns false and our bridge tries again (`QueueEntry::cancelWanted`).
+  Also there (`#ifndef _WIN32`): a cancelled item stops waiting for the answer to its question while another
+  thread may be answering it; the question is on the waiting thread's stack (a crash, seen on Linux x86-64
+  in CI). `FUserActionSection` keeps the two apart, and `ItemProcessUserAction` / `ItemPause` hold
+  `FItemsSection` as long as they use the terminal, which destroys itself when its item ends.

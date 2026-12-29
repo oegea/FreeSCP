@@ -1904,3 +1904,8 @@ Verified (2026-12-29), commit `087c1c1d7`:
 One endurance check ("an upload cut midway") failed everywhere at first: it looked for a log line of the
 former transfers. The upload was complete and identical; the check was corrected and that section run again
 on all four (counted above).
+
+The first CI run of 0.8.0 (Linux x86-64, native) then crashed in one check: Cancel while a transfer waits for the
+answer to its question ("host is not communicating"). The waiting thread took the question away while the
+interface was reading it; ThreadSanitizer shows it on macOS too. Fixed in `Queue.cpp` (UPSTREAM-PATCHES), new
+check: cancelled at eight different moments. (Note: the feature suite does not fail the CI job - read its log.)

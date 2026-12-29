@@ -246,6 +246,9 @@ protected:
   TBackgroundTerminal * FTerminal;
   TQueueItem * FItem;
   TCriticalSection * FCriticalSection;
+#ifndef _WIN32
+  TCriticalSection FUserActionSection;
+#endif
   TUserAction * FUserAction;
   bool FCancel;
   bool FPause;
@@ -747,6 +750,11 @@ bool __fastcall TTerminalQueue::ItemProcessUserAction(TQueueItem * Item, void * 
   bool Result = !FFinished;
   if (Result)
   {
+#ifndef _WIN32
+    // The terminal of an item that ends (it was cancelled, say) destroys itself, and needs this section
+    // for it: hold it as long as the terminal is used here. (The section is recursive.)
+    TGuard TerminalGuard(FItemsSection);
+#endif
     TTerminalItem * TerminalItem = NULL; // shut up
 
     {
@@ -906,6 +914,11 @@ bool __fastcall TTerminalQueue::ItemPause(TQueueItem * Item, bool Pause)
   bool Result = !FFinished;
   if (Result)
   {
+#ifndef _WIN32
+    // The terminal of an item that ends (it was cancelled, say) destroys itself, and needs this section
+    // for it: hold it as long as the terminal is used here. (The section is recursive.)
+    TGuard TerminalGuard(FItemsSection);
+#endif
     TTerminalItem * TerminalItem = NULL; // shut up
 
     {
@@ -1381,6 +1394,13 @@ void __fastcall TTerminalItem::Idle()
 void __fastcall TTerminalItem::Cancel()
 {
   FCancel = true;
+#ifndef _WIN32
+  TQueueItem * FItem = this->FItem;      // the thread resets it when the item has ended
+  if (FItem == NULL)
+  {
+    return;
+  }
+#endif
   if ((FItem->GetStatus() == TQueueItem::qsPaused) ||
       TQueueItem::IsUserActionStatus(FItem->GetStatus()))
   {
@@ -1417,6 +1437,11 @@ bool __fastcall TTerminalItem::ProcessUserAction(void * Arg)
   // the second (user-action) change occurs. Thus it responds it.
   // Then as reaction to the second (user-action) change there will not be
   // any outstanding user-action.
+#ifndef _WIN32
+  // ... and the thread may stop waiting (the item was cancelled) while the action is executed here;
+  // the action is on its stack.
+  TGuard Guard(&FUserActionSection);
+#endif
   bool Result = (FUserAction != NULL);
   if (Result)
   {
@@ -1443,7 +1468,12 @@ bool __fastcall TTerminalItem::WaitForUserAction(
 
   try
   {
-    FUserAction = UserAction;
+    {
+#ifndef _WIN32
+      TGuard Guard(&FUserActionSection);
+#endif
+      FUserAction = UserAction;
+    }
 
     FItem->SetStatus(ItemStatus);
     FQueue->DoEvent(qePendingUserAction);
@@ -1452,7 +1482,12 @@ bool __fastcall TTerminalItem::WaitForUserAction(
   }
   __finally
   {
-    FUserAction = NULL;
+    {
+#ifndef _WIN32
+      TGuard Guard(&FUserActionSection);
+#endif
+      FUserAction = NULL;
+    }
     FItem->SetStatus(PrevStatus);
   }
 
