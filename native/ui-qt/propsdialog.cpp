@@ -222,7 +222,7 @@ bool showLinkDialog(QWidget * parent, QString & name, QString & target, bool & s
 {
   QDialog d(parent); d.setWindowTitle("Add Link");
   auto * lay = new QVBoxLayout(&d);
-  auto * form = new QFormLayout;
+  auto * form = new QFormLayout; form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);     // macOS keeps them short otherwise
   auto * nameEdit = new QLineEdit(name); nameEdit->setObjectName("name"); nameEdit->setMinimumWidth(340);
   auto * targetEdit = new QLineEdit(target); targetEdit->setObjectName("target");
   form->addRow("&Link file:", nameEdit);

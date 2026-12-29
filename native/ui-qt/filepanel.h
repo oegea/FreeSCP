@@ -261,7 +261,7 @@ public:
     auto * rootBtn = toolBtn("root", "Root directory (Ctrl+\\)");
     auto * homeBtn = toolBtn("home", "Home directory");
     auto * rfBtn = toolBtn("refresh", "Refresh (Ctrl+R)");
-    FFindBtn = toolBtn("find", "Find files (Ctrl+Alt+F)");
+    FFindBtn = toolBtn("find", "Find files (Ctrl+Alt+F)", "Find Files");
     FTreeBtn = toolBtn("tree", "Directory tree"); FTreeBtn->setCheckable(true);
     navLay->addWidget(FDirCombo, 1); navLay->addWidget(openBtn); navLay->addWidget(FFilterBtn); navLay->addWidget(sep());
     navLay->addWidget(FBackBtn); navLay->addWidget(FFwdBtn); navLay->addWidget(sep());

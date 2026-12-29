@@ -255,7 +255,7 @@ bool install(QWidget * parent, const QString & version)
 
   note("ready: " + version);
   g_pending = std::move(p);
-  QMessageBox box(parent); box.setWindowTitle("Update"); box.setIcon(QMessageBox::Information);
+  QMessageBox box(parent); ownMessageBox(box); box.setWindowTitle("Update"); box.setIcon(QMessageBox::Information);
   box.setText("FreeSCP " + version + " is ready to be installed.");
   box.setInformativeText("It replaces this version when FreeSCP closes. The present version goes to the trash, if there is one.");
   auto * now = box.addButton("&Restart Now", QMessageBox::AcceptRole); auto * later = box.addButton("When I &Quit", QMessageBox::RejectRole);

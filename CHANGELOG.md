@@ -25,6 +25,9 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - Qt 6.9.3 in the macOS app.
 
 ### Fixed
+- After connecting, the arrow keys moved in the local list while Delete, Copy and the other commands worked on the remote one: the
+  keyboard is now always in the active panel.
+- macOS: questions are WinSCP's message boxes; in the system's alert "Reconnect (5 s)" did not count down and the warning sign was missing.
 - **macOS: two FTP transfers at the same time could mix up the address of the server**; one of them then failed after 15 seconds
   (in theory, with two different servers, it could have gone to the other one). Since 0.8.0.
 - Several transfers at once through an SSH tunnel: now and then one failed with "Error while tunneling the connection", or all of them

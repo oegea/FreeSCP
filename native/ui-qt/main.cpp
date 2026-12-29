@@ -42,6 +42,7 @@
 #include <QProxyStyle>
 #include <QSet>
 #include <QStyleOption>
+#include <QStyleHints>
 #include <QTabBar>
 #include <QSplitter>
 #include <QRegularExpression>
@@ -372,7 +373,14 @@ int main(int argc, char ** argv)
   centralLay->setContentsMargins(0, 0, 0, 0);
   centralLay->setSpacing(0);
   // Session tab bar (one tab per open connection); hidden until the first connect.
-  auto * tabBar = new QTabBar;
+  // Without tabs it takes no room: an empty tab bar keeps a minimum width, and "New Tab" stood in the middle of nowhere.
+  struct SessionTabs : QTabBar
+  {
+    void tabInserted(int i) override { QTabBar::tabInserted(i); setVisible(true); }
+    void tabRemoved(int i) override { QTabBar::tabRemoved(i); setVisible(count() > 0); }
+  };
+  QTabBar * tabBar = new SessionTabs;
+  tabBar->hide();
   tabBar->setTabsClosable(true);
   tabBar->setExpanding(false);
   tabBar->setDrawBase(false);
@@ -468,8 +476,14 @@ int main(int argc, char ** argv)
   };
   left->onStatusChanged = updateStatuses;
   right->onStatusChanged = updateStatuses;
-  left->onActivated = [&] { active = left; left->setActive(true); right->setActive(false); updateStatuses(); };
-  right->onActivated = [&] { active = right; right->setActive(true); left->setActive(false); updateStatuses(); };
+  // The keyboard goes with the active panel: after connecting, the arrow keys still moved in the local list while Delete
+  // and Copy worked on the remote one.
+  auto activated = [&](FilePanel * now, FilePanel * other) {
+    active = now; now->setActive(true); other->setActive(false); updateStatuses();
+    if (window.focusWidget() == other->view()) now->view()->setFocus();
+  };
+  left->onActivated = [&, activated] { activated(left, right); };
+  right->onActivated = [&, activated] { activated(right, left); };
   static QString remoteHome = "/";
   static QString connHost, connUser; static int connPort = 22; static bool connSsh = false;  // for Open Terminal
   left->onHome  = [&] { left->navigate(u8(engine::homeDir())); };
@@ -555,9 +569,10 @@ int main(int argc, char ** argv)
     put(6, text); queueModel->item(row, 6)->setToolTip(st.startsWith("failed") ? text : QString());
     if (st == "done" || st.startsWith("failed") || st == "cancelled") { put(4, QString()); put(5, QString()); }
     if (size > 0) put(3, u8(engine::formatPanelSize(st == "done" ? size : size * pct / 100)));
-    const QColor dim = st == "done" ? QApplication::palette().color(QPalette::Disabled, QPalette::Text) : QColor();
+    // (no value for "the normal color": an empty brush is black, unreadable in dark mode)
+    const QVariant dim = st == "done" ? QVariant(QBrush(QApplication::palette().color(QPalette::Disabled, QPalette::Text))) : QVariant();
     for (int c = 0; c < queueModel->columnCount(); ++c)
-      if (QStandardItem * it = queueModel->item(row, c); it->foreground().color() != dim) it->setForeground(dim.isValid() ? QBrush(dim) : QBrush());
+      if (QStandardItem * it = queueModel->item(row, c); it->data(Qt::ForegroundRole) != dim) it->setData(dim, Qt::ForegroundRole);
   };
   auto queueCaption = [&] {                   // "Queue (2)": what is not finished
     int n = 0;
@@ -2914,7 +2929,7 @@ int main(int argc, char ** argv)
     auto * bgTab = new QWidget; auto * bgLay = new QVBoxLayout(bgTab);
     auto * bgBox = new QGroupBox("Background transfers"); auto * bgRow = new QHBoxLayout(bgBox);
     auto * bgLabel = new QLabel("&Maximal number of transfers at the same time:"); bgLabel->setBuddy(spinPar);
-    bgRow->addWidget(bgLabel); bgRow->addStretch(1); bgRow->addWidget(spinPar); bgLay->addWidget(bgBox); bgLay->addStretch(1);
+    spinPar->setFixedWidth(70); bgRow->addWidget(bgLabel); bgRow->addStretch(1); bgRow->addWidget(spinPar); bgLay->addWidget(bgBox); bgLay->addStretch(1);
     tabs->addPage(bgTab, "Background");
     tabs->arrange({ "Environment", "Panels", "Editors", "Transfer", "Transfer/Background", "Transfer/Endurance", "Security", "Commands", "Updates" });
     tabs->setCurrentIndex(prefsOnCommands ? commandsPage : 0);
@@ -3746,6 +3761,18 @@ int main(int argc, char ** argv)
     fprintf(stdout, "[queue] %s %s\n", a.value(0).toUtf8().constData(), x && x->isEnabled() ? "pressed" : "disabled"); fflush(stdout);
     if (x && x->isEnabled()) x->click();
   };
+  uiCmd["whichpanel"] = [&](const QStringList &) {      // the active one, and the one with the keyboard
+    QWidget * f = window.focusWidget();
+    fprintf(stdout, "[whichpanel] active=%s keyboard=%s\n", active == left ? "left" : "right", f == left->view() ? "left" : f == right->view() ? "right" : "none"); fflush(stdout); };
+  uiCmd["dark"] = [&](const QStringList &) {            // the system's dark mode, for screenshots
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    app.styleHints()->setColorScheme(Qt::ColorScheme::Dark);
+#endif
+  };
+  uiCmd["queuecolors"] = [&](const QStringList &) {     // which rows have a color of their own
+    QStringList out; for (int r = 0; r < queueModel->rowCount(); ++r) out << queueModel->item(r, 0)->data(QNameRole).toString() + "=" + (queueModel->item(r, 0)->data(Qt::ForegroundRole).isValid() ? "own" : "normal");
+    fprintf(stdout, "[queuecolors] %s\n", out.join(" ").toUtf8().constData()); fflush(stdout); };
+  uiCmd["newtabpos"] = [&](const QStringList &) { fprintf(stdout, "[newtabpos] %d tabs=%d\n", newTabBtn->mapTo(&window, QPoint(0, 0)).x(), tabBar->count()); fflush(stdout); };
   uiCmd["queueprint"] = [&](const QStringList &) {
     pollQueue();
     QStringList out;
