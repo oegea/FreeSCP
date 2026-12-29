@@ -272,3 +272,7 @@ All `#ifndef _WIN32`; upstream behaves the same as we did.
   thread may be answering it; the question is on the waiting thread's stack (a crash, seen on Linux x86-64
   in CI). `FUserActionSection` keeps the two apart, and `ItemProcessUserAction` / `ItemPause` hold
   `FItemsSection` as long as they use the terminal, which destroys itself when its item ends.
+
+- `source/core/HierarchicalStorage.cpp`, `TCustomIniFileStorage::DoKeyExistsInternal` (`#ifndef _WIN32`): a key that
+  has only subkeys ("Sessions") was looked for with a backslash; the port's keys are made with '/'. Needed to read
+  the sites of a WinSCP.ini. (Sections written on Windows are converted when the file is read: rtlcompat `IniFiles.cpp`.)

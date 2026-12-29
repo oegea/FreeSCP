@@ -6,7 +6,7 @@
 //   /full/path/of/the/directory                      <- caption, highlighted in the active panel
 //   Name | Size | Type | Changed                     (local)    Name | Size | Changed | Rights | Owner | Group   (remote)
 //   ...
-//   0 B of 12.3 KiB in 0 of 7                                   3 hidden
+//   0 B of 12.3 KB in 0 of 7                                   3 hidden
 //
 // Local or remote, both through enginebridge. Header-only (no Q_OBJECT), included by main.cpp.
 //---------------------------------------------------------------------------
@@ -255,12 +255,12 @@ public:
     auto * rootBtn = toolBtn("root", "Root directory (Ctrl+\\)");
     auto * homeBtn = toolBtn("home", "Home directory");
     auto * rfBtn = toolBtn("refresh", "Refresh (Ctrl+R)");
-    auto * findBtn = toolBtn("find", "Find files (Ctrl+Alt+F)");
+    FFindBtn = toolBtn("find", "Find files (Ctrl+Alt+F)");
     FTreeBtn = toolBtn("tree", "Directory tree"); FTreeBtn->setCheckable(true);
     navLay->addWidget(FDirCombo, 1); navLay->addWidget(openBtn); navLay->addWidget(FFilterBtn); navLay->addWidget(sep());
     navLay->addWidget(FBackBtn); navLay->addWidget(FFwdBtn); navLay->addWidget(sep());
     navLay->addWidget(upBtn); navLay->addWidget(rootBtn); navLay->addWidget(homeBtn); navLay->addWidget(rfBtn); navLay->addWidget(sep());
-    navLay->addWidget(findBtn); navLay->addWidget(FTreeBtn); navLay->addStretch(1);
+    navLay->addWidget(FFindBtn); navLay->addWidget(FTreeBtn); navLay->addStretch(1);
 
     // --- operations bar ---
     auto * ops = new QWidget;
@@ -270,6 +270,7 @@ public:
     FTransferBtn = toolBtn("upload", "Copy the selected files to the other panel (F5)", "Upload");
     auto * editBtn = toolBtn("edit", "Edit the selected file (F4)", "Edit");
     auto * delBtn = toolBtn("delete", "Delete the selected files (F8)");
+    auto * renBtn = toolBtn("rename", "Rename the selected file (F2)");
     auto * propsBtn = toolBtn("properties", "Properties of the selected files (F9)", "Properties");
     auto * newBtn = toolBtn("newfile", "Create a file, a directory or a link", "New \xE2\x96\xBE");
     newBtn->setPopupMode(QToolButton::InstantPopup);
@@ -281,7 +282,8 @@ public:
     auto * selBtn = toolBtn("select", "Select files by mask (Ctrl++)");
     auto * unselBtn = toolBtn("unselect", "Unselect files by mask (Ctrl+-)");
     auto * allBtn = toolBtn("selectall", "Select all (Ctrl+A)");
-    opsLay->addWidget(FTransferBtn); opsLay->addWidget(editBtn); opsLay->addWidget(delBtn); opsLay->addWidget(propsBtn);
+    opsLay->addWidget(FTransferBtn); opsLay->addWidget(editBtn); opsLay->addWidget(delBtn); opsLay->addWidget(renBtn); opsLay->addWidget(propsBtn);
+    command(renBtn, "rename");
     opsLay->addWidget(newBtn); opsLay->addWidget(sep());
     opsLay->addWidget(selBtn); opsLay->addWidget(unselBtn); opsLay->addWidget(allBtn); opsLay->addStretch(1);
 
@@ -300,7 +302,7 @@ public:
     FView->setSortingEnabled(false);
     FView->setShowGrid(false);
     FView->setWordWrap(false);
-    FView->setAlternatingRowColors(true);
+    FView->setAlternatingRowColors(false);
     FView->setFrameShape(QFrame::NoFrame);
     FView->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     FView->verticalHeader()->setVisible(false);
@@ -311,7 +313,7 @@ public:
     FView->viewport()->installEventFilter(this);     // drag start + drop target
     FView->viewport()->setAcceptDrops(true);
 
-    // --- status line: "0 B of 12.3 KiB in 0 of 7" on the left, hidden/filtered counts on the right ---
+    // --- status line: "0 B of 12.3 KB in 0 of 7" on the left, hidden/filtered counts on the right ---
     auto * status = new QWidget;
     auto * stLay = new QHBoxLayout(status);
     stLay->setContentsMargins(6, 2, 6, 2); stLay->setSpacing(10);
@@ -360,7 +362,7 @@ public:
       if (!FFilter.isEmpty()) setFilter(QString());
       else if (onCommand) onCommand("filter");
     });
-    command(openBtn, "opendir"); command(findBtn, "find");
+    command(openBtn, "opendir"); command(FFindBtn, "find");
     command(FTransferBtn, "transfer"); command(editBtn, "edit"); command(delBtn, "delete"); command(propsBtn, "props");
     command(selBtn, "selectmask"); command(unselBtn, "unselectmask");
     QObject::connect(FDirCombo, QOverload<int>::of(&QComboBox::activated), [this](int i) {
@@ -408,7 +410,7 @@ public:
     FDirSizes.insert(name, bytes);
     for (int r = 0; r < (int)FEntries.size(); ++r)
       if (FEntries[r].isDir && !FEntries[r].isParent && u8(FEntries[r].name) == name && FModel->item(r, 1))
-        FModel->item(r, 1)->setText(u8(engine::formatSize(bytes)));
+        FModel->item(r, 1)->setText(u8(engine::formatPanelSize(bytes)));
     updateStatus();
     if (onStatusChanged) onStatusChanged();
   }
@@ -466,6 +468,30 @@ public:
     FTransferBtn->setToolTip("Download the selected files to the other panel (F5)");
     if (changed) { configureColumns(); loadRecent(); }
   }
+  // A session that is not connected: nothing to show, `path` is where it will open.
+  void showNothing(const QString & path)
+  {
+    FPath = path; FCaption->setPath(FPath); FListedPath = FPath; FDirSizes.clear();
+    FAll.clear(); applyFilters(); updateNavButtons(); updateStatus();
+    if (onStatusChanged) onStatusChanged();
+  }
+  // The session's color behind the files (WinSCP), 0 = the system's.
+  void setTint(int rgb)
+  {
+    if (rgb == FTint) return;
+    FTint = rgb;
+    QPalette p;
+    if (rgb != 0)
+    {
+      const QColor base = QColor(QRgb(rgb));
+      const QColor text = base.lightness() < 128 ? Qt::white : Qt::black;
+      p.setColor(QPalette::Base, base); p.setColor(QPalette::AlternateBase, base.darker(104));
+      p.setColor(QPalette::Text, text);
+    }
+    view()->setPalette(p);
+  }
+  int tint() const { return FTint; }
+  void setFindButton(bool on) { FFindBtn->setVisible(on); }     // WinSCP has it on the remote panel only
   // "user@host - SFTP" of a remote panel, empty for a local one.
   QString label() const { return FLabel; }
   // The other panel is remote: this (local) panel's transfer button uploads; otherwise it copies.
@@ -599,8 +625,8 @@ public:
             if (e.isLink && !e.linkTarget.empty()) it->setToolTip(u8(e.name) + " \xE2\x86\x92 " + u8(e.linkTarget));
             break;
           case ColSize:
-            it = new QStandardItem(e.isDir ? (FDirSizes.contains(u8(e.name)) ? u8(engine::formatSize(FDirSizes.value(u8(e.name)))) : QString())
-                                           : u8(engine::formatSize(e.size)));
+            it = new QStandardItem(e.isDir ? (FDirSizes.contains(u8(e.name)) ? u8(engine::formatPanelSize(FDirSizes.value(u8(e.name)))) : QString())
+                                           : u8(engine::formatPanelSize(e.size)));
             it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
             break;
           case ColType: it = new QStandardItem(typeOf(e)); break;
@@ -610,6 +636,12 @@ public:
           case ColGroup: it = new QStandardItem(u8(e.groupName)); break;
         }
         row << it;
+      }
+      // hidden files are dimmed (WinSCP)
+      if (!e.isParent && !e.name.empty() && e.name[0] == '.')
+      {
+        QColor dim = FView->palette().color(QPalette::Text); dim.setAlpha(130);
+        for (QStandardItem * it : row) it->setForeground(dim);
       }
       FModel->appendRow(row);
     }
@@ -916,7 +948,7 @@ private:
   static QString columnTitle(Column c)
   {
     switch (c) { case ColName: return "Name"; case ColSize: return "Size"; case ColType: return "Type";
-                 case ColChanged: return "Changed"; case ColRights: return "Rights"; case ColOwner: return "Owner"; case ColGroup: return "Group"; }
+                 case ColChanged: return "Date modified"; case ColRights: return "Rights"; case ColOwner: return "Owner"; case ColGroup: return "Group"; }
     return QString();
   }
   static int defaultWidth(Column c)
@@ -1009,6 +1041,8 @@ private:
   bool FTreePopulating = false;
   QString FPath, FLabel, FFilter;
   bool FRemote = false;
+  int FTint = 0;
+  QToolButton * FFindBtn = nullptr;
   bool FActive = false;
   bool FNav = false;
   bool FConfiguring = false;

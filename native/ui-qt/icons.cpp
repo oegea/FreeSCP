@@ -121,6 +121,10 @@ const QHash<QString, Draw> & table()
         folder(p, 1, 3, 12.5, 10.5);
         p.setPen(pen(kYellowDark, 1.0)); p.setBrush(kYellow.lighter(118));
         p.drawPolygon(poly({ { 3.6, 8 }, { 15.2, 8 }, { 13.2, 13.5 }, { 1.2, 13.5 } })); } },
+    { "folder",  [](P & p) { folder(p, 1.2, 2.8, 13.4, 10.6); } },
+    { "workspace", [](P & p) {
+        p.setPen(pen(kGray, 1.0)); p.setBrush(kGrayLight); p.drawRoundedRect(QRectF(4.2, 1.6, 10.4, 8.4), 1, 1);
+        p.setBrush(QColor(0xd8, 0xe8, 0xfb)); p.drawRoundedRect(QRectF(1.2, 5, 10.4, 8.8), 1, 1); } },
     { "upload",  [](P & p) { lines(p, 2.5, 13.5, { 2.6 }, kGray, 1.8); arrow(p, 8, 14.2, 8, 4.4, kGreen, 3.4, 5.6); } },
     { "download", [](P & p) { arrow(p, 8, 1.8, 8, 11.6, kBlue, 3.4, 5.6); lines(p, 2.5, 13.5, { 13.6 }, kGray, 1.8); } },
     { "edit",    [](P & p) {
@@ -158,6 +162,9 @@ const QHash<QString, Draw> & table()
     { "login",   [](P & p) {
         p.setPen(pen(kGray, 1.0)); p.setBrush(QColor(0xd8, 0xe8, 0xfb)); p.drawRoundedRect(QRectF(1.8, 2, 12.4, 8.8), 1, 1);
         p.setBrush(kGrayLight); p.drawRect(QRectF(5.4, 10.8, 5.2, 1.4)); p.drawRect(QRectF(3.8, 12.2, 8.4, 1.4)); } },
+    { "loginarrow", [](P & p) {
+        p.setPen(pen(kGreenDark, 1.0)); p.setBrush(kGreen); p.drawRoundedRect(QRectF(1.2, 1.2, 13.6, 13.6), 2, 2);
+        arrow(p, 3.6, 8, 12.4, 8, Qt::white, 2.4, 5.0); } },
     { "disconnect", [](P & p) {
         p.setPen(pen(kGray, 1.0)); p.setBrush(QColor(0xe4, 0xe6, 0xea)); p.drawRoundedRect(QRectF(1, 2, 12.4, 8.8), 1, 1);
         p.setBrush(kGrayLight); p.drawRect(QRectF(4.6, 10.8, 5.2, 1.4)); p.drawRect(QRectF(3, 12.2, 8.4, 1.4));
@@ -190,6 +197,14 @@ const QHash<QString, Draw> & table()
         p.setPen(pen(kGray, 1.7)); p.setBrush(Qt::NoBrush); p.drawArc(QRectF(7.4, 1.2, 6.8, 9), 0, 180 * 16);
         p.setPen(pen(kGray, 1.0)); p.setBrush(kGrayLight); p.drawRoundedRect(QRectF(2, 6.8, 10, 7.4), 1, 1); } },
     { "plus",    [](P & p) { p.setPen(pen(kGreenDark, 2.2)); p.drawLine(QPointF(3.4, 8), QPointF(12.6, 8)); p.drawLine(QPointF(8, 3.4), QPointF(8, 12.6)); } },
+    { "play",    [](P & p) { p.setPen(pen(kGreenDark, 1.0)); p.setBrush(kGreen); p.drawPolygon(poly({ { 4, 2.4 }, { 13.4, 8 }, { 4, 13.6 } })); } },
+    { "pause",   [](P & p) { p.setPen(pen(kBlueDark, 1.0)); p.setBrush(kBlue); p.drawRect(QRectF(3.6, 2.8, 3, 10.4)); p.drawRect(QRectF(9.4, 2.8, 3, 10.4)); } },
+    { "up",      [](P & p) { arrow(p, 8, 14, 8, 2.2, kBlue, 3.0, 5.6); } },
+    { "down",    [](P & p) { arrow(p, 8, 2, 8, 13.8, kBlue, 3.0, 5.6); } },
+    { "queueon", [](P & p) { page(p, 1.6, 1.4, 9.5, 13.2); lines(p, 3.6, 9.2, { 4.4, 6.8 }, kGray, 1.1);
+        p.setPen(pen(kGreenDark, 0.9)); p.setBrush(kGreen); p.drawPolygon(poly({ { 7.4, 6.6 }, { 15, 10.8 }, { 7.4, 15 } })); } },
+    { "queueclear", [](P & p) { page(p, 1.6, 1.4, 9.5, 13.2); lines(p, 3.6, 9.2, { 4.4, 6.8 }, kGray, 1.1);
+        p.setPen(pen(kRed, 2.0)); p.drawLine(QPointF(8.6, 9), QPointF(14, 14.4)); p.drawLine(QPointF(14, 9), QPointF(8.6, 14.4)); } },
     { "stop",    [](P & p) { p.setPen(pen(kRedDark, 1.0)); p.setBrush(kRed); p.drawRoundedRect(QRectF(3.4, 3.4, 9.2, 9.2), 1.2, 1.2); } },
     { "clear",   [](P & p) { lines(p, 2, 9, { 4, 7.4, 10.8 }, kGray, 1.5); p.setPen(pen(kGreenDark, 1.9)); p.drawPolyline(poly({ { 9.6, 9.4 }, { 11.6, 11.6 }, { 14.6, 6.8 } })); } },
     { "save",    [](P & p) {
@@ -281,6 +296,21 @@ QStringList appIconNames()
   QStringList names = table().keys();
   names.sort();
   return names;
+}
+
+QIcon tintedIcon(const QString & name, const QColor & color)
+{
+  if (name != "login") return appIcon(name);
+  QIcon icon;
+  for (int size : { 16, 32, 48 })
+  {
+    QPixmap pm(size, size); pm.fill(Qt::transparent);
+    QPainter p(&pm); p.setRenderHint(QPainter::Antialiasing); p.scale(size / 16.0, size / 16.0);
+    p.setPen(pen(kGray, 1.0)); p.setBrush(color); p.drawRoundedRect(QRectF(1.8, 2, 12.4, 8.8), 1, 1);
+    p.setBrush(kGrayLight); p.drawRect(QRectF(5.4, 10.8, 5.2, 1.4)); p.drawRect(QRectF(3.8, 12.2, 8.4, 1.4));
+    p.end(); icon.addPixmap(pm);
+  }
+  return icon;
 }
 
 QIcon linkOverlayIcon(const QIcon & base)

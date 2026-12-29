@@ -57,7 +57,8 @@ std::vector<DirEntry> listLocalDir(const std::string & utf8Path);
 std::string homeDir();
 std::string parentDir(const std::string & utf8Path);
 std::string joinPath(const std::string & dir, const std::string & name);
-std::string formatSize(std::int64_t bytes);
+std::string formatSize(std::int64_t bytes);        // "28.0 KB"
+std::string formatPanelSize(std::int64_t bytes);   // "29 KB": the Size column of a panel
 
 // Copy a local file (real file operation via the platform layer). Returns true on success.
 bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8);
@@ -116,7 +117,20 @@ struct ConnectOptions
   int timeout = 15;
   int pingType = 0, pingInterval = 30;
   int ftpPingType = 1, ftpPingInterval = 30;
+  // Used by the GUI only: the saved site this comes from ("Folder/Name", empty = none), its color
+  // (0xRRGGBB, 0 = none) and note.
+  std::string siteName, note;
+  int color = 0;
 };
+
+// Sites of other programs (WinSCP's Import Sites, with its own readers). `file`: empty = where that
+// program keeps them. Passwords come along where the program stores them readably; `warning` says what
+// of a site could not be taken over. Workspaces are left out.
+enum class SiteSource { Putty, FileZilla, OpenSsh, WinScpIni };
+struct ImportedSite { std::string name; ConnectOptions o; std::string warning; };
+std::vector<ImportedSite> importSites(SiteSource source, const std::string & file, std::string * error);
+// The host keys a WinSCP.ini holds for these sites of it (as WinSCP does when it imports them).
+void importHostKeys(const std::string & iniFile, const std::vector<std::string> & names);
 
 // An authentication prompt the server (or the tunnel's server) asks during connect:
 // password, key passphrase, keyboard-interactive / 2FA challenges, proxy credentials.
@@ -442,7 +456,14 @@ int sessionIdAt(int i);             // the id of tab i
 std::string sessionLabel(int i);    // "user@host" for tab i
 void switchSession(int i);          // make session i active (subsequent remote calls target it)
 void closeSession(int i);           // close + remove session i
-ConnectOptions sessionOptions(int i = -1);   // what tab i (-1 = the active one) was opened with, a password typed at its prompt included
+// A tab that is not connected yet (a workspace, a folder of sites): a session that has its options but
+// no connection. reconnect() opens it when its tab is shown. Returns its index; the active one stays.
+int addDormantSession(const ConnectOptions & o);
+bool sessionDormant(int i = -1);    // -1 = the active one. (Not "lost": sessionLost() is false.)
+void disconnectSession();           // closes the active session's connection, the tab stays (dormant)
+void moveSession(int from, int to); // the tab was dragged to another place
+void setSiteName(const std::string & name);  // the active session has been saved as this site
+ConnectOptions sessionOptions(int i = -1);   // what tab i was opened with, a password typed at its prompt included
 
 //--- the transfer queue (WinSCP's TTerminalQueue, source/core/Queue.cpp) ---
 // Each session has a queue. Its transfers run in the background over connections of their own (up to

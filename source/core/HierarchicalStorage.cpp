@@ -1253,7 +1253,12 @@ bool __fastcall TCustomIniFileStorage::DoKeyExistsInternal(const UnicodeString &
     Result = FSections->Find(NewKey, Index);
     if (!Result &&
         (Index < FSections->Count) &&
+#ifndef _WIN32
+        // the delimiter that CurrentSubKey is made with here
+        (FSections->Strings[Index].SubString(1, NewKey.Length()+1) == IncludeTrailingBackslash(NewKey)))
+#else
         (FSections->Strings[Index].SubString(1, NewKey.Length()+1) == NewKey + L"\\"))
+#endif
     {
       Result = true;
     }

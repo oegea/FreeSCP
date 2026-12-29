@@ -668,9 +668,9 @@ if want gui; then
   gui $AC WINSCP_FIND_FOCUS=1 WINSCP_UITEST="nav|right|/config/e2e-tree;find|right|e.txt;print|right"
   chk "Find > Focus: the panel shows the file's directory with the file selected" "ghas 'panel right\] /config/e2e-tree/sub/deep' && ghas '^  \* e.txt'"
   gui $AC WINSCP_UITEST="nav|right|/config/e2e-tree;find|right|*>12zz";                 chk "Find: invalid mask reported" "[ $RC -eq 0 ] && ghas 'invalid mask'"
-  gui WINSCP_UITEST="nav|left|$T;dirsizes|left;waitidle;print|left";                chk "Directory sizes, local" "ghas 'sub/ | 1.0 KiB' && ghas 'sp ace/ | 7 B' && ghas 'empty/ | 0 B'"
-  gui $AC WINSCP_UITEST="nav|right|/config/e2e-tree;dirsizes|right;waitidle;print|right"; chk "Directory sizes, remote" "ghas 'sub/ | 1.0 KiB' && ghas 'sp ace/ | 7 B' && ghas 'empty/ | 0 B'"
-  gui $AC WINSCP_UITEST="nav|right|/config/e2e-tree;select|right|sub;dirsizes|right;waitidle;print|right"; chk "Directory sizes: only the selected directory" "ghas 'sub/ | 1.0 KiB' && ghas 'empty/ |  |'"
+  gui WINSCP_UITEST="nav|left|$T;dirsizes|left;waitidle;print|left";                chk "Directory sizes, local" "ghas 'sub/ | 1 KB' && ghas 'sp ace/ | 1 KB' && ghas 'empty/ | 0 KB'"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-tree;dirsizes|right;waitidle;print|right"; chk "Directory sizes, remote" "ghas 'sub/ | 1 KB' && ghas 'sp ace/ | 1 KB' && ghas 'empty/ | 0 KB'"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-tree;select|right|sub;dirsizes|right;waitidle;print|right"; chk "Directory sizes: only the selected directory" "ghas 'sub/ | 1 KB' && ghas 'empty/ |  |'"
 
   # compare directories
   CL="$W/cmp"; CR="$DATA/sshhome/e2e-cmp"; rm -rf "$CL" "$CR"; mkdir -p "$CL/dir-l" "$CR/dir-r"
@@ -942,7 +942,7 @@ if want panels; then
   gcount() { grep -ac -- "$1" "$GO"; }
   marked() { awk -v side="$1" '$0 ~ "panel " side {p=1; next} /^\[panel/{p=0} p && /^  \*/{print $2}' "$GO" | tr '\n' ','; }
   names() { awk -v side="$1" '$0 ~ "panel " side {p=1; next} /^\[/{p=0} p { if ($1 == "*") print $2; else print $1 }' "$GO" | tr '\n' ','; }
-  # the Changed cell of a row of a "columns|<side>" block (field number differs: local has a Type column)
+  # the Date modified cell of a row of a "columns|<side>" block (field number differs: local has a Type column)
   cell() { awk -F' [|] ' -v side="$1" -v row="  $2" -v f="$3" '$0 ~ "^\\[columns " side {p=1; next} /^\[/{p=0} p && $1 == row {print $f}' "$GO"; }
   defaults delete com.winscp-native-port-test.WinSCP >/dev/null 2>&1; rm -rf "$HOME/.config/WinSCP-native-port-test" 2>/dev/null
 
@@ -955,8 +955,8 @@ if want panels; then
   N="nav|left|$PL;nav|right|$RP"
 
   gui $AC WINSCP_UITEST="$N;columns|left;columns|right;status|left;status|right;mainstatus"
-  chk "columns: local = Name, Size, Type, Changed; remote = Name, Size, Changed, Rights, Owner, Group" \
-      "[ $RC -eq 0 ] && ghas '^  Name | Size | Type | Changed\$' && ghas '^  Name | Size | Changed | Rights | Owner | Group\$'"
+  chk "columns: local = Name, Size, Type, Date modified; remote = Name, Size, Date modified, Rights, Owner, Group" \
+      "[ $RC -eq 0 ] && ghas '^  Name | Size | Type | Date modified\$' && ghas '^  Name | Size | Date modified | Rights | Owner | Group\$'"
   chk "Type column: parent row, folders, links, files" \
       "ghas '^  \\.\\. |  | Parent directory | \$' && ghas '^  dirA |  | File folder | ' && ghas '^  lnk | .* | Symbolic link | ' && ghas '^  big.bin | .* | [A-Za-z].* | '"
   chk "remote rows show size, rights, owner and group; the link is a link" "ghas '^  r1.txt | 3 B | .* | rw-r--r-- | winscp | [A-Za-z0-9_-][A-Za-z0-9_-]*\$' && [ -n \"\$(cell right rl 3)\" ]"
@@ -977,13 +977,13 @@ if want panels; then
 
   gui $AC WINSCP_UITEST="closetab|0;mainstatus;columns|right"
   chk "after the session is closed the right panel is a local panel again and the status bar is empty" \
-      "ghas \"^\\[mainstatus\\] protocol='' encrypted=0 time=''\" && ghas '^  Name | Size | Type | Changed\$' && ! ghas 'Rights'"
+      "ghas \"^\\[mainstatus\\] protocol='' encrypted=0 time=''\" && ghas '^  Name | Size | Type | Date modified\$' && ! ghas 'Rights'"
   gui WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp WINSCP_UITEST="mainstatus;columns|right"
-  chk "ftp session: status bar says FTP, not encrypted; remote columns" "ghas \"protocol='FTP' encrypted=0\" && ghas '^  Name | Size | Changed | Rights | Owner | Group\$'"
+  chk "ftp session: status bar says FTP, not encrypted; remote columns" "ghas \"protocol='FTP' encrypted=0\" && ghas '^  Name | Size | Date modified | Rights | Owner | Group\$'"
   gui WINSCP_AUTOCONNECT=127.0.0.1:2121:winscp:winscp123:ftp WINSCP_AC_TLS=explicit WINSCP_UITEST="mainstatus"
   chk "ftps session: status bar shows it as encrypted" "ghas \"protocol='FTP' encrypted=1\""
   gui WINSCP_AUTOCONNECT=127.0.0.1:8087:winscp:winscp123:dav WINSCP_UITEST="mainstatus;columns|right;status|right"
-  chk "webdav session: status bar, columns and status line" "ghas \"protocol='WebDAV' encrypted=0\" && ghas '^  Name | Size | Changed | Rights | Owner | Group\$' && ghas '^\\[status right\\] 0 B of '"
+  chk "webdav session: status bar, columns and status line" "ghas \"protocol='WebDAV' encrypted=0\" && ghas '^  Name | Size | Date modified | Rights | Owner | Group\$' && ghas '^\\[status right\\] 0 B of '"
   gui WINSCP_AUTOCONNECT=127.0.0.1:9101:minioadmin:minioadmin123:s3 WINSCP_UITEST="nav|right|/testbucket;mkdir|right|e2e-gdel;print|right;select|right|e2e-gdel;delete|right;print|right;mainstatus"
   chk "s3 session: a directory created in the panel can be deleted from it" "ghas \"protocol='S3'\" && [ \$(gcount '^    e2e-gdel/ \\|^  \\* e2e-gdel/ ') = 1 ]"
 
@@ -1024,7 +1024,7 @@ if want panels; then
   chk "sort by size: directories stay first, ascending then descending ($S2)" \
       "echo \"\$S1\" | grep -q '^dir.txt/,dirA/,.*,big.bin,\$' && echo \"\$S2\" | grep -q '^dirA/,dir.txt/,big.bin,'"
   gui WINSCP_UITEST="nav|left|$PL;sort|left|3;print|left"
-  chk "sort by the Changed column (the oldest file first)" "[ \"\$(names left | cut -d, -f3)\" = a.txt ]"
+  chk "sort by the Date modified column (the oldest file first)" "[ \"\$(names left | cut -d, -f3)\" = a.txt ]"
   # Group column: the fixture servers.sh creates in the sshd container (a.txt, c.txt: group users; b.txt: group root)
   gui $AC WINSCP_UITEST="nav|right|/opt/e2e-grp;columns|right;sort|right|5;print|right"
   G1="$(names right)"; GB="$(cell right b.txt 6)"; GA="$(cell right a.txt 6)"
@@ -2118,7 +2118,7 @@ if want queue; then
   qfresh; gui $AC WINSCP_UITEST="setxfer|speed=1500;$N;select|left|big;xfer|left;wait|700;nav|right|/config/e2e-qu/sub;print|right;mkdir|right|made;select|left|a;nav|right|/config/e2e-qu;xfer|left;queueprint;waitidle;queueprint;print|right;print|left;setxfer|defaults=1"
   chk "while a file goes up: other directories open, folders can be made, more files join the queue" \
       "ghas ' s.txt' && ghas '\\[mkdir\\] ok' && ghas '^\\[queuelist\\] big=active , a=\\(queued\\|connecting\\|active\\)' && ghas 'a=done , big=done\\|big=done , a=done' && cmp -s $QS/big $H/big && [ -d $H/sub/made ]"
-  chk "the finished files show in the panel" "ghas ' big | 5.7 MiB\\| big | '"
+  chk "the finished files show in the panel" "ghas ' big | 5,860 KB\\| big | '"
   qfresh; gui $AC WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="setxfer|speed=1500;queue|process;$N;select|left|a,b,c;xfer|left;wait|800;queueprint;queue|up|c;queueprint;queue|cancel|b;queue|execute|a;wait|2500;queueprint;queue|process;waitidle;queueprint;shot|$SH/queue.png;queue|clear;queueprint;setxfer|defaults=1"
   chk "Process Queue off: nothing starts by itself; Move Up, Cancel and Execute Now on single files" \
       "ghas '^\\[queuelist\\] a=queued , b=queued , c=queued\$' && ghas '^\\[queuelist\\] a=queued , c=queued , b=queued\$' && ghas 'a=done.*c=queued\\|c=queued.*a=done'"
@@ -2143,6 +2143,111 @@ if want queue; then
   else skip "one-time code (asyncssh)"; fi
   chk "no engine call from inside a dialog the engine is waiting on" "! grep -q REENTRANT $FREESCP_LOG_DIR/freescp.log 2>/dev/null"
   rm -rf "$H" "$QS" "$W/qd"; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+# Site folders, workspaces, session tabs, Import Sites
+if want sites; then
+  echo "== sites (offscreen)"
+  GO="$W/gui.out"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  ORG="${WINSCP_SETTINGS_ORG:-WinSCP-native-port-test}"; DOM="com.$(echo "$ORG" | tr 'A-Z' 'a-z').WinSCP"; CONF="$HOME/.config/$ORG/WinSCP.conf"
+  sdump() { if [ "$(uname)" = Darwin ]; then defaults read "$DOM" 2>/dev/null; else cat "$CONF" 2>/dev/null; fi; }
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
+  HS="$DATA/sshhome/e2e-si"; rm -rf "$HS"; mkdir -p "$HS/one" "$HS/two"; chmod -R 777 "$HS"; echo 1 > "$HS/one/f-one"; echo 2 > "$HS/two/f-two"
+  P=127.0.0.1:2223:winscp:winscp123; L="$W/si"; rm -rf "$L"; mkdir -p "$L/la" "$L/lb"; echo a > "$L/la/in-la"; echo b > "$L/lb/in-lb"
+  tree() { sed -n 's/^\[tree\] //p' "$GO" | tail -1; }
+
+  gui WINSCP_UITEST="savesite|Top/Sub/one|$P||||/config/e2e-si/one|$L/la;savesite|Top/two|$P||||/config/e2e-si/two|$L/lb;savesite|zeta|$P;savesite|Alpha 10|$P;savesite|Alpha 2|$P;sitesmenu;siteinfo|Top/Sub/one"
+  chk "sites in folders are saved and read back, the menu has the folders as submenus" "ghas 'site\] Top/Sub/one ok=1 user=winscp pass=<winscp123>' && ghas 'sitesmenu\] Top(Sub(one,&Open All in This Folder),two,&Open All in This Folder),Alpha 2,Alpha 10,zeta'"
+  gui WINSCP_UITEST=login WINSCP_LOGIN_ACTIONS="folder|Top;tree;form"
+  chk "the tree: folders first, natural order; a folder shows its contents and Open" \
+      "[ \"\$(tree)\" = '[Top] , [Top/Sub] , Top/Sub/one , Top/two , Alpha 2 , Alpha 10 , zeta current=<Top> host=<> contents=<Sub/one+two> search=<>' ] && ghas 'form\] .*login=1/Open'"
+  gui WINSCP_UITEST=login WINSCP_LOGIN_ACTIONS="select|zeta;form;edit;form;host|changed.example.com;cancel;tree;form"
+  chk "a saved site is read-only until Edit; Cancel brings the saved values back" \
+      "[ \"\$(grep -a '^\[form\]' $GO | cut -d' ' -f2-7 | tr '\n' '/')\" = 'readonly=1 save=0 edit=1 cancel=0 advanced=0 login=1/Login/readonly=0 save=1 edit=0 cancel=1 advanced=1 login=0/Login/readonly=1 save=0 edit=1 cancel=0 advanced=0 login=1/Login/' ] && tree | grep -q 'host=<127.0.0.1>'"
+  gui WINSCP_UITEST="login;siteinfo|zeta" WINSCP_LOGIN_ACTIONS="select|zeta;edit;host|new.example.com;save;form" WINSCP_ADVANCED_NOTE=x
+  chk "Edit, then Save: stored under the same name, the password kept, read-only again" "ghas 'site\] zeta ok=1 user=winscp pass=<winscp123>.*host=new.example.com' && ghas 'form\] readonly=1'"
+  gui WINSCP_UITEST="login;siteinfo|zeta" WINSCP_LOGIN_ACTIONS="select|zeta;edit;host|left.example.com;leave;form"
+  chk "leaving a site being edited asks to save it (Yes)" "ghas 'You are editing a site' && ghas 'host=left.example.com'"
+  gui WINSCP_UITEST="login;siteinfo|zeta" WINSCP_LOGIN_ACTIONS="select|zeta;edit;advanced;save;form" WINSCP_ADVANCED_NOTE="ask first" WINSCP_ADVANCED_COLOR=ffb3b3 WINSCP_DIALOG_SET="advanced.keyFile=$K/k_plain" WINSCP_DIALOG_ACCEPT=advanced
+  chk "Advanced: note, color and private key file are saved; the note shows below the form" "ghas \"color=ffb3b3 note=<ask first> key=<$K/k_plain>\" && ghas 'note=<ask first>'"
+  gui WINSCP_UITEST="login;login;siteinfo|Top/Sub/one" WINSCP_LOGIN_ACTIONS="newfolder| Top / New//;select|zeta;dropon|Top/New;tree"
+  chk "a new folder; a site dropped on it moves there" "tree | grep -q '\[Top/New\] , Top/New/zeta' && ! tree | grep -q ' , zeta'"
+  gui WINSCP_UITEST="login;siteinfo|Moved/Sub/one;siteinfo|Top/two" WINSCP_LOGIN_ACTIONS="folder|Top;rename|Moved;tree"
+  chk "renaming a folder moves its sites, with their passwords" "tree | grep -q '\[Moved\] .*Moved/New/zeta .*Moved/Sub/one , Moved/two' && ghas 'site\] Moved/Sub/one ok=1 user=winscp pass=<winscp123>' && ghas 'site\] Top/two ok=0'"
+  gui WINSCP_UITEST=login WINSCP_LOGIN_ACTIONS="folder|Moved/New;rename|Sub;newfolder|Moved/Sub;folder|Moved;rename|a/b;tree"
+  chk "a folder name that is taken, or has a '/', is refused" "[ \$(grep -ac 'already exists' $GO) = 2 ] && ghas \"cannot contain '/'\" && tree | grep -q 'Moved/New/zeta'"
+  gui WINSCP_UITEST=login WINSCP_LOGIN_ACTIONS="folder|Moved/New;delete;select|Alpha 2;delete;tree"
+  chk "Delete: a folder with its sites, and a site, after asking" "ghas \"delete site folder 'Moved/New' with 1 site\" && ghas \"delete site 'Alpha 2'\" && ! tree | grep -qE 'zeta|Alpha 2 '"
+  gui WINSCP_UITEST=login WINSCP_LOGIN_ACTIONS="type|on;tree;key|esc;type|w;key|down;tree;type|zzz;tree"
+  chk "typing in the tree finds a site by a part of its name, also in a closed folder" "grep -a '^\[tree\]' $GO | head -1 | grep -q 'current=<Moved/Sub/one>.*search=<Search: on>' && ghas 'current=<Moved/two>' && ghas 'search=<Not found: wzzz>'"
+  gui WINSCP_UITEST=login WINSCP_LOGIN_ACTIONS="select|Alpha 10;clone;tree;form"
+  chk "Clone to New Site: the values in a form that can be edited" "tree | grep -q 'current=<> host=<127.0.0.1>' && ghas 'readonly=0 save=1'"
+  gui WINSCP_UITEST=login WINSCP_LOGIN_ACTIONS="folder|Moved;save" ; gui WINSCP_UITEST="login;siteinfo|Moved/x@y" WINSCP_LOGIN_ACTIONS="select|Alpha 10;clone;save" WINSCP_DIALOG_SET="savesite.siteName=x@y;savesite.siteFolder=Moved" WINSCP_DIALOG_ACCEPT=savesite
+  chk "Save in a folder (the dialog's Folder list)" "ghas 'site\] Moved/x@y ok=1 user=winscp pass=<winscp123>'"
+  gui WINSCP_UITEST="deletesite|Moved/x@y"
+
+  echo "== sites: tabs"
+  gui WINSCP_UITEST="workspace|folder|Moved;wait|2500;tabnames;print|right;print|left;tabdo|next;wait|2500;tabnames;print|right;print|left;tabdo|previous;wait|300;print|right"
+  chk "a folder opened: a tab per site, the first connects, the next one when it is shown, each in its directories" \
+      "[ \"\$(grep -a '^\[tabnames\]' $GO | cut -d'|' -f1 | tr '\n' '/')\" = '[tabnames] *Moved/Sub/one#0 , Moved/two~#0 /[tabnames] Moved/Sub/one#0 , *Moved/two#0 /' ] && [ \$(grep -ac f-one $GO) = 2 ] && [ \$(grep -ac f-two $GO) = 1 ] && ghas in-la && ghas in-lb"
+  gui WINSCP_UITEST="connectsite|Moved/Sub/one;connectsite|Moved/two;connectsite|Alpha 10;tabdo|move|2|0;tabnames;mkdir|right|in-alpha;tab|1;print|right;mkdir|right|in-one;tabdo|move|1|2;tabnames;mkdir|right|also-one;tab|1;mkdir|right|in-two"
+  chk "tabs moved: the tab shown stays shown, commands go to its server" \
+      "ghas 'tabnames\] \*Alpha 10#0 , Moved/Sub/one#0 , Moved/two#0 | engine=0' && ghas 'tabnames\] Alpha 10#0 , Moved/two#0 , \*Moved/Sub/one#0 | engine=2' && [ -d $HS/one/in-one ] && [ -d $HS/one/also-one ] && [ -d $HS/two/in-two ] && [ -d $DATA/sshhome/in-alpha ]"
+  rmdir "$DATA/sshhome/in-alpha" "$HS"/*/in-* "$HS/one/also-one" 2>/dev/null
+  gui WINSCP_UITEST="connectsite|Moved/Sub/one;connectsite|Moved/Sub/one;tabnames;nav|right|/config/e2e-si;tabnames;tabdo|rename|Mine & more;tabdo|color|b5d6ff;tabnames;tabdo|rename|;tabnames"
+  chk "two tabs of one site show their directories; Rename Tab, Color" \
+      "ghas 'tabnames\] Moved/Sub/one (one)#0 , \*Moved/Sub/one (one)#0' && ghas '\*Moved/Sub/one (e2e-si)#0' && ghas 'Moved/Sub/one#0 , \*Mine && more#b5d6ff | engine=1 tint=b5d6ff' && ghas '\*Moved/Sub/one (e2e-si)#b5d6ff'"
+  gui WINSCP_UITEST="connectsite|Moved/Sub/one;connectsite|Moved/two;nav|right|/config/e2e-si;tabdo|duplicate;tabnames;print|right;tabdo|close|0;tabnames;print|right;tabdo|disconnect;tabnames;print|right;tabdo|reconnect;wait|2500;tabnames;print|right"
+  chk "Duplicate Tab (same directory); a tab in the background closed; Disconnect Session keeps the tab, Reconnect Session" \
+      "ghas 'Moved/Sub/one#0 , Moved/two (e2e-si)#0 , \*Moved/two (e2e-si)#0 | engine=2' && ghas '\] Moved/two (e2e-si)#0 , \*Moved/two (e2e-si)#0 | engine=1' && ghas '\] Moved/two#0 , \*Moved/two~#0' && [ \$(grep -a 'tabnames' $GO | tail -1 | grep -c '~') = 0 ] && [ \$(grep -ac '    one/ ' $GO) = 3 ]"
+  gui WINSCP_UITEST="connect|127.0.0.1:2223:winscp:winscp123:sftp;nav|right|/config/e2e-si/two;tabdo|color|c2ebb5;tabdo|saveas;tabnames;siteinfo|Moved/kept" WINSCP_DIALOG_SET="savesite.siteName=kept;savesite.siteFolder=Moved;savesite.savePassword=1" WINSCP_DIALOG_ACCEPT=savesite
+  chk "Save Session as Site: directory, color, password (the box is checked)" "ghas 'tabnames\] \*Moved/kept#c2ebb5' && ghas 'site\] Moved/kept ok=1 user=winscp pass=<winscp123>.*remotedir=</config/e2e-si/two>.*color=c2ebb5'"
+  gui WINSCP_UITEST="connect|127.0.0.1:2223:winscp:winscp123:sftp;tabdo|saveas;siteinfo|nopass" WINSCP_DIALOG_SET="savesite.siteName=nopass;savesite.savePassword=0" WINSCP_DIALOG_ACCEPT=savesite
+  chk "  ... and without it" "ghas 'site\] nopass ok=1 user=winscp pass=<>'"
+
+  echo "== sites: workspaces"
+  gui WINSCP_UITEST="connectsite|Moved/Sub/one;nav|right|/config/e2e-si;tabdo|rename|Renamed;connect|127.0.0.1:2223:winscp:winscp123:sftp;nav|right|/config/e2e-si/two;tabdo|color|ffd6a5;workspace|save" WINSCP_DIALOG_SET="workspace.workspaceName=My set" WINSCP_DIALOG_ACCEPT=workspace
+  sdump > "$W/si.dump"
+  gui WINSCP_UITEST="workspace|open|My set;wait|2500;tabnames;print|right;tab|1;wait|2500;tabnames;print|right" WINSCP_PROMPT_ANSWERS=winscp123
+  chk "a workspace brings the tabs back: names, colors, directories; the ad hoc session asks for its password" \
+      "ghas 'tabnames\] \*Renamed#0 , winscp@127.0.0.1~#ffd6a5' && ghas 'panel right\] /config/e2e-si\$' && ghas 'panel right\] /config/e2e-si/two' && ghas 'f-two'"
+  chk "  ... which is not stored in it" "[ \$(grep -c 'winscp123' $W/si.dump) = \$(sdump | grep -c 'winscp123') ] && ! sed -n '/workspace/,\$p' $W/si.dump | grep -A60 'My set' | grep -q winscp123"
+  gui WINSCP_UITEST="renamesite|Moved/Sub/one|Else/uno;workspace|open|My set;wait|2500;tabnames;deletesite|Else/uno;login" WINSCP_LOGIN_ACTIONS="workspace|My set;tree;rename|Set 2;tree;delete;tree"
+  chk "a renamed site stays in its workspace, a deleted one is left out; rename and delete a workspace" \
+      "ghas 'tabnames\] \*Renamed#0' && ghas '{My set}.*contents=<winscp@127.0.0.1>' && ghas '{Set 2}.*current=<Set 2>' && ! tree | grep -q '{'"
+  gui WINSCP_UITEST="connectsite|Moved/two;workspace|save;closewindow;login" WINSCP_DIALOG_SET="workspace.workspaceName=Auto;workspace.workspaceAuto=1" WINSCP_DIALOG_ACCEPT=workspace WINSCP_LOGIN_ACTIONS="workspace|Auto;tree"
+  chk "automatic saving: closing the window saves the workspace" "ghas 'closewindow\] closed' && tree | grep -q '{Auto}.*contents=<Moved/two>' && sdump | grep -qi 'openAtStart'"
+
+  echo "== sites: import"
+  python3 "$(dirname "$0")/e2e/importdata.py" "$L/imp"
+  imp() { gui WINSCP_UITEST="login;$3" WINSCP_LOGIN_ACTIONS="import;tree" WINSCP_DIALOG_SET="importsites.importSource=$1;importsites.importFile=$2" WINSCP_DIALOG_ACCEPT=importsites; }
+  imp 0 "$L/imp/fz/sitemanager.xml" "siteinfo|fz & root;siteinfo|Work/Deepñ/ftps;connectsite|fz & root;print|right"
+  chk "FileZilla: folders, passwords, protocol, note, directory; the site connects" \
+      "ghas 'site\] fz & root ok=1 user=winscp pass=<winscp123>.*note=<from FileZilla>' && ghas 'site\] Work/Deepñ/ftps ok=1 user=u pass=<päss>.*proto=4 tls=1 host=ftp.example.com:990' && ghas 'panel right\] /config/e2e-si'"
+  imp 1 "$L/imp/putty" "siteinfo|my box;siteinfo|serial"
+  chk "PuTTY: user@host, port, key, proxy; what is not SSH is left out; a missing key is reported" "ghas 'site\] my box ok=1 user=root .*key=</no/such.ppk> proto=0 tls=0 host=box.example.com:2200 proxy=2' && ghas 'site\] serial ok=0' && ghas 'does not exist on this computer'"
+  if [ "$(uname)" = Linux ]; then
+    # (HOME moves the settings too: a directory of its own)
+    gui HOME="$L/imp/home" WINSCP_UITEST="login;siteinfo|web;siteinfo|db;siteinfo|included" WINSCP_LOGIN_ACTIONS="import" WINSCP_DIALOG_SET="importsites.importSource=2" WINSCP_DIALOG_ACCEPT=importsites
+  else
+    gui HOME="$L/imp/home" WINSCP_UITEST="keychain|off;login;siteinfo|web;siteinfo|db;siteinfo|included" WINSCP_LOGIN_ACTIONS="import" WINSCP_DIALOG_SET="importsites.importSource=2" WINSCP_DIALOG_ACCEPT=importsites
+  fi
+  chk "OpenSSH config: hosts, included files, jump host" "ghas 'site\] web ok=1 user=deploy.*host=web.example.com:2201.*tunnel=<gate.example.com>' && ghas 'site\] db ok=1 user=deploy.*host=db:2201' && ghas 'site\] included ok=1.*id_inc'"
+  imp 3 "$L/imp/WinSCP.ini" "siteinfo|Clients/ini one;siteinfo|old ftp;siteinfo|tunnel;siteinfo|master;siteinfo|My Workspace/0000;connectsite|Clients/ini one;mainstatus"
+  chk "WinSCP.ini: folders, passwords, color, note; no Windows directories, no workspaces; the site connects" \
+      "ghas 'site\] Clients/ini one ok=1 user=winscp pass=<winscp123>.*localdir=<> .*color=99ccff note=<line 1>' && ghas 'site\] old ftp ok=1 user=u pass=<x>.*proto=4 tls=1' && ghas 'Workspace/0000 ok=0' && ghas 'site\] tunnel ok=1 user=u pass=<A35C> proxypass=<ppw> tunnelpass=<gäte>' && ghas 'site\] master ok=1 user=u pass=<>' && ghas 'protected by a master password' && ghas 'SFTP'"
+  imp 3 "$L/imp/WinSCP.ini" "siteinfo|Clients/ini one (1)"
+  chk "imported again: what is there already is not selected" "ghas 'ini one (1) ok=0'"
+  imp 0 "$L/imp/none.xml" "siteinfo|none"; chk "a file that is not there: no crash, nothing imported" "[ $RC -eq 0 ]"
+  printf '<FileZilla3><Servers><Server>' > "$L/imp/bad.xml"; imp 0 "$L/imp/bad.xml" "siteinfo|none"; chk "a broken file neither" "[ $RC -eq 0 ]"
+  if [ "$(uname)" = Darwin ]; then
+    gui WINSCP_UITEST="siteinfo|Clients/ini one"; chk "macOS: the passwords of imported sites are where the others are" "ghas 'pass=<winscp123>'"
+  fi
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" "$HS" "$L" 2>/dev/null
+  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
 #==============================================================================================
