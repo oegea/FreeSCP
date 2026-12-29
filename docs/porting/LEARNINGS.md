@@ -747,3 +747,14 @@ sections take turns now (`turn` in `e2e-features.sh`).
 `Modify()`, which writes through `FUnsafeSettings`, before it sets that pointer to NULL. `Object.h` gives us zeroed memory for `new`
 only. `TSessionData d(L"");` works as long as the stack happens to hold zeros there: *Generate Session URL* passed its tests in one branch and
 crashed after merging another. Always `std::unique_ptr<TSessionData> d(new TSessionData(L""))`.
+
+## 26. Light and dark at run time, log files (2026-12-29)
+
+- **A widget with a style sheet keeps the palette it was first drawn with, and so does everything inside of it.** `QApplication::setPalette()`
+  or `setColorScheme()` left the panel toolbars, the tab row and the queue light in a dark window. `theme::renew()` sets the style sheets again.
+- `setBackgroundRole(QPalette::Base)` changes the foreground role, too: the text of such a `QLabel` is `QPalette::Text`, not `WindowText`.
+- The offscreen platform ignores `setColorScheme()`; so do Qt before 6.8 and some desktops. `theme.cpp` has colors of its own for them.
+- `FormatDateTime` of the runtime writes what it does not know as it is: `zzz` was in every line of the session log.
+- A log that cannot be written is reported by the engine through the same handler as a failed operation (`IsLoggingFailure`).
+- Do not reflect logging settings from `Configuration->OnChange`: it runs under the configuration's lock, and a session that writes to its
+  log takes the two locks in the other order.

@@ -545,6 +545,8 @@ void RemoveStaleKeys()
     }
 }
 
+void ApplyLogging();
+std::string ExceptionToU8(Exception & E);
 void EnsureEngineInited()
 {
   if (g_engineInited) return;
@@ -581,7 +583,63 @@ void EnsureEngineInited()
   if (StoredSessions == nullptr) StoredSessions = new TStoredSessionList();
   PuttyInitialize();
   NeonInitialize();    // ne_sock_init; needed for WebDAV (no-op cost otherwise)
+  ApplyLogging();
   g_engineInited = true;
+}
+
+//--- logging ---
+engine::LogSettings g_logging;
+std::mutex g_loggingFailedMtx;
+std::function<void(const std::string &)> g_loggingFailedCb;
+
+// What the engine does not expand by itself outside of Windows: "~/", %VARIABLE%, a name without a directory.
+std::string LogFilePattern(const std::string & Pattern)
+{
+  std::string Result;
+  for (size_t i = 0; i < Pattern.size(); )
+  {
+    const size_t End = (Pattern[i] == '%') ? Pattern.find('%', i + 1) : std::string::npos;
+    const std::string Name = (End != std::string::npos) ? Pattern.substr(i + 1, End - i - 1) : std::string();
+    const char * Value = Name.empty() ? nullptr : getenv(Name.c_str());
+    if ((Value == nullptr) && ((Name == "TEMP") || (Name == "TMP"))) { Value = getenv("TMPDIR"); if (Value == nullptr) Value = "/tmp"; }
+    if (Value != nullptr) { Result += Value; i = End + 1; continue; }
+    Result += Pattern[i++];
+  }
+  if ((Result.compare(0, 2, "~/") == 0) && (getenv("HOME") != nullptr)) Result = getenv("HOME") + Result.substr(1);
+  if (!Result.empty() && (Result[0] != '/')) Result = LogDir() + "/" + Result;
+  return Result;
+}
+
+void ApplyLogging()
+{
+  const bool Diagnostics = (getenv("WINSCP_SESSIONLOG") != nullptr);     // that log is turned on by connect()
+  Configuration->LogSensitive = g_logging.sensitive;
+  Configuration->LogFileAppend = g_logging.append;
+  Configuration->LogMaxSize = std::max<std::int64_t>(0, g_logging.maxSize);
+  Configuration->LogMaxCount = std::max(0, g_logging.maxCount);
+  if (!Diagnostics || g_logging.enabled)
+  {
+    Configuration->LogProtocol = std::max(-1, std::min(2, g_logging.level));
+    // the name first: turned on, it is opened at once
+    Configuration->LogFileName = FromU8(LogFilePattern(g_logging.file));
+    Configuration->Logging = g_logging.enabled && !g_logging.file.empty();
+  }
+  Configuration->ActionsLogFileName = FromU8(LogFilePattern(g_logging.xmlFile));
+  Configuration->LogActions = g_logging.xml && !g_logging.xmlFile.empty();
+  if (g_logging.enabled || g_logging.xml) EnsurePrivateLogDir();
+}
+
+// The engine reports a log it cannot write like an error of what it was just doing. It is none: a transfer has not failed
+// because of it. True: it was that, and has been told.
+bool IsLoggingFailure(Exception & E)
+{
+  const std::string Text = ExceptionToU8(E);
+  if (Text.compare(0, ToU8(RemoveMainInstructionsTag(LoadStr(LOG_GEN_ERROR))).size(), ToU8(RemoveMainInstructionsTag(LoadStr(LOG_GEN_ERROR)))) != 0) return false;
+  LogLine("  logging: " + Text);
+  std::function<void(const std::string &)> Cb;
+  { std::lock_guard<std::mutex> lk(g_loggingFailedMtx); Cb = g_loggingFailedCb; }
+  if (Cb) Cb(Text);
+  return true;
 }
 
 // Flatten an engine exception (incl. ExtException MoreMessages chain) to a UTF-8 string.
@@ -944,11 +1002,24 @@ std::string formatSize(std::int64_t bytes)
 }
 
 // ... and the sizes in the panels (FormatPanelBytes, its default "Kilobytes"): whole KB, rounded up
+static std::atomic<int> g_panelSizeFormat(1);
+void setPanelSizeFormat(int format) { g_panelSizeFormat = format; }
 std::string formatPanelSize(std::int64_t bytes)
 {
-  std::string n = std::to_string(bytes <= 0 ? 0 : (bytes + 1023) / 1024);
-  for (int i = (int)n.size() - 3; i > 0; i -= 3) n.insert((size_t)i, ",");
-  return n + " KB";
+  if (bytes < 0) bytes = 0;
+  auto grouped = [](std::int64_t v) { std::string n = std::to_string(v); for (int i = (int)n.size() - 3; i > 0; i -= 3) n.insert((size_t)i, ","); return n; };
+  if (g_panelSizeFormat == 0) return grouped(bytes);
+  if (g_panelSizeFormat == 1) return grouped((bytes + 1023) / 1024) + " KB";
+  // BaseUtils.pas, FormatBytes, fbShort: three digits, cut off and not rounded
+  if (bytes < 1024) return std::to_string(bytes) + " B";
+  int shift = 10; const char * unit = "KB";
+  if (bytes >= (std::int64_t)1000 * 1024 * 1024) { shift = 30; unit = "GB"; }
+  else if (bytes >= (std::int64_t)1000 * 1024) { shift = 20; unit = "MB"; }
+  const std::int64_t one = (std::int64_t)1 << shift, whole = bytes / one, hundredths = (bytes % one) * 100 / one;
+  char fraction[8] = "";
+  if (whole < 10) std::snprintf(fraction, sizeof(fraction), ".%02d", (int)hundredths);
+  else if (whole < 100) std::snprintf(fraction, sizeof(fraction), ".%d", (int)(hundredths / 10));
+  return grouped(whole) + fraction + " " + unit;
 }
 
 bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8)
@@ -1172,6 +1243,7 @@ ConnectResult connect(const ConnectOptions & requested)
     g_sessionData.reset(new TSessionData(L""));
     RemoveTempKeys(self->tempKeys);
     ConfigureSessionData(g_sessionData.get(), o, self->tempKeys);
+    if (!o.siteName.empty()) g_sessionData->Name = FromU8(o.siteName);     // "!S" in the name of a log
     if (g_reconnectPin != nullptr)   // reconnecting: the server verified when the session was opened
     {
       PinVerifiedKeys(g_sessionData.get(), *g_reconnectPin);
@@ -1301,7 +1373,7 @@ ConnectResult connect(const ConnectOptions & requested)
     g_terminal->OnShowExtendedException =
       [](TTerminal *, Exception * E, void *)
       {
-        if (E == nullptr) return;
+        if ((E == nullptr) || IsLoggingFailure(*E)) return;
         g_lastTransferError = ExceptionToU8(*E);
         LogLine("  engine error: " + g_lastTransferError);
       };
@@ -1547,6 +1619,42 @@ bool matchFileMask(const std::string & mask, const std::vector<DirEntry> & entri
   catch (...) { if (error) *error = "invalid mask"; matches.assign(entries.size(), true); return false; }
 }
 
+std::vector<int> firstMatchingMasks(const std::vector<std::string> & masks, const std::string & dir, const std::vector<DirEntry> & entries)
+{
+  std::vector<int> result(entries.size(), -1);
+  // (made once: a panel is drawn often, the masks change seldom)
+  static std::mutex mtx; static std::vector<std::string> source; static std::vector<std::unique_ptr<TFileMasks>> made;
+  std::lock_guard<std::mutex> lk(mtx);
+  if (masks != source)
+  {
+    made.clear(); source = masks;
+    for (const std::string & m : masks)
+    {
+      std::unique_ptr<TFileMasks> x(new TFileMasks());
+      try { x->Masks = FromU8(m); if (m.empty()) x.reset(); } catch (...) { x.reset(); }
+      made.push_back(std::move(x));
+    }
+  }
+  if (made.empty()) return result;
+  const std::string base = (!dir.empty() && dir.back() == '/') ? dir : dir + "/";
+  for (size_t i = 0; i < entries.size(); ++i)
+  {
+    const DirEntry & e = entries[i];
+    if (e.isParent) continue;
+    TFileMasks::TParams params;
+    params.Size = e.isDir ? 0 : e.size;
+    params.Modification = TDateTime(static_cast<double>(e.mtimeSecs) / 86400.0);
+    const UnicodeString path = FromU8(base + e.name);
+    for (size_t m = 0; m < made.size(); ++m)
+    {
+      // TCustomScpExplorerForm::DirViewGetItemColor. ("Implicit": a mask that only says what it is not for)
+      bool implicit = false;
+      if (made[m] && made[m]->Matches(path, false, e.isDir, &params, false, implicit) && !implicit) { result[i] = (int)m; break; }
+    }
+  }
+  return result;
+}
+
 void setProgressSink(const std::function<bool(const TransferProgress &)> & cb) { g_progressCb = cb; }
 void setQueryCallback(const std::function<int(const ServerQuery &)> & cb) { g_queryCb = cb; g_queryThread = std::this_thread::get_id(); }
 void setGuiPump(const std::function<void()> & pump)
@@ -1581,6 +1689,12 @@ ConnectResult reconnect()
   LogLine("reconnect: session " + std::to_string(slot));
   const ConnParams pin = g_sess[slot]->params;
   g_reconnectPin = &pin;
+  // the log of the session goes on: how the connection was lost is what one wants to read in it
+  struct KeepLog
+  {
+    explicit KeepLog(bool keep) { if (keep && g_engineInited) Configuration->LogFileAppend = true; }
+    ~KeepLog() { if (g_engineInited) Configuration->LogFileAppend = g_logging.append; }
+  } keepLog(pin.valid);
   try { r = connect(o); } catch (...) { g_reconnectPin = nullptr; throw; }   // adds a session at the end and makes it active (and removes it again on failure)
   g_reconnectPin = nullptr;
   if (r.ok && g_sess.size() == before + 1)
@@ -1695,6 +1809,7 @@ std::vector<DirEntry> listRemoteDir(const std::string & utf8Path, std::string * 
           e.ownerName = ToU8(owner); e.groupName = ToU8(group);
           e.isLink = F->IsSymLink;
           if (e.isLink) e.linkTarget = ToU8(F->LinkTo);
+          e.inaccessible = e.isDir && F->IsInaccesibleDirectory;
         }
         result.push_back(e);
       }
@@ -1759,6 +1874,7 @@ int openParallelConnection(std::string * error)
     PinVerifiedKeys(c->data.get(), g_lastParams);   // the server the user verified, no other
     ParConn * cp = c.get();
     c->term.reset(new TTerminal(c->data.get(), Configuration));
+    c->term->ActionLog->Enabled = false;      // as the engine's own secondary sessions (one XML document in a file)
     c->term->OnPromptUser = [po, cp](TTerminal *, TPromptKind, UnicodeString, UnicodeString Instructions, TStrings *, TStrings * Results, bool & Result, void *)
       { UnicodeString pw = FromU8(IsTunnelPrompt(cp->data.get(), Instructions) ? po.tunnelPassword : po.password);
         if (Results) for (int i = 0; i < Results->Count; i++) Results->Strings[i] = pw; Result = true; };
@@ -1770,7 +1886,7 @@ int openParallelConnection(std::string * error)
     c->term->OnProgress = [cp](TFileOperationProgressType & P)
       { if (cp->sink) { engine::TransferProgress tp; tp.file = ToU8(P.FileName); tp.transferred = P.TransferredSize; tp.total = P.TransferSize; tp.cps = (std::int64_t)P.CPS(); if (cp->sink(tp)) P.SetCancel(csCancel); } };
     c->term->OnShowExtendedException = [](TTerminal *, Exception * E, void *)
-      { if (E != nullptr) { g_lastTransferError = ExceptionToU8(*E); LogLine("  engine error (parallel): " + g_lastTransferError); } };
+      { if (E != nullptr && !IsLoggingFailure(*E)) { g_lastTransferError = ExceptionToU8(*E); LogLine("  engine error (parallel): " + g_lastTransferError); } };
     c->term->Open();
     g_pool.push_back(std::move(c));
     return (int)g_pool.size();   // handle = 1-based index
@@ -3350,7 +3466,7 @@ void HookQueue(SessionQueue * q)
     Result = true;
   };
   q->queue->OnShowExtendedException = [](TTerminal *, Exception * E, void *)
-  { if (E != nullptr && g_askingEntry != nullptr) { g_askingEntry->item.error = ExceptionToU8(*E); LogLine("queue: " + g_askingEntry->item.error); } };
+  { if (E != nullptr && !IsLoggingFailure(*E) && g_askingEntry != nullptr) { g_askingEntry->item.error = ExceptionToU8(*E); LogLine("queue: " + g_askingEntry->item.error); } };
 }
 
 // Reads the engine's queue into g_queueEntries. `added`: the ids of the items just put into it, in order.
@@ -3769,6 +3885,22 @@ void setQueueLimit(int connections)
 { g_queueLimit = std::max(1, std::min(9, connections)); for (auto & q : g_queues) q->queue->TransfersLimit = g_queueLimit; }
 void setQueueEnabled(bool enabled)
 { g_queueEnabled = enabled; for (auto & q : g_queues) q->queue->Enabled = enabled; }
+std::string logDirectory() { return LogDir(); }
+std::string defaultLogFile(bool xml) { return LogDir() + (xml ? "/!S.xml" : "/!S.log"); }
+void setLoggingFailedCallback(const std::function<void(const std::string &)> & cb) { std::lock_guard<std::mutex> lk(g_loggingFailedMtx); g_loggingFailedCb = cb; }
+bool setLogging(const LogSettings & settings)
+{
+  if (g_uiInside) return false;
+  std::unique_lock<std::recursive_mutex> lk(g_engineMutex, std::try_to_lock);
+  if (!lk.owns_lock()) return false;
+  g_logging = settings;
+  if (!g_engineInited) return true;          // with the first session
+  ApplyLogging();
+  // (not by Configuration->OnChange: that runs under the configuration's lock, which a session writing to its log waits for)
+  for (auto & s : g_sess) if (s->term) s->term->ReflectSettings();
+  for (auto & q : g_queues) if (q->retired && q->retired->term) q->retired->term->ReflectSettings();
+  return true;
+}
 bool queueBusy(int session)
 { for (auto & e : g_queueEntries) if (!e->ended && (session == 0 || e->item.session == session)) return true; return false; }
 

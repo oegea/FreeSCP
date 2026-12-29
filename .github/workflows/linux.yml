@@ -200,6 +200,7 @@ jobs:
           - { name: advanced,   suite: features,    sections: "advanced" }
           - { name: commands,   suite: features,    sections: "commands" }
           - { name: answers,    suite: features,    sections: "answers" }
+          - { name: prefs,      suite: features,    sections: "prefs" }
           - { name: transfers,  suite: features,    sections: "xfer gui agent" }
           - { name: sessions,   suite: features,    sections: "conn tunnel resume hostkey" }
           - { name: content,    suite: adversarial, sections: "content" }

@@ -37,6 +37,22 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - **Queue**: the files of an item (*File List*), *Once Empty* (disconnect, sleep, shut down - with a minute to cancel it), *Show / Hide when
   Empty / Hide*.
 - **Bookmarks of a site** besides the shared ones, and **location profiles**: a local and a remote directory that are opened together.
+- **A search box in Preferences** and in Advanced Site Settings, as in WinSCP: it lists where the text is, leaves only those pages in the tree
+  and marks it there (Ctrl+F).
+- **Session log** (Preferences > Logging): to a file of your choice with WinSCP's patterns (`!S`, `!Y`, `!T`...), in four levels, append or
+  overwrite, with a maximal size and number of files; and an XML log of what is changed on the servers. Only you can read the files, and
+  passwords are not in them unless you ask for it. If a log cannot be written, FreeSCP says so and the session goes on.
+- **Light or dark theme** whatever the system uses (Preferences > Environment > Interface); also on Linux desktops that have no such setting.
+- Panels: a font of your choice, and file sizes in bytes, kilobytes or a short format (Preferences > Panels).
+- Internal editor: font, colors, tabulator size, word wrap and the encoding of new files (Preferences > Editors > Internal editor).
+- What a double-click on a file does: open, copy or edit it (Preferences > Panels).
+- Preferences > Environment: confirmations for dragging files to the other panel, for closing FreeSCP with open sessions, for the separate shell
+  session and the summary after synchronizing; a beep when something that took long has finished.
+- Transfer queue: always shown, hidden when empty or always hidden; completed transfers can disappear after a while (Preferences > Transfer >
+  Background). Failed ones stay.
+- **File colors**: names in the colors you give to file masks, by name, directory, size or age, in both panels; the first mask that matches wins
+  (Preferences > Panels > File colors). They stay readable in the light and the dark theme.
+- Remote directories you have no permission to enter can be left out of the panel (Preferences > Panels > Remote).
 - **Remote recycle bin** for a site (Advanced > Environment > Recycle bin): deleted files, and with SFTP overwritten ones, are moved to a
   directory of the server. What cannot be moved there is not deleted. Shift+Delete deletes for good.
 - A site's daylight saving time mode and time zone offset (Advanced > Environment), and MLSD on or off (Advanced > Environment > FTP).

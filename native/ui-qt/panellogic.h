@@ -5,6 +5,7 @@
 #ifndef WINSCP_UIQT_PANELLOGIC_H
 #define WINSCP_UIQT_PANELLOGIC_H
 
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -152,6 +153,46 @@ inline std::string octalString(int v)
   s += static_cast<char>('0' + (v & 7));
   return s;
 }
+
+//--- colors, 0xRRGGBB ---
+inline double luminance(int rgb)            // WCAG 2
+{
+  double sum = 0; const double weight[3] = { 0.2126, 0.7152, 0.0722 };
+  for (int i = 0; i < 3; ++i)
+  {
+    const double c = ((rgb >> (16 - 8 * i)) & 0xFF) / 255.0;
+    sum += weight[i] * (c <= 0.03928 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4));
+  }
+  return sum;
+}
+inline double contrast(int a, int b)        // 1 (none) ... 21
+{
+  const double x = luminance(a), y = luminance(b);
+  return ((x > y ? x : y) + 0.05) / ((x > y ? y : x) + 0.05);
+}
+// `part` of the way from a to b
+inline int mixed(int a, int b, double part)
+{
+  int out = 0;
+  for (int shift = 0; shift <= 16; shift += 8)
+  {
+    const int x = (a >> shift) & 0xFF, y = (b >> shift) & 0xFF;
+    out |= static_cast<int>(x + (y - x) * part + 0.5) << shift;
+  }
+  return out;
+}
+// The color as it is if it can be read on this background; else as little lighter or darker as is needed. The user chooses colors in
+// one theme, and sees them in the other one, too.
+inline int readableOn(int color, int background, double wanted)
+{
+  if (contrast(color, background) >= wanted) return color;
+  const int toward = contrast(0xFFFFFF, background) > contrast(0x000000, background) ? 0xFFFFFF : 0x000000;
+  for (int step = 1; step < 20; ++step)
+    if (const int c = mixed(color, toward, step / 20.0); contrast(c, background) >= wanted) return c;
+  return toward;
+}
+// The text of a hidden file: a third of the way to the background, but still readable.
+inline int dimmedOn(int color, int background) { return readableOn(mixed(color, background, 0.35), background, 3.0); }
 
 // Session time for the status bar, like WinSCP: "0:00:07", "1:02:03", "27:15:00".
 inline std::string elapsedText(std::int64_t secs)

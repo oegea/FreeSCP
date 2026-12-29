@@ -64,6 +64,7 @@ inline QMessageBox::StandardButton appMessage(
   {
     fprintf(stderr, "[dialog] %s: %s\n", title.toUtf8().constData(), text.toUtf8().constData());
     if ((buttons & QMessageBox::Ok) && !qEnvironmentVariableIsEmpty("WINSCP_MESSAGE_OK")) return QMessageBox::Ok;
+    if ((buttons & QMessageBox::Cancel) && !qEnvironmentVariableIsEmpty("WINSCP_MESSAGE_CANCEL")) return QMessageBox::Cancel;
     if (def != QMessageBox::NoButton) return def;
     for (QMessageBox::StandardButton b : { QMessageBox::Ok, QMessageBox::Yes, QMessageBox::Save, QMessageBox::Close, QMessageBox::Cancel })
       if (buttons & b) return b;
@@ -205,6 +206,7 @@ inline void applyDialogPresets(QDialog & d, const QString & name)
     const QString key = kv.section('=', 0, 0), value = kv.section('=', 1);
     if (key.section('.', 0, 0) != name) continue;
     const QString obj = key.section('.', 1);
+    if (auto * w = d.findChild<QWidget *>(obj); w != nullptr && w->property("color").isValid()) { w->setProperty("color", value); continue; }     // ColorButton
     if (auto * e = d.findChild<QLineEdit *>(obj)) { e->setText(value); continue; }
     if (auto * e = d.findChild<QPlainTextEdit *>(obj)) { e->setPlainText(QString(value).replace("\\n", "\n")); continue; }
     if (auto * c = d.findChild<QCheckBox *>(obj)) { c->setChecked(value != "0"); continue; }

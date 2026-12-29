@@ -104,7 +104,8 @@
 #include <atomic>
 
 #include "enginebridge.h"
-#include "navpages.h"
+#include "preferences.h"
+#include "uioptions.h"
 #include "syncdialog.h"
 #include "uicommon.h"
 #include "logindialog.h"
@@ -142,114 +143,6 @@
 #endif
 
 static ConnectWindow * gConnectWindow = nullptr;   // up while a session opens (see the GUI pump)
-// Preferences > Endurance (WinSCP's defaults). The transfer and stall ones are the engine's
-// (engine::setEndurance); these two are the GUI's, as in WinSCP's GUIConfiguration.
-static int gReopenAutoIdleMs = 9000;   // "if it breaks while idle": Reconnect presses itself after this (0 = off)
-static int gReopenTimeoutMs = 0;       // "Keep reconnecting for" (0 = unlimited)
-static engine::Endurance gEndurance;
-
-//--- Preferences > Editors (WinSCP's editor list; externaleditor.h) ---------
-static std::vector<exteditor::Editor> gEditors = exteditor::defaults();
-static std::vector<exteditor::Editor> loadEditors()
-{
-  QSettings s;
-  std::vector<exteditor::Editor> list;
-  const int n = s.beginReadArray("editors");
-  for (int i = 0; i < n; ++i)
-  {
-    s.setArrayIndex(i);
-    exteditor::Editor e;
-    e.kind = qBound(0, s.value("kind", 0).toInt(), 2);
-    e.command = s.value("command").toString().toStdString();
-    e.mask = s.value("mask", "*.*").toString().toStdString();
-    list.push_back(e);
-  }
-  s.endArray();
-  return list.empty() ? exteditor::defaults() : list;
-}
-static void saveEditors(const std::vector<exteditor::Editor> & list)
-{
-  QSettings s;
-  s.remove("editors");
-  s.beginWriteArray("editors", (int)list.size());
-  for (int i = 0; i < (int)list.size(); ++i)
-  {
-    s.setArrayIndex(i);
-    s.setValue("kind", list[i].kind);
-    s.setValue("command", QString::fromStdString(list[i].command));
-    s.setValue("mask", QString::fromStdString(list[i].mask));
-  }
-  s.endArray();
-  s.sync();
-}
-// WinSCP's Add / Edit Editor dialog: which editor, and for which files.
-static bool editEditorDialog(QWidget * parent, exteditor::Editor & e, bool adding)
-{
-  QDialog d(parent);
-  d.setWindowTitle(adding ? "Add Editor" : "Edit Editor");
-  auto * lay = new QVBoxLayout(&d);
-  auto * edBox = new QGroupBox("Editor");
-  auto * edGrid = new QGridLayout(edBox);
-  auto * rbInternal = new QRadioButton("&Internal editor"); rbInternal->setObjectName("editorInternal");
-  auto * rbExternal = new QRadioButton("&External editor:"); rbExternal->setObjectName("editorExternal");
-  auto * rbAssoc = new QRadioButton("&Associated application"); rbAssoc->setObjectName("editorAssociated");
-  auto * cmd = new QLineEdit(QString::fromStdString(e.command)); cmd->setObjectName("editorCommand");
-#ifdef __APPLE__
-  cmd->setPlaceholderText("/Applications/BBEdit.app");
-#else
-  cmd->setPlaceholderText("gedit !.!");
-#endif
-  auto * browse = new QPushButton("B&rowse\xE2\x80\xA6");
-  edGrid->addWidget(rbInternal, 0, 0, 1, 3);
-  edGrid->addWidget(rbExternal, 1, 0, 1, 3);
-  auto * cmdRow = new QHBoxLayout; cmdRow->addSpacing(20); cmdRow->addWidget(cmd, 1); cmdRow->addWidget(browse);
-  edGrid->addLayout(cmdRow, 2, 0, 1, 3);
-  auto * cmdHint = new QLabel("The file is passed at the end of the command, or where !.! is written."
-#ifdef __APPLE__
-                              " An application (.app) opens the file in its running window."
-#endif
-                              );
-  cmdHint->setWordWrap(true); cmdHint->setStyleSheet("color: gray;");
-  edGrid->addWidget(cmdHint, 3, 0, 1, 3);
-  edGrid->addWidget(rbAssoc, 4, 0, 1, 3);
-  edGrid->setColumnStretch(2, 1);
-  (e.kind == exteditor::External ? rbExternal : e.kind == exteditor::Associated ? rbAssoc : rbInternal)->setChecked(true);
-  auto * maskBox = new QGroupBox("Editor autoselection");
-  auto * maskLay = new QVBoxLayout(maskBox);
-  auto * mask = new QLineEdit(QString::fromStdString(e.mask)); mask->setObjectName("editorMask");
-  auto * maskLabel = new QLabel("Use this editor for &following files:"); maskLabel->setBuddy(mask);
-  auto * maskHint = new QLabel("For example *.php; *.html. *.* is every file. The first editor of the list whose mask matches is used.");
-  maskHint->setWordWrap(true); maskHint->setStyleSheet("color: gray;");
-  maskLay->addWidget(maskLabel); maskLay->addWidget(mask); maskLay->addWidget(maskHint);
-  lay->addWidget(edBox); lay->addWidget(maskBox);
-  auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-  lay->addWidget(bb);
-  auto sync = [=] { cmd->setEnabled(rbExternal->isChecked()); browse->setEnabled(rbExternal->isChecked()); };
-  sync();
-  for (QRadioButton * r : { rbInternal, rbExternal, rbAssoc }) QObject::connect(r, &QRadioButton::toggled, &d, sync);
-  QObject::connect(browse, &QPushButton::clicked, &d, [&d, cmd] {
-#ifdef __APPLE__
-    const QString start = "/Applications";
-#else
-    const QString start = "/usr/bin";
-#endif
-    const QString f = QFileDialog::getOpenFileName(&d, "Select editor", start);
-    if (!f.isEmpty()) cmd->setText(QString::fromStdString(exteditor::quoteIfNeeded(f.toStdString())));
-  });
-  QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
-    if (rbExternal->isChecked() && exteditor::splitCommand(cmd->text().toStdString()).empty())
-    { appMessage(&d, "Editor", "Enter the external editor's command, or select it with Browse."); return; }
-    if (mask->text().trimmed().isEmpty()) { appMessage(&d, "Editor", "Enter the files this editor is used for (*.* for every file)."); return; }
-    d.accept();
-  });
-  QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-  d.resize(500, d.sizeHint().height());
-  if (execDialog(d, "editorpref") != QDialog::Accepted) return false;
-  e.kind = rbExternal->isChecked() ? exteditor::External : rbAssoc->isChecked() ? exteditor::Associated : exteditor::Internal;
-  e.command = (e.kind == exteditor::External) ? cmd->text().trimmed().toStdString() : std::string();
-  e.mask = mask->text().trimmed().toStdString();
-  return true;
-}
 // Runs fn now - or, when called while the engine is busy on this thread (inside its GUI pump: a
 // timer, a finished worker, a file watcher), as soon as the engine is free. Work that calls the
 // engine must never run inside the pump.
@@ -258,13 +151,6 @@ static void afterEngine(QObject * context, std::function<void()> fn)
   if (!engine::insideEngine()) { fn(); return; }
   QTimer::singleShot(50, context, [context, fn] { afterEngine(context, fn); });
 }
-static bool gConfirmDelete = true;     // confirm before deleting
-static bool gConfirmOverwrite = true;  // confirm before overwriting
-static int  gParallelMax = 2;          // max concurrent connections for queue parallelism (1-4)
-static bool gNotifications = true;     // tell when the queue is empty while another application is in front
-static bool gAltColors = false;        // alternating row colors in panels
-static bool gCompareByTime = true;     // Compare Directories criteria (WinSCP defaults: time on, size off)
-static bool gCompareBySize = false;
 
 //===========================================================================
 
@@ -304,24 +190,8 @@ int main(int argc, char ** argv)
   // the user's environment back (launcherenv.h)
   (void)QCoreApplication::libraryPaths();
   launcherenv::restore();
-  { QSettings s;
-    gShowHidden = s.value("prefs/showHidden", true).toBool();
-    gConfirmDelete = s.value("prefs/confirmDelete", true).toBool();
-    gConfirmOverwrite = s.value("prefs/confirmOverwrite", true).toBool();
-    engine::setConfirmations(gConfirmOverwrite, s.value("prefs/confirmResume", true).toBool());
-    gParallelMax = s.value("prefs/parallelMax", 2).toInt();
-    gAltColors = s.value("prefs/altColors", false).toBool();
-    gNotifications = s.value("prefs/notifications", true).toBool();
-    gCompareByTime = s.value("prefs/compareByTime", true).toBool();
-    gCompareBySize = s.value("prefs/compareBySize", false).toBool();
-    engine::setAgentSocket(s8(s.value("ssh/agentSocket").toString()));     // "" = $SSH_AUTH_SOCK
-    gReopenAutoIdleMs = qBound(0, s.value("endurance/reopenAutoIdle", 9000).toInt(), 300000);
-    gReopenTimeoutMs = qBound(0, s.value("endurance/reopenTimeout", 0).toInt(), 86400000);
-    gEndurance.reopenAuto = qBound(0, s.value("endurance/reopenAuto", 5000).toInt(), 300000);
-    gEndurance.reopenAutoStall = qBound(0, s.value("endurance/reopenAutoStall", 60000).toInt(), 300000);
-    gEndurance.reopenTimeout = gReopenTimeoutMs;
-    engine::setEndurance(gEndurance);
-    gEditors = loadEditors(); }
+  preferences::load();
+  theme::apply(gUi.theme);
   QStringList presetProblems;            // said when the window is there
   presets::setStore(presets::load(&presetProblems), false);
 
@@ -575,11 +445,13 @@ int main(int argc, char ** argv)
   queueLay->addLayout(queueBtns); queueLay->addWidget(queueSplit);
   queueDock->setWidget(queueWidget);
   window.addDockWidget(Qt::BottomDockWidgetArea, queueDock);
-  // WinSCP's Queue > Show / Hide when Empty / Hide
-  enum { QueueShown = 0, QueueHiddenWhenEmpty = 1, QueueHidden = 2 };
-  static int queueMode; queueMode = qBound(0, QSettings().value("queue/show", (int)QueueHiddenWhenEmpty).toInt(), 2);
-  queueDock->setVisible(queueMode == QueueShown);
-  auto popQueue = [queueDock] { if (queueMode != QueueHidden) queueDock->show(); };       // a transfer has been added
+  queueDock->setVisible(gUi.queueView == UiOptions::QueueShow);
+  auto showQueue = [queueDock] { if (gUi.queueView != UiOptions::QueueHide) queueDock->show(); };     // when transfers start (Preferences > Transfer > Background)
+  // WinSCP's "Beep when work finishes, if it lasted more than"
+  auto operationComplete = [](qint64 ms) {
+    if (!gUi.beep || ms <= gUi.beepAfter * Q_INT64_C(1000)) return;
+    if (uiScripted()) { fprintf(stdout, "[beep]\n"); fflush(stdout); } else QApplication::beep();
+  };
 
   auto fmtSpeed = [](qint64 cps) -> QString { return cps > 0 ? u8(engine::formatSize(cps)) + "/s" : QString(); };
   auto fmtEta = [](qint64 secs) -> QString {
@@ -590,9 +462,10 @@ int main(int argc, char ** argv)
   // ones what else shows here (local copies, uploads of the editor, size calculations).
   static QHash<int, QStandardItem *> queueRows;
   static int nextOtherRow = -1;
+  static QElapsedTimer queueAge; queueAge.start();
   static QueueRun queueRun;                              // for the Dock icon and the notification
   // What the row stands for is kept beside the texts: its id, status, size, percent (first item), file name.
-  enum { QIdRole = Qt::UserRole, QStatusRole, QSizeRole, QPercentRole, QNameRole };
+  enum { QIdRole = Qt::UserRole, QStatusRole, QSizeRole, QPercentRole, QNameRole, QEndedRole };     // QEndedRole: when it completed
   auto showProgress = [&](QStandardItem * first) {
     const int row = first->row(), pct = first->data(QPercentRole).toInt();
     const QString st = first->data(QStatusRole).toString();
@@ -640,7 +513,7 @@ int main(int argc, char ** argv)
   auto queuePercent = [&](int id, int percent) { queueRun.progress(id, percent); if (QStandardItem * f = queueRows.value(id)) { f->setData(percent, QPercentRole); showProgress(f); } };
   auto queueStatus = [&](int id, const QString & s) {
     queueRun.state(id, s == "done" ? QueueRun::Done : s.startsWith("failed") ? QueueRun::Failed : s == "cancelled" ? QueueRun::Cancelled : s.startsWith("skipped") ? QueueRun::Skipped : QueueRun::Unfinished);
-    if (QStandardItem * f = queueRows.value(id)) { f->setData(s, QStatusRole); if (s == "done") f->setData(100, QPercentRole); showProgress(f); queueCaption(); } };
+    if (QStandardItem * f = queueRows.value(id)) { f->setData(s, QStatusRole); f->setData(s == "done" || s == "cancelled" || s.startsWith("skipped") ? QVariant(queueAge.elapsed()) : QVariant(), QEndedRole); if (s == "done") f->setData(100, QPercentRole); showProgress(f); queueCaption(); } };
 
   // The Dock icon or launcher entry while transfers run, and WinSCP's "Transfer queue is empty." when they have
   // ended - unless the user is looking.
@@ -672,6 +545,7 @@ int main(int argc, char ** argv)
     if (!empty.isValid()) empty.start();
     if (empty.elapsed() < 1000) return;                  // files dropped one after the other
     const QString text = u8(queueRun.summary());
+    if (!text.isEmpty()) operationComplete(running.elapsed() - empty.elapsed());
     queueRun.items.clear(); running.invalidate(); empty.invalidate();
     const bool looking = testActive >= 0 ? testActive == 1 : uiScripted() || QGuiApplication::applicationState() == Qt::ApplicationActive;
     if (text.isEmpty() || looking || !gNotifications) return;
@@ -682,7 +556,7 @@ int main(int argc, char ** argv)
   // Single-file upload that shows in the transfer queue (used by editor save + edit-and-watch).
   // Runs on a worker so the UI stays responsive; refreshes the remote panel on success.
   auto enqueueUpload = [&](const QString & localPath, const QString & remoteDir, const QString & opName) {
-    popQueue();
+    showQueue();
     int row = queueAdd(opName, localPath, remoteDir, QFileInfo(localPath).size());
     queueStatus(row, "active");
     std::string lp = s8(localPath), rd = s8(remoteDir);
@@ -740,16 +614,24 @@ int main(int argc, char ** argv)
   QObject::connect(btnDown, &QToolButton::clicked, &window, [&, moveInQueue] { moveInQueue(false); });
   QObject::connect(cbProcess, &QToolButton::toggled, &window, [](bool on) { engine::setQueueEnabled(on); });
   engine::setQueueLimit(gParallelMax);
-  QObject::connect(btnClear, &QToolButton::clicked, [&]{
+  auto dropQueueRow = [&](int r) {
+    const int id = queueModel->item(r, 0)->data(Qt::UserRole).toInt();
+    if (id > 0) engine::queueRemove(id);
+    queueState.remove(id); queueRows.remove(id); queueModel->removeRow(r);
+    if (queueModel->rowCount() == 0 && gUi.queueView == UiOptions::QueueHideWhenEmpty) queueDock->hide();
+  };
+  QObject::connect(btnClear, &QToolButton::clicked, [&, dropQueueRow]{
     for (int r = queueModel->rowCount() - 1; r >= 0; --r) {
       const QString st = queueModel->item(r, 0)->data(QStatusRole).toString();
-      if (st != "done" && !st.startsWith("failed") && !st.startsWith("cancelled") && !st.startsWith("skipped")) continue;
-      const int id = queueModel->item(r, 0)->data(Qt::UserRole).toInt();
-      if (id > 0) engine::queueRemove(id);
-      queueState.remove(id); queueRows.remove(id); queueModel->removeRow(r);
+      if (st == "done" || st.startsWith("failed") || st.startsWith("cancelled") || st.startsWith("skipped")) dropQueueRow(r);
     }
-    if (queueModel->rowCount() == 0 && queueMode != QueueShown) queueDock->hide();     // WinSCP: Hide when Empty
   });
+  // "Display completed transfers in queue for". Not the failed ones (WinSCP drops them, too): the message about them says to look here.
+  auto dropOldRows = [&, dropQueueRow] {
+    if (gUi.queueKeep < 0) return;
+    for (int r = queueModel->rowCount() - 1; r >= 0; --r)
+      if (const QVariant ended = queueModel->item(r, 0)->data(QEndedRole); ended.isValid() && queueAge.elapsed() - ended.toLongLong() >= gUi.queueKeep * Q_INT64_C(1000)) dropQueueRow(r);
+  };
   static std::function<void(QMenu *)> fillQueueMenu;     // Once Empty and Options (set below)
   static std::function<void(int)> showQuery;             // the question an item waits for (set below)
   queueView->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -998,7 +880,7 @@ int main(int argc, char ** argv)
     b->from = from; b->to = to; b->fromDir = fromDir; b->toDir = toDir; b->upload = upload; b->move = move;
     b->session = session; b->total = (int)ids.size();
     batches << b;
-    popQueue();
+    showQueue();
     for (size_t i = 0; i < ids.size(); ++i)
     {
       const qint64 size = from != nullptr && from->path() == fromDir ? from->sizeOf(names[(int)i]) : (QFileInfo(u8(sources[i])).isDir() ? 0 : QFileInfo(u8(sources[i])).size());
@@ -1129,7 +1011,7 @@ int main(int argc, char ** argv)
   };
   auto rememberNever = [&](const engine::TransferQuestion & q, const engine::TransferAnswer & a) {
     if (!q.neverAsk || !a.neverAgain || a.answer != engine::TransferAnswer::Yes) return;
-    if (q.overwrite) gConfirmOverwrite = false;
+    (q.overwrite ? gConfirmOverwrite : gConfirmResume) = false;
     QSettings().setValue(q.overwrite ? "prefs/confirmOverwrite" : "prefs/confirmResume", false);
   };
   // The question of a transfer in the queue
@@ -1221,7 +1103,7 @@ int main(int argc, char ** argv)
     if (exportsWaiting.isEmpty() || gTransferRunning.load() || engine::insideEngine() || reconnecting) return;
     const std::shared_ptr<DragExport> x = exportsWaiting.takeFirst();
     const int row = queueAdd("Download", x->remoteDir + (x->remoteDir.endsWith('/') ? "" : "/") + x->name, x->dir, right->path() == x->remoteDir ? right->sizeOf(x->name) : 0);
-    popQueue();
+    showQueue();
     if (engine::shownSessionId() != x->session || right->path() != x->remoteDir)
     {
       const QString e = endExport(*x, false, false, "The panel does not show this directory anymore.");
@@ -1280,7 +1162,7 @@ int main(int argc, char ** argv)
     }
     ++b->total;
     batchOf.insert(id, b);
-    popQueue();
+    showQueue();
     queueAdd("Download", x->remoteDir + (x->remoteDir.endsWith('/') ? "" : "/") + x->name, x->dir,
              engine::shownSessionId() == x->session && right->path() == x->remoteDir ? right->sizeOf(x->name) : 0, id);
     return id;
@@ -1398,7 +1280,7 @@ int main(int argc, char ** argv)
 
   static std::function<void()> queuePolled;      // the file list, Once Empty (set below)
   auto * queueTimer = new QTimer(&window);
-  QObject::connect(queueTimer, &QTimer::timeout, &window, [&, pollQueue, pumpExports, updateDesktop, popQuestions] { pollQueue(); popQuestions(); pumpExports(); updateDesktop(); if (queuePolled) queuePolled(); });
+  QObject::connect(queueTimer, &QTimer::timeout, &window, [&, pollQueue, pumpExports, updateDesktop, popQuestions, dropOldRows] { pollQueue(); popQuestions(); pumpExports(); updateDesktop(); dropOldRows(); if (queuePolled) queuePolled(); });
   queueTimer->start(200);
 
   // `own`: the transfer settings chosen for this transfer. Whichever they are, they are fixed here: a preset chosen
@@ -1427,7 +1309,7 @@ int main(int argc, char ** argv)
     // A copy on this computer, or a session whose login cannot be repeated for a second connection
     // (one-time codes): one after the other, on the session itself.
     const QString op = srcRemote ? "Download" : (dstRemote ? "Upload" : "Copy");
-    popQueue();
+    showQueue();
     std::vector<int> rows; std::vector<std::string> names;
     for (const QString & f : files) { rows.push_back(queueAdd(isMove ? "Move" : op, u8(engine::joinPath(s8(from->path()), s8(f))), toDir, from->sizeOf(f))); names.push_back(s8(f)); }
     gTransferRunning = true;
@@ -1498,12 +1380,14 @@ int main(int argc, char ** argv)
   // Drag files from one panel, drop on the other -> transfer (copy).
   // Onto a folder of the list: into that folder (WinSCP); within one panel it moves them there.
   std::function<void(FilePanel *, const QStringList &, const QString &)> moveIntoFolder;     // set below
+  std::function<void(FilePanel *, FilePanel *, const QStringList &, const QString &)> dropConfirmed;     // asks first; set below
   auto folderPath = [](FilePanel * p, const QString & folder) {
     return folder.isEmpty() ? p->path() : folder == ".." ? u8(engine::parentDir(s8(p->path()))) : u8(engine::joinPath(s8(p->path()), s8(folder))); };
   auto dropped = [&, folderPath](FilePanel * src, FilePanel * dest, const QStringList & f, const QString & folder) {
     if (f.isEmpty()) return;
     if (src == dest) { if (!folder.isEmpty() && moveIntoFolder) moveIntoFolder(dest, f, folderPath(dest, folder)); return; }
-    startTransfer(src, dest, f, false, folderPath(dest, folder));
+    if (gUi.confirmDrop && dropConfirmed) dropConfirmed(src, dest, f, folderPath(dest, folder));
+    else startTransfer(src, dest, f, false, folderPath(dest, folder));
   };
   left->onDropFiles  = [&, dropped](FilePanel * src, const QStringList & f, const QString & folder) { dropped(src, left, f, folder); };
   right->onDropFiles = [&, dropped](FilePanel * src, const QStringList & f, const QString & folder) { dropped(src, right, f, folder); };
@@ -1543,7 +1427,7 @@ int main(int argc, char ** argv)
       queueTransfer(nullptr, dest, names, sources, QString(), true, false, toDir, xfer);
       return;
     }
-    popQueue();
+    showQueue();
     std::vector<int> rows; std::vector<std::string> srcs, nm;
     for (const QString & p : absPaths) {
       QFileInfo fi(p);                                    // files AND folders (engine recurses dirs)
@@ -2093,9 +1977,9 @@ int main(int argc, char ** argv)
     for (int i = 0; i < 3; ++i)
     {
       QAction * a = m->addAction(modes[i], [&, i] {
-        queueMode = i; QSettings().setValue("queue/show", i);
-        queueDock->setVisible(i == QueueShown || (i == QueueHiddenWhenEmpty && queueModel->rowCount() > 0)); });
-      a->setCheckable(true); a->setChecked(queueMode == i);
+        gUi.queueView = i; QSettings().setValue("queue/view", i);
+        queueDock->setVisible(i == UiOptions::QueueShow || (i == UiOptions::QueueHideWhenEmpty && queueModel->rowCount() > 0)); });
+      a->setCheckable(true); a->setChecked(gUi.queueView == i);
     }
     m->addSeparator();
     QAction * f = m->addAction("&File List", [setQueueFiles, queueFiles] { setQueueFiles(queueFiles->isHidden()); }); f->setCheckable(true); f->setChecked(!queueFiles->isHidden());
@@ -2275,16 +2159,18 @@ int main(int argc, char ** argv)
   // WinSCP-style Copy/Move dialog: shows the count + an editable target directory. Returns the target
   // (empty = cancelled). If the user changes the target, the dest panel is navigated there first so
   // the transfer + the post-transfer refresh both target it. `xfer`: the transfer settings, of this transfer only.
-  auto showCopyDialog = [&](bool move, const QStringList & files, FilePanel * from, FilePanel * to, engine::TransferSettings & xfer) -> QString {
+  auto showCopyDialog = [&](bool move, const QStringList & files, FilePanel * from, FilePanel * to, engine::TransferSettings & xfer, const QString & dropDir = QString()) -> QString {
+    // dropDir: dropped there (Preferences > Environment > Confirmations has a box of its own for that)
+    const bool drop = !dropDir.isEmpty();
     xfer = engine::transferSettings();
-    if (!QSettings().value("prefs/confirmTransfer", true).toBool()) return to->path();
+    if (!drop && !QSettings().value("prefs/confirmTransfer", true).toBool()) return to->path();
     const QString op = to->isRemote() ? "Upload" : from->isRemote() ? "Download" : move ? "Move" : "Copy";
     const bool deletes = move && (to->isRemote() || from->isRemote());
     QDialog d(&window); d.setWindowTitle(deletes ? op + " and Delete" : op); d.setMinimumWidth(520);
     auto * lay = new QVBoxLayout(&d);
     const QString what = files.size() == 1 ? QString("%1 '%2'").arg(from->sizeOf(files.first()) > 0 ? "file" : "", files.first()).trimmed() : QString("%1 files").arg(files.size());
     auto * label = new QLabel(QString("%1 %2 to %3 directory:").arg(deletes ? op + " and delete" : op, what, to->isRemote() ? "remote" : "local")); label->setTextFormat(Qt::PlainText);
-    auto * edit = new QLineEdit(to->path()); edit->selectAll();
+    auto * edit = new QLineEdit(drop ? dropDir : to->path()); edit->selectAll();
     lay->addWidget(label); lay->addWidget(edit);
     // How the files will be transferred, and a way to change it right here (as in WinSCP).
     const bool remote = to->isRemote() || from->isRemote();
@@ -2301,7 +2187,7 @@ int main(int argc, char ** argv)
     if (!qEnvironmentVariableIsEmpty("WINSCP_COPY_TARGET")) edit->setText(qEnvironmentVariable("WINSCP_COPY_TARGET"));   // scripted runs
     if (execDialog(d, "copy") != QDialog::Accepted) return QString();
     if (choice != nullptr) { xfer = choice->settings(); choice->accepted(); }
-    if (never->isChecked()) QSettings().setValue("prefs/confirmTransfer", false);
+    if (never->isChecked()) { if (drop) gUi.confirmDrop = false; QSettings().setValue(drop ? "prefs/confirmDrop" : "prefs/confirmTransfer", false); }
     return edit->text();
   };
   // A directory as typed in a dialog -> the path the panel will show for it: relative to the panel's
@@ -2311,6 +2197,14 @@ int main(int argc, char ** argv)
     if (t.isEmpty()) return panel->path();
     if (!t.startsWith('/')) t = panel->path() + (panel->path().endsWith('/') ? "" : "/") + t;
     return u8(panellogic::normalizePath(s8(t)));
+  };
+  dropConfirmed = [&, resolveTarget](FilePanel * src, FilePanel * dest, const QStringList & files, const QString & dir) {
+    if (busy()) return;
+    if (src->isRemote() && dest->isRemote()) { startTransfer(src, dest, files, false, dir); return; }      // says that it cannot
+    engine::TransferSettings xfer;
+    const QString target = showCopyDialog(false, files, src, dest, xfer, dir);
+    if (target.isEmpty()) { window.statusBar()->showMessage("Transfer cancelled"); return; }
+    startTransfer(src, dest, files, false, resolveTarget(dest, target), &xfer);
   };
   auto doCopy = [&] {
     FilePanel * dst = (active == left) ? right : left;
@@ -2557,6 +2451,7 @@ int main(int argc, char ** argv)
     active->saveSelection();
     engine::logLine("[ui] doDelete: " + std::to_string(sel.size()) + " item(s) remote=" + (active->isRemote() ? "1" : "0") + " in '" + s8(active->path()) + "'");
     int ok = 0; std::string err, lastErr;
+    QElapsedTimer clock; clock.start();
     for (const QString & f : sel) {
       bool r = active->isRemote() ? engine::remoteDelete(s8(f), &err, alternative) : engine::localDelete(s8(active->path()), s8(f), &err);
       if (r) ++ok; else lastErr = err;
@@ -2564,6 +2459,7 @@ int main(int argc, char ** argv)
     engine::logLine("[ui] doDelete done: " + std::to_string(ok) + "/" + std::to_string(sel.size()) + (lastErr.empty() ? "" : (" lastErr=" + lastErr)));
     active->refresh();
     window.statusBar()->showMessage(QString(recycle ? "Moved %1/%2 item(s) to recycle bin" : "Deleted %1/%2 item(s)").arg(ok).arg(sel.size()));
+    operationComplete(clock.elapsed());
     if (ok < sel.size()) appMessage(&window, "Delete", (recycle ? "Some items could not be moved to the recycle bin, they were not deleted:\n"
                                                                 : "Some items could not be deleted:\n") + u8(lastErr));
   };
@@ -2781,7 +2677,8 @@ int main(int argc, char ** argv)
     QString f = sel.first();
     const QString localPath = fileForOutside(f, "Open");
     if (localPath.isEmpty()) return;
-    QDesktopServices::openUrl(QUrl::fromLocalFile(localPath));
+    if (uiScripted()) { fprintf(stdout, "[open] %s\n", localPath.toUtf8().constData()); fflush(stdout); }
+    else QDesktopServices::openUrl(QUrl::fromLocalFile(localPath));
     window.statusBar()->showMessage(active->isRemote() ? ("Opened " + f + " (auto-uploads on save)") : ("Opened " + f));
   };
   // F4 with an external editor or the associated application (Preferences > Editors).
@@ -2947,6 +2844,7 @@ int main(int argc, char ** argv)
     rq.options.direction = active->isRemote() ? 1 : 0;       // WinSCP: from the panel in use to the other one
     if (!showSynchronizeDialog(&window, rq, engine::remoteCapable(engine::Capability::TimestampChanging), engine::remoteCapable(engine::Capability::Checksum))) return;
 
+    qint64 took = 0;                         // without the time the user takes to answer
     // On a worker thread, with a window that says where it is and can stop it (the engine asks nothing here).
     auto work = [&](const QString & title, const std::function<void(const std::function<bool(const QString &)> & step)> & job) -> bool {
       auto stop = std::make_shared<std::atomic<bool>>(false);
@@ -2957,6 +2855,7 @@ int main(int argc, char ** argv)
       QObject::connect(bb, &QDialogButtonBox::rejected, &w, [&, stop] { stop->store(true); text->setText("Cancelling\xE2\x80\xA6"); bb->setEnabled(false); });
       QObject::connect(&w, &QDialog::rejected, &w, [stop] { stop->store(true); });
       gTransferRunning = true;
+      QElapsedTimer clock; clock.start();
       QEventLoop loop;
       std::thread t([&] {
         job([&, stop](const QString & at) { QMetaObject::invokeMethod(text, [text, at, stop] { if (!stop->load()) text->setText(at); }, Qt::QueuedConnection); return !stop->load(); });
@@ -2965,6 +2864,7 @@ int main(int argc, char ** argv)
       w.show();
       loop.exec();
       t.join();
+      took += clock.elapsed();
       gTransferRunning = false;
       return !stop->load();
     };
@@ -2990,7 +2890,8 @@ int main(int argc, char ** argv)
     log("Synchronize: " + QString(done).replace('\n', ", "));
     if (!finished) appMessage(&window, "Synchronize", "Synchronization was cancelled.\n\n" + done);
     else if (!ok) { if (engine::sessionLost()) offerReconnect(u8(err)); else appMessage(&window, "Synchronize", "Not everything was synchronized.\n\n" + u8(err) + "\n\n" + done); }
-    else appMessage(&window, "Synchronize", "Synchronization was completed.\n\n" + done);
+    else if (gUi.syncSummary) { operationComplete(took); appMessage(&window, "Synchronize", "Synchronization was completed.\n\n" + done); }
+    else { operationComplete(took); window.statusBar()->showMessage("Synchronization was completed."); }
   };
 
   //--- Keep Remote Directory up to Date -------------------------------------------
@@ -3564,275 +3465,45 @@ int main(int argc, char ** argv)
   QObject::connect(actHidden, &QAction::toggled, [&](bool on){ gShowHidden = on; left->refresh(); right->refresh();
     QSettings().setValue("prefs/showHidden", on); });
 
-  static int prefsPage = 0;              // 1: Custom Commands > Customize..., 2: the presets' Configure...
+  static preferences::Page prefsPage = preferences::Page::First;     // Custom Commands > Customize..., the presets' Configure...
   static QWidget * prefsParent = nullptr;
   auto showPreferences = [&]{
-    QDialog d(prefsParent != nullptr ? prefsParent : &window); d.setWindowTitle("Preferences"); d.resize(760, 520);
-    auto * outer = new QVBoxLayout(&d);
-    auto * tabs = new NavPages; outer->addWidget(tabs, 1);
-
-    // --- Environment ---
-    auto * envTab = new QWidget; auto * envLay = new QVBoxLayout(envTab);
-    auto * cbHidden = new QCheckBox("Show hidden files"); cbHidden->setChecked(gShowHidden);
-    auto * cbTrf = new QCheckBox("&Transferring of files"); cbTrf->setObjectName("confirmTransfer"); cbTrf->setChecked(QSettings().value("prefs/confirmTransfer", true).toBool());
-    auto * cbOvr = new QCheckBox("&Overwriting of files"); cbOvr->setObjectName("confirmOverwrite"); cbOvr->setChecked(gConfirmOverwrite);
-    auto * cbDel = new QCheckBox("&Deleting of files (recommended)"); cbDel->setChecked(gConfirmDelete);
-    auto * cbUpd = new QCheckBox("Check for new &versions at startup"); cbUpd->setChecked(updates::enabled());
-    auto * updHint = new QLabel("Asks GitHub for the latest version number, at most once a day. Nothing about you "
-                                "or this computer is sent. A new version is only downloaded and installed when you say so.");
-    updHint->setWordWrap(true); updHint->setStyleSheet("color: gray; margin-left: 22px;");
-    auto * cbWork = new QCheckBox("Automatically save &workspace when closing, and open it at startup"); cbWork->setObjectName("workspaceAuto");
-    cbWork->setChecked(QSettings().value("workspace/auto", false).toBool());
-    auto * confBox = new QGroupBox("Confirmations"); auto * confLay = new QVBoxLayout(confBox);
-    confLay->addWidget(cbTrf); confLay->addWidget(cbOvr); confLay->addWidget(cbDel); envLay->addWidget(confBox);
-    auto * noteBox = new QGroupBox("Notifications"); auto * noteLay = new QVBoxLayout(noteBox);
-    auto * cbNote = new QCheckBox("Show &notifications when background transfers finish"); cbNote->setObjectName("notifications"); cbNote->setChecked(gNotifications);
-    noteLay->addWidget(cbNote); envLay->addWidget(noteBox);
-    auto * workBox = new QGroupBox("Workspace"); auto * workLay = new QVBoxLayout(workBox); workLay->addWidget(cbWork); envLay->addWidget(workBox);
-    envLay->addStretch(1);
-    tabs->addPage(envTab, "Environment");
-
-    // --- Transfer ---
-    auto * spinPar = new QSpinBox; spinPar->setRange(1, 9); spinPar->setValue(gParallelMax);
-    auto xferStore = std::make_shared<presets::Store>(presets::store());
     engine::TransferRule here; here.hostName = s8(connHost); here.userName = s8(connUser); here.remoteDir = s8(right->path()); here.localDir = s8(left->path());
-    tabs->addPage(presets::preferencesPage(&d, xferStore, (curTab >= 0 && right->isRemote()) ? &here : nullptr), "Transfer");
-    const int transferPage = tabs->count() - 1;
-
-    // --- Endurance: WinSCP's "Automatic reconnect" ---
-    auto * enTab = new QWidget; auto * enLay = new QVBoxLayout(enTab);
-    // how transfers are resumed: one setting for all presets
-    auto * resumeBox = new QGroupBox("Enable transfer resume/transfer to temporary filename for"); auto * resumeLay = new QHBoxLayout(resumeBox);
-    auto * resumeOn = new QRadioButton("A&ll files"); auto * resumeSmart = new QRadioButton("Files abo&ve:"); auto * resumeOff = new QRadioButton("Di&sable");
-    resumeOn->setObjectName("resumeOn"); resumeSmart->setObjectName("resumeSmart"); resumeOff->setObjectName("resumeOff");
-    auto * resumeAbove = new QSpinBox; resumeAbove->setObjectName("resumeThreshold"); resumeAbove->setRange(0, 100000000); resumeAbove->setSuffix(" KB");
-    resumeAbove->setValue((int)xferStore->standard.resumeThresholdKB);
-    (xferStore->standard.resume == 0 ? resumeOn : xferStore->standard.resume == 2 ? resumeOff : resumeSmart)->setChecked(true);
-    resumeAbove->setEnabled(resumeSmart->isChecked()); QObject::connect(resumeSmart, &QRadioButton::toggled, resumeAbove, &QWidget::setEnabled);
-    resumeLay->addWidget(resumeOn); resumeLay->addWidget(resumeSmart); resumeLay->addWidget(resumeAbove); resumeLay->addWidget(resumeOff); resumeLay->addStretch(1);
-    enLay->addWidget(resumeBox);
-    auto * enBox = new QGroupBox("Automatic reconnect");
-    auto * enGrid = new QGridLayout(enBox);
-    auto secs = [](const char * name, int ms, int fallback) {
-      auto * sp = new QSpinBox; sp->setObjectName(name); sp->setRange(1, 300); sp->setValue(ms > 0 ? ms / 1000 : fallback); return sp; };
-    auto * cbXfer = new QCheckBox("&Automatically reconnect session, if it breaks during transfer"); cbXfer->setObjectName("reopenAutoCheck");
-    cbXfer->setChecked(gEndurance.reopenAuto > 0);
-    auto * spXfer = secs("reopenAuto", gEndurance.reopenAuto, 5);
-    auto * cbIdle = new QCheckBox("Automatically reconnect session, if it breaks &while idle"); cbIdle->setObjectName("reopenAutoIdleCheck");
-    cbIdle->setChecked(gReopenAutoIdleMs > 0);
-    auto * spIdle = secs("reopenAutoIdle", gReopenAutoIdleMs, 9);
-    auto * cbStall = new QCheckBox("Automatically reconnect session, if it &stalls"); cbStall->setObjectName("reopenAutoStallCheck");
-    cbStall->setChecked(gEndurance.reopenAutoStall > 0);
-    auto * spStall = secs("reopenAutoStall", gEndurance.reopenAutoStall, 60);
-    auto * spKeep = new QSpinBox; spKeep->setObjectName("reopenTimeout"); spKeep->setRange(0, 86400);
-    spKeep->setSpecialValueText("Unlimited"); spKeep->setValue(gReopenTimeoutMs / 1000);
-    int row = 0;
-    auto addPair = [&](QCheckBox * cb, QSpinBox * sp, const char * label) {
-      enGrid->addWidget(cb, row++, 0, 1, 3);
-      auto * l = new QLabel(label); l->setBuddy(sp);
-      enGrid->addWidget(l, row, 0, Qt::AlignRight); enGrid->addWidget(sp, row, 1); enGrid->addWidget(new QLabel("seconds"), row++, 2);
-      auto sync = [cb, sp, l] { sp->setEnabled(cb->isChecked()); l->setEnabled(cb->isChecked()); };
-      sync(); QObject::connect(cb, &QCheckBox::toggled, sp, sync);
-    };
-    addPair(cbXfer, spXfer, "&Reconnect after:");
-    addPair(cbIdle, spIdle, "Reco&nnect after:");
-    addPair(cbStall, spStall, "Re&connect after:");
-    { auto * l = new QLabel("&Keep reconnecting for:"); l->setBuddy(spKeep);
-      enGrid->addWidget(l, row, 0, Qt::AlignRight); enGrid->addWidget(spKeep, row, 1); enGrid->addWidget(new QLabel("seconds"), row++, 2); }
-    enGrid->setColumnStretch(3, 1);
-    enLay->addWidget(enBox); enLay->addStretch(1);
-    tabs->addPage(enTab, "Endurance");
-
-    // --- Panels ---
-    auto * pnTab = new QWidget; auto * pnLay = new QVBoxLayout(pnTab);
-    auto * cbAlt = new QCheckBox("Alternating row colors"); cbAlt->setChecked(gAltColors);
-    auto * cmpBox = new QGroupBox("Compare directories");
-    auto * cmpLay = new QVBoxLayout(cmpBox);
-    auto * cbCmpTime = new QCheckBox("Compare by &time (mark the newer file)"); cbCmpTime->setChecked(gCompareByTime);
-    auto * cbCmpSize = new QCheckBox("Compare by &size (mark files whose sizes differ)"); cbCmpSize->setChecked(gCompareBySize);
-    auto * cmpHint = new QLabel("Files that exist in one panel only are always marked.");
-    cmpHint->setStyleSheet("color: gray;");
-    cmpLay->addWidget(cbCmpTime); cmpLay->addWidget(cbCmpSize); cmpLay->addWidget(cmpHint);
-    auto * comBox = new QGroupBox("Common"); auto * comLay = new QVBoxLayout(comBox);
-    comLay->addWidget(cbHidden); comLay->addWidget(cbAlt);
-    pnLay->addWidget(comBox); pnLay->addWidget(cmpBox); pnLay->addStretch(1);
-    tabs->addPage(pnTab, "Panels");
-
-    // --- Editors: WinSCP's editor list ---
-    auto * edTab = new QWidget; auto * edLay = new QVBoxLayout(edTab);
-    auto * edBox = new QGroupBox("Editor preference");
-    auto * edBoxLay = new QVBoxLayout(edBox);
-    auto * edList = new QTreeWidget; edList->setObjectName("editorList");
-    edList->setRootIsDecorated(false); edList->setHeaderLabels({ "Editor", "Mask" });
-    edList->setColumnWidth(0, 260);
-    auto edItems = std::make_shared<std::vector<exteditor::Editor>>(gEditors);
-    auto fillEd = [edList, edItems](int select) {
-      edList->clear();
-      for (const exteditor::Editor & e : *edItems)
-        edList->addTopLevelItem(new QTreeWidgetItem({ QString::fromStdString(exteditor::describe(e)), QString::fromStdString(e.mask) }));
-      if (select >= 0 && select < edList->topLevelItemCount()) edList->setCurrentItem(edList->topLevelItem(select));
-    };
-    fillEd(0);
-    auto * edBtns = new QGridLayout;
-    auto * edAdd = new QPushButton("&Add\xE2\x80\xA6"); auto * edEdit = new QPushButton("&Edit\xE2\x80\xA6");
-    auto * edUp = new QPushButton("&Up"); auto * edDown = new QPushButton("&Down"); auto * edRemove = new QPushButton("&Remove");
-    edBtns->addWidget(edAdd, 0, 0); edBtns->addWidget(edEdit, 0, 1); edBtns->addWidget(edUp, 0, 3); edBtns->addWidget(edRemove, 1, 0); edBtns->addWidget(edDown, 1, 3);
-    edBtns->setColumnStretch(2, 1);
-    edBoxLay->addWidget(edList, 1); edBoxLay->addLayout(edBtns);
-    auto edCur = [edList] { return edList->indexOfTopLevelItem(edList->currentItem()); };
-    auto syncEd = [=] {
-      const int i = edCur(), n = (int)edItems->size();
-      edEdit->setEnabled(i >= 0); edUp->setEnabled(i > 0); edDown->setEnabled(i >= 0 && i < n - 1);
-      edRemove->setEnabled(i >= 0 && n > 1);    // the list is never empty
-    };
-    syncEd();
-    QObject::connect(edList, &QTreeWidget::currentItemChanged, &d, syncEd);
-    QObject::connect(edAdd, &QPushButton::clicked, &d, [=, &d] {
-      exteditor::Editor e; e.kind = exteditor::External;
-      if (!editEditorDialog(&d, e, true)) return;
-      int i = edCur(); if (i < 0) i = (int)edItems->size();       // WinSCP: before the selected editor
-      edItems->insert(edItems->begin() + i, e); fillEd(i); syncEd();
-    });
-    auto editCur = [=, &d] {
-      const int i = edCur(); if (i < 0) return;
-      exteditor::Editor e = (*edItems)[i];
-      if (editEditorDialog(&d, e, false)) { (*edItems)[i] = e; fillEd(i); syncEd(); }
-    };
-    QObject::connect(edEdit, &QPushButton::clicked, &d, editCur);
-    QObject::connect(edList, &QTreeWidget::itemDoubleClicked, &d, editCur);
-    QObject::connect(edUp, &QPushButton::clicked, &d, [=] { const int i = edCur(); if (i > 0) { std::swap((*edItems)[i], (*edItems)[i - 1]); fillEd(i - 1); syncEd(); } });
-    QObject::connect(edDown, &QPushButton::clicked, &d, [=] { const int i = edCur(); if (i >= 0 && i + 1 < (int)edItems->size()) { std::swap((*edItems)[i], (*edItems)[i + 1]); fillEd(i + 1); syncEd(); } });
-    QObject::connect(edRemove, &QPushButton::clicked, &d, [=] { const int i = edCur(); if (i >= 0 && edItems->size() > 1) { edItems->erase(edItems->begin() + i); fillEd(qMin(i, (int)edItems->size() - 1)); syncEd(); } });
-    auto * edHint = new QLabel("F4 (Edit) opens a file in the first editor whose mask matches its name. A remote file opened "
-                               "in an external editor is uploaded again each time it is saved.");
-    edHint->setWordWrap(true); edHint->setStyleSheet("color: gray;");
-    edLay->addWidget(edBox, 1); edLay->addWidget(edHint);
-    tabs->addPage(edTab, "Editors"); const int editorsPage = tabs->count() - 1;
-
-    // --- Security: the master password protecting the saved sites' passwords ---
-    auto * secTab = new QWidget; auto * secLay = new QVBoxLayout(secTab);
-    auto * secState = new QLabel; secState->setWordWrap(true);
-    auto * secBtn = new QPushButton; secBtn->setObjectName("masterButton");
-    secrets::askAgain();      // what the page says is how it is now
-    auto * secHint = new QLabel(QString(secrets::keychainSupported()
-                                ? "Without a master password, the passwords of saved sites (also tunnel and proxy passwords) are kept "
-#ifdef Q_OS_MACOS
-                                  "in the macOS Keychain, one item per site (\"FreeSCP: <site>\" in Keychain Access): nothing to type. "
-#else
-                                  "in the desktop's keyring (GNOME Keyring, KWallet, KeePassXC), one item per site (\"FreeSCP: <site>\"). "
-#endif
-                                : "")
-                                + "With a master password they are stored encrypted (AES-256) with a key made from it instead; you are "
-                                  "asked for it once per start, when a saved password is first needed.");
-    secHint->setWordWrap(true); secHint->setStyleSheet("color: gray;");
-    auto * secKeychain = new QCheckBox(
-#ifdef Q_OS_MACOS
-      "Keep saved passwords in the macOS &Keychain"
-#else
-      "&Keep saved passwords in the desktop's keyring"
-#endif
-      ); secKeychain->setObjectName("useKeychain");
-    secKeychain->setVisible(secrets::keychainSupported());
-    auto refreshSec = [secState, secBtn, secKeychain] {
-      const bool on = secrets::masterEnabled();
-      secState->setText(secrets::stateText());
-      secBtn->setText(on ? "Change or remove the &master password\xE2\x80\xA6" : "Set a &master password\xE2\x80\xA6");
-      const QSignalBlocker block(secKeychain);
-      secKeychain->setChecked(secrets::keychainWanted());
-      secKeychain->setEnabled(!on && (secrets::keychainAvailable() || secrets::keychainWanted()));
-    };
-    refreshSec();
-    QObject::connect(secBtn, &QPushButton::clicked, &d, [&d, refreshSec] { secrets::showMasterPasswordDialog(&d); refreshSec(); });
-    QObject::connect(secKeychain, &QCheckBox::toggled, &d, [&d, refreshSec](bool on) {
-      QString error;
-      if (!secrets::setUseKeychain(on, &error))
-      {
-        if (on) appMessage(&d, "Preferences", error);
-        // a keyring that is gone for good must not keep the user from saving sites without it
-        else if (appMessage(&d, "Preferences", error + "\n\nTurn it off all the same? The passwords that are in it stay there; "
-                            "new ones are stored unprotected, as typed.", QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
-          secrets::setUseKeychain(false, &error, true);
-      }
-      refreshSec();
-    });
-    auto * secBtnRow = new QHBoxLayout; secBtnRow->addWidget(secBtn); secBtnRow->addStretch(1);
-    secLay->addWidget(secState); secLay->addWidget(secKeychain); secLay->addLayout(secBtnRow); secLay->addSpacing(8); secLay->addWidget(secHint);
-    // SSH agent: which socket. Empty = the environment's SSH_AUTH_SOCK, which is right almost always.
-    auto * agBox = new QGroupBox("SSH agent");
-    auto * agLay = new QVBoxLayout(agBox);
-    auto * agRow = new QHBoxLayout;
-    auto * agEdit = new QLineEdit(QSettings().value("ssh/agentSocket").toString()); agEdit->setObjectName("agentSocket");
-    const QString envSock = qEnvironmentVariable("SSH_AUTH_SOCK");
-    agEdit->setPlaceholderText(envSock.isEmpty() ? "SSH_AUTH_SOCK is not set" : envSock);
-    agEdit->setClearButtonEnabled(true);
-    auto * agLabel = new QLabel("Agent &socket:"); agLabel->setBuddy(agEdit);
-    agRow->addWidget(agLabel); agRow->addWidget(agEdit, 1);
-    auto * agHint = new QLabel("FreeSCP uses the keys of the SSH agent you already run (ssh-agent, KeePassXC, 1Password, "
-                               "Secretive, gpg-agent\xE2\x80\xA6) and never starts one. Leave this empty to use the "
-                               "SSH_AUTH_SOCK environment variable; enter the socket's path if your agent uses another "
-                               "one, or if applications started from the desktop do not get the variable.");
-    agHint->setWordWrap(true); agHint->setStyleSheet("color: gray;");
-    agLay->addLayout(agRow); agLay->addWidget(agHint);
-    secLay->addSpacing(10); secLay->addWidget(agBox); secLay->addStretch(1);
-    tabs->addPage(secTab, "Security");
-
-    // --- Commands: WinSCP's custom commands ---
-    auto ccItems = std::make_shared<customcommands::List>(gCommands);
-    tabs->addPage(customcommands::preferencesPage(&d, ccItems, shortcutsInUse()), "Commands");
-    const int commandsPage = tabs->count() - 1;
-    auto * upTab = new QWidget; auto * upLay = new QVBoxLayout(upTab);
-    upLay->addWidget(cbUpd); upLay->addWidget(updHint); upLay->addStretch(1);
-    tabs->addPage(upTab, "Updates");
-    auto * bgTab = new QWidget; auto * bgLay = new QVBoxLayout(bgTab);
-    auto * bgBox = new QGroupBox("Background transfers"); auto * bgRow = new QHBoxLayout(bgBox);
-    auto * bgLabel = new QLabel("&Maximal number of transfers at the same time:"); bgLabel->setBuddy(spinPar);
-    spinPar->setFixedWidth(70); bgRow->addWidget(bgLabel); bgRow->addStretch(1); bgRow->addWidget(spinPar); bgLay->addWidget(bgBox); bgLay->addStretch(1);
-    tabs->addPage(bgTab, "Background");
-    tabs->arrange({ "Environment", "Panels", "Editors", "Transfer", "Transfer/Background", "Transfer/Endurance", "Security", "Commands", "Updates" });
-    tabs->setCurrentIndex(prefsPage == 1 ? commandsPage : prefsPage == 2 ? transferPage : prefsPage == 3 ? editorsPage : 0);
-    { bool okIdx = false; const int forced = qEnvironmentVariable("WINSCP_PREFS_TAB").toInt(&okIdx);   // dev: render a given page
-      if (okIdx && forced >= 0 && forced < tabs->count()) tabs->setCurrentIndex(forced); }
-
-    auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    outer->addWidget(bb);
-    QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
-    QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-    if (execDialog(d, "preferences") != QDialog::Accepted) return;
-    gShowHidden = cbHidden->isChecked(); gConfirmDelete = cbDel->isChecked();
-    gConfirmOverwrite = cbOvr->isChecked(); engine::setConfirmations(gConfirmOverwrite, QSettings().value("prefs/confirmResume", true).toBool()); gParallelMax = spinPar->value(); engine::setQueueLimit(gParallelMax); gAltColors = cbAlt->isChecked();
-    gCompareByTime = cbCmpTime->isChecked(); gCompareBySize = cbCmpSize->isChecked();
-    updates::setEnabled(cbUpd->isChecked());
+    preferences::Context c;
+    c.parent = prefsParent != nullptr ? prefsParent : &window; c.page = prefsPage; c.commands = &gCommands; c.shortcutsInUse = shortcutsInUse();
+    if (curTab >= 0 && right->isRemote()) c.here = &here;
+    const UiOptions was = gUi;
+    if (!preferences::show(c)) return;
     actHidden->setChecked(gShowHidden);
-    QSettings s;
-    s.setValue("ssh/agentSocket", agEdit->text().trimmed());
-    engine::setAgentSocket(s8(agEdit->text().trimmed()));
-    s.setValue("prefs/confirmTransfer", cbTrf->isChecked());
-    s.setValue("prefs/showHidden", gShowHidden); s.setValue("prefs/confirmDelete", gConfirmDelete);
-    s.setValue("prefs/confirmOverwrite", gConfirmOverwrite); s.setValue("prefs/parallelMax", gParallelMax);
-    gNotifications = cbNote->isChecked(); s.setValue("prefs/notifications", gNotifications);
-    s.setValue("prefs/altColors", gAltColors); s.setValue("workspace/auto", cbWork->isChecked());
-    s.setValue("prefs/compareByTime", gCompareByTime); s.setValue("prefs/compareBySize", gCompareBySize);
-    gEditors = *edItems; saveEditors(gEditors);
-    gCommands = *ccItems; customcommands::save(gCommands); if (commandsChanged) commandsChanged();
-    gEndurance.reopenAuto = cbXfer->isChecked() ? spXfer->value() * 1000 : 0;
-    gEndurance.reopenAutoStall = cbStall->isChecked() ? spStall->value() * 1000 : 0;
-    gReopenAutoIdleMs = cbIdle->isChecked() ? spIdle->value() * 1000 : 0;
-    gReopenTimeoutMs = spKeep->value() * 1000;
-    gEndurance.reopenTimeout = gReopenTimeoutMs;
-    engine::setEndurance(gEndurance);
-    s.setValue("endurance/reopenAuto", gEndurance.reopenAuto); s.setValue("endurance/reopenAutoStall", gEndurance.reopenAutoStall);
-    s.setValue("endurance/reopenAutoIdle", gReopenAutoIdleMs); s.setValue("endurance/reopenTimeout", gReopenTimeoutMs);
-    xferStore->standard.resume = resumeOn->isChecked() ? 0 : resumeOff->isChecked() ? 2 : 1;
-    xferStore->standard.resumeThresholdKB = resumeAbove->value();
-    if (!presets::same(*xferStore, presets::store())) { presets::setStore(*xferStore); autoSelectPreset(); }
+    if (commandsChanged) commandsChanged();
+    if (c.presetsChanged) autoSelectPreset();
     left->view()->setAlternatingRowColors(gAltColors); right->view()->setAlternatingRowColors(gAltColors);
+    if (gUi.sizeFormat != was.sizeFormat || gUi.panelFontName != was.panelFontName || gUi.panelFontSize != was.panelFontSize)
+    {
+      left->applyOptions(); right->applyOptions();
+      for (int r = 0; r < queueModel->rowCount(); ++r) showProgress(queueModel->item(r, 0));
+    }
+    if (gUi.queueView != was.queueView)
+      queueDock->setVisible(gUi.queueView == UiOptions::QueueShow || (gUi.queueView == UiOptions::QueueHideWhenEmpty && queueModel->rowCount() > 0));
     left->refresh(); right->refresh();
   };
 
+  // A log that cannot be written is no reason to stop; the engine has turned it off. Many sessions can find out at the same time.
+  engine::setLoggingFailedCallback([&](const std::string & why) {
+    QMetaObject::invokeMethod(&window, [&, why] {
+      static bool told = false;
+      if (told) return;
+      told = true;
+      log(u8(why));
+      afterEngine(&window, [&, why] { appMessage(&window, "Logging", u8(why) + "\n\nThe session goes on without it. The log is set up in Preferences > Logging."); told = false; });
+    }, Qt::QueuedConnection);
+  });
+  preferences::applyLogging();
+
   setLoginTools({ [](QWidget * w) { updates::check(w, true); }, showPreferences, showAbout });
-  configureEditors = [&]{ prefsPage = 3; showPreferences(); prefsPage = 0; };
-  customizeCommands = [&]{ prefsPage = 1; showPreferences(); prefsPage = 0; };
-  presets::onConfigure([&](QWidget * parent) { prefsPage = 2; prefsParent = parent; showPreferences(); prefsPage = 0; prefsParent = nullptr; });
+  configureEditors = [&]{ prefsPage = preferences::Page::Editors; showPreferences(); prefsPage = preferences::Page::First; };
+  customizeCommands = [&]{ prefsPage = preferences::Page::Commands; showPreferences(); prefsPage = preferences::Page::First; };
+  presets::onConfigure([&](QWidget * parent) { prefsPage = preferences::Page::Transfer; prefsParent = parent; showPreferences(); prefsPage = preferences::Page::First; prefsParent = nullptr; });
 
   // Ctrl+B. With a session WinSCP asks for which list
   auto addBookmark = [&, siteKey]{
@@ -4225,7 +3896,14 @@ int main(int argc, char ** argv)
   shortcut(Qt::Key_F3, doOpen);
   shortcut(Qt::Key_F4, doEdit);
   shortcut(Qt::Key_F5, doCopy);
-  left->onFileOpen = doEdit; right->onFileOpen = doEdit;   // double-click a file -> internal editor (F3 = OS editor)
+  // Double-click (or Enter) on a file: Preferences > Panels
+  auto fileDoubleClicked = [&] {
+    if (gUi.doubleClick == UiOptions::DoubleClickOpen) doOpen();
+    else if (gUi.doubleClick == UiOptions::DoubleClickEdit) doEdit();
+    else if (gUi.confirmDoubleClickCopy) doCopy();
+    else startTransfer(active, active == left ? right : left, active->operandItems(), false);
+  };
+  left->onFileOpen = fileDoubleClicked; right->onFileOpen = fileDoubleClicked;
   shortcut(Qt::Key_F6, doMove);
   shortcut(Qt::Key_F7, doMkdir);
   shortcut(Qt::Key_F8, doDelete);
@@ -4316,7 +3994,17 @@ int main(int argc, char ** argv)
     for (const QPointer<EditorWindow> & e : open)
       if (e) { e->close(); QApplication::processEvents(); if (e && e->isVisible()) { e->raise(); return false; } }
     if (leaving) return true;
+    const bool transfers = gTransferRunning.load() || engine::queueBusy(0);
     if (!mayEndTransfers(0)) return false;
+    // (what has just been asked about the transfers says it already)
+    if (gUi.confirmClosing && !transfers)
+    {
+      int open = 0; QString name;
+      for (int i = 0; i < tabBar->count(); ++i) if (!engine::sessionDormant(i)) { ++open; name = tabName(i); }
+      const QString without = QSettings().value("workspace/auto", false).toBool() ? QString() : QString(" without saving a workspace");
+      if (open > 0 && appMessage(&window, "Confirm", (open == 1 ? QString("Terminate session '%1' and close application").arg(name) : QString("Terminate all sessions and close application")) + without + "?",
+                                 QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok) != QMessageBox::Ok) return false;
+    }
     // WinSCP: the automatic workspace, unless no tab is open
     QSettings st;
     const bool automatic = st.value("workspace/auto", false).toBool() && tabBar->count() > 0 && !gTransferRunning.load();
@@ -4327,6 +4015,16 @@ int main(int argc, char ** argv)
     return true;
   };
   window.installEventFilter(closeGuard);
+  // The system changes between light and dark while the application runs, or Preferences do
+  struct ColorGuard : QObject
+  {
+    std::function<void()> changed;
+    bool eventFilter(QObject *, QEvent * ev) override
+    { if (ev->type() == QEvent::ApplicationPaletteChange) QTimer::singleShot(0, this, [this] { changed(); }); return false; }
+  };
+  auto * colorGuard = new ColorGuard; colorGuard->setParent(&window);
+  colorGuard->changed = [&] { theme::renew(); for (int r = 0; r < queueModel->rowCount(); ++r) showProgress(queueModel->item(r, 0)); };
+  window.installEventFilter(colorGuard);
   QObject::connect(&app, &QApplication::aboutToQuit, [] { fileclipboard::clear(); removePrivateTemp(); });
 
   // Persist window geometry + splitter on quit.
@@ -4483,6 +4181,20 @@ int main(int argc, char ** argv)
   uiCmd["checkupdate"] = [&](const QStringList &) { updates::check(&window, true); };   // Help > Check for Updates
   uiCmd["prefs"] = [&](const QStringList &) { if (actPrefs) actPrefs->trigger(); };
   // the dialog, on the default settings (render / accept)
+  // searchpage|<text> : Preferences: the search box with real keys - Enter opens the first result, Escape ends the search
+  uiCmd["searchpage"] = [&](const QStringList & a) {
+    QTimer::singleShot(80, &window, [&, a] {
+      QWidget * d = QApplication::activeModalWidget();
+      auto * box = d ? d->findChild<QLineEdit *>("search") : nullptr;
+      if (box == nullptr) return;
+      auto press = [&](int key) { QPointer<QWidget> alive = d; QKeyEvent o(QEvent::ShortcutOverride, key, Qt::NoModifier), e(QEvent::KeyPress, key, Qt::NoModifier);
+                                  QApplication::sendEvent(box, &o); QApplication::sendEvent(box, &e); return alive && alive->isVisible() ? "open" : "closed"; };
+      box->setText(a.value(0));
+      const char * enter = press(Qt::Key_Return), * escape = press(Qt::Key_Escape);
+      fprintf(stdout, "[searchpage] enter: %s escape: %s text=<%s>\n", enter, escape, box->text().toUtf8().constData()); fflush(stdout);
+    });
+    showPreferences();
+  };
   uiCmd["xfersettings"] = [&](const QStringList &) { engine::TransferSettings x = presets::store().standard; if (showTransferSettingsDialog(&window, x)) setDefaultTransferSettings(x); };
   // preset|<name> : chosen in the toolbar's list ("Default", names without '&')
   uiCmd["preset"] = [&](const QStringList & a) {
@@ -4773,6 +4485,47 @@ int main(int argc, char ** argv)
     EditorWindow * e = lastEditor();
     fprintf(stdout, "[editor] reloaded=%d\n", (e && e->reload()) ? 1 : 0); fflush(stdout);
   };
+  uiCmd["editlook"] = [&](const QStringList &) { EditorWindow * e = lastEditor(); fprintf(stdout, "[editlook] %s\n", e ? e->look().toUtf8().constData() : "no editor"); fflush(stdout); };
+  // dblclick|<side>|<name> : with the mouse     queueview : is the queue list shown?
+  uiCmd["dblclick"] = [&](const QStringList & a) {
+    FilePanel * p = side(a.value(0)); QTableView * v = p->view();
+    for (int r = 0; r < v->model()->rowCount(); ++r)
+    {
+      const QModelIndex ix = v->model()->index(r, 0);
+      if (ix.data().toString() != a.value(1)) continue;
+      v->scrollTo(ix); const QPointF at = v->visualRect(ix).center();
+      for (QEvent::Type t : { QEvent::MouseButtonPress, QEvent::MouseButtonRelease, QEvent::MouseButtonDblClick, QEvent::MouseButtonRelease })
+      { QMouseEvent e(t, at, v->viewport()->mapToGlobal(at), Qt::LeftButton, t == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier); QApplication::sendEvent(v->viewport(), &e); }
+      return;
+    }
+    fprintf(stdout, "[dblclick] no %s\n", a.value(1).toUtf8().constData()); fflush(stdout);
+  };
+  uiCmd["queueview"] = [&](const QStringList &) { fprintf(stdout, "[queueview] %s rows=%d\n", queueDock->isHidden() ? "hidden" : "shown", queueModel->rowCount()); fflush(stdout); };
+  // colors|<side> : the entries with a color of their own, and how well it can be read on what is behind it
+  uiCmd["colors"] = [&](const QStringList & a) {
+    const QTableView * v = side(a.value(0))->view(); QStringList out; double least = 99;
+    const int base = int(v->palette().color(QPalette::Base).rgb() & 0xFFFFFF);
+    for (int r = 0; r < v->model()->rowCount(); ++r)
+      if (const QVariant f = v->model()->index(r, 0).data(Qt::ForegroundRole); f.isValid() && f.value<QBrush>().color().alpha() == 255)
+      {
+        const QColor c = f.value<QBrush>().color(); least = qMin(least, panellogic::contrast(int(c.rgb() & 0xFFFFFF), base));
+        out << v->model()->index(r, 0).data().toString() + "=" + c.name();
+      }
+    fprintf(stdout, "[colors] %s | least contrast %.1f\n", out.join(" ").toUtf8().constData(), out.isEmpty() ? 0.0 : least); fflush(stdout);
+  };
+  // look : theme, panel font and row height as they are drawn; "mixed": widgets whose text cannot be read on their background
+  uiCmd["look"] = [&](const QStringList &) {
+    QApplication::processEvents();
+    const QPalette p = window.palette(); const QTableView * v = right->view();
+    QStringList mixed; const bool dark = p.color(QPalette::Window).lightness() < 128;
+    for (QWidget * w : window.findChildren<QWidget *>())
+      if ((w->palette().color(QPalette::Window).lightness() < 128) != dark || (w->palette().color(QPalette::Base).lightness() < 128) != dark || (w->palette().color(QPalette::WindowText).lightness() < 128) == dark)
+        mixed << QString(w->metaObject()->className()) + ":" + w->objectName();
+    mixed.removeDuplicates();
+    fprintf(stdout, "[look] mixed=<%s>\n", mixed.join(",").toUtf8().constData());
+    fprintf(stdout, "[look] window=%s text=%s font=%s %d row=%d\n", p.color(QPalette::Window).lightness() < 128 ? "dark" : "light", p.color(QPalette::WindowText).lightness() < 128 ? "dark" : "light",
+            v->font().family().toUtf8().constData(), v->font().pointSize(), v->verticalHeader()->defaultSectionSize()); fflush(stdout);
+  };
   uiCmd["editshot"] = [&](const QStringList & a) { if (EditorWindow * e = lastEditor()) { e->showFindBar(true); QApplication::processEvents(); e->grab().save(a.value(0)); } };
   uiCmd["closewindow"] = [&](const QStringList &) { window.close(); QApplication::processEvents(); };   // as the window's close button / F10
   uiCmd["editclose"] = [&](const QStringList &) { if (EditorWindow * e = lastEditor()) { e->close(); QApplication::processEvents(); } };
@@ -4895,9 +4648,7 @@ int main(int argc, char ** argv)
     QWidget * f = window.focusWidget();
     fprintf(stdout, "[whichpanel] active=%s keyboard=%s\n", active == left ? "left" : "right", f == left->view() ? "left" : f == right->view() ? "right" : "none"); fflush(stdout); };
   uiCmd["dark"] = [&](const QStringList &) {            // the system's dark mode, for screenshots
-#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
-    app.styleHints()->setColorScheme(Qt::ColorScheme::Dark);
-#endif
+    theme::apply(UiOptions::ThemeDark);
   };
   // appactive|0 / 1 : another application is in front / FreeSCP is   desktop : what the Dock icon shows   dockshot|<file>
   uiCmd["appactive"] = [&](const QStringList & a) { testActive = a.value(0).toInt(); };

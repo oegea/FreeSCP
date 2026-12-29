@@ -11,6 +11,7 @@
 //           proxy=socks4|socks5|http|telnet|local:host:port[:user:pass]
 //           x.<key>=<value>   (an option of Advanced Site Settings: engine::eachSiteOption)
 //           answers=a|b|c   (queue of answers for authentication prompts; unset = no prompt callback)
+//           log=<file> loglevel= logsensitive= logappend= logmax= logkeep= logxml=   (Preferences > Logging)
 //           reopen=<ms>     (Preferences > Endurance: keep reconnecting for; default unlimited)
 // Commands: see the dispatch table in main().
 // Exit code: 0 = every command succeeded, 1 = connect failed, 2 = a command failed, 3 = usage.
@@ -98,6 +99,15 @@ int main(int argc, char ** argv)
     if (kv.first.compare(0, 2, "x.") == 0 && !engine::setSiteOption(o, kv.first.substr(2), kv.second)) { std::fprintf(stderr, "no site option %s\n", kv.first.c_str()); return 3; }
   o.s3Token = opt["s3token"];                                           // s3token=<session token>
   if (opt.count("forward")) o.agentForward = (opt["forward"] != "0");  // forward=1: agent forwarding
+  if (opt.count("log") || opt.count("logxml"))       // log=<file> loglevel=-1..2 logsensitive=1 logappend=0 logmax=<bytes> logkeep=<n> logxml=<file>
+  {
+    engine::LogSettings l;
+    l.enabled = opt.count("log") != 0; l.file = opt["log"]; l.level = std::atoi(opt["loglevel"].c_str()); l.sensitive = opt["logsensitive"] == "1";
+    l.append = opt["logappend"] != "0"; l.maxSize = std::atoll(opt["logmax"].c_str()); l.maxCount = std::atoi(opt["logkeep"].c_str());
+    l.xml = opt.count("logxml") != 0; l.xmlFile = opt["logxml"];
+    engine::setLoggingFailedCallback([](const std::string & why) { std::printf("LOGFAILED %s\n", why.c_str()); });
+    engine::setLogging(l);
+  }
   if (opt.count("agent")) o.useAgent = (opt["agent"] != "0");          // agent=0: do not use the ssh-agent
   if (opt.count("agentsock")) engine::setAgentSocket(opt["agentsock"]);   // instead of $SSH_AUTH_SOCK
   if (opt.count("tunnel"))

@@ -48,13 +48,13 @@ brought in line (see ../history/status-log-2026.md).
 ## Commands of WinSCP that are missing (compared with NonVisual.dfm, 2026-12-29)
 Of its 300 commands 154 have the same caption here; most of the others are one command repeated for each panel.
 - ⬜ **Security**: file encryption (the engine encrypts files on SFTP servers), Install Public Key into Server, Change Password.
-- 🟡 **Finding and marking**: same extension, Restore Selection, file mask editor and the search by typing are done. Not there: file colors by mask.
+- ✅ **Finding and marking**: same extension, Restore Selection, file mask editor and the search by typing are done. File colors by mask, too.
 - 🟡 **Everyday**: Edit With, Edit Link, Generate URL / Code, files on the clipboard, Path from Other Panel, Explore Directory, Clear Caches are done.
   Not there: the command line below the panels; remote files pasted in other applications on Linux (drag them); pasting from one server to
   another; *Generate Code...* of a transfer, and code for batch files, PowerShell and .NET (they need Windows). *Transfer Files in Clipboard* is an
   empty command in WinSCP, too. *Clear Caches* is gray as long as directories are always read again.
 - ✅ **Queue**: Once Empty, Show / Hide when Empty / Hide, file list of an item.
-- 🟡 **Panels**: sort menu and columns are done. Not there: file sizes in bytes or short, a tab with two local panels.
+- 🟡 **Panels**: sort menu and columns are done. Not there: a tab with two local panels.
 - ⬜ **Synchronize**: moved files found and moved on the server instead of uploaded again.
 - 🟡 Location profiles are done (without keyboard shortcuts of their own). Not there: extensions (`.WinSCPextension`).
 
@@ -84,8 +84,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - 🟡 **Advanced Site Settings**: still missing are the pages Encryption, TLS/SSL, WebDAV and Bugs (SSH); keyboard-interactive options,
   certificate, "Bypass authentication"; single-DES; local tunnel port; VMS options; FTP proxy types. Left out on purpose: GSSAPI (not in the
   port), PuTTY terminal settings.
-- ⬜ **Preferences**: search box; interface, window, languages, file colors, internal editor, drag & drop, network, logging, integration,
-  storage; more confirmations, "beep when work finishes", double-click operation, panel font, size format, queue options.
+- 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Not there: window, languages, drag & drop, network, integration,
+  storage. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
   directories. Not there: *Generate Code...*, the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
 - ⬜ **Synchronize**: selected files only, move detection, commands and size calculation in the checklist.
@@ -115,15 +115,15 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ✅ Custom commands (2026-12-28): remote and local, WinSCP's patterns and default list, prompts, results,
   Enter... / Last, keyboard shortcuts, Preferences > Commands. Not there: extensions (`.WinSCPextension`),
   the custom commands toolbar, stopping a remote command while it runs.
-- 🟡 Internal editor: encodings detected (UTF-8 / BOM / UTF-16 / ISO-8859-1), not selectable; no
-  "save in another encoding", no colour / font options.
+- 🟡 Internal editor: encodings detected (UTF-8 / BOM / UTF-16 / ISO-8859-1), only the default one is selectable; no
+  "save in another encoding".
 - ✅ Editor list (0.6.0): Preferences > Editors as in WinSCP - internal editor, an external editor's
   command (`!.!`, a macOS `.app` opened with `open -a`) or the associated application, chosen by
   file mask; F4 uses the first match, a remote file is uploaded on every save; Edit With. Not done: text-only editors, the external editor options (text mode, separate process).
 - 🟡 Compare Files: read-only side-by-side view done; no merge / external diff tool hook (WinSCP does this through extensions).
 
 ## UI / polish
-- ⬜ **Dark theme** (option) + font/color config.
+- ✅ Theme (automatic, light, dark), fonts of the panels and the editor (2026-12-29).
 - 🟡 Toolbars: WinSCP's arrangement, own icons; not configurable, no bookmark bar.
 - 🟡 Free space: in Server and Protocol Information (SFTP, WebDAV); not in the status bar.
 - ⬜ Full Preferences (WinSCP has ~15 pages: Storage, Logging, Integration, Editors list, presets…).

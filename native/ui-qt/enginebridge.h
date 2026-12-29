@@ -36,6 +36,7 @@ struct DirEntry
   std::string groupName;  // remote: group alone
   bool isLink = false;    // a symbolic link (local or remote)
   std::string linkTarget; // where it points, when known
+  bool inaccessible = false;   // a remote directory whose permissions do not let the user in
 };
 
 // Engine version/banner (proves winscpcore is linked and callable).
@@ -59,6 +60,7 @@ std::string parentDir(const std::string & utf8Path);
 std::string joinPath(const std::string & dir, const std::string & name);
 std::string formatSize(std::int64_t bytes);        // "28.0 KB"
 std::string formatPanelSize(std::int64_t bytes);   // "29 KB": the Size column of a panel
+void setPanelSizeFormat(int format);               // ... or 0 = bytes "28,672", 2 = short "28.0 KB" (1 = kilobytes, the default)
 
 // Copy a local file (real file operation via the platform layer). Returns true on success.
 bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8);
@@ -454,6 +456,9 @@ bool composeFileMask(const FileMaskParts & parts, std::string & mask, std::strin
 // Returns false (and everything matching) for an invalid mask.
 bool matchFileMask(const std::string & mask, const std::vector<DirEntry> & entries, std::vector<bool> & matches,
                    std::string * error = nullptr);
+// WinSCP's file colors: for each entry of `dir` the first of these masks that matches it, -1 = none. Masks with a path are for the files
+// of that directory, "name/" for directories. What cannot be understood matches nothing.
+std::vector<int> firstMatchingMasks(const std::vector<std::string> & masks, const std::string & dir, const std::vector<DirEntry> & entries);
 
 // What the transfer settings left out (file mask, newer files only, hidden files, empty directories) of a file or
 // directory: the file itself, or something in it as far as that is known - of a moved directory always, as it then stays.
@@ -642,6 +647,26 @@ bool localCalculateSize(const std::string & path, SizeResult & result,
 void disconnectSftp();   // closes + removes the active session (tab)
 
 //--- session tabs (multiple concurrent connections) ---
+//--- logging (WinSCP's Preferences > Logging) ---
+struct LogSettings
+{
+  bool enabled = false;
+  int level = 0;                   // -1 reduced, 0 normal, 1 debug 1, 2 debug 2
+  std::string file;                // with WinSCP's patterns (!S !Y !M !D !T !P !@ !!), "~/" and %VARIABLE%; relative: in logDirectory()
+  bool append = true;              // false: a session begins with an empty file
+  bool sensitive = false;          // passwords, passphrases, key files
+  std::int64_t maxSize = 0;        // bytes, then the file becomes <name>.1 and so on (0 = no limit)
+  int maxCount = 0;                // how many of these are kept (0 = all)
+  bool xml = false;                // what is changed on the servers (not by transfers in the queue, as in WinSCP)
+  std::string xmlFile;
+};
+std::string logDirectory();
+std::string defaultLogFile(bool xml);
+// Also for the sessions that are open. False: the engine is busy, nothing has been done; try again.
+bool setLogging(const LogSettings & settings);
+// A log cannot be written: the engine has turned it off and goes on. Called on any thread.
+void setLoggingFailedCallback(const std::function<void(const std::string & message)> & cb);
+
 //--- endurance (WinSCP's Preferences > Endurance) and session upkeep ---
 struct Endurance
 {

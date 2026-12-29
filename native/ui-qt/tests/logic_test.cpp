@@ -302,7 +302,23 @@ static void testEditorLogic()
       if (std::string(t).find('\n') != std::string::npos) assert(detect(file).eol == e);
     }
   assert(std::string(encodingName(Encoding::Latin1)) == "ISO-8859-1" && std::string(eolName(Eol::CrLf)) == "CR/LF");
+  // the default encoding: only for what does not tell
+  assert(detect("abc\n", Encoding::Latin1).encoding == Encoding::Latin1 && detect("", Encoding::Latin1).encoding == Encoding::Latin1);
+  assert(detect("ma\xC3\xB1", Encoding::Latin1).encoding == Encoding::Utf8 && detect("ma\xF1", Encoding::Utf8).encoding == Encoding::Latin1);
+  assert(detect("\xEF\xBB\xBF" "abc", Encoding::Latin1).encoding == Encoding::Utf8Bom);
   std::printf("editor logic: ok\n");
+  // file colors: what can be read stays as it is, anything else can be read afterwards - on light, dark and colored backgrounds
+  {
+    using namespace panellogic;
+    assert(contrast(0x000000, 0xFFFFFF) > 20.9 && contrast(0x123456, 0x123456) == 1.0);
+    assert(readableOn(0x1060D0, 0xFFFFFF, 4.5) == 0x1060D0 && readableOn(0x000000, 0x1E1E1E, 4.5) != 0x000000);
+    for (int background : { 0xFFFFFF, 0x1E1E1E, 0x000000, 0xFFF3A6, 0x808080, 0xB5D6FF })
+      for (int color = 0; color <= 0xFFFFFF; color += 0x0F0D0B)
+      {
+        assert(contrast(readableOn(color, background, 4.5), background) >= 4.5);
+        assert(contrast(dimmedOn(color, background), background) >= 3.0);
+      }
+  }
 }
 
 // The words bash makes of `cmd` (the first one, "ssh", replaced by a printer): what ssh would get.
