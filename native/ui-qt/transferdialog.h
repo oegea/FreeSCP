@@ -46,6 +46,9 @@ int indexOf(const Store & s, const QString & name);        // -1: "Default", or 
 // A preset as it is used. How transfers are resumed is no part of the presets (WinSCP: Preferences > Endurance).
 engine::TransferSettings settingsOf(const Store & s, const QString & name);
 
+// Before anything else reads the settings: only the first QSettings object is told that the file is damaged (INI, Linux), the
+// later ones get what could be read of it - half a set, for example text mode for every file.
+void noteSettingsFile();
 // Reads the settings file. What cannot be understood (damaged, or written by a newer version) is not used, not even
 // partly - text mode where it was not meant ruins files: the defaults apply, and `problems` says it to the user.
 Store load(QStringList * problems);
