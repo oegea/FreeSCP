@@ -3365,13 +3365,10 @@ PY
    run port=9101 proto=s3 x.s3Env=1 -- "put|$L/a.txt|/testbucket" "ls|/testbucket" parallel "qget|a.txt|$L/empty" qwait "rm|a.txt"; echo "$RC" > "$L/rc")
   chk "a real server with them: upload, parallel connection, queue" "[ \$(cat $L/rc) = 0 ] && has 'PARALLEL supported=1' && cmp -s $L/a.txt $L/empty/a.txt"; rm -f "$L/empty/a.txt"
   # temporary credentials of the real server (AWS's AssumeRole, as MinIO answers it): worth nothing without their token
-  STS="$(curl -s -m 20 --aws-sigv4 aws:amz:us-east-1:sts --user minioadmin:minioadmin123 -d 'Action=AssumeRole&Version=2011-06-15&DurationSeconds=3600' http://127.0.0.1:9101/)"
-  sts() { printf '%s' "$STS" | tr -d '\n' | sed -n "s/.*<$1>\([^<]*\)<.*/\1/p"; }
-  if [ -n "$(sts SessionToken)" ]; then
-    TS="port=9101 proto=s3 user=$(sts AccessKeyId) pass=$(sts SecretAccessKey)"
-    run $TS "s3token=$(sts SessionToken)" -- "ls|/testbucket" parallel;    chk "temporary credentials with their session token: the real server accepts them" "[ $RC -eq 0 ] && has 'PARALLEL supported=1'"
-    run $TS -- "ls|/testbucket";                                          chk "without the token it does not" "[ $RC -ne 0 ]"
-  else skip "temporary credentials: this server gave none"; fi
+  read -r TAK TSK TTOK <<< "$(python3 "$(dirname "$0")/e2e/ststoken.py" 9101 minioadmin minioadmin123 2>&1 | tail -1)"
+  TS="port=9101 proto=s3 user=$TAK pass=$TSK"
+  run $TS "s3token=$TTOK" -- "ls|/testbucket" parallel; chk "temporary credentials with their session token: the real server accepts them" "[ -n '$TTOK' ] && [ $RC -eq 0 ] && has 'PARALLEL supported=1'"
+  run $TS -- "ls|/testbucket";                          chk "without the token it does not" "[ -n '$TTOK' ] && [ $RC -ne 0 ]"
   gui WINSCP_UITEST="savesite|z0|127.0.0.1:2189:KEY1:SECRET1||||||s3;siteopts|z0"; chk "S3 sites of before: as they were" "ghas '^\[siteopts\] z0 ok=1 \$'"
   advset z1 z0 "advanced.s3Region=eu-west-3;advanced.s3UrlStyle=1;advanced.s3RequesterPays=1;advanced.s3Token=TOK EN\n9"
   chk "the page stores them (a token without the blanks that come with copying)" "ghas 'z1 ok=1 s3Token=TOKEN9 s3Region=eu-west-3 s3RequesterPays=true\$'"
