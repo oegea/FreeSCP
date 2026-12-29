@@ -880,7 +880,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     engine::ConnectOptions o = getForm();
     const QString from = currentSiteName();
     QString name = !from.isEmpty() ? from
-      : u8(sitelogic::join(s8(currentFolder()), s8((u8(o.user) + "@" + u8(o.host)).replace('/', '_'))));
+      : u8(sitelogic::join(s8(currentFolder()), s8(QString(u8(o.user) + "@" + u8(o.host)).replace('/', '_'))));
     if (!askSiteName(&dlg, from, name, nullptr)) return;
     if (!saveSite(name, o, from)) { refused("Save session", "The site was not saved: its password could not be stored (master password / keychain)."); return; }
     editing = false;
