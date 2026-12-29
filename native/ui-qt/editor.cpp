@@ -299,7 +299,7 @@ void EditorWindow::fillEncodings()
     connect(a, &QAction::triggered, this, [this, e] { changeEncoding(e); });
   };
   // WinSCP's two: the system's (here ISO-8859-1), UTF-8. What a file of another kind is, is shown.
-  add(Encoding::Latin1, T("Default system encoding")); add(Encoding::Utf8, "UTF-8 encoding");
+  add(Encoding::Latin1, T("Default system encoding")); add(Encoding::Utf8, T("UTF-8 encoding"));
   if (FKind.encoding == Encoding::Utf16LE || FKind.encoding == Encoding::Utf16BE) add(FKind.encoding, "");
 }
 

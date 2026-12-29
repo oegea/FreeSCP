@@ -3,12 +3,15 @@
 //---------------------------------------------------------------------------
 #include "translate.h"
 
+#include <QCoreApplication>
 #include <QFile>
 #include <QHash>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
 #include <QRegularExpression>
+#include <QSet>
+#include <QTranslator>
 #include <unordered_map>
 
 // rtlcompat: LoadStr() asks here first. Set once, before the engine's threads exist; read only afterwards.
@@ -29,7 +32,7 @@ const Language kLanguages[] = {
 };
 
 QString g_code = "EN";
-QHash<QString, QString> g_ui;
+QHash<QString, QString> g_ui, g_loose;          // g_loose: by loose()
 std::unordered_map<int, std::u16string> g_engine;
 
 const wchar_t * engineText(int id)
@@ -38,16 +41,50 @@ const wchar_t * engineText(int id)
   return i == g_engine.end() ? nullptr : reinterpret_cast<const wchar_t *>(i->second.c_str());      // wchar_t has 2 bytes here
 }
 
+// Capitals do not matter, but for the first: "file" in a sentence is not "File" alone
+QString loose(const QString & key) { return key.left(1) + key.mid(1).toLower(); }
+
 void load(const QString & path)
 {
   QFile f(path);
   if (!f.open(QIODevice::ReadOnly)) return;
   const QJsonObject all = QJsonDocument::fromJson(f.readAll()).object(), ui = all["ui"].toObject(), en = all["engine"].toObject();
-  for (auto i = ui.begin(); i != ui.end(); ++i) if (!i.value().toString().isEmpty()) g_ui.insert(i.key(), i.value().toString());
+  for (auto i = ui.begin(); i != ui.end(); ++i) if (!i.value().toString().isEmpty()) { g_ui.insert(i.key(), i.value().toString()); g_loose.insert(loose(i.key()), i.value().toString()); }
   for (auto i = en.begin(); i != en.end(); ++i) if (!i.value().toString().isEmpty()) g_engine[i.key().toInt()] = i.value().toString().toStdU16String();
 }
 
 const QRegularExpression & tail() { static const QRegularExpression r(QStringLiteral("(\\s*(\\.\\.\\.|\\x{2026}|:))+$")); return r; }
+
+// Texts of Qt itself that can be seen here. Nothing else of Qt is asked for in the tables: its names for things might be ours for others.
+const char * const kQtTexts[] = {
+  // buttons of message boxes and dialogs
+  TN("OK"), TN("Cancel"), TN("&Yes"), TN("&No"), TN("Yes to &All"), TN("N&o to All"), TN("Save"), TN("&Save"), TN("Save All"), TN("Open"), TN("&Open"), TN("Close"), TN("&Close"),
+  TN("Apply"), TN("Reset"), TN("Help"), TN("Discard"), TN("Don't Save"), TN("Abort"), TN("Retry"), TN("Ignore"), TN("Restore Defaults"),
+  // the menu of an edit box, a spin box
+  TN("&Undo"), TN("&Redo"), TN("Cu&t"), TN("&Copy"), TN("&Paste"), TN("Delete"), TN("Select All"), TN("&Select All"), TN("Copy &Link Location"), TN("&Step up"), TN("Step &down"),
+  // macOS's application menu
+  TN("Services"), TN("Hide %1"), TN("Hide Others"), TN("Show All"), TN("Preferences\xE2\x80\xA6"), TN("Settings\xE2\x80\xA6"), TN("Quit %1"), TN("About %1"),
+  // choosing colors and files, where the system has no dialog for it
+  TN("Select Color"), TN("&Basic colors"), TN("&Custom colors"), TN("&Add to Custom Colors"), TN("&Pick Screen Color"), TN("Hu&e:"), TN("&Sat:"), TN("&Val:"), TN("&Red:"), TN("&Green:"), TN("Bl&ue:"), TN("&HTML:"),
+  TN("Look in:"), TN("&Choose"), TN("File &name:"), TN("Files of type:"), TN("&Directory:"), TN("Directory:"), TN("Back"), TN("Forward"), TN("Parent Directory"), TN("List View"), TN("Detail View"), TN("Create New Folder"),
+  TN("&New Folder"), TN("New Folder"), TN("&Rename"), TN("&Delete"), TN("Show &hidden files"), TN("All Files (*)"), TN("Name"), TN("Size"), TN("Type"), TN("Kind"), TN("Date Modified"),
+  TN("%1 already exists.\nDo you want to replace it?"),
+};
+
+class QtTexts : public QTranslator
+{
+public:
+  using QTranslator::QTranslator;
+  QString translate(const char *, const char * source, const char *, int) const override
+  {
+    static const QSet<QString> ours = [] { QSet<QString> r; for (const char * t : kQtTexts) r << QString::fromUtf8(t); return r; }();
+    const QString english = QString::fromUtf8(source);
+    if (!ours.contains(english)) return QString();              // null: Qt's own text
+    const QString t = ::translate::text(english);
+    return t == english ? QString() : t;
+  }
+  bool isEmpty() const override { return false; }
+};
 
 } // namespace
 
@@ -66,8 +103,9 @@ QString text(const QString & english)
   if (const auto exact = g_ui.constFind(english); exact != g_ui.constEnd()) { if (key(english) == english && !exact->contains('&') && !tail().match(*exact).hasMatch()) return *exact; }
   const int tab = english.indexOf('\t');
   const QString words = tab < 0 ? english : english.left(tab), shortcut = tab < 0 ? QString() : english.mid(tab);
-  const auto found = g_ui.constFind(key(words));
-  if (found == g_ui.constEnd()) return english;
+  const QString k = key(words);
+  auto found = g_ui.constFind(k);
+  if (found == g_ui.constEnd()) { found = g_loose.constFind(loose(k)); if (found == g_loose.constEnd()) return english; }
   QString t = *found;
   const auto had = tail().match(t);
   if (had.hasMatch()) t.truncate(had.capturedStart());
@@ -75,6 +113,11 @@ QString text(const QString & english)
   if (wants.hasMatch()) t += wants.captured();
   // a mnemonic only where the English text has one: elsewhere '&' would be shown
   const bool mnemonic = QString(words).remove("&&").contains('&');
+  if (mnemonic && !QString(t).remove("&&").contains('&'))          // WinSCP lets Delphi choose one; which it is in the end: mnemonics.h
+  {
+    qsizetype i = 0; while (i < t.size() && !t[i].isLetter()) ++i;
+    if (i < t.size() && t[i].script() < QChar::Script_Hangul) t.insert(i, '&');
+  }
   if (!mnemonic) t.replace("&&", QChar(0)).remove('&').replace(QChar(0), words.contains("&&") ? "&&" : "&");
   return t + shortcut;
 }
@@ -112,12 +155,22 @@ QString choose(const QStringList & locales)
   return "EN";
 }
 
+QString automatic()
+{
+  const QString test = qEnvironmentVariable("FREESCP_TEST_LOCALES");
+  return choose(test.isEmpty() ? QLocale::system().uiLanguages() : test.split(','));
+}
+
+void installForQt() { if (g_code != "EN") QCoreApplication::installTranslator(new QtTexts(QCoreApplication::instance())); }
+
+QString name(const QString & code) { for (const Language & k : kLanguages) if (code == k.code) return QString::fromUtf8(k.name); return code; }
+
 void setup(const QString & setting)
 {
-  g_ui.clear(); g_engine.clear(); g_code = "EN"; winscp_translate_resstr = nullptr;
+  g_ui.clear(); g_loose.clear(); g_engine.clear(); g_code = "EN"; winscp_translate_resstr = nullptr;
   QString code;
   for (const Language & k : kLanguages) if (setting == k.code) code = k.code;
-  if (code.isEmpty()) code = choose(QLocale::system().uiLanguages());
+  if (code.isEmpty()) code = automatic();
   if (code == "EN") return;
   load(":/i18n/" + code + ".json"); load(":/i18n/own_" + code + ".json");
   if (g_ui.isEmpty()) return;

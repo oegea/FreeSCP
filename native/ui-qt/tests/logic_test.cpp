@@ -637,20 +637,21 @@ int main()
   // queuerun: the Dock icon and the notification
   {
     QueueRun r;
-    assert(r.percent() == 0 && r.unfinished() == 0 && r.summary().empty());
+    const auto english = [](const std::string & text, int n) { return std::string(text).replace(text.find("%1"), 2, std::to_string(n)); };
+    assert(r.percent() == 0 && r.unfinished() == 0 && r.summary(english).empty());
     r.add(1, true); r.add(2, true); r.add(-1, false);
     r.progress(1, 50); r.progress(2, 400); r.progress(9, 10); r.state(9, QueueRun::Done);
     assert(r.unfinished() == 3 && r.percent() == 50);
     r.state(1, QueueRun::Done); r.state(-1, QueueRun::Failed); r.state(2, QueueRun::Cancelled);
-    assert(r.unfinished() == 0 && r.percent() == 100 && r.summary() == "1 item transferred.");       // what an editor saves is not counted
+    assert(r.unfinished() == 0 && r.percent() == 100 && r.summary(english) == "1 item transferred.");       // what an editor saves is not counted
     r.state(2, QueueRun::Failed);
-    assert(r.summary() == "1 item transferred, 1 failed.");
+    assert(r.summary(english) == "1 item transferred, 1 failed.");
     r.state(1, QueueRun::Failed);
-    assert(r.summary() == "0 items transferred, 2 failed.");
+    assert(r.summary(english) == "0 items transferred, 2 failed.");
     r.state(1, QueueRun::Skipped); r.state(2, QueueRun::Done);          // left out by the transfer settings: ended, too
-    assert(r.unfinished() == 0 && r.summary() == "1 item transferred, 1 skipped.");
+    assert(r.unfinished() == 0 && r.summary(english) == "1 item transferred, 1 skipped.");
     r.state(1, QueueRun::Cancelled); r.state(2, QueueRun::Cancelled);
-    assert(r.summary().empty());
+    assert(r.summary(english).empty());
   }
 
   // urllogic: session URLs from outside

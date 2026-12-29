@@ -76,7 +76,7 @@ public:
     FUploadBox = new QGroupBox(T("Upload options")); auto * upLay = new QGridLayout(FUploadBox); middle->addWidget(FUploadBox, 1);
     FSetRights = check(T("Set pe&rmissions:"), "setRights");
     FRights = new QLineEdit; FRights->setObjectName("rights"); FRights->setMaximumWidth(70); FRights->setMaxLength(4);
-    FRights->setToolTip("Octal, e.g. 644.");
+    FRights->setToolTip(T("Octal, e.g. 644."));
     FAddX = check(T("Add &X to directories"), "addX");
     FIgnorePerm = check(T("Ign&ore permission errors"), "ignorePermErrors");
     FBom = check(T("Remo&ve BOM and EOF marks"), "removeBom");

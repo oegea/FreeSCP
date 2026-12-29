@@ -143,6 +143,7 @@
 #include "urllogic.h"
 #include "editor.h"
 #include "secrets.h"
+#include "mnemonics.h"
 
 #ifndef FREESCP_VERSION
 #define FREESCP_VERSION "dev"
@@ -180,6 +181,14 @@ int main(int argc, char ** argv)
   const QString startUrl = u8(urllogic::fromArguments(arguments));
   if (!startUrl.isEmpty() && urllogic::problem(s8(startUrl)).empty() && sessionurl::handOver(startUrl)) return 0;
   presets::noteSettingsFile();                // before anything else reads the settings
+  // The language (Preferences > Environment > Languages), before the first text. Scripted runs: English, whatever this computer or the
+  // user's settings say. FREESCP_LANG=<code> is for them: that one; "setting": as without a script.
+  {
+    const QString wanted = qEnvironmentVariable("FREESCP_LANG");
+    translate::setup(!wanted.isEmpty() && wanted != "setting" ? wanted : uiScripted() && wanted.isEmpty() ? QString("EN") : QSettings().value("interface/language").toString());
+    translate::installForQt(); mnemonics::install();
+    engine::setTranslator([](const std::string & english) { return s8(translate::text(u8(english))); });
+  }
   app.setApplicationVersion(FREESCP_VERSION);
   app.setApplicationDisplayName("FreeSCP");   // stable app-menu name (avoids LaunchServices "FreeSCP 2")
 #ifndef Q_OS_MACOS
@@ -592,7 +601,7 @@ int main(int argc, char ** argv)
     show(0, 100);
     if (!empty.isValid()) empty.start();
     if (empty.elapsed() < 1000) return;                  // files dropped one after the other
-    const QString text = u8(queueRun.summary());
+    const QString text = u8(queueRun.summary([](const char * english, int n) { return s8(T(english, n)); }));
     if (!text.isEmpty()) operationComplete(running.elapsed() - empty.elapsed());
     queueRun.items.clear(); running.invalidate(); empty.invalidate();
     const bool looking = testActive >= 0 ? testActive == 1 : uiScripted() || QGuiApplication::applicationState() == Qt::ApplicationActive;
@@ -3047,7 +3056,7 @@ int main(int argc, char ** argv)
     const bool mac = false;
 #endif
     std::string program, err; std::vector<std::string> args;
-    if (!exteditor::commandFor(e.command, s8(localPath), mac, program, args, &err)) { appMessage(&window, T("Edit"), u8(err)); return; }
+    if (!exteditor::commandFor(e.command, s8(localPath), mac, program, args, &err)) { appMessage(&window, T("Edit"), T(u8(err))); return; }
     QStringList qargs; for (const std::string & a : args) qargs << u8(a);
     if (uiScripted()) { fprintf(stderr, "[exteditor] external %s [%s]\n", program.c_str(), qargs.join("|").toUtf8().constData()); fflush(stderr); }
     if (!QProcess::startDetached(u8(program), qargs))
@@ -3486,7 +3495,7 @@ int main(int argc, char ** argv)
       std::string err;
       const bool ok = engine::runRemoteCommand(s8(command), list, scope, output, &err);
       log(QString("Custom command '%1': %2").arg(title, ok ? QString("done") : u8(err)));
-      window.statusBar()->showMessage(ok ? title + ": done" : title + ": failed");
+      window.statusBar()->showMessage(ok ? T("%1: done", title) : T("%1: failed", title));
       QStringList lines; for (const std::string & l : output) lines << u8(l);
       right->refresh();
       if (!lines.isEmpty())
@@ -3592,7 +3601,7 @@ int main(int argc, char ** argv)
     }
     else if (!remoteOperands) panel->refresh();
     if (ok && capture) QApplication::clipboard()->setText(output.endsWith('\n') ? output.chopped(1) : output);
-    if (ok) window.statusBar()->showMessage(title + ": done");
+    if (ok) window.statusBar()->showMessage(T("%1: done", title));
   };
   auto shortcutsInUse = [&]() {
     QStringList r;
@@ -3730,12 +3739,12 @@ int main(int argc, char ** argv)
       QMenu * mWith = menu.addMenu(T("Edit &With")); fillEditWith(mWith); mWith->setEnabled(panel->operandFiles().size() == 1);
       menu.addSeparator();
       add(panel->isRemote() ? "download" : (other->isRemote() ? "upload" : "copy"),
-          panel->isRemote() ? T("Download\xE2\x80\xA6") + K("F5", "Ctrl+T") : QString(other->isRemote() ? "Upload\xE2\x80\xA6\tF5" : "Copy\xE2\x80\xA6\tF5"), doCopy, any);
+          panel->isRemote() ? T("Download\xE2\x80\xA6") + K("F5", "Ctrl+T") : QString(other->isRemote() ? T("Upload\xE2\x80\xA6\tF5") : T("Copy\xE2\x80\xA6\tF5")), doCopy, any);
       if (panel->isRemote() || other->isRemote()) add("move", panel->isRemote() ? T("Download and Dele&te\xE2\x80\xA6") + K("F6", kMoveKey) : T("Upload and Dele&te\xE2\x80\xA6\tF6"), ctxMove, any);
       add("duplicate", T("Duplicate\xE2\x80\xA6") + K("Shift+F5", ""), [&]{ doCopyOrMoveWithin(false); }, any);
       add("move", T("Move To\xE2\x80\xA6") + K("Shift+F6", "Ctrl+Alt+M"), [&]{ doCopyOrMoveWithin(true); }, any);
       add("delete", T("Delete") + K("F8", "Del"), doDelete, any);
-      add("rename", "Rename\tF2", doRename, panel->operandItems().size() == 1);
+      add("rename", T("Rename\tF2"), doRename, panel->operandItems().size() == 1);
       menu.addSeparator();
       QMenu * mNew = menu.addMenu(appIcon("newfile"), T("New"));
       mNew->addAction(appIcon("newfile"), T("File\xE2\x80\xA6") + K("Shift+F4", "Ctrl+Shift+E"), ctxNewFile);
@@ -3973,8 +3982,8 @@ int main(int argc, char ** argv)
       go->addAction(appIcon("home"), T("&Home Directory") + K(kHomeKey, kHomeKey), on(pn, [&]{ if (active->onHome) active->onHome(); }))->setEnabled(!off);
       if (!explorer) go->addAction(T("Path fro&m Other Panel\tCtrl+."), on(pn, [&, pn]{ doOtherPath(pn); }))->setEnabled(local && !other->isRemote() && pn->path() != other->path());
       go->addSeparator();
-      auto * back = go->addAction(appIcon("back"), "&Back\tAlt+Left", on(pn, [&]{ active->goBack(); }));
-      auto * forward = go->addAction(appIcon("forward"), "&Forward\tAlt+Right", on(pn, [&]{ active->goForward(); }));
+      auto * back = go->addAction(appIcon("back"), T("&Back\tAlt+Left"), on(pn, [&]{ active->goBack(); }));
+      auto * forward = go->addAction(appIcon("forward"), T("&Forward\tAlt+Right"), on(pn, [&]{ active->goForward(); }));
       if (explorer) { back->setEnabled(pn->canGoBack()); forward->setEnabled(pn->canGoForward()); }
     };
     auto copyPanelPath = [&](FilePanel * pn) { QApplication::clipboard()->setText(pn->path()); window.statusBar()->showMessage(T("Copied %1", pn->path())); };
@@ -4015,7 +4024,7 @@ int main(int argc, char ** argv)
       auto * m = mb->addMenu(title);
       auto * go = m->addMenu(T("&Go To"));
       fillGoTo(go, pn); QObject::connect(go, &QMenu::aboutToShow, [go, pn, fillGoTo]{ fillGoTo(go, pn); });
-      m->addAction(appIcon("refresh"), "&Refresh\tCtrl+R", on(pn, [&]{ active->refresh(); }));
+      m->addAction(appIcon("refresh"), T("&Refresh\tCtrl+R"), on(pn, [&]{ active->refresh(); }));
       m->addAction(appIcon("bookmark"), T("&Add Path to Bookmarks\tCtrl+B"), on(pn, addBookmark));
       m->addAction(T("Copy &Path to Clipboard\tCtrl+%1", pn == left ? "[" : "]"), [&, pn, copyPanelPath]{ copyPanelPath(pn); });
       auto * bm = m->addMenu(T("Boo&kmarks"));
@@ -4025,7 +4034,7 @@ int main(int argc, char ** argv)
       fillSortMenu(sort, pn); QObject::connect(sort, &QMenu::aboutToShow, [sort, pn, fillSortMenu]{ fillSortMenu(sort, pn); });
       auto * cols = m->addMenu(T("&Columns"));
       fillColumnsMenu(cols, pn); QObject::connect(cols, &QMenu::aboutToShow, [cols, pn, fillColumnsMenu]{ fillColumnsMenu(cols, pn); });
-      auto * filter = m->addAction(appIcon("filter"), "&Filter\xE2\x80\xA6\tCtrl+Alt+I", on(pn, doFilter)); filter->setCheckable(true);
+      auto * filter = m->addAction(appIcon("filter"), T("&Filter\xE2\x80\xA6\tCtrl+Alt+I"), on(pn, doFilter)); filter->setCheckable(true);
       auto * tree = m->addAction(appIcon("tree"), T("&Tree"));
       tree->setCheckable(true);
       QObject::connect(tree, &QAction::triggered, [pn](bool v){ pn->setTreeVisible(v); });
@@ -4036,7 +4045,7 @@ int main(int argc, char ** argv)
       fillGoTo(m->addMenu(T("&Go To")), pn);
       m->addAction(appIcon("refresh"), T("&Refresh") + K("Ctrl+R", "F5"), on(pn, [&]{ active->refresh(); }));
       m->addAction(appIcon("bookmark"), T("&Add Path to Bookmarks\tCtrl+B"), on(pn, addBookmark));
-      m->addAction(appIcon("filter"), "&Filter\xE2\x80\xA6\tCtrl+Alt+I", on(pn, doFilter));
+      m->addAction(appIcon("filter"), T("&Filter\xE2\x80\xA6\tCtrl+Alt+I"), on(pn, doFilter));
       m->addAction(T("Copy &Path to Clipboard") + K(pn == left ? "Ctrl+[" : "Ctrl+]", "Ctrl+Shift+P"), [&, pn, copyPanelPath]{ copyPanelPath(pn); });
       m->addSeparator();
       QMenu * n = m->addMenu(appIcon("newfile"), T("&New"));
@@ -4067,21 +4076,21 @@ int main(int argc, char ** argv)
     auto filesMenu = [&] {
       auto * mFiles = mb->addMenu(T("&Files"));
       auto * mNew = mFiles->addMenu(appIcon("newfile"), T("&New"));
-      mNew->addAction(appIcon("newfile"), "&File\xE2\x80\xA6\tShift+F4", doNewFile);
-      mNew->addAction(appIcon("newdir"), "&Directory\xE2\x80\xA6\tF7", doMkdir);
-      mNew->addAction(appIcon("link"), "&Link\xE2\x80\xA6\tCtrl+Alt+F6", doNewLink);
+      mNew->addAction(appIcon("newfile"), T("&File\xE2\x80\xA6\tShift+F4"), doNewFile);
+      mNew->addAction(appIcon("newdir"), T("&Directory\xE2\x80\xA6\tF7"), doMkdir);
+      mNew->addAction(appIcon("link"), T("&Link\xE2\x80\xA6\tCtrl+Alt+F6"), doNewLink);
       mFiles->addSeparator();
-      mFiles->addAction(appIcon("open"), "&Open\tF3", doOpen);
-      mFiles->addAction(appIcon("edit"), "&Edit\tF4", doEdit);
+      mFiles->addAction(appIcon("open"), T("&Open\tF3"), doOpen);
+      mFiles->addAction(appIcon("edit"), T("&Edit\tF4"), doEdit);
       auto * mWith = mFiles->addMenu(T("Edit &With")); fillEditWith(mWith); QObject::connect(mWith, &QMenu::aboutToShow, [mWith, fillEditWith]{ fillEditWith(mWith); });
       auto * mEditLink = mFiles->addAction(appIcon("link"), T("Edit &Link\xE2\x80\xA6\tAlt+F6"), doEditLink);
       mFiles->addSeparator();
-      auto * mCopy = mFiles->addAction(appIcon("copy"), "&Copy\xE2\x80\xA6\tF5", doCopy);
-      auto * mMove = mFiles->addAction(appIcon("move"), "&Move\xE2\x80\xA6\tF6", doMove);
-      mFiles->addAction(appIcon("duplicate"), "Du&plicate\xE2\x80\xA6\tShift+F5", [&]{ doCopyOrMoveWithin(false); });
+      auto * mCopy = mFiles->addAction(appIcon("copy"), T("&Copy\xE2\x80\xA6\tF5"), doCopy);
+      auto * mMove = mFiles->addAction(appIcon("move"), T("&Move\xE2\x80\xA6\tF6"), doMove);
+      mFiles->addAction(appIcon("duplicate"), T("Du&plicate\xE2\x80\xA6\tShift+F5"), [&]{ doCopyOrMoveWithin(false); });
       mFiles->addAction(appIcon("move"), T("Mo&ve To\xE2\x80\xA6\tShift+F6"), [&]{ doCopyOrMoveWithin(true); });
-      mFiles->addAction(appIcon("delete"), "&Delete\tF8", doDelete);
-      mFiles->addAction(appIcon("rename"), "&Rename\tF2", doRename);
+      mFiles->addAction(appIcon("delete"), T("&Delete\tF8"), doDelete);
+      mFiles->addAction(appIcon("rename"), T("&Rename\tF2"), doRename);
       mFiles->addSeparator();
       auto * mToClip = mFiles->addAction(T("&Copy to Clipboard\tCtrl+C"), doCopyFiles);
       auto * mPaste = mFiles->addAction(T("&Paste from Clipboard\tCtrl+V"), doPaste);
@@ -4091,15 +4100,15 @@ int main(int argc, char ** argv)
       auto * mNames = mFiles->addMenu(T("&File Names")); fillFileNames(mNames); QObject::connect(mNames, &QMenu::aboutToShow, [mNames, fillFileNames]{ mNames->clear(); fillFileNames(mNames); });
       mFiles->addAction(appIcon("compare"), T("Compare F&iles\tCtrl+Shift+D"), [&]{ doCompareFiles(); });
       mFiles->addSeparator();
-      mFiles->addAction(appIcon("properties"), "&Properties\tF9", doProps);
+      mFiles->addAction(appIcon("properties"), T("&Properties\tF9"), doProps);
       mFiles->addAction(T("&Calculate Directory Sizes\tShift+Alt+Enter"), doCalcSizes);
       // what F5 and F6 are depends on the panels
       QObject::connect(mFiles, &QMenu::aboutToShow, [&, oneLink, mWith, mEditLink, mCopy, mMove, mNames, mToClip, mPaste] {
         FilePanel * other = (active == left) ? right : left;
         const bool any = !active->operandItems().isEmpty();
-        mCopy->setText(active->isRemote() ? "Down&load\xE2\x80\xA6\tF5" : other->isRemote() ? "Up&load\xE2\x80\xA6\tF5" : "&Copy\xE2\x80\xA6\tF5");
+        mCopy->setText(active->isRemote() ? T("Down&load\xE2\x80\xA6\tF5") : other->isRemote() ? T("Up&load\xE2\x80\xA6\tF5") : T("&Copy\xE2\x80\xA6\tF5"));
         mCopy->setIcon(appIcon(active->isRemote() ? "download" : other->isRemote() ? "upload" : "copy"));
-        mMove->setText(active->isRemote() ? T("Download and Dele&te\xE2\x80\xA6\tF6") : other->isRemote() ? T("Upload and Dele&te\xE2\x80\xA6\tF6") : "&Move\xE2\x80\xA6\tF6");
+        mMove->setText(active->isRemote() ? T("Download and Dele&te\xE2\x80\xA6\tF6") : other->isRemote() ? T("Upload and Dele&te\xE2\x80\xA6\tF6") : T("&Move\xE2\x80\xA6\tF6"));
         mWith->setEnabled(active->operandFiles().size() == 1);
         mEditLink->setEnabled(oneLink(active) != nullptr && (!active->isRemote() || (engine::engineFree() && engine::remoteCapable(engine::Capability::SymbolicLink))));
         mNames->setEnabled(any); mToClip->setEnabled(any);
@@ -4109,7 +4118,7 @@ int main(int argc, char ** argv)
     auto commandsMenu = [&] {
       auto * mCommands = mb->addMenu(T("&Commands"));
       mCommands->addAction(appIcon("compare"), T("&Compare Directories\tShift+F2"), doCompareDirs);
-      mCommands->addAction(appIcon("sync"), "&Synchronize\xE2\x80\xA6\tCtrl+S", doSync);
+      mCommands->addAction(appIcon("sync"), T("&Synchronize\xE2\x80\xA6\tCtrl+S"), doSync);
       mCommands->addAction(appIcon("upload"), T("&Keep Remote Directory up to Date\xE2\x80\xA6\tCtrl+U"), doKeepUpToDate);
       actSync->setText(T("Synchronize &Browsing")); actSync->setIconText(T("Sync browsing"));
       mCommands->addAction(actSync);
@@ -4122,7 +4131,7 @@ int main(int argc, char ** argv)
       auto * mCaches = mCommands->addAction(T("Clea&r Caches"), doClearCaches);
       QObject::connect(mCommands, &QMenu::aboutToShow, [mCaches]{ mCaches->setEnabled(engine::engineFree() && !engine::cachesEmpty()); });
       mCommands->addSeparator();
-      mCommands->addAction(appIcon("quit"), "&Quit\tF10", doQuit);
+      mCommands->addAction(appIcon("quit"), T("&Quit\tF10"), doQuit);
     };
     auto tabsMenu = [&] {
       auto * mTabs = mb->addMenu(T("&Tabs"));
@@ -4215,16 +4224,16 @@ int main(int argc, char ** argv)
       mNew->addAction(appIcon("link"), T("&Link\xE2\x80\xA6"), doNewLink);
       f->addSeparator();
       auto * open = f->addAction(appIcon("open"), T("&Open"), doOpen);
-      auto * edit = f->addAction(appIcon("edit"), "&Edit\tCtrl+E", doEdit);
+      auto * edit = f->addAction(appIcon("edit"), T("&Edit\tCtrl+E"), doEdit);
       auto * with = f->addMenu(T("Edit &With")); fillEditWith(with); QObject::connect(with, &QMenu::aboutToShow, [with, fillEditWith]{ fillEditWith(with); });
       auto * link = f->addAction(appIcon("link"), T("Edit L&ink\xE2\x80\xA6\tCtrl+Alt+L"), doEditLink);
       f->addSeparator();
-      auto * del = f->addAction(appIcon("delete"), "&Delete\tDel", doDelete);
-      auto * ren = f->addAction(appIcon("rename"), "&Rename\tF2", doRename);
-      auto * props = f->addAction(appIcon("properties"), "&Properties\tAlt+Enter", doProps);
+      auto * del = f->addAction(appIcon("delete"), T("&Delete\tDel"), doDelete);
+      auto * ren = f->addAction(appIcon("rename"), T("&Rename\tF2"), doRename);
+      auto * props = f->addAction(appIcon("properties"), T("&Properties\tAlt+Enter"), doProps);
       f->addAction(T("C&alculate Directory Sizes\tShift+Alt+Enter"), doCalcSizes);
       f->addSeparator();
-      auto * down = f->addAction(appIcon("download"), "Down&load\xE2\x80\xA6\tCtrl+T", doCopy);
+      auto * down = f->addAction(appIcon("download"), T("Down&load\xE2\x80\xA6\tCtrl+T"), doCopy);
       auto * move = f->addAction(appIcon("move"), T("Download and Dele&te\xE2\x80\xA6") + K("", kMoveKey), doMove);
       auto * dup = f->addAction(appIcon("duplicate"), T("D&uplicate\xE2\x80\xA6"), [&]{ doCopyOrMoveWithin(false); });
       auto * to = f->addAction(appIcon("move"), T("Mo&ve To\xE2\x80\xA6\tCtrl+Alt+M"), [&]{ doCopyOrMoveWithin(true); });
@@ -4254,7 +4263,7 @@ int main(int argc, char ** argv)
 
       auto * c = mb->addMenu(T("&Commands"));
       c->addAction(appIcon("upload"), T("&Keep Remote Directory up to Date\xE2\x80\xA6\tCtrl+U"), doKeepUpToDate);
-      c->addAction(appIcon("sync"), "&Synchronize\xE2\x80\xA6\tCtrl+S", doSync);
+      c->addAction(appIcon("sync"), T("&Synchronize\xE2\x80\xA6\tCtrl+S"), doSync);
       c->addAction(appIcon("find"), T("&Find Files\xE2\x80\xA6\tF3"), [&]{ doFind(QString()); });
       auto * queue = c->addMenu(appIcon("queue"), T("Q&ueue"));
       auto showQueueMenu = [queue, fillQueueCommands]{ queue->clear(); fillQueueCommands(*queue); };
@@ -4280,18 +4289,18 @@ int main(int argc, char ** argv)
       fillBars(); QObject::connect(mBars, &QMenu::aboutToShow, fillBars);
       v->addAction(actTabs); v->addAction(actStatusBar);
       queueMenu(v);
-      auto * tree = v->addAction(appIcon("tree"), "Tr&ee\tCtrl+Alt+T", [&]{ right->setTreeVisible(!right->treeVisible()); }); tree->setCheckable(true);
+      auto * tree = v->addAction(appIcon("tree"), T("Tr&ee\tCtrl+Alt+T"), [&]{ right->setTreeVisible(!right->treeVisible()); }); tree->setCheckable(true);
       v->addSeparator();
       auto * go = v->addMenu(T("&Go To")); fillGoTo(go, right); QObject::connect(go, &QMenu::aboutToShow, [&, go, fillGoTo]{ fillGoTo(go, right); });
-      auto * refresh = v->addAction(appIcon("refresh"), "&Refresh\tF5", [&]{ right->refresh(); });
+      auto * refresh = v->addAction(appIcon("refresh"), T("&Refresh\tF5"), [&]{ right->refresh(); });
       auto * sort = v->addMenu(T("&Sort")); fillSortMenu(sort, right); QObject::connect(sort, &QMenu::aboutToShow, [&, sort, fillSortMenu]{ fillSortMenu(sort, right); });
       auto * cols = v->addMenu(T("&Columns")); fillColumnsMenu(cols, right); QObject::connect(cols, &QMenu::aboutToShow, [&, cols, fillColumnsMenu]{ fillColumnsMenu(cols, right); });
-      auto * filter = v->addAction(appIcon("filter"), "&Filter\xE2\x80\xA6\tCtrl+Alt+I", doFilter); filter->setCheckable(true);
+      auto * filter = v->addAction(appIcon("filter"), T("&Filter\xE2\x80\xA6\tCtrl+Alt+I"), doFilter); filter->setCheckable(true);
       v->addAction(actHidden);
       v->addSeparator();
       logMenu(v);
       v->addSeparator();
-      actPrefs = v->addAction(appIcon("settings"), "&Preferences\xE2\x80\xA6\tCtrl+Alt+P", showPreferences);
+      actPrefs = v->addAction(appIcon("settings"), T("&Preferences\xE2\x80\xA6\tCtrl+Alt+P"), showPreferences);
       auto showView = [&, tree, refresh, filter] { tree->setChecked(right->treeVisible()); refresh->setEnabled(!right->isOff()); filter->setEnabled(!right->isOff()); filter->setChecked(!right->filter().isEmpty()); };
       showView(); QObject::connect(v, &QMenu::aboutToShow, showView);
       helpMenu();
@@ -4326,9 +4335,10 @@ int main(int argc, char ** argv)
   left->onCommand = panelCommand; right->onCommand = panelCommand;
 
   //--- function-key bar buttons ------------------------------------------
-  auto addFKey = [&](const QString & icon, const QString & text, const std::function<void()> & fn) {
+  auto addFKey = [&](const QString & icon, const QString & key, const char * text, const std::function<void()> & fn) {
     auto * b = new QToolButton;                      // flat, like WinSCP's bottom toolbar
-    b->setText(text); b->setIcon(appIcon(icon)); b->setIconSize(QSize(16, 16));
+    b->setText(key + " " + T(text)); b->setIcon(appIcon(icon)); b->setIconSize(QSize(16, 16));
+    b->setObjectName(QString(text).remove(' '));   // what the toolbars' settings call it
     b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon); b->setAutoRaise(true);
     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     b->setFocusPolicy(Qt::NoFocus);
@@ -4336,14 +4346,14 @@ int main(int argc, char ** argv)
     fkLay->addWidget(b, 1);
     return b;
   };
-  addFKey("rename", "F2 Rename", doRename);
-  addFKey("edit", "F4 Edit", doEdit);
-  addFKey("copy", "F5 Copy", doCopy);
-  addFKey("move", "F6 Move", doMove);
-  addFKey("newdir", T("F7 Create Directory"), doMkdir);
-  addFKey("delete", "F8 Delete", doDelete);
-  addFKey("properties", "F9 Properties", doProps);
-  addFKey("quit", "F10 Quit", doQuit);
+  addFKey("rename", "F2", TN("Rename"), doRename);
+  addFKey("edit", "F4", TN("Edit"), doEdit);
+  addFKey("copy", "F5", TN("Copy"), doCopy);
+  addFKey("move", "F6", TN("Move"), doMove);
+  addFKey("newdir", "F7", TN("Create Directory"), doMkdir);
+  addFKey("delete", "F8", TN("Delete"), doDelete);
+  addFKey("properties", "F9", TN("Properties"), doProps);
+  addFKey("quit", "F10", TN("Quit"), doQuit);
 
   //--- toolbars (toolbars.h) ----------------------------------------------
   auto caption = [](const QAction * a) { return a->text().remove('&'); };
@@ -4425,7 +4435,7 @@ int main(int argc, char ** argv)
     updateButton(newRow(T("Updates"))); customCommandsBar();
     bars.define("hotkeys", T("&Hot Keys Toolbar"), QSettings().value("view/hotKeys", false).toBool());
     bars.addRow(fkeys);
-    for (QToolButton * b : fkeys->findChildren<QToolButton *>()) bars.add("hotkeys", b->text().section(' ', 1).remove(' '), b->text().section(' ', 1), b);
+    for (QToolButton * b : fkeys->findChildren<QToolButton *>()) bars.add("hotkeys", b->objectName(), b->text().section(' ', 1), b);
     for (FilePanel * pn : { left, right })
     {
       const QString side = pn == left ? "left/" : "right/";
@@ -4902,10 +4912,10 @@ int main(int argc, char ** argv)
       {
         const QString t = x->text(); const int at = QString(t).replace("&&", "  ").indexOf('&');
         if (at >= 0) { const QChar c = t[at + 1].toUpper(); if (seen.contains(c)) same << where + ": " + seen[c] + " / " + t.section('\t', 0, 0); else seen.insert(c, t.section('\t', 0, 0)); }
-        if (x->menu() != nullptr && where.count('>') < 2) { emit x->menu()->aboutToShow(); walk(where + ">" + QString(t).remove('&'), x->menu()->actions()); }
+        if (x->menu() != nullptr && where.count('>') < 2) { emit x->menu()->aboutToShow(); mnemonics::resolve(x->menu()->actions()); walk(where + ">" + QString(t).remove('&'), x->menu()->actions()); }
       }
     };
-    walk("", window.menuBar()->actions());
+    mnemonics::resolve(window.menuBar()->actions()); walk("", window.menuBar()->actions());
     fprintf(stdout, "[clashes] keys=<%s>\n[clashes] mnemonics=<%s>\n", twice.join(" ").toUtf8().constData(), same.join(" ; ").toUtf8().constData()); fflush(stdout);
   };
   // resize|<width>|<height> : the main window (0|0 = as small as it goes)

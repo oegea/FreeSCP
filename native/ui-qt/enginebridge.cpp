@@ -4,6 +4,7 @@
 //---------------------------------------------------------------------------
 #include "enginebridge.h"
 #include "dragfiles.h"
+#include "textmark.h"
 
 #include <vcl.h>              // ported RTL + platform layer (rtlcompat): UnicodeString,
                               // FindFirst/TSearchRec, path helpers, GetEnvironmentVariable.
@@ -70,6 +71,46 @@ void __fastcall NeonInitialize();    // ne_sock_init (WebDAV/HTTP)
 extern void (*FreeSCPGuiPump)();     // native/harness/interface_stub.cpp: called by ::ProcessGUI()
 
 namespace {
+
+//--- texts in the user's language (translate.h has the same for the interface) ---
+std::string (*g_translate)(const std::string &) = nullptr;
+std::string T(const char * english) { return g_translate != nullptr ? g_translate(english) : std::string(english); }
+// "%1 ... %2", filled in in one pass: a name with "%2" in it stays what it is
+template <class... A> std::string T(const char * english, const A &... arguments)
+{
+  const std::string all[] = { std::string(arguments)... };
+  const std::string text = T(english);
+  std::string out;
+  for (size_t i = 0; i < text.size(); ++i)
+  {
+    const int n = (text[i] == '%' && i + 1 < text.size()) ? text[i + 1] - '1' : -1;
+    if (n >= 0 && n < static_cast<int>(sizeof...(A))) { out += all[n]; ++i; }
+    else out += text[i];
+  }
+  return out;
+}
+// "**question**, blank line, the rest" (MainInstructions()): `text` keeps the rest. False: it is not one
+bool TakeMainInstruction(std::string & text, std::string & main)
+{
+  const size_t end = text.compare(0, 2, "**") == 0 ? text.find("**", 2) : std::string::npos;
+  if (end == std::string::npos || end == 2) return false;
+  // (some translations have blanks inside of the asterisks)
+  const size_t from = std::min(text.find_first_not_of(' ', 2), end), to = text.find_last_not_of(' ', end - 1);
+  main = text.substr(from, to + 1 > from ? to + 1 - from : 0);
+  text.erase(0, end + 2);
+  text.erase(0, std::min(text.find_first_not_of(" \r\n"), text.size()));
+  return true;
+}
+// What %s stands for in `text`, which was made from this message of the engine; "" if it was not
+std::string ArgumentOf(const std::string & text, const std::string & message)
+{
+  const size_t at = message.find("%s");
+  if (at == std::string::npos) return std::string();
+  const std::string before = message.substr(0, at), after = message.substr(at + 2);
+  if (text.size() < before.size() + after.size() || text.compare(0, before.size(), before) != 0 || text.compare(text.size() - after.size(), after.size(), after) != 0) return std::string();
+  return text.substr(before.size(), text.size() - before.size() - after.size());
+}
+
 
 std::string ToU8(const UnicodeString & s) { return std::string(UTF8String(s).c_str()); }
 UnicodeString FromU8(const std::string & s) { return UTF8ToString(RawByteString(s.c_str())); }
@@ -316,30 +357,30 @@ bool KeepsFile(Asks what, unsigned int Answer) { return what == Asks::Overwrite 
 // An append that breaks off must not be begun again: the engine's second try overwrites the whole file.
 // `before`: the state after the question before it (Retry at the first is "append or resume")
 bool Appends(Asks what, unsigned int Answer, bool before) { return what == Asks::Overwrite ? Answer == qaRetry : what == Asks::AppendOrResume ? Answer == qaYes : before; }
-const char * const kAppendBroken = "The connection was lost while the file was being appended. The target file may have a part of it at its end: check it before you transfer the file again.";
+std::string AppendBroken() { return T("The connection was lost while the file was being appended. The target file may have a part of it at its end: check it before you transfer the file again."); }
 engine::TransferQuestion MakeQuestion(const UnicodeString & Query, Asks what, unsigned int Answers, const TQueryParams * Params)
 {
   engine::TransferQuestion q;
   q.overwrite = (what == Asks::Overwrite); q.neverAsk = FLAGSET(Params->Params, qpNeverAskAgainCheck);
-  std::string text = ToU8(Query);
-  if (text.compare(0, 2, "**") == 0)
-    if (const size_t end = text.find("**", 2); end != std::string::npos)
-    {
-      q.mainInstruction = text.substr(2, end - 2); text = text.substr(end + 2);
-      while (!text.empty() && (text[0] == '\n' || text[0] == '\r')) text.erase(0, 1);
-    }
-  q.message = text;
-  if (const size_t a = q.mainInstruction.find('\''), b = q.mainInstruction.rfind('\''); a != std::string::npos && b > a + 1)
-  { q.file = q.mainInstruction.substr(a + 1, b - a - 1); q.file = q.file.substr(q.file.find_last_of('/') + 1); }
+  q.message = ToU8(Query);
+  TakeMainInstruction(q.message, q.mainInstruction);
+  // The file's name is in the question only: found by the message it was made from, not by the quotes, which every language has its own of
+  for (const int id : { LOCAL_FILE_OVERWRITE2, REMOTE_FILE_OVERWRITE2, APPEND_OR_RESUME2, DIRECTORY_OVERWRITE })
+  {
+    std::string text = ToU8(LoadStr(id)), main;
+    if (!TakeMainInstruction(text, main)) main = text;
+    if (q.file = ArgumentOf(q.mainInstruction, main); !q.file.empty()) break;
+  }
+  q.file = q.file.substr(q.file.find_last_of('/') + 1);
   struct B { unsigned int answer; const char * label; };
-  static const B order[] = { { qaYes, "Yes" }, { qaYesToAll, "Yes to All" }, { qaAll, "Newer only" }, { qaRetry, "Retry" }, { qaNo, "No" }, { qaNoToAll, "No to All" }, { qaIgnore, "New name" }, { qaCancel, "Cancel" } };
+  static const B order[] = { { qaYes, TN("Yes") }, { qaYesToAll, TN("Yes to All") }, { qaAll, TN("Newer only") }, { qaRetry, TN("Retry") }, { qaNo, TN("No") }, { qaNoToAll, TN("No to All") }, { qaIgnore, TN("New name") }, { qaCancel, TN("Cancel") } };
   for (const B & b : order)
   {
     if (!(Answers & b.answer)) continue;
-    std::string label = b.label;
+    std::string label = T(b.label), caption;
     for (unsigned int i = 0; i < Params->AliasesCount; i++)
-      if (Params->Aliases[i].Button == b.answer && !Params->Aliases[i].Alias.IsEmpty()) label = WithoutHotkey(ToU8(Params->Aliases[i].Alias));
-    q.buttons.push_back({ b.answer, label });
+      if (Params->Aliases[i].Button == b.answer && !Params->Aliases[i].Alias.IsEmpty()) { caption = ToU8(Params->Aliases[i].Alias); label = WithoutHotkey(caption); }
+    q.buttons.push_back({ b.answer, label, caption });
   }
   return q;
 }
@@ -367,16 +408,7 @@ unsigned int AskServerQuery(const UnicodeString & Query, TStrings * MoreMessages
   for (int i = 0; (MoreMessages != nullptr) && (i < MoreMessages->Count); i++)
     Text += (Text.empty() ? "" : "\n") + ToU8(MoreMessages->Strings[i]);
   // "**main instruction**\n\nthe rest" (MainInstructions())
-  if ((Text.size() > 4) && (Text.compare(0, 2, "**") == 0))
-  {
-    const size_t End = Text.find("**", 2);
-    if (End != std::string::npos)
-    {
-      Q.mainInstruction = Text.substr(2, End - 2);
-      Text = Text.substr(End + 2);
-      while (!Text.empty() && ((Text[0] == '\n') || (Text[0] == '\r'))) Text.erase(0, 1);
-    }
-  }
+  if (TakeMainInstruction(Text, Q.mainInstruction)) {}
   else if (Type == qtError)   // an error's first line is its main instruction
   {
     const size_t Nl = Text.find('\n');
@@ -385,15 +417,15 @@ unsigned int AskServerQuery(const UnicodeString & Query, TStrings * MoreMessages
   }
   Q.message = Text;
   struct TButton { unsigned int Answer; const char * Label; };
-  static const TButton IdentityOrder[] = { { qaYes, "Yes" }, { qaNo, "No" }, { qaOK, "OK" }, { qaCancel, "Cancel" } };
-  static const TButton Order[] = { { qaRetry, "Retry" }, { qaYes, "Yes" }, { qaNo, "No" }, { qaOK, "OK" },
-                                   { qaSkip, "Skip" }, { qaAbort, "Abort" }, { qaCancel, "Cancel" } };
+  static const TButton IdentityOrder[] = { { qaYes, TN("Yes") }, { qaNo, TN("No") }, { qaOK, "OK" }, { qaCancel, TN("Cancel") } };
+  static const TButton Order[] = { { qaRetry, TN("Retry") }, { qaYes, TN("Yes") }, { qaNo, TN("No") }, { qaOK, "OK" },
+                                   { qaSkip, TN("Skip") }, { qaAbort, TN("Abort") }, { qaCancel, TN("Cancel") } };
   std::vector<unsigned int> Map;
   for (const TButton & B : (Identity ? std::vector<TButton>(std::begin(IdentityOrder), std::end(IdentityOrder))
                                      : std::vector<TButton>(std::begin(Order), std::end(Order))))
   {
     if ((Answers & B.Answer) == 0) continue;
-    std::string Label = B.Label;
+    std::string Label = T(B.Label);
     for (unsigned int i = 0; (Params != nullptr) && (i < Params->AliasesCount); i++)
       if ((Params->Aliases[i].Button == B.Answer) && !Params->Aliases[i].Alias.IsEmpty())
         Label = ToU8(Params->Aliases[i].Alias);
@@ -685,12 +717,12 @@ UnicodeString PrepareKey(const std::string & keyFile, UnicodeString & passphrase
     // Encrypted, with a passphrase that exists only in this process: the file lives as long as the
     // session, and one left behind by a crash is of no use to anybody (RemoveStaleKeys deletes it).
     unsigned char secret[32];
-    if (getentropy(secret, sizeof(secret)) != 0) { FreeKey(pk); throw Exception(L"No random data for the converted key."); }
+    if (getentropy(secret, sizeof(secret)) != 0) { FreeKey(pk); throw Exception(FromU8(T("No random data for the converted key."))); }
     std::string hex;
     for (unsigned char c : secret) { char h[3]; snprintf(h, sizeof(h), "%02x", c); hex += h; }
     std::string name = (EnsurePrivateLogDir() ? LogDir() : std::string("/tmp")) + "/.key-" + std::to_string(getpid()) + "-XXXXXX";
     int fd = mkstemp(&name[0]);                // created 0600
-    if (fd < 0) { FreeKey(pk); throw Exception(L"The converted key could not be stored."); }
+    if (fd < 0) { FreeKey(pk); throw Exception(FromU8(T("The converted key could not be stored."))); }
     close(fd);
     temps.push_back(name);
     try { SaveKey(ktSSH2, FromU8(name), FromU8(hex), pk); }
@@ -707,8 +739,8 @@ UnicodeString PrepareKey(const std::string & keyFile, UnicodeString & passphrase
 TAutoSwitch AutoSwitch(int v) { return (v == 1) ? asOn : (v == 2) ? asOff : asAuto; }
 int FromAutoSwitch(TAutoSwitch v) { return (v == asOn) ? 1 : (v == asOff) ? 2 : 0; }
 
-const char * const kEncryptionSftpOnly = "Files can be encrypted with the SFTP protocol only. Choose SFTP, or turn off \"Encrypt files\" "
-  "for this site (with SFTP chosen: Advanced > Environment > Encryption).";
+const char * const kEncryptionSftpOnly = TN("Files can be encrypted with the SFTP protocol only. Choose SFTP, or turn off \"Encrypt files\" "
+  "for this site (with SFTP chosen: Advanced > Environment > Encryption).");
 
 // Which name on the server stands for which file is known from the listings of a connection. Another one (the queue's, the
 // panel's) may have changed it since: a file it has just uploaded would be uploaded a second time, under another name.
@@ -833,7 +865,7 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
 {
   using engine::Protocol;
   // the last line of defence: connect() has asked
-  if (o.commandsUnseen && !engine::siteCommands(o).empty()) throw Exception(L"The commands of this imported site have not been confirmed.");
+  if (o.commandsUnseen && !engine::siteCommands(o).empty()) throw Exception(FromU8(T("The commands of this imported site have not been confirmed.")));
   d->Default();
   d->HostName = FromU8(o.host);
   d->PortNumber = o.port;
@@ -909,7 +941,7 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
   {
     // connect() has asked for the key; without it, or with SCP (also as a fallback), files would go out readable
     std::string error;
-    if (o.protocol != Protocol::Sftp) throw Exception(FromU8(kEncryptionSftpOnly));
+    if (o.protocol != Protocol::Sftp) throw Exception(FromU8(T(kEncryptionSftpOnly)));
     if (!engine::validateEncryptKey(o.encryptKey, &error)) throw Exception(FromU8(error));
     d->FSProtocol = fsSFTPonly;
     d->EncryptKey = FromU8(o.encryptKey);
@@ -1018,6 +1050,8 @@ bool IsTunnelPrompt(TSessionData * d, const UnicodeString & Instructions)
 } // namespace
 
 namespace engine {
+
+void setTranslator(std::string (*translate)(const std::string &)) { g_translate = translate; }
 
 std::string banner()
 {
@@ -1136,7 +1170,7 @@ bool localMakeDir(const std::string & dirUtf8, const std::string & nameUtf8, std
 {
   std::error_code ec;
   bool ok = std::filesystem::create_directory(std::filesystem::path(dirUtf8) / nameUtf8, ec);
-  if (!ok && error) *error = ec ? ec.message() : "already exists";
+  if (!ok && error) *error = ec ? ec.message() : T("already exists");
   return ok;
 }
 
@@ -1161,7 +1195,7 @@ bool localRename(const std::string & dirUtf8, const std::string & oldUtf8, const
   ec.clear();
   if (!sameEntry && fs::exists(fs::symlink_status(to, ec)))
   {
-    if (error) *error = "\"" + newUtf8 + "\" already exists.";
+    if (error) *error = T("\"%1\" already exists.", newUtf8);
     return false;
   }
   ec.clear();
@@ -1241,24 +1275,24 @@ TerminalKey terminalKeyFile(const std::string & keyFile, const std::string & pas
       const std::string target = std::filesystem::absolute(keyFile, ec).string();
       char tmpl[] = "/tmp/.freescp-term-key-XXXXXX";
       int fd = mkstemp(tmpl);
-      if (fd < 0 || ec) { if (fd >= 0) { close(fd); ::remove(tmpl); } r.path.clear(); r.error = "Cannot create a temporary link to the key."; return r; }
+      if (fd < 0 || ec) { if (fd >= 0) { close(fd); ::remove(tmpl); } r.path.clear(); r.error = T("Cannot create a temporary link to the key."); return r; }
       close(fd); ::remove(tmpl);
-      if (::symlink(target.c_str(), tmpl) != 0) { r.path.clear(); r.error = "Cannot create a temporary link to the key."; return r; }
+      if (::symlink(target.c_str(), tmpl) != 0) { r.path.clear(); r.error = T("Cannot create a temporary link to the key."); return r; }
       r.path = tmpl; r.temporary = true;
     }
     return r;
   }
   char tmpl[] = "/tmp/.freescp-term-key-XXXXXX";
   int fd = mkstemp(tmpl);                      // created 0600
-  if (fd < 0) { r.error = "Cannot create a temporary file for the key."; return r; }
+  if (fd < 0) { r.error = T("Cannot create a temporary file for the key."); return r; }
   close(fd);
   int res = freescp_ppk_to_openssh(keyFile.c_str(), tmpl, passphrase.c_str());
   if (res != 0)
   {
     ::remove(tmpl);
     r.wrongPassphrase = (res == 1);
-    r.error = r.wrongPassphrase ? "The key passphrase is needed to convert the key for ssh."
-                                : "The key \"" + keyFile + "\" could not be converted to the OpenSSH format.";
+    r.error = r.wrongPassphrase ? T("The key passphrase is needed to convert the key for ssh.")
+                                : T("The key \"%1\" could not be converted to the OpenSSH format.", keyFile);
     return r;
   }
   ::chmod(tmpl, 0600);
@@ -1277,17 +1311,17 @@ namespace { bool ConfirmCommands(ConnectOptions & o, ConnectResult & r)
   {
     LogLine("connect: imported site with " + std::to_string(commands.size()) + " command(s) not confirmed yet");
     if (!g_queryCb || g_uiInside || (std::this_thread::get_id() != g_queryThread))
-    { r.error = "This site was imported with commands that have not been confirmed yet."; return false; }
+    { r.error = T("This site was imported with commands that have not been confirmed yet."); return false; }
     ServerQuery q;
     q.careful = true;
-    q.mainInstruction = "Do you want to run the commands of this imported site?";
-    q.message = "Connecting to " + o.host + " runs the following. Continue only if you know what it does.\n";
+    q.mainInstruction = T("Do you want to run the commands of this imported site?");
+    q.message = T("Connecting to %1 runs the following. Continue only if you know what it does.", o.host) + "\n";
     for (const std::string & c : commands) q.message += "\n" + c;
-    q.buttons = { "Connect", "Cancel" }; q.cancelIndex = 1;
+    q.buttons = { T("Connect"), T("Cancel") }; q.cancelIndex = 1;
     int answer;
     { UiInside Inside; answer = g_queryCb(q); }
     LogLine(std::string("  commands: ") + (answer == 0 ? "confirmed" : "refused"));
-    if (answer != 0) { r.cancelled = true; r.error = "The connection was cancelled."; return false; }
+    if (answer != 0) { r.cancelled = true; r.error = T("The connection was cancelled."); return false; }
   }
   o.commandsUnseen = false;
   return true;
@@ -1308,21 +1342,21 @@ namespace { void UsePassword(Sess * s, const std::string & password)
 namespace { bool AskEncryptKey(ConnectOptions & o, ConnectResult & r)
 {
   if (!o.encryptFiles) { o.encryptKey.clear(); return true; }
-  if (o.protocol != Protocol::Sftp) { r.error = kEncryptionSftpOnly; return false; }
+  if (o.protocol != Protocol::Sftp) { r.error = T(kEncryptionSftpOnly); return false; }
   std::string error;
   for (int i = 0; o.encryptKey.empty() || !validateEncryptKey(o.encryptKey, &error); i++)
   {
     if (i == 3 || !g_promptCb || g_uiInside || (std::this_thread::get_id() != g_queryThread))
-    { r.error = o.encryptKey.empty() ? "This site encrypts files, and its encryption key is not available." : error; return false; }
+    { r.error = o.encryptKey.empty() ? T("This site encrypts files, and its encryption key is not available.") : error; return false; }
     PromptRequest rq;
-    rq.name = "Encryption key";
-    rq.instructions = (o.encryptKey.empty() ? "This site encrypts files, and its encryption key is not stored." : error)
-                      + "\n\nEnter the encryption key of " + o.user + "@" + o.host + ".";
-    rq.prompts = { "Encryption &key:" }; rq.echo = { false };
+    rq.name = T("Encryption key");
+    rq.instructions = (o.encryptKey.empty() ? T("This site encrypts files, and its encryption key is not stored.") : error)
+                      + "\n\n" + T("Enter the encryption key of %1.", o.user + "@" + o.host);
+    rq.prompts = { T("Encryption &key:") }; rq.echo = { false };
     std::vector<std::string> answers(1);
     bool given;
     { UiInside Inside; given = g_promptCb(rq, answers); }
-    if (!given) { r.cancelled = true; r.error = "The connection was cancelled."; return false; }
+    if (!given) { r.cancelled = true; r.error = T("The connection was cancelled."); return false; }
     o.encryptKey = answers.empty() ? std::string() : answers[0];
     while (!o.encryptKey.empty() && isspace((unsigned char)o.encryptKey.back())) o.encryptKey.pop_back();
   }
@@ -1352,13 +1386,13 @@ ConnectResult connect(const ConnectOptions & requested)
   ENGINE_LOCK;
   ConnectResult r;
   if (o.protocol == Protocol::S3 && o.s3Env) { o.user.clear(); o.password.clear(); o.s3Token.clear(); }
-  if (o.host.empty()) { r.error = "Host name is empty."; LogLine("  connect: empty host"); return r; }   // engine produces a garbage message for an empty host
-  if (o.tunnel && o.tunnelHost.empty()) { r.error = "SSH tunnel host name is empty."; return r; }
-  if (o.proxyMethod != 0 && o.proxyMethod != 5 && o.proxyHost.empty()) { r.error = "Proxy host name is empty."; return r; }
-  if (o.proxyMethod == 5 && o.proxyLocalCommand.empty()) { r.error = "The local proxy command is empty."; return r; }
+  if (o.host.empty()) { r.error = T("Host name is empty."); LogLine("  connect: empty host"); return r; }   // engine produces a garbage message for an empty host
+  if (o.tunnel && o.tunnelHost.empty()) { r.error = T("SSH tunnel host name is empty."); return r; }
+  if (o.proxyMethod != 0 && o.proxyMethod != 5 && o.proxyHost.empty()) { r.error = T("Proxy host name is empty."); return r; }
+  if (o.proxyMethod == 5 && o.proxyLocalCommand.empty()) { r.error = T("The local proxy command is empty."); return r; }
   // (never past the proxy because it cannot be used)
   if (o.proxyMethod > 3 && !o.tunnel && o.protocol != Protocol::Sftp && o.protocol != Protocol::Scp)
-  { r.error = "Telnet and local proxies are supported for SFTP and SCP only."; return r; }
+  { r.error = T("Telnet and local proxies are supported for SFTP and SCP only."); return r; }
   if (!ConfirmCommands(o, r)) return r;
   if (!AskEncryptKey(o, r)) return r;
   const int before = g_active;
@@ -1467,7 +1501,7 @@ ConnectResult connect(const ConnectOptions & requested)
           g_directAppending = Appends(what, Answer, g_directAppending);
         }
         else if (g_directAppending && (Type == qtError) && (Params != nullptr) && (Params->Timeout > 0) && (Answers & qaAbort))
-        { g_lastTransferError = kAppendBroken; Answer = qaAbort; }
+        { g_lastTransferError = AppendBroken(); Answer = qaAbort; }
         else if ((Params != nullptr) && ((Params->Timeout > 0) || (Params->TimerEvent != nullptr)))
           // the connection lost ("Reconnect" countdown) or a host not communicating: the user on the
           // UI thread, else as nobody answering WinSCP's dialog
@@ -1552,12 +1586,12 @@ ConnectResult connect(const ConnectOptions & requested)
     // changed on the server all the same, whatever went wrong afterwards
     if (g_authenticated && g_active >= 0 && g_active < (int)g_sess.size()) r.newPassword = g_sess[g_active]->newPassword;
     r.error = ExceptionToU8(E);
-    if (g_connectCancelled) { r.cancelled = true; r.error = "The connection was cancelled."; }
+    if (g_connectCancelled) { r.cancelled = true; r.error = T("The connection was cancelled."); }
     // The usual cause with an agent: it holds more keys than the server lets a client try.
     if (o.useAgent && agent_exists() && (r.error.find("Too many authentication failures") != std::string::npos))
-      r.error += "\n\nThe SSH agent offered several keys and the server gave up before the right one. Enter the public "
+      r.error += "\n\n" + T("The SSH agent offered several keys and the server gave up before the right one. Enter the public "
                  "key file (.pub) of the key to use as the site's private key, or turn off the SSH agent for this site "
-                 "(Advanced > Authentication).";
+                 "(Advanced > Authentication).");
     if (g_active >= 0 && g_active < (int)g_sess.size()) RemoveTempKeys(g_sess[g_active]->tempKeys);
     DropActiveSession();   // remove the failed tab
     if (before < (int)g_sess.size()) g_active = before;
@@ -1565,7 +1599,7 @@ ConnectResult connect(const ConnectOptions & requested)
   }
   catch (...)
   {
-    g_connecting = false; r.error = "unknown error";
+    g_connecting = false; r.error = T("unknown error");
     if (g_active >= 0 && g_active < (int)g_sess.size()) RemoveTempKeys(g_sess[g_active]->tempKeys);
     DropActiveSession(); LogLine("  connect: unknown exception");
     if (before < (int)g_sess.size()) g_active = before;
@@ -1625,10 +1659,10 @@ bool transferUsable(const TransferSettings & settings, int limits)
 std::vector<TransferPreset> defaultTransferPresets()
 {
   std::vector<TransferPreset> r(4);
-  r[0].name = "&Text"; r[0].settings.mode = 1;
-  r[1].name = "&Binary";
-  r[2].name = "&New and updated files only"; r[2].settings.newerOnly = true;
-  r[3].name = "Exclude &directories"; r[3].settings.fileMask = "| */";
+  r[0].name = T("&Text"); r[0].settings.mode = 1;
+  r[1].name = T("&Binary");
+  r[2].name = T("&New and updated files only"); r[2].settings.newerOnly = true;
+  r[3].name = T("Exclude &directories"); r[3].settings.fileMask = "| */";
   return r;
 }
 bool validatePresetName(const std::string & name, std::string * error)
@@ -1687,7 +1721,7 @@ bool validateFileMask(const std::string & mask, std::string * error)
 {
   try { TFileMasks m; m.Masks = FromU8(mask); return true; }
   catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
-  catch (...) { if (error) *error = "invalid mask"; return false; }
+  catch (...) { if (error) *error = T("invalid mask"); return false; }
 }
 
 //--- master password ---
@@ -1768,7 +1802,7 @@ bool matchFileMask(const std::string & mask, const std::vector<DirEntry> & entri
     return true;
   }
   catch (Exception & E) { if (error) *error = ExceptionToU8(E); matches.assign(entries.size(), true); return false; }
-  catch (...) { if (error) *error = "invalid mask"; matches.assign(entries.size(), true); return false; }
+  catch (...) { if (error) *error = T("invalid mask"); matches.assign(entries.size(), true); return false; }
 }
 
 std::vector<int> firstMatchingMasks(const std::vector<std::string> & masks, const std::string & dir, const std::vector<DirEntry> & entries)
@@ -1835,7 +1869,7 @@ ConnectResult reconnect()
   ENGINE_LOCK;
   ConnectResult r;
   const int slot = g_active;
-  if (slot < 0 || slot >= (int)g_sess.size()) { r.error = "There is no session to reconnect."; return r; }
+  if (slot < 0 || slot >= (int)g_sess.size()) { r.error = T("There is no session to reconnect."); return r; }
   const ConnectOptions o = g_sess[slot]->params.o;   // includes a password typed at the prompt
   const size_t before = g_sess.size();
   LogLine("reconnect: session " + std::to_string(slot));
@@ -1887,7 +1921,7 @@ std::vector<LostSession> idle()
     {
       try { s->term->Idle(); }
       catch (Exception & E) { reason = ExceptionToU8(E); }
-      catch (...) { reason = "unknown error"; }
+      catch (...) { reason = T("unknown error"); }
     }
     if (!s->term->Active)
     {
@@ -1950,7 +1984,7 @@ std::vector<DirEntry> listRemoteDir(const std::string & utf8Path, std::string * 
   ENGINE_LOCK;
   std::vector<DirEntry> result;
   if (error) error->clear();
-  if (!remoteConnected()) { if (error) *error = "not connected"; return result; }
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return result; }
   g_lastTransferError.clear();
   try
   {
@@ -1972,7 +2006,7 @@ std::vector<DirEntry> listRemoteDir(const std::string & utf8Path, std::string * 
   }
   // An unreadable directory used to come back as a silently empty listing.
   catch (Exception & E) { if (error) *error = g_lastTransferError.empty() ? ExceptionToU8(E) : g_lastTransferError; }
-  catch (...) { if (error) *error = g_lastTransferError.empty() ? "unknown error" : g_lastTransferError; }
+  catch (...) { if (error) *error = g_lastTransferError.empty() ? T("unknown error") : g_lastTransferError; }
   if (error && error->empty() && !g_lastTransferError.empty()) *error = g_lastTransferError;
 
   std::sort(result.begin(), result.end(),
@@ -2018,7 +2052,7 @@ bool parallelSupported() { return g_lastParams.valid && g_lastParams.o.protocol 
 int openParallelConnection(std::string * error)
 {
   std::lock_guard<std::mutex> pk(g_poolMtx);
-  if (!g_lastParams.valid) { if (error) *error = "no primary connection"; return 0; }
+  if (!g_lastParams.valid) { if (error) *error = T("no primary connection"); return 0; }
   try
   {
     EnsureEngineInited();
@@ -2038,7 +2072,7 @@ int openParallelConnection(std::string * error)
     c->term->OnQueryUser = [](TObject *, const UnicodeString & Query, TStrings *, unsigned int Answers, const TQueryParams * Params, unsigned int & Answer, TQueryType Type, void *)
       { if ((Params != nullptr) && ((Params->Timeout > 0) || (Params->TimerEvent != nullptr))) Answer = AskServerQuery(Query, nullptr, Answers, Params, Type, false);
         else if (Type == qtError) { if ((Answers & qaYes) && RecoverWithYes(ToU8(Query))) Answer = qaYes; else { g_lastTransferError = ToU8(Query); Answer = (Answers & qaSkip) ? qaSkip : ((Answers & qaAbort) ? qaAbort : Answers); } }
-        else if (IsIdentityQuery(Params)) { g_lastTransferError = "The server's identity could not be verified."; Answer = AskServerQuery(Query, nullptr, Answers, Params, Type, false); }
+        else if (IsIdentityQuery(Params)) { g_lastTransferError = T("The server's identity could not be verified."); Answer = AskServerQuery(Query, nullptr, Answers, Params, Type, false); }
         else Answer = (Answers & qaYes) ? qaYes : ((Answers & qaOK) ? qaOK : Answers); };
     c->term->OnProgress = [cp](TFileOperationProgressType & P)
       { if (cp->sink) { engine::TransferProgress tp; tp.file = ToU8(P.FileName); tp.transferred = P.TransferredSize; tp.total = P.TransferSize; tp.cps = (std::int64_t)P.CPS(); if (cp->sink(tp)) P.SetCancel(csCancel); } };
@@ -2049,7 +2083,7 @@ int openParallelConnection(std::string * error)
     return (int)g_pool.size();   // handle = 1-based index
   }
   catch (Exception & E) { if (error) *error = ExceptionToU8(E); return 0; }
-  catch (...) { if (error) *error = "unknown error"; return 0; }
+  catch (...) { if (error) *error = T("unknown error"); return 0; }
 }
 
 static ParConn * poolGet(int handle)
@@ -2063,7 +2097,7 @@ void setProgressSinkVia(int handle, const std::function<bool(const engine::Trans
 bool uploadVia(int handle, const std::string & localPathUtf8, const std::string & remoteDirUtf8, std::string * error)
 {
   ParConn * c = poolGet(handle);
-  if (!c || !c->term || !c->term->Active) { if (error) *error = "parallel connection invalid"; return false; }
+  if (!c || !c->term || !c->term->Active) { if (error) *error = T("parallel connection invalid"); return false; }
   std::lock_guard<std::recursive_mutex> lk(c->mtx);
   struct Wrote { ~Wrote() { ++g_parallelUploads; } } wrote;       // also when it failed half-way
   try
@@ -2078,13 +2112,13 @@ bool uploadVia(int handle, const std::string & localPathUtf8, const std::string 
     return res;
   }
   catch (Exception & E) { if (error) *error = g_lastTransferError.empty() ? ExceptionToU8(E) : g_lastTransferError; return false; }
-  catch (...) { if (error) *error = "unknown error"; return false; }
+  catch (...) { if (error) *error = T("unknown error"); return false; }
 }
 
 bool downloadVia(int handle, const std::string & remotePathUtf8, const std::string & localDirUtf8, std::string * error)
 {
   ParConn * c = poolGet(handle);
-  if (!c || !c->term || !c->term->Active) { if (error) *error = "parallel connection invalid"; return false; }
+  if (!c || !c->term || !c->term->Active) { if (error) *error = T("parallel connection invalid"); return false; }
   std::lock_guard<std::recursive_mutex> lk(c->mtx);
   try
   {
@@ -2098,7 +2132,7 @@ bool downloadVia(int handle, const std::string & remotePathUtf8, const std::stri
     UnicodeString fn = UnixExtractFileName(remote);
     for (int i = 0; i < c->term->Files->Count; i++)
       if (c->term->Files->Files[i]->FileName == fn) rf = c->term->Files->Files[i];
-    if (!rf) { if (error) *error = "file not found on parallel connection"; return false; }
+    if (!rf) { if (error) *error = T("file not found on parallel connection"); return false; }
     std::unique_ptr<TStrings> files(new TStringList());
     // A directory's FullFileName ends in '/'; the transfer code derives the local name with
     // UnixExtractFileName(), which is then empty - the folder's contents landed directly in the target.
@@ -2110,7 +2144,7 @@ bool downloadVia(int handle, const std::string & remotePathUtf8, const std::stri
     return res;
   }
   catch (Exception & E) { if (error) *error = g_lastTransferError.empty() ? ExceptionToU8(E) : g_lastTransferError; return false; }
-  catch (...) { if (error) *error = "unknown error"; return false; }
+  catch (...) { if (error) *error = T("unknown error"); return false; }
 }
 
 void closeParallelConnections()
@@ -2202,7 +2236,7 @@ protected:
     } information{ Terminal, Terminal->OnInformation };
     Terminal->OnInformation = [appending = appending, broken = appendBroken, was = information.was](TTerminal * t, const UnicodeString & Str, int Phase, const UnicodeString & Additional)
     {
-      if (*appending && !t->Active) { *broken = true; throw Exception(FromU8(kAppendBroken)); }
+      if (*appending && !t->Active) { *broken = true; throw Exception(FromU8(AppendBroken())); }
       if (was) was(t, Str, Phase, Additional);
     };
     struct Progress { TTerminal * term; TFileOperationProgressEvent was; ~Progress() { term->OnProgress = was; } } progress{ Terminal, Terminal->OnProgress };
@@ -2232,7 +2266,7 @@ bool uploadToRemote(const std::string & localPathUtf8, const std::string & remot
 {
   LogLine("uploadToRemote('" + localPathUtf8 + "' -> '" + remoteDirUtf8 + "') ...");
   ENGINE_LOCK;
-  if (!remoteConnected()) { if (error) *error = "not connected"; LogLine("  upload: not connected"); return false; }
+  if (!remoteConnected()) { if (error) *error = T("not connected"); LogLine("  upload: not connected"); return false; }
   g_lastTransferError.clear();
   try
   {
@@ -2254,7 +2288,7 @@ bool uploadToRemote(const std::string & localPathUtf8, const std::string & remot
     return res;
   }
   catch (Exception & E) { std::string m = g_lastTransferError.empty() ? ExceptionToU8(E) : g_lastTransferError; if (error) *error = m; LogLine("  upload: EXCEPTION: " + m); return false; }
-  catch (...) { if (error) *error = "unknown error"; LogLine("  upload: unknown exception"); return false; }
+  catch (...) { if (error) *error = T("unknown error"); LogLine("  upload: unknown exception"); return false; }
 }
 
 bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & localDirUtf8,
@@ -2262,14 +2296,14 @@ bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & 
 {
   LogLine("downloadFromRemote('" + remotePathUtf8 + "' -> '" + localDirUtf8 + "') ...");
   ENGINE_LOCK;
-  if (!remoteConnected()) { if (error) *error = "not connected"; LogLine("  download: not connected"); return false; }
+  if (!remoteConnected()) { if (error) *error = T("not connected"); LogLine("  download: not connected"); return false; }
   try
   {
     // CopyToLocal requires each entry's Object to be the TRemoteFile* (ProcessFiles reads
     // FileList->Objects[Index]); a bare string list yields a NULL File and crashes. Find the
     // file in the current listing (the panel the user is browsing) and attach it.
     TRemoteFile * rf = FindInListing(UnixExtractFileName(FromU8(remotePathUtf8)));
-    if (rf == nullptr) { if (error) *error = "file not in current listing"; LogLine("  download: not in listing"); return false; }
+    if (rf == nullptr) { if (error) *error = T("file not in current listing"); LogLine("  download: not in listing"); return false; }
 
     std::unique_ptr<TStrings> files(new TStringList());
     // A directory's FullFileName ends in '/'; the transfer code derives the local name with
@@ -2293,13 +2327,13 @@ bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & 
     return res;
   }
   catch (Exception & E) { std::string m = g_lastTransferError.empty() ? ExceptionToU8(E) : g_lastTransferError; if (error) *error = m; LogLine("  download: EXCEPTION: " + m); return false; }
-  catch (...) { if (error) *error = "unknown error"; LogLine("  download: unknown exception"); return false; }
+  catch (...) { if (error) *error = T("unknown error"); LogLine("  download: unknown exception"); return false; }
 }
 
 bool remoteMakeDir(const std::string & nameUtf8, std::string * error)
 {
   ENGINE_LOCK;
-  if (!remoteConnected()) { if (error) *error = "not connected"; return false; }
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return false; }
   try
   {
     UnicodeString dir = UnixIncludeTrailingBackslash(g_terminal->CurrentDirectory) + FromU8(nameUtf8);
@@ -2313,7 +2347,7 @@ bool remoteMakeDir(const std::string & nameUtf8, std::string * error)
   }
   // Prefer the message the error-query captured (e.g. "Permission denied") over a bare EAbort.
   catch (Exception & E) { if (error) *error = g_lastTransferError.empty() ? ExceptionToU8(E) : g_lastTransferError; return false; }
-  catch (...) { if (error) *error = g_lastTransferError.empty() ? "unknown error" : g_lastTransferError; return false; }
+  catch (...) { if (error) *error = g_lastTransferError.empty() ? T("unknown error") : g_lastTransferError; return false; }
 }
 
 std::vector<std::string> s3Profiles()
@@ -2379,16 +2413,16 @@ std::vector<std::string> siteCommands(const ConnectOptions & o)
 {
   const ConnectOptions defaults;
   std::vector<std::string> r;
-  if (o.proxyMethod == 5 && !o.proxyLocalCommand.empty()) r.push_back("On this computer (local proxy command): " + localProxyCommand(o, true));
-  if (o.proxyMethod == 4 && o.proxyTelnetCommand != defaults.proxyTelnetCommand) r.push_back("Sent to the proxy (Telnet command): " + o.proxyTelnetCommand);
-  if (!o.sftpServer.empty()) r.push_back("On the server (SFTP server): " + o.sftpServer);
-  if (!o.shell.empty()) r.push_back("On the server (shell): " + o.shell);
-  if (!o.returnVar.empty() && o.returnVar != "?" && o.returnVar != "status") r.push_back("On the server (return code variable): " + o.returnVar);
-  if (o.listingCommand != defaults.listingCommand && o.listingCommand != "ls -gla") r.push_back("On the server (listing command): " + o.listingCommand);
+  if (o.proxyMethod == 5 && !o.proxyLocalCommand.empty()) r.push_back(T("On this computer (local proxy command): %1", localProxyCommand(o, true)));
+  if (o.proxyMethod == 4 && o.proxyTelnetCommand != defaults.proxyTelnetCommand) r.push_back(T("Sent to the proxy (Telnet command): %1", o.proxyTelnetCommand));
+  if (!o.sftpServer.empty()) r.push_back(T("On the server (SFTP server): %1", o.sftpServer));
+  if (!o.shell.empty()) r.push_back(T("On the server (shell): %1", o.shell));
+  if (!o.returnVar.empty() && o.returnVar != "?" && o.returnVar != "status") r.push_back(T("On the server (return code variable): %1", o.returnVar));
+  if (o.listingCommand != defaults.listingCommand && o.listingCommand != "ls -gla") r.push_back(T("On the server (listing command): %1", o.listingCommand));
   std::string line;
   for (char ch : o.ftpPostLogin + "\n")
     if (ch != '\n' && ch != '\r') line += ch;
-    else if (!line.empty()) { r.push_back("On the server (post login command): " + line); line.clear(); }
+    else if (!line.empty()) { r.push_back(T("On the server (post login command): %1", line)); line.clear(); }
   return r;
 }
 
@@ -2421,11 +2455,11 @@ bool remoteDelete(const std::string & nameUtf8, std::string * error, bool altern
 {
   LogLine("remoteDelete('" + nameUtf8 + "') ...");
   ENGINE_LOCK;
-  if (!remoteConnected()) { if (error) *error = "not connected"; LogLine("  delete: not connected"); return false; }
+  if (!remoteConnected()) { if (error) *error = T("not connected"); LogLine("  delete: not connected"); return false; }
   try
   {
     TRemoteFile * rf = FindInListing(FromU8(nameUtf8));
-    if (rf == nullptr) { if (error) *error = "file not in current listing"; LogLine("  delete: not in listing"); return false; }
+    if (rf == nullptr) { if (error) *error = T("file not in current listing"); LogLine("  delete: not in listing"); return false; }
     LogLine("  delete: found '" + ToU8(rf->FullFileName) + "' isDir=" + (rf->IsDirectory ? "1" : "0") + " -> DeleteFile");
     g_lastTransferError.clear();
     // A directory's FullFileName ends in "/" (LEARNINGS 19h). S3 appends its own "/" to a directory
@@ -2436,34 +2470,34 @@ bool remoteDelete(const std::string & nameUtf8, std::string * error, bool altern
     g_terminal->DeleteFile(UnixExcludeTrailingBackslash(rf->FullFileName), rf, &params);
     LogLine("  delete: DeleteFile returned");
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; LogLine("  delete: failed: " + g_lastTransferError); return false; }
-    if (g_userDeclined) { if (error) *error = "Not deleted."; return false; }
+    if (g_userDeclined) { if (error) *error = T("Not deleted."); return false; }
     LogLine("  delete: OK");
     return true;
   }
   catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
-  catch (...) { if (error) *error = "unknown error"; return false; }
+  catch (...) { if (error) *error = T("unknown error"); return false; }
 }
 
 bool remoteRename(const std::string & oldNameUtf8, const std::string & newNameUtf8, std::string * error)
 {
   ENGINE_LOCK;
-  if (!remoteConnected()) { if (error) *error = "not connected"; return false; }
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return false; }
   try
   {
     TRemoteFile * rf = FindInListing(FromU8(oldNameUtf8));
-    if (rf == nullptr) { if (error) *error = "file not in current listing"; return false; }
+    if (rf == nullptr) { if (error) *error = T("file not in current listing"); return false; }
     if (rf->IsDirectory && AS().params.o.protocol == engine::Protocol::S3)     // the engine only says "Error renaming file"
-    { if (error) *error = "Moving or renaming a folder is not supported on S3 (the files in it can be moved)."; return false; }
+    { if (error) *error = T("Moving or renaming a folder is not supported on S3 (the files in it can be moved)."); return false; }
     g_lastTransferError.clear();
     g_userDeclined = false;
     TNames names(g_terminal.get(), { rf->FullFileName, UnixIncludeTrailingBackslash(g_terminal->CurrentDirectory) + FromU8(newNameUtf8) }, true);
     g_terminal->RenameFile(rf, FromU8(newNameUtf8));
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
-    if (g_userDeclined) { if (error) *error = "Not renamed: \"" + newNameUtf8 + "\" already exists and was kept."; return false; }
+    if (g_userDeclined) { if (error) *error = T("Not renamed: \"%1\" already exists and was kept.", newNameUtf8); return false; }
     return true;
   }
   catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
-  catch (...) { if (error) *error = "unknown error"; return false; }
+  catch (...) { if (error) *error = T("unknown error"); return false; }
 }
 
 std::string remoteFileOctal(const std::string & nameUtf8)
@@ -2478,11 +2512,11 @@ std::string remoteFileOctal(const std::string & nameUtf8)
 bool remoteChmod(const std::string & nameUtf8, const std::string & octalUtf8, bool recursive, std::string * error)
 {
   ENGINE_LOCK;
-  if (!remoteConnected()) { if (error) *error = "not connected"; return false; }
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return false; }
   try
   {
     TRemoteFile * rf = FindInListing(FromU8(nameUtf8));
-    if (rf == nullptr) { if (error) *error = "file not in current listing"; return false; }
+    if (rf == nullptr) { if (error) *error = T("file not in current listing"); return false; }
     TRemoteProperties props;
     props.Valid = TValidProperties() << vpRights;
     props.Rights.Octal = FromU8(octalUtf8);
@@ -2494,7 +2528,7 @@ bool remoteChmod(const std::string & nameUtf8, const std::string & octalUtf8, bo
     return true;
   }
   catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
-  catch (...) { if (error) *error = "unknown error"; return false; }
+  catch (...) { if (error) *error = T("unknown error"); return false; }
 }
 
 //=== properties / links / server-side copy and move / information ==========
@@ -2574,8 +2608,7 @@ TRemoteToken TokenOf(const std::string & s, bool group, TRemoteFile * file)
   std::vector<TRemoteFile *> files; if (file != nullptr) files.push_back(file);
   KnownTokens(group, files, List, INT_MAX);
   auto unknown = [&]() {   // PROPERTIES_UNKNOWN_TOKEN
-    throw Exception(UnicodeString(L"Current session allows changing ownership by UID only. It was not possible to resolve UID from account name \"") +
-                    Text + UnicodeString(L"\". Specify UID explicitly instead."));
+    throw Exception(FromU8(T("Current session allows changing ownership by UID only. It was not possible to resolve UID from account name \"%1\". Specify UID explicitly instead.", ToU8(Text))));
   };
   auto byId = [&](unsigned int ID, const UnicodeString & Name) {
     const TRemoteToken * Token = List.Find(ID);
@@ -2587,7 +2620,7 @@ TRemoteToken TokenOf(const std::string & s, bool group, TRemoteFile * file)
   if ((IDStart > 0) && (Text[Text.Length()] == L']'))
   {
     if (!ParseId(Text.SubString(IDStart + 1, Text.Length() - IDStart - 1), ID))
-      throw Exception(UnicodeString(group ? L"Enter valid group name." : L"Enter valid owner name."));   // PROPERTIES_INVALID_GROUP / _OWNER
+      throw Exception(FromU8(group ? T("Enter valid group name.") : T("Enter valid owner name.")));   // PROPERTIES_INVALID_GROUP / _OWNER
     byId(ID, Text.SubString(1, IDStart - 1).Trim());
   }
   else
@@ -2648,28 +2681,28 @@ OwnershipInfo remoteOwnership(const std::vector<std::string> & names)
 bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, std::string * error)
 {
   ENGINE_LOCK;
-  if (!remoteConnected()) { if (error) *error = "not connected"; return false; }
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return false; }
   if (p.setRights)
   {
     bool valid = (p.octal.size() == 3 || p.octal.size() == 4);
     for (char c : p.octal) if (c < '0' || c > '7') valid = false;
-    if (!valid) { if (error) *error = "Invalid permissions \"" + p.octal + "\": use three or four octal digits, e.g. 644."; return false; }
+    if (!valid) { if (error) *error = T("Invalid permissions \"%1\": use three or four octal digits, e.g. 644.", p.octal); return false; }
   }
-  if ((p.setOwner && p.owner.empty()) || (p.setGroup && p.group.empty())) { if (error) *error = "Owner and group cannot be empty."; return false; }
-  if (p.setRights && !g_terminal->IsCapable[fcModeChanging]) { if (error) *error = "The server does not support changing permissions."; return false; }
-  if (p.setOwner && !g_terminal->IsCapable[fcOwnerChanging]) { if (error) *error = "The server does not support changing the owner."; return false; }
-  if (p.setGroup && !g_terminal->IsCapable[fcGroupChanging]) { if (error) *error = "The server does not support changing the group."; return false; }
+  if ((p.setOwner && p.owner.empty()) || (p.setGroup && p.group.empty())) { if (error) *error = T("Owner and group cannot be empty."); return false; }
+  if (p.setRights && !g_terminal->IsCapable[fcModeChanging]) { if (error) *error = T("The server does not support changing permissions."); return false; }
+  if (p.setOwner && !g_terminal->IsCapable[fcOwnerChanging]) { if (error) *error = T("The server does not support changing the owner."); return false; }
+  if (p.setGroup && !g_terminal->IsCapable[fcGroupChanging]) { if (error) *error = T("The server does not support changing the group."); return false; }
   try
   {
     TRemoteFile * rf = FindInListing(FromU8(nameUtf8));
-    if (rf == nullptr) { if (error) *error = "file not in current listing"; return false; }
+    if (rf == nullptr) { if (error) *error = T("file not in current listing"); return false; }
     TRemoteProperties props;
     TValidProperties valid;
     if (p.setRights) { valid << vpRights; props.Rights.Octal = FromU8(p.octal); props.AddXToDirectories = p.addXToDirs; }
     if (p.setOwner) { valid << vpOwner; props.Owner = TokenOf(p.owner, false, rf); }
     if (p.setGroup) { valid << vpGroup; props.Group = TokenOf(p.group, true, rf); }
     // blanks only: nothing to send (an unset token would go out as id 0 or as an empty name)
-    if ((p.setOwner && !props.Owner.IsSet) || (p.setGroup && !props.Group.IsSet)) { if (error) *error = "Owner and group cannot be empty."; return false; }
+    if ((p.setOwner && !props.Owner.IsSet) || (p.setGroup && !props.Group.IsSet)) { if (error) *error = T("Owner and group cannot be empty."); return false; }
     if (valid.Empty()) return true;
     props.Valid = valid;
     props.Recursive = p.recursive;
@@ -2695,17 +2728,17 @@ bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, st
     return FinishOp(error);
   }
   catch (Exception & E) { if (error) *error = OpError(E); return false; }
-  catch (...) { if (error) *error = g_lastTransferError.empty() ? "unknown error" : g_lastTransferError; return false; }
+  catch (...) { if (error) *error = g_lastTransferError.empty() ? T("unknown error") : g_lastTransferError; return false; }
 }
 
 bool remoteCreateLink(const std::string & nameUtf8, const std::string & targetUtf8, bool symbolic, std::string * error)
 {
   ENGINE_LOCK;
-  if (!remoteConnected()) { if (error) *error = "not connected"; return false; }
-  if (nameUtf8.empty() || targetUtf8.empty()) { if (error) *error = "The link name and its target cannot be empty."; return false; }
-  if (g_terminal->IsEncryptingFiles()) { if (error) *error = "Links cannot be created while the site encrypts files."; return false; }
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return false; }
+  if (nameUtf8.empty() || targetUtf8.empty()) { if (error) *error = T("The link name and its target cannot be empty."); return false; }
+  if (g_terminal->IsEncryptingFiles()) { if (error) *error = T("Links cannot be created while the site encrypts files."); return false; }
   if (!g_terminal->IsCapable[symbolic ? fcSymbolicLink : fcHardLink])
-  { if (error) *error = symbolic ? "The server does not support symbolic links." : "The server does not support hard links."; return false; }
+  { if (error) *error = symbolic ? T("The server does not support symbolic links.") : T("The server does not support hard links."); return false; }
   try
   {
     g_lastTransferError.clear();
@@ -2713,7 +2746,7 @@ bool remoteCreateLink(const std::string & nameUtf8, const std::string & targetUt
     return FinishOp(error);
   }
   catch (Exception & E) { if (error) *error = OpError(E); return false; }
-  catch (...) { if (error) *error = g_lastTransferError.empty() ? "unknown error" : g_lastTransferError; return false; }
+  catch (...) { if (error) *error = g_lastTransferError.empty() ? T("unknown error") : g_lastTransferError; return false; }
 }
 
 bool remoteEditLink(const std::string & nameUtf8, const std::string & targetUtf8, std::string * error)
@@ -2721,13 +2754,13 @@ bool remoteEditLink(const std::string & nameUtf8, const std::string & targetUtf8
   ENGINE_LOCK;
   auto fail = [&](const std::string & m) { if (error) *error = m; return false; };
   if (error) error->clear();
-  if (!remoteConnected()) return fail("not connected");
-  if (targetUtf8.empty()) return fail("The link name and its target cannot be empty.");
+  if (!remoteConnected()) return fail(T("not connected"));
+  if (targetUtf8.empty()) return fail(T("The link name and its target cannot be empty."));
   TRemoteFile * rf = FindInListing(FromU8(nameUtf8));
-  if (rf == nullptr) return fail("file not in current listing");
-  if (!rf->IsSymLink) return fail("It is not a symbolic link.");
+  if (rf == nullptr) return fail(T("file not in current listing"));
+  if (!rf->IsSymLink) return fail(T("It is not a symbolic link."));
   if (rf->LinkTo == FromU8(targetUtf8)) return true;
-  if (!g_terminal->IsCapable[fcSymbolicLink]) return fail("The server does not support symbolic links.");
+  if (!g_terminal->IsCapable[fcSymbolicLink]) return fail(T("The server does not support symbolic links."));
   const UnicodeString name = FromU8(nameUtf8);
   char tag[32]; unsigned number = 0; (void)getentropy(&number, sizeof(number)); snprintf(tag, sizeof(tag), "%08x", number);
   const UnicodeString fresh = UnicodeString(L".") + name + FromU8(std::string(".new-") + tag), former = UnicodeString(L".") + name + FromU8(std::string(".old-") + tag);
@@ -2741,21 +2774,21 @@ bool remoteEditLink(const std::string & nameUtf8, const std::string & targetUtf8
     try
     {
       if (breakAt != nullptr && atoi(breakAt) == step) g_terminal->Close();
-      if (!g_terminal->Active) { why = "The connection to the server was lost."; return false; }
+      if (!g_terminal->Active) { why = T("The connection to the server was lost."); return false; }
       f();
       if (!g_lastTransferError.empty()) { why = g_lastTransferError; return false; }
-      if (g_userDeclined) { why = "The name is in use."; return false; }
+      if (g_userDeclined) { why = T("The name is in use."); return false; }
       return true;
     }
     catch (Exception & E) { why = OpError(E); }
-    catch (...) { why = "unknown error"; }
+    catch (...) { why = T("unknown error"); }
     return false;
   };
   // (the engine wants the entry it works on, which is in a listing read after it was made)
   auto entry = [&](const UnicodeString & n) {
     g_terminal->ReadDirectory(true);
     TRemoteFile * f = FindInListing(n);
-    if (f == nullptr || !f->IsSymLink) throw Exception(L"The link is not there.");
+    if (f == nullptr || !f->IsSymLink) throw Exception(FromU8(T("The link is not there.")));
     return f;
   };
   auto rename = [&](const UnicodeString & from, const UnicodeString & to) { return attempt([&] { g_terminal->RenameFile(entry(from), to); }); };
@@ -2767,9 +2800,9 @@ bool remoteEditLink(const std::string & nameUtf8, const std::string & targetUtf8
   {
     const std::string first = why;
     if (rename(former, name)) { remove(fresh); return fail(first); }
-    return fail(first + "\n\nThe former link is now called \"" + ToU8(former) + "\", the new one \"" + ToU8(fresh) + "\".");
+    return fail(T("%1\n\nThe former link is now called \"%2\", the new one \"%3\".", first, ToU8(former), ToU8(fresh)));
   }
-  if (!remove(former) && error) *error = "The former link could not be deleted, it is now called \"" + ToU8(former) + "\".\n\n" + why;
+  if (!remove(former) && error) *error = T("The former link could not be deleted, it is now called \"%1\".\n\n%2", ToU8(former), why);
   return true;
 }
 
@@ -2777,30 +2810,30 @@ namespace {
 bool CopyOrMove(bool move, const std::string & nameUtf8, const std::string & targetDirUtf8, const std::string & newNameUtf8, std::string * error, TRemoteFile * held = nullptr, const std::string * mask = nullptr)
 {
   ENGINE_LOCK;
-  if (!engine::remoteConnected()) { if (error) *error = "not connected"; return false; }
-  if (targetDirUtf8.empty()) { if (error) *error = "The target directory cannot be empty."; return false; }
+  if (!engine::remoteConnected()) { if (error) *error = T("not connected"); return false; }
+  if (targetDirUtf8.empty()) { if (error) *error = T("The target directory cannot be empty."); return false; }
   if (!g_terminal->IsCapable[move ? fcRemoteMove : fcRemoteCopy] && (move || !engine::shellAvailable()))
-  { if (error) *error = move ? "The server does not support moving files." : "The server does not support duplicating files."; return false; }
+  { if (error) *error = move ? T("The server does not support moving files.") : T("The server does not support duplicating files."); return false; }
   try
   {
     TRemoteFile * rf = held != nullptr ? held : FindInListing(FromU8(nameUtf8));
-    if (rf == nullptr) { if (error) *error = "file not in current listing"; return false; }
+    if (rf == nullptr) { if (error) *error = T("file not in current listing"); return false; }
     const UnicodeString full = UnixExcludeTrailingBackslash(rf->FullFileName);
     const UnicodeString target = UnixIncludeTrailingBackslash(FromU8(targetDirUtf8));
     const UnicodeString fileMask = mask != nullptr ? FromU8(*mask) : DelimitFileNameMask(newNameUtf8.empty() ? UnixExtractFileName(full) : FromU8(newNameUtf8));
     const UnicodeString newName = MaskFileName(UnixExtractFileName(full), fileMask);
-    if ((target + newName) == full) { if (error) *error = "The source and the target are the same file."; return false; }
+    if ((target + newName) == full) { if (error) *error = T("The source and the target are the same file."); return false; }
     // Moving/copying a directory into itself would never end (or destroy it).
     if (rf->IsDirectory && (target + newName + UnicodeString(L"/")).SubString(1, full.Length() + 1) == (full + UnicodeString(L"/")))
-    { if (error) *error = "A directory cannot be copied or moved into itself."; return false; }
+    { if (error) *error = T("A directory cannot be copied or moved into itself."); return false; }
     // SFTP duplicates with the copy-data extension, which works on one file at a time (on a
     // directory it left an empty file under the new name and failed): a directory needs a shell session.
     // S3 has no folder copy either.
     const engine::Protocol proto = AS().params.o.protocol;
     if (!move && rf->IsDirectory && ((proto == engine::Protocol::Sftp && !engine::shellAvailable()) || proto == engine::Protocol::S3))
-    { if (error) *error = "Duplicating a directory is not supported with this protocol. Duplicate the files in it instead."; return false; }
+    { if (error) *error = T("Duplicating a directory is not supported with this protocol. Duplicate the files in it instead."); return false; }
     if (move && rf->IsDirectory && proto == engine::Protocol::S3)
-    { if (error) *error = "Moving or renaming a folder is not supported on S3 (the files in it can be moved)."; return false; }
+    { if (error) *error = T("Moving or renaming a folder is not supported on S3 (the files in it can be moved)."); return false; }
     std::unique_ptr<TStrings> files(new TStringList());
     files->AddObject(full, rf);
     g_lastTransferError.clear();
@@ -2810,12 +2843,12 @@ bool CopyOrMove(bool move, const std::string & nameUtf8, const std::string & tar
                    : g_terminal->CopyFiles(files.get(), target, fileMask, false);
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
     if (g_userDeclined)
-    { if (error) *error = "\"" + ToU8(target + newName) + "\" already exists and was kept."; return false; }
-    if (!ok && error) *error = move ? "The file could not be moved." : "The file could not be duplicated.";
+    { if (error) *error = T("\"%1\" already exists and was kept.", ToU8(target + newName)); return false; }
+    if (!ok && error) *error = move ? T("The file could not be moved.") : T("The file could not be duplicated.");
     return ok;
   }
   catch (Exception & E) { if (error) *error = OpError(E); return false; }
-  catch (...) { if (error) *error = g_lastTransferError.empty() ? "unknown error" : g_lastTransferError; return false; }
+  catch (...) { if (error) *error = g_lastTransferError.empty() ? T("unknown error") : g_lastTransferError; return false; }
 }
 } // namespace
 
@@ -3059,9 +3092,9 @@ bool shellPossible()
 bool openShellSession(std::string * error)
 {
   ENGINE_LOCK;
-  if (!remoteConnected()) { if (error) *error = "not connected"; return false; }
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return false; }
   if (shellAvailable()) return true;
-  if (!shellPossible()) { if (error) *error = "The server does not support this operation."; return false; }
+  if (!shellPossible()) { if (error) *error = T("The server does not support this operation."); return false; }
   try
   {
     g_lastTransferError.clear();
@@ -3083,7 +3116,7 @@ bool runRemoteCommand(const std::string & command, const std::vector<std::string
 {
   ENGINE_LOCK;
   output.clear();
-  if (!shellAvailable()) { if (error) *error = "not connected"; return false; }
+  if (!shellAvailable()) { if (error) *error = T("not connected"); return false; }
   try
   {
     g_lastTransferError.clear();
@@ -3099,7 +3132,7 @@ bool runRemoteCommand(const std::string & command, const std::vector<std::string
       for (const std::string & n : names)
       {
         TRemoteFile * rf = FindInListing(FromU8(n));
-        if (rf == nullptr) { if (error) *error = "file not in current listing"; return false; }
+        if (rf == nullptr) { if (error) *error = T("file not in current listing"); return false; }
         files->AddObject(rf->FileName, rf);
       }
       g_terminal->CustomCommandOnFiles(cmd, FLAGMASK(scope.directories, ccApplyToDirectories) | FLAGMASK(scope.recursive, ccRecursive),
@@ -3108,15 +3141,15 @@ bool runRemoteCommand(const std::string & command, const std::vector<std::string
     return FinishOp(error);
   }
   catch (Exception & E) { if (error) *error = OpError(E); return false; }
-  catch (...) { if (error) *error = g_lastTransferError.empty() ? "unknown error" : g_lastTransferError; return false; }
+  catch (...) { if (error) *error = g_lastTransferError.empty() ? T("unknown error") : g_lastTransferError; return false; }
 }
 
 bool remoteSpaceAvailable(const std::string & pathUtf8, SpaceInfo & info, std::string * error)
 {
   ENGINE_LOCK;
   info = SpaceInfo();
-  if (!remoteConnected()) { if (error) *error = "not connected"; return false; }
-  if (!g_terminal->IsCapable[fcCheckingSpaceAvailable]) { if (error) *error = "The server does not tell how much space is available."; return false; }
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return false; }
+  if (!g_terminal->IsCapable[fcCheckingSpaceAvailable]) { if (error) *error = T("The server does not tell how much space is available."); return false; }
   try
   {
     TSpaceAvailable sa;
@@ -3128,7 +3161,7 @@ bool remoteSpaceAvailable(const std::string & pathUtf8, SpaceInfo & info, std::s
     return true;
   }
   catch (Exception & E) { if (error) *error = OpError(E); return false; }
-  catch (...) { if (error) *error = g_lastTransferError.empty() ? "unknown error" : g_lastTransferError; return false; }
+  catch (...) { if (error) *error = g_lastTransferError.empty() ? T("unknown error") : g_lastTransferError; return false; }
 }
 
 SessionInformation sessionInformation()
@@ -3140,43 +3173,43 @@ SessionInformation sessionInformation()
   {
     const TSessionInfo & si = g_terminal->GetSessionInfo();
     const TFileSystemInfo & fi = g_terminal->GetFileSystemInfo(true);
-    auto row = [](std::vector<InfoRow> & to, const char * label, const UnicodeString & v) {
+    auto row = [](std::vector<InfoRow> & to, const std::string & label, const UnicodeString & v) {
       if (!v.IsEmpty()) to.push_back(InfoRow{ label, ToU8(v) });
     };
     out.protocol = ToU8(fi.ProtocolName);
     out.encrypted = !si.SecurityProtocolName.IsEmpty();
     out.loginSecs = SecondsOf(si.LoginTime);
-    row(out.session, "Session protocol", si.ProtocolName);
-    row(out.session, "File transfer protocol", fi.ProtocolName);
-    row(out.session, "Cryptographic protocol", si.SecurityProtocolName);
-    if (si.CSCipher == si.SCCipher) row(out.session, "Encryption algorithm", si.CSCipher);
-    else { row(out.session, "Encryption algorithm (client to server)", si.CSCipher); row(out.session, "Encryption algorithm (server to client)", si.SCCipher); }
-    if (si.CSCompression == si.SCCompression) row(out.session, "Compression", si.CSCompression);
-    else { row(out.session, "Compression (client to server)", si.CSCompression); row(out.session, "Compression (server to client)", si.SCCompression); }
-    row(out.session, "SSH protocol version", si.SshVersionString);
-    row(out.session, "SSH implementation", si.SshImplementation);
-    row(out.session, "Server host key fingerprint (SHA-256)", si.HostKeyFingerprintSHA256);
-    row(out.session, "Server host key fingerprint (MD5)", si.HostKeyFingerprintMD5);
-    row(out.session, "Certificate fingerprint (SHA-256)", si.CertificateFingerprintSHA256);
-    row(out.session, "Certificate fingerprint (SHA-1)", si.CertificateFingerprintSHA1);
-    row(out.session, "Remote system", fi.RemoteSystem);
+    row(out.session, T("Session protocol"), si.ProtocolName);
+    row(out.session, T("File transfer protocol"), fi.ProtocolName);
+    row(out.session, T("Cryptographic protocol"), si.SecurityProtocolName);
+    if (si.CSCipher == si.SCCipher) row(out.session, T("Encryption algorithm"), si.CSCipher);
+    else { row(out.session, T("Encryption algorithm (client to server)"), si.CSCipher); row(out.session, T("Encryption algorithm (server to client)"), si.SCCipher); }
+    if (si.CSCompression == si.SCCompression) row(out.session, T("Compression"), si.CSCompression);
+    else { row(out.session, T("Compression (client to server)"), si.CSCompression); row(out.session, T("Compression (server to client)"), si.SCCompression); }
+    row(out.session, T("SSH protocol version"), si.SshVersionString);
+    row(out.session, T("SSH implementation"), si.SshImplementation);
+    row(out.session, T("Server host key fingerprint (SHA-256)"), si.HostKeyFingerprintSHA256);
+    row(out.session, T("Server host key fingerprint (MD5)"), si.HostKeyFingerprintMD5);
+    row(out.session, T("Certificate fingerprint (SHA-256)"), si.CertificateFingerprintSHA256);
+    row(out.session, T("Certificate fingerprint (SHA-1)"), si.CertificateFingerprintSHA1);
+    row(out.session, T("Remote system"), fi.RemoteSystem);
     struct { const char * label; TFSCapability cap; } caps[] = {
-      { "Can change permissions", fcModeChanging },
-      { "Can change owner", fcOwnerChanging },
-      { "Can change group", fcGroupChanging },
-      { "Can execute arbitrary command", fcAnyCommand },
-      { "Can create symbolic link", fcSymbolicLink },
-      { "Can create hard link", fcHardLink },
-      { "Can lookup user groups", fcUserGroupListing },
-      { "Can duplicate remote files", fcRemoteCopy },
-      { "Can move remote files", fcRemoteMove },
-      { "Can check available space", fcCheckingSpaceAvailable },
-      { "Can calculate file checksum", fcCalculatingChecksum },
-      { "Native text (ASCII) mode transfers", fcNativeTextMode },
-      { "Can resume transfers", fcResumeSupport },
-      { "Can lock files", fcLocking },
+      { TN("Can change permissions"), fcModeChanging },
+      { TN("Can change owner"), fcOwnerChanging },
+      { TN("Can change group"), fcGroupChanging },
+      { TN("Can execute arbitrary command"), fcAnyCommand },
+      { TN("Can create symbolic link"), fcSymbolicLink },
+      { TN("Can create hard link"), fcHardLink },
+      { TN("Can lookup user groups"), fcUserGroupListing },
+      { TN("Can duplicate remote files"), fcRemoteCopy },
+      { TN("Can move remote files"), fcRemoteMove },
+      { TN("Can check available space"), fcCheckingSpaceAvailable },
+      { TN("Can calculate file checksum"), fcCalculatingChecksum },
+      { TN("Native text (ASCII) mode transfers"), fcNativeTextMode },
+      { TN("Can resume transfers"), fcResumeSupport },
+      { TN("Can lock files"), fcLocking },
     };
-    for (const auto & c : caps) out.capabilities.push_back(InfoRow{ c.label, fi.IsCapable[c.cap] ? "Yes" : "No" });
+    for (const auto & c : caps) out.capabilities.push_back(InfoRow{ T(c.label), fi.IsCapable[c.cap] ? T("Yes") : T("No") });
     out.additional = ToU8(fi.AdditionalInfo);
   }
   catch (...) {}
@@ -3199,10 +3232,10 @@ SyncItem SyncItemOf(int index)
   si.checked = it->Checked;
   switch (it->Action)
   {
-    case TSynchronizeChecklist::saUploadNew: case TSynchronizeChecklist::saUploadUpdate: si.action = "Upload"; break;
-    case TSynchronizeChecklist::saDownloadNew: case TSynchronizeChecklist::saDownloadUpdate: si.action = "Download"; break;
-    case TSynchronizeChecklist::saDeleteRemote: si.action = "Delete remote"; break;
-    case TSynchronizeChecklist::saDeleteLocal: si.action = "Delete local"; break;
+    case TSynchronizeChecklist::saUploadNew: case TSynchronizeChecklist::saUploadUpdate: si.action = TN("Upload"); break;
+    case TSynchronizeChecklist::saDownloadNew: case TSynchronizeChecklist::saDownloadUpdate: si.action = TN("Download"); break;
+    case TSynchronizeChecklist::saDeleteRemote: si.action = TN("Delete remote"); break;
+    case TSynchronizeChecklist::saDeleteLocal: si.action = TN("Delete local"); break;
     default: si.action = "?"; break;
   }
   auto below = [](const std::string & dir, const std::string & base) {
@@ -3239,11 +3272,11 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
   ENGINE_LOCK;
   std::vector<SyncItem> out;
   if (error) error->clear();
-  if (!remoteConnected()) { if (error) *error = "not connected"; return out; }
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return out; }
   synchronizeRelease();
   {
     std::error_code ec;      // the engine compares a missing local directory as an empty one
-    if (!std::filesystem::is_directory(localDir, ec)) { if (error) *error = "The local directory \"" + localDir + "\" does not exist."; return out; }
+    if (!std::filesystem::is_directory(localDir, ec)) { if (error) *error = T("The local directory \"%1\" does not exist.", localDir); return out; }
   }
   bool stopped = false;
   try
@@ -3281,8 +3314,7 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
       {
         const TSynchronizeChecklist::TItem * it = g_checklist->Item[i];
         if (it->IsRemoteOnly() && TEncryption::IsEncryptedFileName(it->GetFileName()))
-          *error = "\"" + ToU8(UnixExcludeTrailingBackslash(it->Info2.Directory)) + "\" has names that cannot be decrypted with the encryption key of this session, or that are there "
-                   "twice, such as \"" + ToU8(it->GetFileName()) + "\". Nothing was compared or changed.\n\nIf the key is right, leave them out with the file mask  | *.aesctr.enc";
+          *error = T("\"%1\" has names that cannot be decrypted with the encryption key of this session, or that are there twice, such as \"%2\". Nothing was compared or changed.\n\nIf the key is right, leave them out with the file mask  | *.aesctr.enc", ToU8(UnixExcludeTrailingBackslash(it->Info2.Directory)), ToU8(it->GetFileName()));
       }
     if (error && !error->empty()) { synchronizeRelease(); return out; }
     if (g_checklist != nullptr) for (int i = 0; i < g_checklist->Count; i++) out.push_back(SyncItemOf(i));
@@ -3290,7 +3322,7 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
     if (error && !g_lastTransferError.empty()) { *error = g_lastTransferError; synchronizeRelease(); out.clear(); }
   }
   catch (Exception & E) { if (error && !stopped) *error = ExceptionToU8(E); synchronizeRelease(); out.clear(); }
-  catch (...) { if (error && !stopped) *error = "unknown error"; synchronizeRelease(); out.clear(); }
+  catch (...) { if (error && !stopped) *error = T("unknown error"); synchronizeRelease(); out.clear(); }
   return out;
 }
 
@@ -3318,7 +3350,7 @@ SyncItem synchronizeSet(int index, bool checked, bool reverse)
 bool synchronizeApply(std::string * error, SyncStatistics * statistics)
 {
   ENGINE_LOCK;
-  if (g_checklist == nullptr) { if (error) *error = "nothing to synchronize"; return false; }
+  if (g_checklist == nullptr) { if (error) *error = T("nothing to synchronize"); return false; }
   TFileOperationStatistics st;
   auto report = [&] {
     if (statistics == nullptr) return;
@@ -3338,7 +3370,7 @@ bool synchronizeApply(std::string * error, SyncStatistics * statistics)
     return true;
   }
   catch (Exception & E) { report(); if (error) *error = ExceptionToU8(E); return false; }
-  catch (...) { report(); if (error) *error = "unknown error"; return false; }
+  catch (...) { report(); if (error) *error = T("unknown error"); return false; }
 }
 
 void synchronizeRelease() { delete g_checklist; g_checklist = nullptr; }
@@ -3349,7 +3381,7 @@ bool remoteFind(const std::string & dir, const std::string & mask,
                 const std::function<bool(const std::string &)> & onDirectory, std::string * error)
 {
   ENGINE_LOCK;
-  if (!remoteConnected()) { if (error) *error = "not connected"; return false; }
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return false; }
   g_lastTransferError.clear();
   try
   {
@@ -3382,7 +3414,7 @@ bool remoteFind(const std::string & dir, const std::string & mask,
     return true;
   }
   catch (Exception & E) { if (error) *error = g_lastTransferError.empty() ? ExceptionToU8(E) : g_lastTransferError; return false; }
-  catch (...) { if (error) *error = "unknown error"; return false; }
+  catch (...) { if (error) *error = T("unknown error"); return false; }
 }
 
 bool localFind(const std::string & dir, const std::string & mask,
@@ -3399,7 +3431,7 @@ bool localFind(const std::string & dir, const std::string & mask,
     masks.NoImplicitMatchWithDirExcludeMask = true;
     masks.AllDirsAreImplicitlyIncluded = true;
     std::error_code ec;
-    if (!fs::is_directory(dir, ec)) { if (error) *error = "Directory '" + dir + "' does not exist."; return false; }
+    if (!fs::is_directory(dir, ec)) { if (error) *error = T("Directory '%1' does not exist.", dir); return false; }
     std::vector<std::string> pending{ dir };
     while (!pending.empty())
     {
@@ -3446,7 +3478,7 @@ bool localFind(const std::string & dir, const std::string & mask,
     return true;
   }
   catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
-  catch (...) { if (error) *error = "unknown error"; return false; }
+  catch (...) { if (error) *error = T("unknown error"); return false; }
 }
 
 bool remoteCalculateSize(const std::string & name, SizeResult & result,
@@ -3454,12 +3486,12 @@ bool remoteCalculateSize(const std::string & name, SizeResult & result,
 {
   ENGINE_LOCK;
   result = SizeResult();
-  if (!remoteConnected()) { if (error) *error = "not connected"; return false; }
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return false; }
   g_lastTransferError.clear();
   try
   {
     TRemoteFile * rf = FindInListing(FromU8(name));
-    if (rf == nullptr) { if (error) *error = "file not in current listing"; return false; }
+    if (rf == nullptr) { if (error) *error = T("file not in current listing"); return false; }
     std::unique_ptr<TStrings> files(new TStringList());
     files->AddObject(UnixExcludeTrailingBackslash(rf->FullFileName), rf);
     TCalculateSizeStats stats;
@@ -3473,7 +3505,7 @@ bool remoteCalculateSize(const std::string & name, SizeResult & result,
     g_opCancel = nullptr;
     result.bytes = size; result.files = stats.Files; result.dirs = stats.Directories;
     if (cancelled && cancelled()) return false;
-    if (!ok && error) *error = g_lastTransferError.empty() ? std::string("Could not read every directory.") : g_lastTransferError;
+    if (!ok && error) *error = g_lastTransferError.empty() ? T("Could not read every directory.") : g_lastTransferError;
     return ok;
   }
   catch (Exception & E)
@@ -3482,7 +3514,7 @@ bool remoteCalculateSize(const std::string & name, SizeResult & result,
     if (error) *error = g_lastTransferError.empty() ? ExceptionToU8(E) : g_lastTransferError;
     return false;
   }
-  catch (...) { if (error && !(cancelled && cancelled())) *error = "unknown error"; return false; }
+  catch (...) { if (error && !(cancelled && cancelled())) *error = T("unknown error"); return false; }
 }
 
 bool localCalculateSize(const std::string & path, SizeResult & result,
@@ -3649,7 +3681,7 @@ void HookQueue(SessionQueue * q)
     if (!IsIdentityQuery(Params) && (Params != nullptr) && ((Params->Timeout > 0) || (Params->TimerEvent != nullptr))) { Answer = AnswerTimed(e, Answers, Params); return; }
     if (IsIdentityQuery(Params))
     {
-      if (e != nullptr) e->item.error = "The server's identity could not be verified.";
+      if (e != nullptr) e->item.error = T("The server's identity could not be verified.");
       Answer = AskServerQuery(Query, nullptr, Answers, Params, Type, false);
       return;
     }
@@ -3662,7 +3694,7 @@ void HookQueue(SessionQueue * q)
   q->queue->OnPromptUser = [q](TTerminal *, TPromptKind Kind, UnicodeString, UnicodeString Instructions, TStrings *, TStrings * Results, bool & Result, void *)
   {
     QueueEntry * e = g_askingEntry;
-    if (e != nullptr && Kind == pkNewPassword) { e->item.error = "The server wants the password changed. Change it and open the session again."; Result = false; return; }
+    if (e != nullptr && Kind == pkNewPassword) { e->item.error = T("The server wants the password changed. Change it and open the session again."); Result = false; return; }
     if (Kind == pkFileName)                                // "New name" in the overwrite question
     {
       Result = e != nullptr && !e->answer.newName.empty() && Results->Count == 1;
@@ -3749,7 +3781,7 @@ void RefreshQueue(SessionQueue * q, const std::vector<int> & added = std::vector
         }
       }
     }
-    if (e->ended && e->stopped && x.state != QueueItem::Done) { x.state = QueueItem::Failed; x.error = kAppendBroken; }
+    if (e->ended && e->stopped && x.state != QueueItem::Done) { x.state = QueueItem::Failed; x.error = AppendBroken(); }
     if (e->ended) { x.cps = x.secondsLeft = 0; if (x.state == QueueItem::Done) x.percent = 100; }
   }
   // what the engine has dropped: cancelled, or given up before it began
@@ -3760,7 +3792,7 @@ void RefreshQueue(SessionQueue * q, const std::vector<int> & added = std::vector
     if (e->relay && e->relay->first == old.first) { e->relay->first = nullptr; continue; }
     if (e->ended) continue;
     e->ended = true;
-    if (e->stopped) e->item.error = kAppendBroken;
+    if (e->stopped) e->item.error = AppendBroken();
     e->item.state = e->item.error.empty() ? QueueItem::Cancelled : QueueItem::Failed;
     e->item.cps = e->item.secondsLeft = 0;
   }
@@ -3872,11 +3904,11 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
   ENGINE_LOCK;
   std::vector<int> ids;
   auto h = g_drags.find(held);
-  if (held != 0 && (upload || h == g_drags.end())) { if (error) *error = "The files are no longer known."; return ids; }
+  if (held != 0 && (upload || h == g_drags.end())) { if (error) *error = T("The files are no longer known."); return ids; }
   Sess * s = &AS();
   if (held != 0) { s = nullptr; for (auto & x : g_sess) if (x->id == h->second.session) s = x.get(); }
-  if (s == nullptr || !s->term || !s->params.valid) { if (error) *error = held != 0 ? "The session has been closed." : "not connected"; return ids; }
-  if (held == 0 && !remoteConnected()) { if (error) *error = "not connected"; return ids; }
+  if (s == nullptr || !s->term || !s->params.valid) { if (error) *error = held != 0 ? T("The session has been closed.") : T("not connected"); return ids; }
+  if (held == 0 && !remoteConnected()) { if (error) *error = T("not connected"); return ids; }
   TTerminal * const term = s->term.get();
   std::vector<TQueueItem *> items; std::vector<std::unique_ptr<QueueEntry>> entries;
   try
@@ -3892,10 +3924,10 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
     else if (!upload && g_terminal->Files != nullptr)
       for (int i = 0; i < g_terminal->Files->Count; i++) listing[ToU8(g_terminal->Files->Files[i]->FileName)] = g_terminal->Files->Files[i];
     if (!upload) for (const std::string & source : sources)       // all or none
-      if (listing.count(source) == 0) { if (error) *error = "file not in current listing"; return ids; }
+      if (listing.count(source) == 0) { if (error) *error = T("file not in current listing"); return ids; }
     if (held != 0 && !sources.empty())
       if (const std::string from = ToU8(UnixExcludeTrailingBackslash(UnixExtractFilePath(UnixExcludeTrailingBackslash(listing[sources[0]]->FullFileName))));
-          !ConflictsOf(*s, from, false, sources, targetDir).empty()) { if (error) *error = "An unfinished transfer is using the same file or folder."; return ids; }
+          !ConflictsOf(*s, from, false, sources, targetDir).empty()) { if (error) *error = T("An unfinished transfer is using the same file or folder."); return ids; }
     for (const std::string & source : sources)
     {
       std::unique_ptr<TStrings> files(new TStringList());
@@ -3939,7 +3971,7 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
     return ids;
   }
   catch (Exception & E) { if (error) *error = ExceptionToU8(E); }
-  catch (...) { if (error) *error = "unknown error"; }
+  catch (...) { if (error) *error = T("unknown error"); }
   return ids;
 }
 
@@ -4027,11 +4059,11 @@ bool heldDuplicate(int held, const std::string & nameUtf8, const std::string & t
 {
   ENGINE_LOCK;
   auto h = g_drags.find(held);
-  auto fail = [&](const char * m) { if (error) *error = m; return false; };
-  if (h == g_drags.end()) return fail("The files are no longer known.");
-  if (h->second.session != AS().id || !g_terminal) return fail("The files belong to another session.");
+  auto fail = [&](const std::string & m) { if (error) *error = m; return false; };
+  if (h == g_drags.end()) return fail(T("The files are no longer known."));
+  if (h->second.session != AS().id || !g_terminal) return fail(T("The files belong to another session."));
   auto f = h->second.files.find(nameUtf8);
-  if (f == h->second.files.end()) return fail("The files are no longer known.");
+  if (f == h->second.files.end()) return fail(T("The files are no longer known."));
   f->second->Terminal = g_terminal.get();
   return CopyOrMove(false, nameUtf8, targetDirUtf8, std::string(), error, f->second.get(), mask);
 }
@@ -4041,19 +4073,19 @@ int dragDownload(int drag, const std::string & name, const std::string & targetD
   ENGINE_LOCK;
   auto fail = [&](const std::string & m) { if (error) *error = m; return 0; };
   auto d = g_drags.find(drag);
-  if (d == g_drags.end()) return fail("The files are no longer known.");
+  if (d == g_drags.end()) return fail(T("The files are no longer known."));
   Sess * s = nullptr;
   for (auto & x : g_sess) if (x->id == d->second.session) s = x.get();
-  if (s == nullptr || !s->term || !s->params.valid) return fail("The session has been closed.");
+  if (s == nullptr || !s->term || !s->params.valid) return fail(T("The session has been closed."));
   auto f = d->second.files.find(name);
-  if (f == d->second.files.end()) return fail("The files are no longer known.");
+  if (f == d->second.files.end()) return fail(T("The files are no longer known."));
   WatchedItem<TDownloadQueueItem> * item = nullptr;
   try
   {
     f->second->Terminal = s->term.get();                // it may have reconnected since
     const UnicodeString full = UnixExcludeTrailingBackslash(f->second->FullFileName);
     if (!ConflictsOf(*s, ToU8(UnixExcludeTrailingBackslash(UnixExtractFilePath(full))), false, { name }, targetDir).empty())
-      return fail("An unfinished transfer is using the same file or folder.");
+      return fail(T("An unfinished transfer is using the same file or folder."));
     SessionQueue * q = AcceptingQueue(*s);
     TCopyParamType cp; FillDownloadCopyParam(cp, SettingsInUse(nullptr), s->term.get());
     std::unique_ptr<TStrings> files(new TStringList());
@@ -4074,7 +4106,7 @@ int dragDownload(int drag, const std::string & name, const std::string & targetD
     return id;
   }
   catch (Exception & E) { delete item; return fail(ExceptionToU8(E)); }
-  catch (...) { delete item; return fail("unknown error"); }
+  catch (...) { delete item; return fail(T("unknown error")); }
 }
 
 //--- copying from one session to another ---
@@ -4105,7 +4137,7 @@ std::string LostName(const Relay & r, const std::string & source, const std::vec
 }
 // The session decrypts what it reads. A file with a name that its key does not decrypt comes as it is on the server: a copy of that would
 // look like a file and be of no use to anybody.
-const char * const kNoKey = "\" cannot be decrypted with the encryption key of its session. Nothing was copied.";
+std::string NoKeyError(const std::string & name) { return T("\"%1\" cannot be decrypted with the encryption key of its session. Nothing was copied.", name); }
 std::string UndecryptedName(const Relay & r)
 {
   if (!r.decrypted) return std::string();
@@ -4117,9 +4149,9 @@ std::string UndecryptedName(const Relay & r)
   return std::string();
 }
 std::string LostNameError(const std::string & name)
-{ return "\"" + name + "\" and another name differ only in upper and lower case, which the disk with the temporary copy does not distinguish. Nothing was copied."; }
-const char * const kNothingArrived = "Nothing was transferred: it is a link to a directory.";
-const char * const kSameFile = "The source and the target are the same file.";
+{ return T("\"%1\" and another name differ only in upper and lower case, which the disk with the temporary copy does not distinguish. Nothing was copied.", name); }
+const char * const kNothingArrived = TN("Nothing was transferred: it is a link to a directory.");
+const char * const kSameFile = TN("The source and the target are the same file.");
 
 // The settings of the two steps. The user's masks, names and permissions are for the target (WinSCP: TemporaryFileCopyParam).
 void RelayParams(const TransferSettings & x, const std::string & mask, TCopyParamType & down, TCopyParamType & up)
@@ -4158,12 +4190,12 @@ void AdvanceRelays()
     try
     {
       Sess * s = SessionById(r.to);
-      if (s == nullptr || !s->term || !s->params.valid) { over(QueueItem::Failed, "The session has been closed."); continue; }
+      if (s == nullptr || !s->term || !s->params.valid) { over(QueueItem::Failed, T("The session has been closed.")); continue; }
       const std::string copy = r.staging + "/" + r.name;
-      if (!dragfiles::present(copy)) { over(r.leftOut ? QueueItem::Skipped : QueueItem::Failed, r.leftOut ? "" : kNothingArrived); continue; }
+      if (!dragfiles::present(copy)) { over(r.leftOut ? QueueItem::Skipped : QueueItem::Failed, r.leftOut ? std::string() : T(kNothingArrived)); continue; }
       { std::lock_guard<std::mutex> files(e->files->mtx);
         if (const std::string lost = LostName(r, e->item.source, e->files->names); !lost.empty()) { over(QueueItem::Failed, LostNameError(lost)); continue; } }
-      if (const std::string n = UndecryptedName(r); !n.empty()) { over(QueueItem::Failed, "\"" + n + kNoKey); continue; }
+      if (const std::string n = UndecryptedName(r); !n.empty()) { over(QueueItem::Failed, NoKeyError(n)); continue; }
       SessionQueue * q = AcceptingQueue(*s);
       std::unique_ptr<TStrings> files(new TStringList()); files->Add(FromU8(copy));
       auto * item = new WatchedItem<TUploadQueueItem>(s->term.get(), files.get(), UnixIncludeTrailingBackslash(FromU8(e->item.target)), &r.upload, r.params, false);
@@ -4176,7 +4208,7 @@ void AdvanceRelays()
       LogLine("queue: copy: upload " + r.name + " -> " + e->item.target);
     }
     catch (Exception & E) { over(QueueItem::Failed, ExceptionToU8(E)); }
-    catch (...) { over(QueueItem::Failed, "unknown error"); }
+    catch (...) { over(QueueItem::Failed, T("unknown error")); }
   }
   for (auto & s : starting)                               // as in queueAdd
   {
@@ -4193,9 +4225,9 @@ TRemoteFile * HeldFile(int held, const std::string & name, Sess *& from, std::st
 {
   auto h = g_drags.find(held);
   auto f = h == g_drags.end() ? std::map<std::string, std::unique_ptr<TRemoteFile>>::iterator() : h->second.files.find(name);
-  if (h == g_drags.end() || f == h->second.files.end()) { if (error) *error = "The files are no longer known."; return nullptr; }
+  if (h == g_drags.end() || f == h->second.files.end()) { if (error) *error = T("The files are no longer known."); return nullptr; }
   from = SessionById(h->second.session);
-  if (from == nullptr || !from->term || !from->params.valid) { if (error) *error = "The session the files were copied from has been closed."; return nullptr; }
+  if (from == nullptr || !from->term || !from->params.valid) { if (error) *error = T("The session the files were copied from has been closed."); return nullptr; }
   f->second->Terminal = from->term.get();                 // it may have reconnected since
   return f->second.get();
 }
@@ -4216,7 +4248,7 @@ std::vector<DirEntry> sessionListDir(int session, const std::string & path, std:
   ENGINE_LOCK;
   std::vector<DirEntry> r; std::string why;
   Sess * s = SessionById(session);
-  if (s == nullptr || !s->term || !s->term->Active) { if (error) *error = "not connected"; return r; }
+  if (s == nullptr || !s->term || !s->term->Active) { if (error) *error = T("not connected"); return r; }
   g_lastTransferError.clear();
   try
   {
@@ -4224,10 +4256,10 @@ std::vector<DirEntry> sessionListDir(int session, const std::string & path, std:
     std::unique_ptr<TRemoteFileList> files(s->term->ReadDirectoryListing(FromU8(path), TFileMasks()));
     if (files) for (int i = 0; i < files->Count; i++)
       if (!files->Files[i]->IsThisDirectory && !files->Files[i]->IsParentDirectory) r.push_back(EntryOf(files->Files[i]));
-    why = !g_lastTransferError.empty() ? g_lastTransferError : files ? std::string() : std::string("The directory cannot be read.");
+    why = !g_lastTransferError.empty() ? g_lastTransferError : files ? std::string() : T("The directory cannot be read.");
   }
   catch (Exception & E) { why = g_lastTransferError.empty() ? ExceptionToU8(E) : g_lastTransferError; }
-  catch (...) { why = "unknown error"; }
+  catch (...) { why = T("unknown error"); }
   if (error) *error = why;
   return r;
 }
@@ -4243,7 +4275,7 @@ std::string NewStaging(const std::string & temporaryDir, std::string * error)
 {
   std::string t = temporaryDir + "/copy-XXXXXX";
   if (::mkdtemp(&t[0]) != nullptr) return t;
-  if (error) *error = "The directory for the temporary copy could not be created: " + std::string(std::strerror(errno));
+  if (error) *error = T("The directory for the temporary copy could not be created: %1", std::string(std::strerror(errno)));
   return std::string();
 }
 }
@@ -4263,7 +4295,7 @@ std::vector<int> queueCopy(int held, const std::vector<std::string> & names, int
   try
   {
     Sess * to = SessionById(toSession), * from = nullptr;
-    if (to == nullptr || !to->term || !to->params.valid) return fail("The target session has been closed.");
+    if (to == nullptr || !to->term || !to->params.valid) return fail(T("The target session has been closed."));
     TCopyParamType down, up; RelayParams(settings, mask, down, up);
     const std::vector<std::string> busy = BusyPlaces();
     const auto group = std::make_shared<TransferGroup>();
@@ -4281,10 +4313,10 @@ std::vector<int> queueCopy(int held, const std::vector<std::string> & names, int
       r.reads = ServerOf(from->params.o) + ":" + ToU8(full);
       r.target = JoinRemote(targetDir, ToU8(up.ChangeFileName(FromU8(name), osLocal, true)));
       r.writes = ServerOf(to->params.o) + ":" + r.target;
-      if (r.reads == r.writes) return fail(kSameFile);
+      if (r.reads == r.writes) return fail(T(kSameFile));
       r.decrypted = from->term->IsEncryptingFiles();
-      if (EntryOf(file).undecryptable) return fail("\"" + name + kNoKey);
-      for (const std::string & b : busy) if (Overlap(r.reads, b) || Overlap(r.writes, b)) return fail("An unfinished transfer is using the same file or folder.");
+      if (EntryOf(file).undecryptable) return fail(NoKeyError(name));
+      for (const std::string & b : busy) if (Overlap(r.reads, b) || Overlap(r.writes, b)) return fail(T("An unfinished transfer is using the same file or folder."));
       r.staging = NewStaging(temporaryDir, &why);
       if (r.staging.empty()) return fail(why);
       if (q == nullptr) q = AcceptingQueue(*from);
@@ -4310,7 +4342,7 @@ std::vector<int> queueCopy(int held, const std::vector<std::string> & names, int
     return ids;
   }
   catch (Exception & E) { if (ids.empty()) return fail(ExceptionToU8(E)); if (error) *error = ExceptionToU8(E); }
-  catch (...) { if (ids.empty()) return fail("unknown error"); if (error) *error = "unknown error"; }
+  catch (...) { if (ids.empty()) return fail(T("unknown error")); if (error) *error = T("unknown error"); }
   return ids;
 }
 
@@ -4324,8 +4356,8 @@ bool copyBetween(int held, const std::string & name, int toSession, const std::s
   Sess * from = nullptr, * to = SessionById(toSession);
   TRemoteFile * file = HeldFile(held, name, from, &why);
   if (file == nullptr) return fail(why);
-  if (to == nullptr || !to->term) return fail("The target session has been closed.");
-  if (!from->term->Active || !to->term->Active) return fail("not connected");
+  if (to == nullptr || !to->term) return fail(T("The target session has been closed."));
+  if (!from->term->Active || !to->term->Active) return fail(T("not connected"));
   Relay r; r.name = name;
   struct Remove { Relay & r; ~Remove() { dragfiles::discard(r.staging); } } remove{ r };
   try
@@ -4333,9 +4365,9 @@ bool copyBetween(int held, const std::string & name, int toSession, const std::s
     TCopyParamType down, up; RelayParams(settings, mask, down, up);
     const std::string source = ToU8(UnixExcludeTrailingBackslash(file->FullFileName));
     LogLine("copyBetween('" + source + "' -> session " + std::to_string(toSession) + " '" + targetDir + "')");
-    if (ServerOf(from->params.o) + ":" + source == ServerOf(to->params.o) + ":" + JoinRemote(targetDir, ToU8(up.ChangeFileName(FromU8(name), osLocal, true)))) return fail(kSameFile);
+    if (ServerOf(from->params.o) + ":" + source == ServerOf(to->params.o) + ":" + JoinRemote(targetDir, ToU8(up.ChangeFileName(FromU8(name), osLocal, true)))) return fail(T(kSameFile));
     r.decrypted = from->term->IsEncryptingFiles();
-    if (EntryOf(file).undecryptable) return fail("\"" + name + kNoKey);
+    if (EntryOf(file).undecryptable) return fail(NoKeyError(name));
     r.staging = NewStaging(temporaryDir, &why);
     if (r.staging.empty()) return fail(why);
     if (left != nullptr) left->folder = file->IsDirectory;
@@ -4350,11 +4382,11 @@ bool copyBetween(int held, const std::string & name, int toSession, const std::s
       std::unique_ptr<TStrings> files(new TStringList()); files->AddObject(FromU8(source), file);
       const bool ok = from->term->CopyToLocal(files.get(), IncludeTrailingBackslash(FromU8(r.staging)), &down, cpNoConfirmation, nullptr);
       if (!g_lastTransferError.empty()) return fail(g_lastTransferError);
-      if (!ok && !skipped) return fail("The file could not be read.");
+      if (!ok && !skipped) return fail(T("The file could not be read."));
     }
-    if (!dragfiles::present(r.staging + "/" + name)) { if (left != nullptr) left->any = skipped; return skipped || fail(kNothingArrived); }
+    if (!dragfiles::present(r.staging + "/" + name)) { if (left != nullptr) left->any = skipped; return skipped || fail(T(kNothingArrived)); }
     if (const std::string lost = LostName(r, source, log.names); !lost.empty()) return fail(LostNameError(lost));
-    if (const std::string n = UndecryptedName(r); !n.empty()) return fail("\"" + n + kNoKey);
+    if (const std::string n = UndecryptedName(r); !n.empty()) return fail(NoKeyError(n));
     bool ok;
     {
       WatchSkipped watch(to->term.get(), &skipped, &g_directAppending);
@@ -4368,7 +4400,7 @@ bool copyBetween(int held, const std::string & name, int toSession, const std::s
     return ok || skipped;
   }
   catch (Exception & E) { return fail(g_lastTransferError.empty() ? ExceptionToU8(E) : g_lastTransferError); }
-  catch (...) { return fail(g_lastTransferError.empty() ? "unknown error" : g_lastTransferError); }
+  catch (...) { return fail(g_lastTransferError.empty() ? T("unknown error") : g_lastTransferError); }
 }
 
 std::vector<QueueItem> queueItems()
@@ -4614,8 +4646,8 @@ PublicKeyLine publicKeyLine(const std::string & keyFile, const std::string & pas
   {
     EnsureEngineInited();
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(keyFile, ec)) { r.error = "The file \"" + keyFile + "\" does not exist."; return r; }
-    if (std::filesystem::file_size(keyFile, ec) > 1000000) { r.error = "\"" + keyFile + "\" is not a key."; return r; }
+    if (!std::filesystem::is_regular_file(keyFile, ec)) { r.error = T("The file \"%1\" does not exist.", keyFile); return r; }
+    if (std::filesystem::file_size(keyFile, ec) > 1000000) { r.error = T("\"%1\" is not a key.", keyFile); return r; }
     std::string algorithm, key;
     const std::string text = FileText(keyFile);
     const UnicodeString file = FromU8(keyFile);
@@ -4631,12 +4663,12 @@ PublicKeyLine publicKeyLine(const std::string & keyFile, const std::string & pas
         bool certificate = false;
         if (type != ktSSH2)                                          // (a .ppk says it without its passphrase)
         {
-          if (type != ktOpenSSHPEM && type != ktOpenSSHNew && type != ktSSHCom) { r.error = "\"" + keyFile + "\" is not a key."; return r; }
+          if (type != ktOpenSSHPEM && type != ktOpenSSHNew && type != ktSSHCom) { r.error = T("\"%1\" is not a key.", keyFile); return r; }
           if (IsKeyEncrypted(type, file, comment) && passphrase.empty()) { r.needsPassphrase = true; return r; }
           try { from = PrepareKey(keyFile, pass, temps); }
           catch (Exception & E) { r.needsPassphrase = IsKeyEncrypted(type, file, comment); r.error = ExceptionToU8(E); return r; }
         }
-        if (!ParsePublicLine(ToU8(GetPublicKeyLine(from, comment, certificate)), algorithm, key, r.comment)) { r.error = "\"" + keyFile + "\" is not a key."; RemoveTempKeys(temps); return r; }
+        if (!ParsePublicLine(ToU8(GetPublicKeyLine(from, comment, certificate)), algorithm, key, r.comment)) { r.error = T("\"%1\" is not a key.", keyFile); RemoveTempKeys(temps); return r; }
       }
       // the .pub file beside it, if it is this key's, knows the comment
       std::string a, k, c;
@@ -4648,7 +4680,7 @@ PublicKeyLine publicKeyLine(const std::string & keyFile, const std::string & pas
     r.line = algorithm + " " + key + " " + r.comment;
   }
   catch (Exception & E) { r.error = ExceptionToU8(E); }
-  catch (...) { r.error = "unknown error"; }
+  catch (...) { r.error = T("unknown error"); }
   RemoveTempKeys(temps);
   return r;
 }
@@ -4667,7 +4699,7 @@ struct KeyFile
   explicit KeyFile(TTerminal * t) : term(t), query(t->OnQueryUser)
   {
     std::string d = (std::filesystem::temp_directory_path() / "freescp-keys-XXXXXX").string();
-    if (mkdtemp(&d[0]) == nullptr) throw Exception(L"A temporary directory could not be created.");
+    if (mkdtemp(&d[0]) == nullptr) throw Exception(FromU8(T("A temporary directory could not be created.")));
     dir = d;
     // Nothing is tried again by itself: a line that has arrived although the answer got lost would be added twice
     term->OnQueryUser = [](TObject *, const UnicodeString & Query, TStrings * More, unsigned int Answers, const TQueryParams *, unsigned int & Answer, TQueryType, void *)
@@ -4687,7 +4719,7 @@ struct KeyFile
     std::unique_ptr<TRemoteFileList> l;
     try { l.reset(term->ReadDirectoryListing(folder, TFileMasks())); } catch (...) { term->ExceptionOnFail = false; throw; }
     term->ExceptionOnFail = false;
-    if (!l) { check(); throw Exception(FromU8("\"" + ToU8(folder) + "\" cannot be read.")); }
+    if (!l) { check(); throw Exception(FromU8(T("\"%1\" cannot be read.", ToU8(folder)))); }
     TRemoteFile * f = l->FindFile(name);
     return std::unique_ptr<TRemoteFile>(f != nullptr ? f->Duplicate(true) : nullptr);
   }
@@ -4695,9 +4727,9 @@ struct KeyFile
   std::string read(const UnicodeString & path)
   {
     std::unique_ptr<TRemoteFile> f = find(path);
-    if (!f) { check(); throw Exception(FromU8("\"" + ToU8(path) + "\" cannot be read.")); }
-    if (f->IsDirectory || f->IsSymLink) throw Exception(FromU8("\"" + ToU8(path) + "\" is not a file."));
-    if (f->Size > 4000000) throw Exception(FromU8("\"" + ToU8(path) + "\" is too large for a file of keys."));
+    if (!f) { check(); throw Exception(FromU8(T("\"%1\" cannot be read.", ToU8(path)))); }
+    if (f->IsDirectory || f->IsSymLink) throw Exception(FromU8(T("\"%1\" is not a file.", ToU8(path))));
+    if (f->Size > 4000000) throw Exception(FromU8(T("\"%1\" is too large for a file of keys.", ToU8(path))));
     f->FullFileName = path;
     std::unique_ptr<TStrings> files(new TStringList()); files->AddObject(path, f.get());
     TCopyParamType cp; FillPlainCopyParam(cp);
@@ -4706,13 +4738,13 @@ struct KeyFile
     g_lastTransferError.clear();
     const bool ok = term->CopyToLocal(files.get(), FromU8(dir + "/"), &cp, cpNoConfirmation, nullptr);
     check();
-    if (!ok || !std::filesystem::is_regular_file(local, ec)) throw Exception(FromU8("\"" + ToU8(path) + "\" cannot be read."));
+    if (!ok || !std::filesystem::is_regular_file(local, ec)) throw Exception(FromU8(T("\"%1\" cannot be read.", ToU8(path))));
     return FileText(local);
   }
   void append(const UnicodeString & path, const std::string & text, bool fresh)
   {
     const std::string local = dir + "/" + ToU8(UnixExtractFileName(path));
-    { std::ofstream out(local, std::ios::binary | std::ios::trunc); out << text; if (!out.flush()) throw Exception(L"A temporary file could not be written."); }
+    { std::ofstream out(local, std::ios::binary | std::ios::trunc); out << text; if (!out.flush()) throw Exception(FromU8(T("A temporary file could not be written."))); }
     std::unique_ptr<TStrings> files(new TStringList()); files->Add(FromU8(local));
     TCopyParamType cp; FillPlainCopyParam(cp);
     cp.PreserveTime = false; cp.EncryptNewFiles = false;
@@ -4720,7 +4752,7 @@ struct KeyFile
     g_lastTransferError.clear();
     const bool ok = term->CopyToRemote(files.get(), UnixIncludeTrailingBackslash(UnixExtractFilePath(path)), &cp, cpNoConfirmation | cpAppend, nullptr);
     check();
-    if (!ok) throw Exception(L"The public key could not be written.");
+    if (!ok) throw Exception(FromU8(T("The public key could not be written.")));
   }
   // sshd ignores the file when others could change it, its directory or the home directory (StrictModes)
   bool tighten(const UnicodeString & path, std::string & changed)
@@ -4747,10 +4779,10 @@ bool installPublicKey(const std::string & line, std::string * message, std::stri
   ENGINE_LOCK;
   auto fail = [&](const std::string & m) { LogLine("installPublicKey: " + m); if (error) *error = m; return false; };
   std::string algorithm, key, comment;
-  if (!ParsePublicLine(line, algorithm, key, comment) || line.find('\n') != std::string::npos) return fail("This is not a public key.");
-  if (algorithm.find("-cert-") != std::string::npos) return fail("This key contains an OpenSSH certificate.\nIt is not supposed to be added to OpenSSH authorized_keys file.");
-  if (!remoteConnected()) return fail("not connected");
-  if (g_terminal->FSProtocol != cfsSFTP || g_terminal->IsEncryptingFiles()) return fail("A public key can be installed over SFTP only.");
+  if (!ParsePublicLine(line, algorithm, key, comment) || line.find('\n') != std::string::npos) return fail(T("This is not a public key."));
+  if (algorithm.find("-cert-") != std::string::npos) return fail(T("This key contains an OpenSSH certificate.\nIt is not supposed to be added to OpenSSH authorized_keys file."));
+  if (!remoteConnected()) return fail(T("not connected"));
+  if (g_terminal->FSProtocol != cfsSFTP || g_terminal->IsEncryptingFiles()) return fail(T("A public key can be installed over SFTP only."));
   LogLine("installPublicKey: " + algorithm + " " + comment);
   TTerminal * term = g_terminal.get();
   const bool autoRead = term->AutoReadDirectory;
@@ -4777,10 +4809,10 @@ bool installPublicKey(const std::string & line, std::string * message, std::stri
       // A link is followed here: the size of the link itself was taken for the end of the file it points to
       const std::string named = ToU8(path);
       try { path = term->AbsolutePath(path, false); } catch (Exception &) { if (!term->Active) throw; path = UnicodeString(); }
-      if (path.IsEmpty() || (there->IsSymLink && !work.find(path))) return fail("\"" + named + "\" is a link to a file that cannot be found. It was not changed.");
+      if (path.IsEmpty() || (there->IsSymLink && !work.find(path))) return fail(T("\"%1\" is a link to a file that cannot be found. It was not changed.", named));
       g_lastTransferError.clear();
       before = work.read(path);
-      if (before.find('\0') != std::string::npos) return fail("\"" + ToU8(path) + "\" is not a text file. It was not changed.");
+      if (before.find('\0') != std::string::npos) return fail(T("\"%1\" is not a text file. It was not changed.", ToU8(path)));
       std::stringstream lines(before);
       for (std::string l; std::getline(lines, l); )
       {
@@ -4788,7 +4820,7 @@ bool installPublicKey(const std::string & line, std::string * message, std::stri
         if (w.empty() || w[0][0] == '#' || std::find(w.begin(), w.end(), key) == w.end()) continue;
         std::string changed;
         const bool right = work.tighten(ssh, changed) & work.tighten(path, changed);
-        if (message) *message = "\"authorized_keys\" file already contains public key line:\n" + l + (right ? "" : "\n\nThough potentially wrong permissions of \".ssh/authorized_keys\" file and/or its parent folder were detected. Please check them.");
+        if (message) *message = T("\"%1\" file already contains public key line:", "authorized_keys") + "\n" + l + (right ? "" : "\n\n" + T("Though potentially wrong permissions of \".ssh/authorized_keys\" file and/or its parent folder were detected. Please check them."));
         return true;
       }
       if (!before.empty() && before.back() != '\n') added = "\n" + added;
@@ -4797,42 +4829,42 @@ bool installPublicKey(const std::string & line, std::string * message, std::stri
     catch (Exception & E)
     {
       const std::string why = ExceptionToU8(E);
-      if (!term->Active) return fail(why + "\n\nThe keys that were in the file are still there. Log in again and repeat it: a key is never added twice.");
+      if (!term->Active) return fail(T("%1\n\nThe keys that were in the file are still there. Log in again and repeat it: a key is never added twice.", why));
       return fail(why);
     }
     const std::string after = work.read(path);
     if (after != before + added)
     {
-      if (after.compare(0, before.size(), before) == 0) return fail("The public key was not written completely (is the disk full?). The keys that were in the file are still there.");
+      if (after.compare(0, before.size(), before) == 0) return fail(T("The public key was not written completely (is the disk full?). The keys that were in the file are still there."));
       const std::string copy = (EnsurePrivateLogDir() ? LogDir() : homeDir()) + "/authorized_keys.before";
       { std::ofstream out(copy, std::ios::binary | std::ios::trunc); out << before; }
-      return fail("Something else has changed \"" + ToU8(path) + "\" at the same time. Please check it. What was in it before is in " + copy + ".");
+      return fail(T("Something else has changed \"%1\" at the same time. Please check it. What was in it before is in %2.", ToU8(path), copy));
     }
-    std::string changed, text = "Public key \"" + comment + "\" was installed.\n\nYou can now login to the server using the key pair.";
+    std::string changed, text = T("Public key \"%1\" was installed.\n\nYou can now login to the server using the key pair.", comment);
     const bool right = work.tighten(ssh, changed) & work.tighten(path, changed);
     std::unique_ptr<TRemoteFile> h = work.find(homeListed);
     const bool homeOpen = h && (h->Rights->Number & (TRights::rfGroupWrite | TRights::rfOtherWrite)) != 0;
-    if (!changed.empty()) text += "\n\nOthers could write to " + changed + ", and the server would have ignored the key: the permission was removed.";
-    if (!right) text += "\n\nThough potentially wrong permissions of \".ssh/authorized_keys\" file and/or its parent folder were detected. Please check them.";
-    if (homeOpen) text += "\n\nOthers can write to your home directory. Most servers ignore the key until that is changed (permissions 755).";
+    if (!changed.empty()) text += "\n\n" + T("Others could write to %1, and the server would have ignored the key: the permission was removed.", changed);
+    if (!right) text += "\n\n" + T("Though potentially wrong permissions of \".ssh/authorized_keys\" file and/or its parent folder were detected. Please check them.");
+    if (homeOpen) text += "\n\n" + T("Others can write to your home directory. Most servers ignore the key until that is changed (permissions 755).");
     g_lastTransferError.clear();
     LogLine("installPublicKey: OK");
     if (message) *message = text;
     return true;
   }
   catch (Exception & E) { return fail(g_lastTransferError.empty() ? ExceptionToU8(E) : g_lastTransferError); }
-  catch (...) { return fail("unknown error"); }
+  catch (...) { return fail(T("unknown error")); }
 }
 
 bool changePassword(std::string & newPassword, std::string * error)
 {
   ENGINE_LOCK;
   auto fail = [&](const std::string & m) { LogLine("changePassword: " + m); if (error) *error = m; return false; };
-  if (!remoteConnected()) return fail("not connected");
-  if (!remoteCapable(Capability::ChangePassword)) return fail("The server does not support changing the password.");
-  if (!g_promptCb) return fail("There is nobody to ask for the new password.");
+  if (!remoteConnected()) return fail(T("not connected"));
+  if (!remoteCapable(Capability::ChangePassword)) return fail(T("The server does not support changing the password."));
+  if (!g_promptCb) return fail(T("There is nobody to ask for the new password."));
   Sess * self = &AS();
-  if (queueBusy(self->id)) return fail("Transfers of this session have not finished. They log in with the password that is about to change.");
+  if (queueBusy(self->id)) return fail(T("Transfers of this session have not finished. They log in with the password that is about to change."));
   LogLine("changePassword ...");
   std::string chosen; bool rejected = false, cancelled = false, changed = false;
   std::vector<std::string> temps;
@@ -4878,10 +4910,10 @@ bool changePassword(std::string & newPassword, std::string * error)
     RemoveTempKeys(temps);
     if (changed) LogLine("changePassword: changed; then: " + ExceptionToU8(E));      // the login was all it takes
     else if (cancelled) { if (error) error->clear(); LogLine("changePassword: cancelled"); return false; }
-    else return fail(rejected ? "The password was not changed: the server did not accept the current password." : "The password was not changed.\n\n" + ExceptionToU8(E));
+    else return fail(rejected ? T("The password was not changed: the server did not accept the current password.") : T("The password was not changed.\n\n%1", ExceptionToU8(E)));
   }
-  catch (...) { RemoveTempKeys(temps); return fail("The password was not changed."); }
-  if (chosen.empty()) return fail("The server did not ask for a new password.");
+  catch (...) { RemoveTempKeys(temps); return fail(T("The password was not changed.")); }
+  if (chosen.empty()) return fail(T("The server did not ask for a new password."));
   LogLine("changePassword: OK");
   newPassword = chosen;
   UsePassword(self, chosen);
@@ -4933,7 +4965,7 @@ UrlParts urlParts()
 std::string generateUrl(const UrlParts & parts, const std::vector<std::string> & paths, std::string * error)
 {
   ENGINE_LOCK;
-  if (!remoteConnected()) { if (error) *error = "not connected"; return std::string(); }
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return std::string(); }
   try
   {
     const auto d = DataForCode(parts.password);
@@ -4951,9 +4983,9 @@ std::string generateUrl(const UrlParts & parts, const std::vector<std::string> &
 std::string generateScript(bool password, std::string * error)
 {
   ENGINE_LOCK;
-  if (!remoteConnected()) { if (error) *error = "not connected"; return std::string(); }
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return std::string(); }
   // (without its key the script would upload readable files, without a word)
-  const std::string encrypts = !AS().params.o.encryptFiles ? "" : "# This site encrypts files. Its key is not in this script: without -rawsettings EncryptKey=... files are uploaded unencrypted.\n";
+  const std::string encrypts = !AS().params.o.encryptFiles ? std::string() : T("# This site encrypts files. Its key is not in this script: without -rawsettings EncryptKey=... files are uploaded unencrypted.") + "\n";
   try { return encrypts + "open " + ToU8(DataForCode(password)->GenerateOpenCommandArgs(false)) + "\n\n# Your command 1\n# Your command 2\n\nexit\n"; }
   catch (Exception & E) { if (error) *error = ExceptionToU8(E); return std::string(); }
 }
@@ -5014,7 +5046,7 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
   auto warn = [&](const std::string & w) { s.warning += (s.warning.empty() ? "" : "\n") + w; };
   auto secret = [&](const std::function<UnicodeString()> & get, const std::string & key) -> std::string {
     try { return winScp ? FromWinScp(ToU8(get()), key) : ToU8(get()); }
-    catch (...) { warn("Its password is protected by a master password and was not imported."); return std::string(); }
+    catch (...) { warn(T("Its password is protected by a master password and was not imported.")); return std::string(); }
   };
   s.name = ToU8(d->Name);
   o.host = ToU8(d->HostName); o.port = d->PortNumber; o.user = ToU8(d->UserName);
@@ -5034,7 +5066,7 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
   o.utf8Names = (d->NotUtf == asOff) ? 1 : (d->NotUtf == asOn) ? 2 : 0;
   auto keyFile = [&](const UnicodeString & f) -> std::string {
     if (f.IsEmpty()) return std::string();
-    if (!FileExists(f)) warn("The private key file \"" + ToU8(f) + "\" does not exist on this computer.");
+    if (!FileExists(f)) warn(T("The private key file \"%1\" does not exist on this computer.", ToU8(f)));
     return ToU8(f);
   };
   if (ssh) o.keyFile = keyFile(d->PublicKeyFile);
@@ -5047,7 +5079,7 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
     o.encryptFiles = true;
     try { o.encryptKey = winScp ? FromWinScp(ToU8(d->EncryptKey), o.user + o.host) : ToU8(d->EncryptKey); } catch (...) {}
     if (std::string ignored; !validateEncryptKey(o.encryptKey, &ignored))
-    { o.encryptKey.clear(); warn("Its encryption key is protected by a master password or damaged and was not imported. You are asked for it when you connect."); }
+    { o.encryptKey.clear(); warn(T("Its encryption key is protected by a master password or damaged and was not imported. You are asked for it when you connect.")); }
   }
   o.useAgent = d->TryAgent;
   o.agentForward = d->AgentFwd;
@@ -5066,14 +5098,14 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
                   : (d->ProxyMethod == pmTelnet && ssh) ? 4 : (d->ProxyMethod == pmCmd && ssh) ? 5 : 0;
     o.proxyTelnetCommand = ToU8(d->ProxyTelnetCommand);
     if (o.proxyMethod == 5) o.proxyLocalCommand = ToU8(d->ProxyLocalCommand);
-    if (o.proxyMethod == 0) warn("Its proxy type is not supported: the proxy was not imported.");
+    if (o.proxyMethod == 0) warn(T("Its proxy type is not supported: the proxy was not imported."));
     else
     {
       o.proxyHost = ToU8(d->ProxyHost); o.proxyPort = d->ProxyPort; o.proxyUser = ToU8(d->ProxyUsername);
       o.proxyPassword = secret([&] { return d->ProxyPassword; }, o.proxyUser + o.proxyHost);
     }
   }
-  if (d->FtpProxyLogonType != 0) warn("Its FTP proxy type is not supported: the proxy was not imported.");
+  if (d->FtpProxyLogonType != 0) warn(T("Its FTP proxy type is not supported: the proxy was not imported."));
   o.remoteDir = ToU8(d->RemoteDirectory);
   // a Windows path means nothing here
   if (const std::string l = ToU8(d->LocalDirectory); !l.empty() && l[0] == '/') o.localDir = l;
@@ -5095,7 +5127,7 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
   {
     o.s3Region = ToU8(d->S3DefaultRegion); o.s3VirtualHost = (d->S3UrlStyle == s3usVirtualHost); o.s3RequesterPays = d->S3RequesterPays;
     o.s3Env = d->S3CredentialsEnv; o.s3Profile = ToU8(d->S3Profile); o.s3Token = ToU8(d->S3SessionToken);
-    if (!d->S3RoleArn.IsEmpty()) warn("Its role ARN is not supported and was not imported.");
+    if (!d->S3RoleArn.IsEmpty()) warn(T("Its role ARN is not supported and was not imported."));
   }
   o.compression = d->Compression;
   {
@@ -5155,7 +5187,7 @@ std::vector<ImportedSite> PuttySites(const std::string & dir)
     if (const size_t at = o.host.rfind('@'); at != std::string::npos) { o.user = o.host.substr(0, at); o.host.erase(0, at + 1); }
     if (o.host.empty() || (!v["Protocol"].empty() && v["Protocol"] != "ssh") || s.name == "Default Settings") continue;
     o.keyFile = v["PublicKeyFile"];
-    if (!o.keyFile.empty() && !std::filesystem::exists(o.keyFile, ec)) s.warning = "The private key file \"" + o.keyFile + "\" does not exist on this computer.";
+    if (!o.keyFile.empty() && !std::filesystem::exists(o.keyFile, ec)) s.warning = T("The private key file \"%1\" does not exist on this computer.", o.keyFile);
     o.useAgent = num("TryAgent", 1) != 0;
     o.agentForward = num("AgentFwd", 0) != 0;
     o.gssapiAuth = num("AuthGSSAPI", 1) != 0; o.gssapiDelegate = num("GssapiFwd", 0) != 0; o.gssapiKex = num("AuthGSSAPIKEX", 0) != 0;
@@ -5167,7 +5199,7 @@ std::vector<ImportedSite> PuttySites(const std::string & dir)
       if (const int dns = num("ProxyDNS", 1); dns != 1) o.proxyDns = (dns == 2) ? 1 : 2;          // 0 = no, 1 = auto, 2 = yes
       o.proxyLocalhost = num("ProxyLocalhost", 0) != 0;
       o.proxyMethod = proxy; o.proxyHost = v["ProxyHost"]; o.proxyPort = num("ProxyPort", 80); o.proxyUser = v["ProxyUsername"]; o.proxyPassword = v["ProxyPassword"]; }
-    else if (proxy != 0) s.warning += std::string(s.warning.empty() ? "" : "\n") + "Its proxy type is not supported: the proxy was not imported.";
+    else if (proxy != 0) s.warning += (s.warning.empty() ? "" : "\n") + T("Its proxy type is not supported: the proxy was not imported.");
     o.compression = num("Compression", 0) != 0;
     if (const int family = num("AddressFamily", 0); family == 1 || family == 2) o.ipVersion = family;
     if (const int secs = num("PingIntervalSecs", 0) + 60 * num("PingInterval", 0); secs > 0) { o.pingType = 1; o.pingInterval = std::min(3600, secs); }
@@ -5193,7 +5225,7 @@ std::vector<ImportedSite> importSites(SiteSource source, const std::string & fil
       std::string dir = !file.empty() ? file : dirs != nullptr ? std::string(dirs) + "/sessions" : homeDir() + "/.config/putty/sessions";
       if (file.empty() && dirs == nullptr && !std::filesystem::is_directory(dir, ec)) dir = homeDir() + "/.putty/sessions";
       r = PuttySites(dir);
-      if (r.empty()) Error = FromU8("No PuTTY sessions found.\n(" + dir + ")");
+      if (r.empty()) Error = FromU8(T("No PuTTY sessions found.\n(%1)", dir));
     }
     else
     {
@@ -5201,19 +5233,19 @@ std::vector<ImportedSite> importSites(SiteSource source, const std::string & fil
       if (source == SiteSource::OpenSsh) List.reset(Configuration->SelectOpensshSessionsForImport(StoredSessions, Error));
       else if (source == SiteSource::WinScpIni)
       {
-        if (!std::filesystem::is_regular_file(file)) throw Exception(FromU8("The file \"" + file + "\" does not exist."));
+        if (!std::filesystem::is_regular_file(file)) throw Exception(FromU8(T("The file \"%1\" does not exist.", file)));
         List.reset(Configuration->SelectSessionsForImport(StoredSessions, FromU8(file), Error));
       }
       else
       {
         const std::string dir = homeDir() + "/.config/filezilla/";
         const std::string sites = file.empty() ? dir + "sitemanager.xml" : file;
-        if (!std::filesystem::is_regular_file(sites)) throw Exception(FromU8("FileZilla site manager file was not found.\n(" + sites + ")"));
+        if (!std::filesystem::is_regular_file(sites)) throw Exception(FromU8(T("FileZilla site manager file was not found.\n(%1)", sites)));
         List.reset(new TStoredSessionList(true));
         List->DefaultSettings = StoredSessions->DefaultSettings;
         const std::string settings = std::filesystem::path(sites).parent_path().string() + "/filezilla.xml";
         List->ImportFromFilezilla(FromU8(sites), FromU8(settings));
-        if (List->Count == 0) Error = FromU8("No sites found in the FileZilla site manager file.\n(" + sites + ")");
+        if (List->Count == 0) Error = FromU8(T("No sites found in the FileZilla site manager file.\n(%1)", sites));
       }
       for (int i = 0; i < List->Count; i++)
       {
@@ -5224,12 +5256,12 @@ std::vector<ImportedSite> importSites(SiteSource source, const std::string & fil
     }
   }
   catch (Exception & E) { r.clear(); Error = FromU8(ExceptionToU8(E)); }
-  catch (...) { r.clear(); Error = L"The sites could not be read."; }
+  catch (...) { r.clear(); Error = FromU8(T("The sites could not be read.")); }
   for (ImportedSite & s : r)
     if (const std::vector<std::string> commands = siteCommands(s.o); !commands.empty())
     {
       s.o.commandsUnseen = true;
-      s.warning += std::string(s.warning.empty() ? "" : "\n") + "It runs commands when it connects (you are asked before the first time):";
+      s.warning += (s.warning.empty() ? "" : "\n") + T("It runs commands when it connects (you are asked before the first time):");
       for (const std::string & c : commands) s.warning += "\n  " + c;
     }
   std::sort(r.begin(), r.end(), [](const ImportedSite & a, const ImportedSite & b) { return a.name < b.name; });

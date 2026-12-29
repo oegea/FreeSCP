@@ -371,9 +371,9 @@ public:
     auto * newBtn = toolBtn("newfile", T("Create a file, a directory or a link"), T("New \xE2\x96\xBE"));
     newBtn->setPopupMode(QToolButton::InstantPopup);
     auto * newMenu = new QMenu(newBtn);
-    newMenu->addAction(appIcon("newfile"), "File\xE2\x80\xA6\tShift+F4", [this] { activateSelf(); if (onCommand) onCommand("newfile"); });
-    newMenu->addAction(appIcon("newdir"), "Directory\xE2\x80\xA6\tF7", [this] { activateSelf(); if (onCommand) onCommand("newdir"); });
-    FNewLinkAct = newMenu->addAction(appIcon("link"), "Link\xE2\x80\xA6\tCtrl+Alt+F6", [this] { activateSelf(); if (onCommand) onCommand("newlink"); });
+    newMenu->addAction(appIcon("newfile"), T("File\xE2\x80\xA6\tShift+F4"), [this] { activateSelf(); if (onCommand) onCommand("newfile"); });
+    newMenu->addAction(appIcon("newdir"), T("Directory\xE2\x80\xA6\tF7"), [this] { activateSelf(); if (onCommand) onCommand("newdir"); });
+    FNewLinkAct = newMenu->addAction(appIcon("link"), T("Link\xE2\x80\xA6\tCtrl+Alt+F6"), [this] { activateSelf(); if (onCommand) onCommand("newlink"); });
     newBtn->setMenu(newMenu);
     auto * selBtn = toolBtn("select", T("Select files by mask (Ctrl++)"));
     auto * unselBtn = toolBtn("unselect", T("Unselect files by mask (Ctrl+-)"));

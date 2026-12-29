@@ -38,7 +38,7 @@ void showGenerateUrlDialog(QWidget * parent, const QStringList & paths)
   };
   auto * url = new QWidget; auto * g = new QGridLayout(url);
   auto * user = check(T("&Username"), "userName", can.userName, true), * password = check(T("&Password"), "urlPassword", can.password, false), * hostKey = check(T("SSH &host key"), "hostKey", can.hostKey, false);
-  auto * dir = check(T("Initial &directory"), "remoteDir", !files, true), * special = check("&WinSCP-specific", "specific", true, false), * save = check(T("&Save extension"), "save", !files, false);
+  auto * dir = check(T("Initial &directory"), "remoteDir", !files, true), * special = check(T("&WinSCP-specific"), "specific", true, false), * save = check(T("&Save extension"), "save", !files, false);
   auto * raw = check(T("&Advanced settings"), "rawSettings", can.rawSettings, false);
   password->setChecked(false);
   g->addWidget(user, 0, 0); g->addWidget(password, 0, 1); g->addWidget(hostKey, 0, 2); g->addWidget(dir, 1, 0); g->addWidget(special, 1, 1); g->addWidget(save, 1, 2); g->addWidget(raw, 2, 0);

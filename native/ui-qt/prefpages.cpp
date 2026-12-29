@@ -18,6 +18,7 @@
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSettings>
@@ -156,6 +157,27 @@ PrefPage interfacePage()
   return p;
 }
 
+// WinSCP's Environment > Languages. The first one, which WinSCP does not need (its setup asks): what the system says.
+PrefPage languagesPage()
+{
+  auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
+  auto * box = new QGroupBox(T("Languages")); auto * v = new QVBoxLayout(box); lay->addWidget(box, 1);
+  auto * list = new QListWidget; list->setObjectName("language"); v->addWidget(list, 1);
+  const QString chosen = QSettings().value("interface/language").toString();
+  auto add = [&](const QString & text, const QString & code) { auto * i = new QListWidgetItem(text, list); i->setData(Qt::UserRole, code); if (code == chosen) list->setCurrentItem(i); };
+  add(T("Automatic (%1)", translate::name(translate::automatic())), QString());
+  for (const auto & l : translate::languages()) add(l.second, l.first);
+  if (list->currentRow() < 0) list->setCurrentRow(0);
+  auto * hint = new QLabel(T("What has not been translated is shown in English.")); hint->setWordWrap(true); hint->setForegroundRole(QPalette::PlaceholderText); v->addWidget(hint);
+  auto * later = new QLabel(T("Changes will apply on the next start.")); later->setObjectName("languageLater"); v->addWidget(later);
+  auto code = [list] { return list->currentItem() ? list->currentItem()->data(Qt::UserRole).toString() : QString(); };
+  auto sync = [=] { later->setVisible(code() != chosen); };
+  sync(); QObject::connect(list, &QListWidget::currentRowChanged, page, sync);
+  PrefPage p; p.name = TN("Languages"); p.widget = page;
+  p.apply = [=](QSettings & s) { if (code().isEmpty()) s.remove("interface/language"); else s.setValue("interface/language", code()); };
+  return p;
+}
+
 PrefPage panelsPage(QDialog *)
 {
   auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
@@ -177,7 +199,7 @@ PrefPage panelsPage(QDialog *)
   auto * bySize = new QCheckBox(T("Compare by &size (mark files whose sizes differ)")); bySize->setChecked(gCompareBySize);
   auto * hint = new QLabel(T("Files that exist in one panel only are always marked.")); hint->setForegroundRole(QPalette::PlaceholderText);
   cmpLay->addWidget(byTime); cmpLay->addWidget(bySize); cmpLay->addWidget(hint);
-  auto * dbl = new QGroupBox("Double-click"); auto * dl = new QGridLayout(dbl);
+  auto * dbl = new QGroupBox(T("Double-click")); auto * dl = new QGridLayout(dbl);
   auto * action = new QComboBox; action->setObjectName("doubleClick"); action->addItems({ T("Open"), T("Copy"), T("Edit") }); action->setCurrentIndex(gUi.doubleClick);
   auto * actionLabel = new QLabel(T("&Operation to perform on double-click:")); actionLabel->setBuddy(action);
   auto * ask = new QCheckBox(T("&Confirm copy on double-click operation")); ask->setObjectName("confirmDoubleClickCopy"); ask->setChecked(gUi.confirmDoubleClickCopy);
@@ -207,7 +229,7 @@ static bool editFileColor(QWidget * parent, FileColor & c)
   auto * lay = new QVBoxLayout(&d);
   auto * mask = new QLineEdit(c.mask); mask->setObjectName("mask"); mask->selectAll();
   auto * label = new QLabel(T("File &mask:")); label->setBuddy(mask);
-  auto * hint = new QLabel("*.txt     *.jpg; *.png     *.php | config.php   (all but)     *>1M   (larger)     *<7D   (changed within a week)     node_modules/   (directory)     /var/log/*.log");
+  auto * hint = new QLabel(T("*.txt     *.jpg; *.png     *.php | config.php   (all but)     *>1M   (larger)     *<7D   (changed within a week)     node_modules/   (directory)     /var/log/*.log"));
   hint->setWordWrap(true); hint->setForegroundRole(QPalette::PlaceholderText);
   auto * color = new ColorButton(T("&Color"), c.color, false, &d); color->setObjectName("color");
   auto * example = new QLabel(T("index.html          11 KB\nphoto.jpg            270 KB")); example->setMargin(8); example->setAutoFillBackground(true); example->setBackgroundRole(QPalette::Base); example->setForegroundRole(QPalette::Text); example->setObjectName("example");
@@ -300,7 +322,7 @@ PrefPage backgroundPage()
   auto * limit = new QSpinBox; limit->setObjectName("transferLimit"); limit->setRange(1, 9); limit->setValue(gParallelMax);
   auto * limitLabel = new QLabel(T("&Maximal number of transfers at the same time:")); limitLabel->setBuddy(limit);
   static const int kKeep[] = { 0, 15, 60, 15 * 60, 60 * 60, -1 };
-  auto * keep = new QComboBox; keep->setObjectName("queueKeep"); keep->addItems({ T("Never"), "15 seconds", "1 minute", "15 minutes", "1 hour", T("Forever") });
+  auto * keep = new QComboBox; keep->setObjectName("queueKeep"); keep->addItems({ T("Never"), T("15 seconds"), T("1 minute"), T("15 minutes"), T("1 hour"), T("Forever") });
   keep->setCurrentIndex(5); for (int i = 0; i < 6; ++i) if (kKeep[i] == gUi.queueKeep) keep->setCurrentIndex(i);
   auto * keepLabel = new QLabel(T("Display &completed transfers in queue for:")); keepLabel->setBuddy(keep);
   auto * keepHint = new QLabel(T("Failed ones stay until they are deleted from the queue.")); keepHint->setForegroundRole(QPalette::PlaceholderText);
@@ -405,7 +427,7 @@ PrefPage loggingPage(QDialog * dialog)
   auto * size = new QComboBox; size->setObjectName("logMaxSize"); size->setEditable(true); size->addItems({ "1M", "10M", "100M", "1G" });
   size->setCurrentText(sizeText(l.maxSize > 0 ? l.maxSize : 1024 * 1024));
   auto * drop = new QCheckBox(T("&Delete old log files, keep")); drop->setObjectName("logDeleteOld"); drop->setChecked(l.maxCount > 0);
-  auto * count = new QSpinBox; count->setObjectName("logMaxCount"); count->setRange(1, 999); count->setValue(l.maxCount > 0 ? l.maxCount : 5); count->setSuffix(" files");
+  auto * count = new QSpinBox; count->setObjectName("logMaxCount"); count->setRange(1, 999); count->setValue(l.maxCount > 0 ? l.maxCount : 5); count->setSuffix(" " + T("files"));
   auto * sensitive = new QCheckBox(T("Log pass&words and other sensitive information")); sensitive->setObjectName("logSensitive"); sensitive->setChecked(l.sensitive);
   auto * fileHint = hint();
   g->addWidget(on, 0, 0, 1, 2); g->addWidget(level, 0, 2);

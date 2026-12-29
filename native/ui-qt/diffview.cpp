@@ -178,7 +178,7 @@ QString showFileComparison(QWidget * parent, const DiffSide & left, const DiffSi
     appMessage(parent, T("Compare Files"), m);
     return m;
   }
-  const QString sizes = QString("%1: %2 bytes\n%3: %4 bytes").arg(left.title).arg(li.size()).arg(right.title).arg(ri.size());
+  const QString sizes = T("%1: %2 bytes\n%3: %4 bytes", left.title, li.size(), right.title, ri.size());
 
   QByteArray la, ra;
   if (li.size() > kMaxTextBytes || ri.size() > kMaxTextBytes)

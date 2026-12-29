@@ -77,7 +77,7 @@ PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & rq)
   auto * head = new QHBoxLayout;
   auto * icon = new QLabel; icon->setPixmap(appIcon(rq.anyDirectory && single ? "folder" : single ? "file" : "copy").pixmap(32, 32));
   head->addWidget(icon);
-  auto * title = valueLabel(single ? rq.names.first() : QString("%1 files").arg(rq.names.size()));
+  auto * title = valueLabel(single ? rq.names.first() : T("%1 files", rq.names.size()));
   { QFont f = title->font(); f.setBold(true); title->setFont(f); }
   head->addWidget(title, 1);
   lay->addLayout(head);

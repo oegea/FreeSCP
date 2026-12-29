@@ -29,6 +29,7 @@
 #include <QPushButton>
 #include <QPlainTextEdit>
 
+#include "mnemonics.h"
 #include "translate.h"
 
 inline QString u8(const std::string & s) { return QString::fromUtf8(s.c_str(), static_cast<qsizetype>(s.size())); }
@@ -271,6 +272,7 @@ inline int execDialog(QDialog & d, const QString & name)
             fprintf(stdout, "[field] %s.%s=<%d>%s\n", name.toUtf8().constData(), c->objectName().toUtf8().constData(), c->isChecked() ? 1 : 0, c->isEnabled() ? "" : " disabled");
         fflush(stdout);
       }
+      if (!qEnvironmentVariableIsEmpty("FREESCP_LANG")) { fprintf(stdout, "[mnemonics] %s twice=<%s>\n", name.toUtf8().constData(), mnemonics::clashes(&d).join(" ; ").toUtf8().constData()); fflush(stdout); }
       if (!accept) { d.reject(); return; }
       // A dialog that checks its input on OK names that button "dialogOk": click it, so the checks
       // run as they do for a user; if it refuses (the message went to the diagnostics output), cancel.

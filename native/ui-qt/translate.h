@@ -2,8 +2,9 @@
 // translate.h - the interface in the user's language.
 //
 // Texts are looked up by their English original in i18n/<LANG>.json (WinSCP's translations, native/tools/gentranslations.py) and
-// i18n/own_<LANG>.json (texts only FreeSCP has). What is not found stays English. A text is found without its mnemonic, a trailing
-// "...", ":" and a keyboard shortcut after a tab; these are put back as the English text has them.
+// i18n/own_<LANG>.json (texts only FreeSCP has, and better words for some of WinSCP's). What is not found stays English. A text is found
+// without its mnemonic, a trailing "...", ":" and a keyboard shortcut after a tab, these are put back as the English text has them; and
+// with other capitals ("Word wrap", "Word Wrap") if it begins with the same one.
 //
 //   T("Queue")                                            a text
 //   T("Copied %1 of %2 item(s) to '%3'", ok, all, dir)    a sentence: never put together from pieces, another language orders them differently
@@ -22,14 +23,18 @@
 #include <initializer_list>
 #include <type_traits>
 
+#include "textmark.h"
+
 namespace translate {
 
-// "" = the system's language; else a code of languages(), "EN" = English. Before the first window; the engine's messages follow.
+// "" = the system's language; else a code of languages(), "EN" = English. (FREESCP_TEST_LOCALES="ca,es": what the system says, in tests.) Before the first window; the engine's messages follow.
 void setup(const QString & setting);
 QString current();                            // the code in use, "EN" if none
 QList<QPair<QString, QString>> languages();   // code, its own name
 // The language for a list of locale names ("es-ES", "ca"), best first. "EN" when none is there.
 QString choose(const QStringList & locales);
+QString automatic();                          // ... for the system's
+QString name(const QString & code);           // "Español"
 QString text(const QString & english);
 QString key(const QString & english);         // what is looked up (as key() in gentranslations.py)
 // Qt's own texts: standard buttons, menus of edit boxes, macOS's application menu. After setup(), once.
@@ -53,6 +58,5 @@ QString format(const QString & text, std::initializer_list<Arg> args);
 inline QString T(const char * english) { return translate::text(QString::fromUtf8(english)); }
 inline QString T(const QString & english) { return translate::text(english); }
 template <class... A> QString T(const char * english, const A &... args) { return translate::format(T(english), { translate::Arg(args)... }); }
-#define TN(english) english
 
 #endif

@@ -261,7 +261,7 @@ bool show(Context & context)
   auto fillEd = [edList, edItems](int select) {
     edList->clear();
     for (const exteditor::Editor & e : *edItems)
-      edList->addTopLevelItem(new QTreeWidgetItem({ QString::fromStdString(exteditor::describe(e)), QString::fromStdString(e.mask) }));
+      edList->addTopLevelItem(new QTreeWidgetItem({ e.kind == exteditor::External ? QString::fromStdString(e.command) : T(exteditor::describe(e).c_str()), QString::fromStdString(e.mask) }));
     if (select >= 0 && select < edList->topLevelItemCount()) edList->setCurrentItem(edList->topLevelItem(select));
   };
   fillEd(0);
@@ -377,7 +377,9 @@ bool show(Context & context)
   tabs->addPage(upTab, TN("Updates"));
   addPage(backgroundPage());
   addPage(loggingPage(&d)); addPage(interfacePage()); addPage(internalEditorPage(&d)); addPage(remotePanelPage()); addPage(fileColorsPage(&d)); addPage(integrationPage());
-  tabs->arrange({ "Environment", "Environment/Interface", "Panels", "Panels/File colors", "Panels/Remote", "Editors", "Editors/Internal editor", "Transfer", "Transfer/Background", "Transfer/Endurance", "Security", "Logging", "Integration", "Commands", "Updates" });
+  addPage(languagesPage());
+  addPage(languagesPage());                    // (the last one: the numbers of the others are used by scripts)
+  tabs->arrange({ "Environment", "Environment/Interface", "Environment/Languages", "Panels", "Panels/File colors", "Panels/Remote", "Editors", "Editors/Internal editor", "Transfer", "Transfer/Background", "Transfer/Endurance", "Security", "Logging", "Integration", "Commands", "Updates" });
   tabs->setCurrentIndex(context.page == Page::Commands ? commandsPage : context.page == Page::Transfer ? transferPage : context.page == Page::Editors ? editorsPage : 0);
   { bool okIdx = false; const int forced = qEnvironmentVariable("WINSCP_PREFS_TAB").toInt(&okIdx);   // dev: render a given page
     if (okIdx && forced >= 0 && forced < tabs->count()) tabs->setCurrentIndex(forced); }

@@ -109,7 +109,7 @@ engine::TransferAnswer askTransferQuestion(QWidget * parent, const engine::Trans
   for (const auto & b : q.buttons)
   {
     // what comes with a text of its own (Append / Resume), or by itself (Yes / No / Cancel), is written as the engine has it
-    const QString caption = captions.contains(b.answer) ? captions.value(b.answer) : u8(b.label) == "Append" ? T("A&ppend") : u8(b.label) == "Resume" ? T("&Resume") : u8(b.label);
+    const QString caption = captions.contains(b.answer) ? captions.value(b.answer) : u8(b.caption.empty() ? b.label : b.caption);
     auto * p = new QPushButton(caption); p->setAutoDefault(b.answer == A::Yes); p->setDefault(b.answer == A::Yes);
     const int row = more2 && (b.answer == A::No || b.answer == A::NoToAll || b.answer == A::Rename || b.answer == A::Cancel) ? 1 : 0;
     buttons->addWidget(p, row, column[row]++);
@@ -147,12 +147,12 @@ engine::TransferQuestion overwriteQuestion(const ExistingFile & f, bool remote)
   else
   {
     q.mainInstruction = s8(QString(remote ? T("Overwrite remote file '%1'?") : T("Overwrite local file '%1'?")).arg(f.name));
-    const auto line = [](qint64 size, std::int64_t time, bool seconds) { return QString("%L1 bytes, %2").arg(size).arg(formatPanelTime(time, seconds)); };
+    const auto line = [](qint64 size, std::int64_t time, bool seconds) { return T("%L1 bytes, %2", size, formatPanelTime(time, seconds)); };
     q.message = s8(T("Destination directory already contains file '%1'.\nChoose, if you want to overwrite the file or skip this transfer and keep existing file.\n \nNew:\t%2\nExisting:\t%3", f.name, line(f.newSize, f.newTime, f.newSeconds), line(f.oldSize, f.oldTime, f.oldSeconds)));
   }
-  q.buttons = { { A::Yes, s8(T("Yes")) }, { A::YesToAll, s8(T("Yes to All")) } };
-  if (!f.folder) q.buttons.push_back({ A::Newer, s8(T("Newer only")) });
-  for (const auto & b : std::vector<engine::TransferQuestion::Button>{ { A::No, s8(T("No")) }, { A::NoToAll, s8(T("No to All")) }, { A::Cancel, s8(T("Cancel")) } }) q.buttons.push_back(b);
+  q.buttons = { { A::Yes, s8(T("Yes")), std::string() }, { A::YesToAll, s8(T("Yes to All")), std::string() } };
+  if (!f.folder) q.buttons.push_back({ A::Newer, s8(T("Newer only")), std::string() });
+  for (const auto & b : std::vector<engine::TransferQuestion::Button>{ { A::No, s8(T("No")), std::string() }, { A::NoToAll, s8(T("No to All")), std::string() }, { A::Cancel, s8(T("Cancel")), std::string() } }) q.buttons.push_back(b);
   return q;
 }
 

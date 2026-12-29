@@ -367,7 +367,7 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   auHint->setWordWrap(true); auHint->setStyleSheet("color: gray;");
   // WinSCP: "Authentication parameters"
   auto * auBox = new QGroupBox(T("Authentication parameters")); auto * auBoxLay = new QVBoxLayout(auBox);
-  auto * auKey = new QLineEdit(u8(o.keyFile)); auKey->setObjectName("keyFile"); auKey->setPlaceholderText("(none)");
+  auto * auKey = new QLineEdit(u8(o.keyFile)); auKey->setObjectName("keyFile"); auKey->setPlaceholderText(T("(none)"));
   auto * auKeyRow = keyRow(&d, auKey);
   auto * auKeyLabel = new QLabel(T("Private &key file:")); auKeyLabel->setBuddy(auKey);
   // WinSCP: "Allow agent forwarding", for whoever administers the server can use the agent's keys meanwhile
@@ -417,7 +417,7 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   auto * drRemote = new QLineEdit(u8(o.remoteDir)); drRemote->setObjectName("remoteDir");
   drRemote->setPlaceholderText(T("(home directory)"));
   auto * drLocal = new QLineEdit(u8(o.localDir)); drLocal->setObjectName("localDir");
-  drLocal->setPlaceholderText("(unchanged)");
+  drLocal->setPlaceholderText(T("(unchanged)"));
   auto * drLocalRow = new QWidget; auto * drLocalLay = new QHBoxLayout(drLocalRow);
   drLocalLay->setContentsMargins(0, 0, 0, 0);
   auto * drBrowse = new QToolButton; drBrowse->setText("\xE2\x80\xA6");

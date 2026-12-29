@@ -17,6 +17,7 @@
 // Exit code: 0 = every command succeeded, 1 = connect failed, 2 = a command failed, 3 = usage.
 //---------------------------------------------------------------------------
 #include "enginebridge.h"
+#include "translate.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -58,6 +59,12 @@ static void lookAfterQueue()
 
 int main(int argc, char ** argv)
 {
+  // English, whatever this computer says; FREESCP_LANG=ES: the engine's and the bridge's messages in that language
+  if (const char * language = std::getenv("FREESCP_LANG"); language != nullptr && *language != 0)
+  {
+    translate::setup(language);
+    engine::setTranslator([](const std::string & english) { return translate::text(QString::fromStdString(english)).toStdString(); });
+  }
   std::map<std::string, std::string> opt;
   std::vector<std::string> commands;
   bool inCommands = false;
