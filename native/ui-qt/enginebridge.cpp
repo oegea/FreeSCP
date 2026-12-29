@@ -817,6 +817,18 @@ void installCrashHandler()
 
 std::string homeDir()
 {
+  // A scripted run never works in the user's home directory: when a test's login fails, the right panel stays there, and
+  // what the script copies, creates or deletes "on the server" next was done to the user's files.
+  if (const char * script = getenv("WINSCP_UITEST"); script != nullptr && *script != 0)
+  {
+    static const std::string own = [] {
+      const std::string d = "/tmp/freescp-test-home-" + std::to_string(getuid());
+      struct stat st;
+      if (mkdir(d.c_str(), 0700) != 0 && (lstat(d.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != getuid())) return std::string("/");
+      return d;
+    }();
+    return own;
+  }
   UnicodeString h = GetEnvironmentVariable(UnicodeString(L"HOME"));
   return ToU8(h.IsEmpty() ? UnicodeString(L"/") : h);
 }

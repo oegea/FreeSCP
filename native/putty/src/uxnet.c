@@ -262,12 +262,11 @@ static void ns_try_flush(NetSocket *s)
     if (after < before && s->plug) plug_sent(s->plug, after);
 }
 
-/* The local proxy command is not needed any more: end it and collect it, not on this thread. */
+/* The local proxy command has been told to end: collect it, not on this thread. */
 static void *ns_reap(void *arg)
 {
     pid_t child = (pid_t)(intptr_t)arg;
     int status;
-    kill(-child, SIGTERM);
     for (int i = 0; i < 50; i++) {
         if (waitpid(child, &status, WNOHANG) != 0) return NULL;
         usleep(100000);
@@ -281,9 +280,10 @@ static void ns_end_child(NetSocket *s)
     if (s->opener) { deferred_socket_opener_free(s->opener); s->opener = NULL; }
     if (s->errfd >= 0) { close(s->errfd); s->errfd = -1; }
     if (s->child > 0) {
+        /* At once, not in the thread: when the application ends now, the thread never runs and the command stayed for ever. */
+        kill(-s->child, SIGTERM);
         pthread_t t;
         if (pthread_create(&t, NULL, ns_reap, (void *)(intptr_t)s->child) == 0) pthread_detach(t);
-        else kill(-s->child, SIGTERM);
         s->child = 0;
     }
 }
