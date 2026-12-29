@@ -93,16 +93,23 @@ void CString::FormatV(const wchar_t * fmt, va_list ap)
 
 //=== WIN32 file-info shims (POSIX stat) ====================================
 #include <sys/stat.h>
+std::string fz_path_utf8(const wchar_t * name);      // below
 HANDLE FindFirstFile(const wchar_t * name, WIN32_FIND_DATAW * data)
 {
   if (!name || !data) return INVALID_HANDLE_VALUE;
-  std::string p; for (const wchar_t * w = name; *w; ++w) p.push_back((char)*w);
+  // (byte by byte, a name that is not ASCII was never found: an existing file was then overwritten without being asked about)
   struct stat st;
-  if (::stat(p.c_str(), &st) != 0) return INVALID_HANDLE_VALUE;
+  if (::stat(fz_path_utf8(name).c_str(), &st) != 0) return INVALID_HANDLE_VALUE;
   std::memset(data, 0, sizeof(*data));
   data->dwFileAttributes = S_ISDIR(st.st_mode) ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL;
   data->nFileSizeLow  = (DWORD)(st.st_size & 0xFFFFFFFF);
   data->nFileSizeHigh = (DWORD)((unsigned long long)st.st_size >> 32);
+  // without the times "newer files only" took every existing local file for an old one
+  auto time = [](time_t secs) {
+    const unsigned long long ticks = ((unsigned long long)secs + 11644473600ULL) * 10000000ULL;
+    FZ_FILETIME t; t.dwLowDateTime = (DWORD)(ticks & 0xFFFFFFFF); t.dwHighDateTime = (DWORD)(ticks >> 32); return t;
+  };
+  data->ftCreationTime = time(st.st_ctime); data->ftLastAccessTime = time(st.st_atime); data->ftLastWriteTime = time(st.st_mtime);
   return (HANDLE)(intptr_t)1;   // non-NULL, non-INVALID sentinel; FindClose is a no-op
 }
 

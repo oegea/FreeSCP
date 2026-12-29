@@ -197,7 +197,11 @@ jobs:
           - { name: panels,     suite: features,    sections: "panels editor editors terminal keychain" }
           - { name: sites,      suite: features,    sections: "sites update dragout" }
           - { name: secrets,    suite: features,    sections: "encrypt authtools" }
-          - { name: presets,    suite: features,    sections: "presets advanced" }
+          - { name: presets,    suite: features,    sections: "presets" }
+          - { name: advanced,   suite: features,    sections: "advanced" }
+          - { name: commands,   suite: features,    sections: "commands" }
+          - { name: answers,    suite: features,    sections: "answers" }
+          - { name: prefs,      suite: features,    sections: "prefs" }
           - { name: transfers,  suite: features,    sections: "xfer gui agent" }
           - { name: sessions,   suite: features,    sections: "conn tunnel resume hostkey" }
           - { name: content,    suite: adversarial, sections: "content" }

@@ -40,7 +40,7 @@ struct PropsResult
 PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & request);
 
 // Create Link. `name` is pre-filled; returns false if cancelled.
-bool showLinkDialog(QWidget * parent, QString & name, QString & target, bool & symbolic, bool canSymbolic, bool canHard);
+bool showLinkDialog(QWidget * parent, QString & name, QString & target, bool & symbolic, bool canSymbolic, bool canHard, bool edit = false);   // edit: of the link `name`
 
 // Duplicate / Move on the server: target directory and (for a single entry) the new name.
 bool showRemoteCopyDialog(QWidget * parent, bool move, const QStringList & names, QString & targetDir, QString & newName);
@@ -49,11 +49,6 @@ bool showRemoteCopyDialog(QWidget * parent, bool move, const QStringList & names
 bool showSelectDialog(QWidget * parent, bool select, QString & mask, bool & applyToDirectories);
 // The panel filter mask (empty = show everything).
 bool showFilterDialog(QWidget * parent, QString & mask);
-
-// Open Directory: a path to type plus the bookmarks (QSettings "bookmarks"); returns the chosen path.
-QStringList bookmarkList();
-void setBookmarkList(const QStringList & list);
-bool showOpenDirectoryDialog(QWidget * parent, const QString & current, const QStringList & recent, QString & chosen);
 
 // Server and Protocol Information. `space(path, info, error)` is called for the "Space available" page.
 void showSessionInfoDialog(QWidget * parent, const engine::SessionInformation & info, const QString & path,

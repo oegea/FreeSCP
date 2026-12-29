@@ -38,6 +38,7 @@ struct DirEntry
   std::string linkTarget; // where it points, when known
   bool encrypted = false;     // file encryption: name (as shown) and contents are encrypted on the server
   bool undecryptable = false; // ...or the name looks like it, but not with this key: it is shown as it is there
+  bool inaccessible = false;   // a remote directory whose permissions do not let the user in
 };
 
 // Engine version/banner (proves winscpcore is linked and callable).
@@ -61,6 +62,7 @@ std::string parentDir(const std::string & utf8Path);
 std::string joinPath(const std::string & dir, const std::string & name);
 std::string formatSize(std::int64_t bytes);        // "28.0 KB"
 std::string formatPanelSize(std::int64_t bytes);   // "29 KB": the Size column of a panel
+void setPanelSizeFormat(int format);               // ... or 0 = bytes "28,672", 2 = short "28.0 KB" (1 = kilobytes, the default)
 
 // Copy a local file (real file operation via the platform layer). Returns true on success.
 bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8);
@@ -355,6 +357,9 @@ ConnectResult connectSftp(const std::string & host, int port,
                           const std::string & keyFile = "");   // private key path (SSH); password = its passphrase
 bool remoteConnected();
 std::string remoteCurrentDir();
+// The session's directory caches (WinSCP's Commands > Clear Caches)
+bool cachesEmpty();
+void clearCaches();
 // The active session was open and its connection is gone (dropped by the server, the network, a
 // sleeping laptop): every remote call now fails with "not connected".
 bool sessionLost();
@@ -477,16 +482,48 @@ std::string transferRuleInfo(const TransferRule & rule, const std::string & sepa
 std::string defaultTextMask();
 // Is `mask` a valid file mask? On failure `error` gets the reason.
 bool validateFileMask(const std::string & mask, std::string * error = nullptr);
+// The masks a file mask consists of, and back (WinSCP's file mask editor). False: not valid.
+struct FileMaskParts { std::vector<std::string> includeFiles, excludeFiles, includeDirectories, excludeDirectories; };
+bool splitFileMask(const std::string & mask, FileMaskParts & parts, std::string * error = nullptr);
+bool composeFileMask(const FileMaskParts & parts, std::string & mask, std::string * error = nullptr);
 // Which of `entries` match the WinSCP file mask `mask` ("*.txt", "*.jpg; *.png | thumb*", "*>1M", a
 // trailing "/" for directories): matches[i] for entries[i]. An empty mask matches everything.
 // Returns false (and everything matching) for an invalid mask.
 bool matchFileMask(const std::string & mask, const std::vector<DirEntry> & entries, std::vector<bool> & matches,
                    std::string * error = nullptr);
+// WinSCP's file colors: for each entry of `dir` the first of these masks that matches it, -1 = none. Masks with a path are for the files
+// of that directory, "name/" for directories. What cannot be understood matches nothing.
+std::vector<int> firstMatchingMasks(const std::vector<std::string> & masks, const std::string & dir, const std::vector<DirEntry> & entries);
 
 // What the transfer settings left out (file mask, newer files only, hidden files, empty directories) of a file or
 // directory: the file itself, or something in it as far as that is known - of a moved directory always, as it then stays.
 // That is no error, but it has not been transferred, or not moved, and the user has to see it.
-struct LeftOut { bool any = false, folder = false; };
+struct LeftOut { bool any = false, folder = false, kept = false; };     // kept: an existing file was not to be overwritten
+
+//--- questions of a transfer: "Overwrite remote file 'x'?", "append or resume?", "resume the partial file?" ---
+// With WinSCP's answers. Those "to all" are remembered for what was started together.
+struct TransferQuestion
+{
+  std::string mainInstruction, message;        // message: the sizes and times of both files, in lines with tabs
+  std::string file;                            // the name at the target
+  bool upload = false;
+  struct Button { unsigned answer = 0; std::string label; };
+  std::vector<Button> buttons;
+  bool overwrite = false;                      // else append or resume / resume
+  bool neverAsk = false;                       // has "Never ask me again"
+};
+struct TransferAnswer
+{
+  enum : unsigned { Yes = 0x01, No = 0x04, Cancel = 0x10, YesToAll = 0x20, NoToAll = 0x40, Retry = 0x100, Rename = 0x200, Newer = 0x800 };     // the engine's
+  unsigned answer = Cancel;
+  bool neverAgain = false;                     // "Never ask me again" (with Yes)
+  std::string newName;                         // with Rename
+};
+// For transfers on the session itself (uploadToRemote / downloadFromRemote, not plain ones): called on their thread. Without it
+// they overwrite. Setting it forgets the answers given "to all".
+void setTransferQuestions(const std::function<TransferAnswer(const TransferQuestion &)> & cb);
+// Preferences: ask before a file is overwritten; before a partial file is resumed (which only happens below the size set in Endurance)
+void setConfirmations(bool overwrite, bool resume);
 
 // Transfer a single file over the live SFTP session (TTerminal CopyToRemote/CopyToLocal).
 // localPath/remotePath are full paths; the target is a directory. Returns true on success;
@@ -542,11 +579,17 @@ bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & props
 // Create a link named `name` in the current remote directory pointing to `target`
 // (symbolic = false: a hard link, where the server supports it).
 bool remoteCreateLink(const std::string & nameUtf8, const std::string & targetUtf8, bool symbolic, std::string * error = nullptr);
+// Lets the symbolic link `name` of the current remote directory point to `target`. The new link is made under another name and
+// takes the place of the former one, which is deleted last: whatever fails, there is a link. True with `error` set: done, but
+// something is left behind.
+bool remoteEditLink(const std::string & nameUtf8, const std::string & targetUtf8, std::string * error = nullptr);
 
 // Server-side copy ("Duplicate") / move of an entry of the current remote directory into `targetDir`
 // under `newName` (empty = same name). No data passes through this machine.
 bool remoteDuplicate(const std::string & nameUtf8, const std::string & targetDirUtf8, const std::string & newNameUtf8, std::string * error = nullptr);
 bool remoteMoveTo(const std::string & nameUtf8, const std::string & targetDirUtf8, const std::string & newNameUtf8, std::string * error = nullptr);
+// The same as remoteDuplicate with an entry kept by dragPrepare, whatever directory is shown now. Active session only.
+bool heldDuplicate(int held, const std::string & nameUtf8, const std::string & targetDirUtf8, std::string * error = nullptr);
 
 // What the active session's protocol/server can do (WinSCP disables what is not available).
 enum class Capability { ChangeMode, ChangeOwner, ChangeGroup, SymbolicLink, HardLink, RemoteCopy, RemoteMove,
@@ -640,6 +683,26 @@ bool localCalculateSize(const std::string & path, SizeResult & result,
 void disconnectSftp();   // closes + removes the active session (tab)
 
 //--- session tabs (multiple concurrent connections) ---
+//--- logging (WinSCP's Preferences > Logging) ---
+struct LogSettings
+{
+  bool enabled = false;
+  int level = 0;                   // -1 reduced, 0 normal, 1 debug 1, 2 debug 2
+  std::string file;                // with WinSCP's patterns (!S !Y !M !D !T !P !@ !!), "~/" and %VARIABLE%; relative: in logDirectory()
+  bool append = true;              // false: a session begins with an empty file
+  bool sensitive = false;          // passwords, passphrases, key files
+  std::int64_t maxSize = 0;        // bytes, then the file becomes <name>.1 and so on (0 = no limit)
+  int maxCount = 0;                // how many of these are kept (0 = all)
+  bool xml = false;                // what is changed on the servers (not by transfers in the queue, as in WinSCP)
+  std::string xmlFile;
+};
+std::string logDirectory();
+std::string defaultLogFile(bool xml);
+// Also for the sessions that are open. False: the engine is busy, nothing has been done; try again.
+bool setLogging(const LogSettings & settings);
+// A log cannot be written: the engine has turned it off and goes on. Called on any thread.
+void setLoggingFailedCallback(const std::function<void(const std::string & message)> & cb);
+
 //--- endurance (WinSCP's Preferences > Endurance) and session upkeep ---
 struct Endurance
 {
@@ -667,6 +730,14 @@ int activeSessionId();
 int shownSessionId();
 bool engineFree();                  // nothing holds the engine now: a call would not wait
 int sessionIdAt(int i);             // the id of tab i
+// "sftp://user:password@host:port/dir" -> where that is. False if the text is no URL of a protocol of ours.
+bool parseSessionUrl(const std::string & url, ConnectOptions & o);
+// The active session as a URL, or as WinSCP's script. What there is of it (urlParts) and what is wanted (generateUrl)
+struct UrlParts { bool userName = false, password = false, hostKey = false, remoteDir = false, specific = false, save = false, rawSettings = false; };
+UrlParts urlParts();
+// `paths`: files (one URL per line) instead of the session
+std::string generateUrl(const UrlParts & parts, const std::vector<std::string> & paths, std::string * error);
+std::string generateScript(bool password, std::string * error);
 std::string sessionLabel(int i);    // "user@host" for tab i
 void switchSession(int i);          // make session i active (subsequent remote calls target it)
 void closeSession(int i);           // close + remove session i
@@ -685,7 +756,7 @@ ConnectOptions sessionOptions(int i = -1);   // what tab i was opened with, a pa
 // waits for a transfer, and it may be called while the engine is busy (insideEngine).
 struct QueueItem
 {
-  enum State { Waiting, Connecting, Active, Suspended, Done, Failed, Cancelled, Skipped };   // Skipped: see LeftOut
+  enum State { Waiting, Connecting, Active, Suspended, Question, Done, Failed, Cancelled, Skipped };   // Question: see queueQuestion; Skipped: see LeftOut
   int id = 0;
   int session = 0;              // activeSessionId() of the session it belongs to
   bool upload = false, move = false;
@@ -696,6 +767,7 @@ struct QueueItem
   std::int64_t transferred = 0, cps = 0, secondsLeft = 0;
   std::string error;
   bool folder = false;          // the source is a directory
+  bool kept = false;            // (Skipped) because an existing file was not to be overwritten
 };
 // False for a login that cannot be repeated without the user (one-time codes): transfers then use
 // the session itself (uploadToRemote / downloadFromRemote).
@@ -703,7 +775,9 @@ bool queueSupported();
 // Adds transfers of the active session, one item each: local paths, or names of entries of the current
 // remote directory. They keep `settings` (null = the ones in use now), whatever is changed later. Returns their ids, or none.
 std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, bool move, std::string * error = nullptr,
-                          const TransferSettings * settings = nullptr);
+                          const TransferSettings * settings = nullptr, int held = 0, bool confirm = false);
+// confirm: a file that exists is asked about (queueQuestion), else it is overwritten.
+// (held: names of entries kept by dragPrepare instead, of whichever session they are.)
 // Which of these transfers would write to (or read) what an unfinished one is still writing: two
 // connections writing one file would mix them - the second even "resumes" the first one's partial file.
 std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> & sources, const std::string & targetDir);
@@ -716,6 +790,11 @@ void dragRelease(int drag);
 // All items in queue order, finished ones included until queueRemove. To be called regularly: it also
 // answers what a transfer asks (as an unattended one: errors skip the file and are reported here).
 std::vector<QueueItem> queueItems();
+// What an item in the state Question waits for, and the answer. Cancel is for everything that was added with it.
+bool queueQuestion(int id, TransferQuestion & question);
+void queueAnswer(int id, const TransferAnswer & answer);
+// The files an item has transferred so far, the last one being the present one while it runs (WinSCP's File List)
+std::vector<std::string> queueFiles(int id);
 bool queueSuspend(int id);
 bool queueResume(int id);
 bool queueCancel(int id);                 // a waiting item, or a running one (which ends a little later)

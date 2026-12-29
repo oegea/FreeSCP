@@ -112,6 +112,8 @@ add_library(winscpcore_ssh OBJECT ${CORE_SSH_GEN_SOURCES}
   ${CMAKE_CURRENT_SOURCE_DIR}/UnixCertificates.cpp     # the system's trusted CAs (Windows store)
   ${CMAKE_CURRENT_SOURCE_DIR}/SystemCertificates.cpp)
 add_dependencies(winscpcore_ssh winscpcore_genheaders)
+# The log files are private to the user and never opened through a link (SysExtra.cpp).
+set_source_files_properties(${GEN_DIR}/SessionInfo.cpp PROPERTIES COMPILE_DEFINITIONS "_wfopen=winscp_log_fopen")
 target_link_libraries(winscpcore_ssh PUBLIC winscpcore_flags)
 target_compile_definitions(winscpcore_ssh PRIVATE WINSCP NO_GSSAPI)  # MPEXT comes from PuttyIntf.h
 target_include_directories(winscpcore_ssh PRIVATE

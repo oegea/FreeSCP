@@ -743,11 +743,27 @@ replaced nor deleted: "Error deleting file", "Could not create file". A check th
 on macOS before the application looks at it. On Linux there is no delay. Two runs at once were the other cause of such failures: the
 sections take turns now (`turn` in `e2e-features.sh`).
 
-**o. `TTerminal::UploadPublicKey` must not be used here.** It ends with `RecursiveDeleteFile(Configuration->TemporaryDir())`, which in WinSCP is a
+**o. No `TSessionData` on the stack.** VCL objects are born zero-filled, and the engine relies on it: the constructor of `TSessionData` calls
+`Modify()`, which writes through `FUnsafeSettings`, before it sets that pointer to NULL. `Object.h` gives us zeroed memory for `new`
+only. `TSessionData d(L"");` works as long as the stack happens to hold zeros there: *Generate Session URL* passed its tests in one branch and
+crashed after merging another. Always `std::unique_ptr<TSessionData> d(new TSessionData(L""))`.
+
+**p. `TTerminal::UploadPublicKey` must not be used here.** It ends with `RecursiveDeleteFile(Configuration->TemporaryDir())`, which in WinSCP is a
 directory made for that call and in the bridge is `/tmp`. It also rewrites `authorized_keys` as a whole (a connection cut in the middle locks
 the user out, bytes that are not UTF-8 change). `engine::installPublicKey` appends. Appending with `cpAppend` starts at the size the server
 gives for the path: for a symbolic link that is the size of the link, so the link has to be resolved first; and a session that encrypts files
 cannot append, the engine overwrites instead.
 
-**p. `cmd | grep -q` under `set -o pipefail` can fail although it matches:** `grep -q` ends at the first match and `cmd` dies of SIGPIPE; with a `!` in
+**q. `cmd | grep -q` under `set -o pipefail` can fail although it matches:** `grep -q` ends at the first match and `cmd` dies of SIGPIPE; with a `!` in
 front, a check for a leaked secret then passes. Write to a file first.
+
+## 26. Light and dark at run time, log files (2026-12-29)
+
+- **A widget with a style sheet keeps the palette it was first drawn with, and so does everything inside of it.** `QApplication::setPalette()`
+  or `setColorScheme()` left the panel toolbars, the tab row and the queue light in a dark window. `theme::renew()` sets the style sheets again.
+- `setBackgroundRole(QPalette::Base)` changes the foreground role, too: the text of such a `QLabel` is `QPalette::Text`, not `WindowText`.
+- The offscreen platform ignores `setColorScheme()`; so do Qt before 6.8 and some desktops. `theme.cpp` has colors of its own for them.
+- `FormatDateTime` of the runtime writes what it does not know as it is: `zzz` was in every line of the session log.
+- A log that cannot be written is reported by the engine through the same handler as a failed operation (`IsLoggingFailure`).
+- Do not reflect logging settings from `Configuration->OnChange`: it runs under the configuration's lock, and a session that writes to its
+  log takes the two locks in the other order.

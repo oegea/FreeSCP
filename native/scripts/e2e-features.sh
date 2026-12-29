@@ -12,6 +12,9 @@
 #   xfer     Transfer Settings: timestamps, text mode, permissions, name case, masks, speed limit
 #   presets  Transfer settings presets: the toolbar's list, autoselection rules with several tabs, the settings of
 #            one transfer (Upload / Download, Synchronize), queued items, Preferences, old / damaged / newer settings
+#   prefs    Preferences: the search box, logging (no secret in a log unless asked for, files private to the user, a log that
+#            cannot be written), theme, fonts, sizes, colors, double-click, confirmations, queue list, file colors - each
+#            option by its effect, at once and after a restart; Cancel
 #   resume   interrupted uploads/downloads continue from the .filepart
 #   find     Find Files and directory sizes, local and remote                (all protocols)
 #   sync     Synchronize: both directions, mirror with delete (time-based decisions)
@@ -59,6 +62,10 @@
 #            reverse; wrong and missing keys, mixed directories, cuts, the queue, editors, Synchronize, where the key is kept
 #   authtools Install Public Key into Server (a server of its own, with StrictModes: files without a last line end, links, others'
 #            files, a full disk, a connection cut anywhere), generating and showing keys, Change Password, expired passwords
+#   commands the everyday commands of the menus: columns and their order, sorting, Restore Selection, same extension,
+#            incremental search, Explore Directory, Clear Caches, Edit With, Edit Link (broken at each step), copy and paste
+#   answers  the question when a file exists: Yes, No, to all, Newer only, New name, Append, Resume, Cancel; every protocol, both
+#            ways, copying and moving, in directories, with the connection cut off in the middle
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -73,7 +80,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced encrypt authtools update presets}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets encrypt authtools commands answers prefs}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -356,7 +363,7 @@ if want tunnel; then
   run $T pass=winscp123 "tunnel=127.0.0.1:2224:jumper:wrong" -- ls;    chk "wrong jump password, nobody to ask -> authentication failure" "[ $RC -eq 1 ] && has 'Authentication failed'"
   run $T pass=winscp123 "tunnel=127.0.0.1:2224:jumper:wrong" "answers=jump456" -- ls
   chk "wrong jump password: the prompt says it is for the tunnel, right one accepted" "[ $RC -eq 0 ] && has 'tunnel=1' && has 'Authenticating tunnel through'"
-  run $T pass=winscp123 "tunnel=127.0.0.1:2299:jumper:jump456" -- ls;  chk "jump host down -> refused" "[ $RC -eq 1 ] && grep -aqi refused $OUT"
+  run $T pass=winscp123 "tunnel=127.0.0.1:2298:jumper:jump456" -- ls;  chk "jump host down -> refused" "[ $RC -eq 1 ] && grep -aqi refused $OUT"
   run host=e2e-no-such-box port=2222 user=winscp pass=winscp123 $J -- ls; chk "target unknown to the jump host -> tunnel error" "[ $RC -eq 1 ] && has 'Error while tunneling'"
   run host=freescp-e2e-jump port=2222 user=jumper pass=jump456 "tunnel=127.0.0.1:2223:winscp:winscp123" -- ls
   chk "jump host forbids forwarding -> 'Administratively prohibited'" "[ $RC -eq 1 ] && has 'Administratively prohibited'"
@@ -1100,18 +1107,18 @@ if want panels; then
   chk "select all (never the parent row), invert" "ghas ' in 9 of 9 || \$' && ghas ' in 0 of 9 || \$' && [ \"\$(marked left)\" = 'dir.txt/,dirA/,.hid,big.bin,c.md,lnk,old.bak,' ]"
   gui WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="select.mask=*.md;select.dirs=0" WINSCP_DIALOG_ACCEPT=select WINSCP_UITEST="nav|left|$PL;clearsel|left;selectdialog|left;print|left"
   chk "Select dialog" "[ -s $SH/select.png ] && [ \"\$(marked left)\" = 'c.md,' ]"
-  gui WINSCP_UITEST="nav|left|$PL;sort|left|1;print|left"
+  gui WINSCP_UITEST="nav|left|$PL;sortby|left|name|asc;sort|left|1;print|left"
   S1="$(names left)"
-  gui WINSCP_UITEST="nav|left|$PL;sort|left|1;sort|left|1;print|left"
+  gui WINSCP_UITEST="nav|left|$PL;sortby|left|name|asc;sort|left|1;sort|left|1;print|left"
   S2="$(names left)"
-  chk "sort by size: directories stay first, ascending then descending ($S2)" \
-      "echo \"\$S1\" | grep -q '^dir.txt/,dirA/,.*,big.bin,\$' && echo \"\$S2\" | grep -q '^dirA/,dir.txt/,big.bin,'"
-  gui WINSCP_UITEST="nav|left|$PL;sort|left|3;print|left"
-  chk "sort by the Date modified column (the oldest file first)" "[ \"\$(names left | cut -d, -f3)\" = a.txt ]"
+  chk "sort by size: directories stay first, the largest first, then the smallest (as in WinSCP) ($S1)" \
+      "echo \"\$S2\" | grep -q '^dir.txt/,dirA/,.*,big.bin,\$' && echo \"\$S1\" | grep -q '^dirA/,dir.txt/,big.bin,'"
+  gui WINSCP_UITEST="nav|left|$PL;sortby|left|name|asc;sort|left|3;sort|left|3;print|left;sortby|left|name|asc"
+  chk "sort by the Date modified column (the oldest file first, the second time)" "[ \"\$(names left | cut -d, -f3)\" = a.txt ]"
   # Group column: the fixture servers.sh creates in the sshd container (a.txt, c.txt: group users; b.txt: group root)
-  gui $AC WINSCP_UITEST="nav|right|/opt/e2e-grp;columns|right;sort|right|5;print|right"
+  gui $AC WINSCP_UITEST="nav|right|/opt/e2e-grp;columns|right;sortby|right|name|asc;sort|right|5;print|right"
   G1="$(names right)"; GB="$(cell right b.txt 6)"; GA="$(cell right a.txt 6)"
-  gui $AC WINSCP_UITEST="nav|right|/opt/e2e-grp;sort|right|5;sort|right|5;print|right"
+  gui $AC WINSCP_UITEST="nav|right|/opt/e2e-grp;sortby|right|name|asc;sort|right|5;sort|right|5;print|right;sortby|right|name|asc"
   G2="$(names right)"
   if echo "$G1" | grep -q 'a.txt'; then
     chk "Group column: each file shows its own group ($GA / $GB), and the panel sorts by it both ways ($G1 $G2)" \
@@ -2996,6 +3003,621 @@ if want presets; then
   sclean; prclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
+#==============================================================================================
+if want commands; then
+  GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  marked() { awk -v side="$1" '$0 ~ "panel " side {p=1; next} /^\[panel/{p=0} p && /^  \*/{print $2}' "$GO" | tr '\n' ','; }
+  names() { awk -v side="$1" '$0 ~ "panel " side {p=1; next} /^\[/{p=0} p { if ($1 == "*") print $2; else print $1 }' "$GO" | tr '\n' ','; }
+  heads() { grep -aA1 "^\[columns $1\]" "$GO" | sed -n 's/^  //p' | tr '\n' ';'; }
+  sclean() { if [ "$(uname)" = Darwin ]; then defaults delete "${DOM:?}" >/dev/null 2>&1; else rm -f "${HOME:?}/.config/${ORG:?}/WinSCP.conf"; fi; true; }
+  X="${W:?}/cmd"; H="${DATA:?}/sshhome/e2e-cmd"; R=/config/e2e-cmd; AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"
+  cclean() { rm -rf "${X:?}" "${H:?}"; mkdir -p "$X" "$H"; chmod 777 "$H"; }
+  sclean; cclean
+
+  echo "== commands: columns"
+  mkdir "$X/dir.zip"; echo 1 > "$X/a.zip"; echo 22 > "$X/B.txt"; echo 333 > "$X/c.zip"; echo 4444 > "$X/noext"; echo 5 > "$X/d.ZIP"; ln -s a.zip "$X/lnk"; chmod 640 "$X/B.txt"
+  touch -t 202001010101 "$X/c.zip"; touch -t 202401010101 "$X/a.zip"; touch -t 202201010101 "$X/noext"
+  echo r > "$H/r.txt"; echo s > "$H/s.tar.gz"; ln -s r.txt "$H/rl"
+  L="go|left|$X"; N="$L;go|right|$R"
+  gui $AC WINSCP_UITEST="$N;columnset|left|ext|1;columnset|left|rights|1;columnset|left|type|0;columnset|right|link|1;columnset|right|owner|0;columns|left;columns|right"
+  chk "columns shown and hidden, each side its own; a new one stands where WinSCP has it" "[ \"\$(heads left)\" = 'Name | Ext | Size | Date modified | Rights;' ] && [ \"\$(heads right)\" = 'Name | Size | Date modified | Rights | Group | Link target;' ]"
+  chk "extension, link target and local permissions" "ghas '^  B.txt | .txt | .* | rw-r-----\$' && ghas '^  noext |  | ' && ghas '^  dir.zip |  | ' && ghas '^  rl | .* | r.txt\$' && ghas '^  r.txt | .* | \$'"
+  gui $AC WINSCP_UITEST="$N;columns|left;columns|right;columnmove|left|1|3;columnset|left|type|1;columns|left"
+  chk "...remembered by the next start" "heads left | grep -q '^Name | Ext | Size | Date modified | Rights;' && [ \"\$(heads right)\" = 'Name | Size | Date modified | Rights | Group | Link target;' ]"
+  gui WINSCP_UITEST="$L;columns|left;columnwidth|left|name|60;columnauto|left;columnwidth|left|name;columnwidth|left|name|333;go|right|$X|local;columns|right"
+  chk "...and so is a column dragged to another place; two local panels have their own" "[ \"\$(heads left)\" = 'Name | Size | Type | Date modified | Ext | Rights;' ] && [ \"\$(heads right)\" = 'Name | Size | Type | Date modified;' ]"
+  chk "Size Automatically: as wide as the names need" "[ \$(sed -n 's/^.columnwidth left. name=//p' $GO | sed -n 2p) -gt 60 ] && [ \$(sed -n 's/^.columnwidth left. name=//p' $GO | sed -n 2p) -lt 200 ]"
+  gui WINSCP_UITEST="$L;columnwidth|left|name;sortby|left|size;menu|Local|Columns|Reset Layout;columns|left;columnwidth|left|name;print|left"
+  chk "Reset Layout: columns, widths and sorting" "[ \"\$(heads left)\" = 'Name | Size | Type | Date modified;' ] && [ \"\$(sed -n 's/^.columnwidth left. name=//p' $GO | tr '\n' ' ')\" = '333 180 ' ] && [ \"\$(names left | cut -d, -f2)\" = a.zip ]"
+  gui WINSCP_UITEST="$L;select|left|a.zip, noext;columnset|left|size|0;columnset|left|type|0;columnset|left|changed|0;columnset|left|name|0;columns|left;print|left;headermenu|left|0"
+  chk "the last column stays; what is selected stays selected" "[ \"\$(heads left)\" = 'Name;' ] && [ \"\$(marked left)\" = 'a.zip,noext,' ] && ghas 'headermenu\] \*Sort Ascending, Sort Descending, By Extension, -Hide Column, Columns(\*Name, Extension, Size, '"
+  sclean
+
+  echo "== commands: sorting"
+  gui WINSCP_UITEST="$L;sortby|left|size;print|left"; chk "By Size: the largest first, as in WinSCP" "[ \"\$(names left)\" = 'dir.zip/,noext,c.zip,B.txt,lnk,d.ZIP,a.zip,' ]"
+  gui WINSCP_UITEST="$L;print|left;menu|Local|Sort"; chk "the order is remembered by the next start" "[ \"\$(names left)\" = 'dir.zip/,noext,c.zip,B.txt,lnk,d.ZIP,a.zip,' ]"
+  gui WINSCP_UITEST="menu|Local|Sort|By Extension;$L;print|left;menu|Local"; chk "By Extension, a column that is not shown" "[ \"\$(names left)\" = 'dir.zip/,lnk,noext,B.txt,a.zip,c.zip,d.ZIP,' ] && ghas 'Sort(\*Ascending, By Name, \*By Extension, By Size, By Type, By Date modified, By Permissions)'"
+  gui WINSCP_UITEST="menu|Local|Sort|By Date modified;$L;select|left|c.zip;menu|Local|Sort|Ascending;print|left"
+  chk "By Date modified: the newest first; Ascending turns it round, the selection stays" "[ \"\$(names left | cut -d, -f1-4)\" = 'dir.zip/,c.zip,noext,a.zip' ] && [ \"\$(marked left)\" = 'c.zip,' ]"
+  gui $AC WINSCP_UITEST="$N;menu|Remote|Sort|By Owner;menu|Remote;print|right"; chk "the remote panel has its own" "ghas 'By Permissions, \*By Owner, By Group), Columns('"
+  sclean
+
+  echo "== commands: selection"
+  gui WINSCP_UITEST="$L;focus|left|c.zip;menu|Mark;menu|Mark|Select Files with Same Extension;print|left;menu|Mark|Unselect Files with Same Extension;status|left;focus|left|noext;sameext|left|1;print|left;focus|left|dir.zip;menu|Mark|Select Files with Same Extension"
+  chk "files with the same extension: no matter the case, never directories" "[ \"\$(marked left)\" = 'a.zip,c.zip,d.ZIP,lnk,noext,' ] && ghas 'status left\] 0 B of .* in 0 of 7' && ghas '\[menu\] Mark > Select Files with Same Extension disabled'"
+  chk "Restore Selection has nothing to restore yet" "ghas 'menu Mark\] .*-Restore Selection, Select Files with Same Extension'"
+  gui $AC WINSCP_UITEST="$N;select|left|a.zip, B.txt;xfer|left;waitidle;print|left;menu|Mark|Restore Selection;menu|Local|Refresh;menu|Mark|Clear Selection;activate|left;menu|Mark|Restore Selection;print|left"
+  chk "after an upload nothing is selected; Restore Selection brings it back" "[ \"\$(marked left)\" = 'a.zip,B.txt,' ] && [ -f $H/a.zip ]"
+  gui WINSCP_MESSAGE_OK=1 WINSCP_UITEST="$L;select|left|a.zip, noext;activate|left;select|left|noext;delete|left;menu|Mark|Restore Selection;status|left;go|left|$X/dir.zip;go|left|$X;menu|Mark|Restore Selection"
+  chk "what is gone is not selected; another directory forgets it" "[ ! -e $X/noext ] && ghas 'Mark > Restore Selection chosen' && ghas ' in 0 of 6' && ghas 'Mark > Restore Selection disabled'"
+
+  echo "== commands: search by typing"
+  touch "$X/alpha1" "$X/alpha2" "$X/Alpine" "$X/beta"
+  gui WINSCP_UITEST="$L;keys|left|al;keys|left|p;keys|left|<tab>;keys|left|<tab>;keys|left|<tab>;keys|left|<backtab>;keys|left|x;keys|left|<back><back><back>;keys|left|b;keys|left|<esc>;keys|left|c;whichpanel"
+  FO="$(sed -n 's/^.keys. focused=<\([^>]*\)>.*/\1/p' "$GO" | tr '\n' ' ')"
+  chk "goes to the next name that begins so, Tab to the next one, round the end [$FO]" "[ \"\$FO\" = 'alpha1 alpha1 alpha2 Alpine alpha1 Alpine Alpine Alpine B.txt B.txt c.zip ' ]"
+  chk "the status line says it, as in WinSCP; Escape ends it" "ghas 'status=<Search: al (press Tab for next)>' && ghas 'focused=<Alpine> status=<Search: alp (press Tab for next)>' && ghas 'focused=<B.txt> status=<Search: b (press Tab for next)>' && ghas 'focused=<B.txt> status=<>' && ghas 'focused=<c.zip> status=<Search: c>' && ghas 'keyboard=left'"
+  gui WINSCP_UITEST="$L;keys|left|A;keys|left|<esc>B;keys|left|<esc>bz;keys|left|<down>"
+  chk "a capital is meant; what is not there changes nothing; moving ends it" "ghas 'focused=<Alpine> status=<Search: A>' && ghas 'focused=<B.txt> status=<Search: B>' && ghas 'focused=<B.txt> status=<Search: b (press' && [ \"\$(tail -1 $GO | grep -c 'status=<>\$')\" -le 1 ] && grep -a '^.keys' $GO | tail -1 | grep -q 'status=<>'"
+
+  echo "== commands: directories, caches"
+  mkdir -p "$X/other"
+  gui WINSCP_UITEST="go|left|$X/other;go|right|$X|local;menu|Remote|Go To|Path from Other Panel;print|right;menu|Local|Go To|Path from Other Panel;menu|Local|Go To|Explore Directory;menu|Remote|Go To|Explore Directory;activate|left;menu|Local|Copy Path to Clipboard;clipboard"
+  chk "Path from Other Panel; Explore Directory; Copy Path" "ghas '^.panel right. $X/other\$' && ghas 'Local > Go To > Path from Other Panel disabled' && [ \$(grep -ac '^.explore. $X/other\$' $GO) = 2 ] && ghas '^.clipboard. <$X/other>\$'"
+  gui $AC WINSCP_UITEST="$N;menu|Remote;menu|Commands;placemenu|right"
+  chk "with a session: no path of the other side; nothing to clear in Clear Caches, as directories are always read again" "ghas 'menu Remote. Go To(Open Directory/Bookmark, -Explore Directory, .*-Path from Other Panel' && ghas 'menu Commands. .*-Clear Caches, Quit' && ghas 'placemenu. Go To(.*), Refresh, .*New(File, Directory, Link)'"
+  echo "== commands: Edit With"
+  sclean; cclean; printf 'one\n' > "$X/e.txt"; printf 'one\n' > "$H/e.txt"; chmod 666 "$H/e.txt"
+  printf '#!/bin/sh\necho edited-by-%s >> "$2"\n' '$1' > "$X/ed.sh"; chmod 755 "$X/ed.sh"; ES="WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_ACCEPT=editwith"
+  gui $ES "WINSCP_DIALOG_SET=editwith.command=$X/ed.sh once" WINSCP_UITEST="$L;focus|left|e.txt;menu|Files|Edit With|Edit With;wait|500;menu|Files;editors"
+  chk "Edit With...: another editor for this one time" "[ \"\$(cat $X/e.txt | tr '\n' ' ')\" = 'one edited-by-once ' ] && ghas 'Edit With(Internal editor, Edit With, Configure)' && [ \$(grep -c '^.editors.' $GO) = 1 ] && [ -s $SH/editwith.png ]"
+  gui $AC $ES "WINSCP_DIALOG_SET=editwith.command=$X/ed.sh kept;editwith.remember=1" WINSCP_UITEST="$N;focus|right|e.txt;menu|Files|Edit With|Edit With;wait|2500;waitidle;menu|Files;editors"
+  chk "...remembered: behind the others, in the menu; a remote file goes back when it is saved" "[ \"\$(cat $H/e.txt | tr '\n' ' ')\" = 'one edited-by-kept ' ] && ghas 'Edit With(Internal editor, $X/ed.sh kept, Edit With, Configure)' && grep -a '^.editors.' $GO | tail -1 | grep -q 'ed.sh kept'"
+  gui WINSCP_DIALOG_ACCEPT=editwith WINSCP_UITEST="$L;focus|left|e.txt;menu|Files|Edit With|Edit With"; chk "without a command: refused" "ghas \"Enter the external editor's command\""
+  gui WINSCP_UITEST="$L;focus|left|e.txt;menu|Files|Edit With|Internal editor;editinfo"; chk "Internal editor, whatever the list says" "ghas '^.editor. .*lines\|^.editor. [^n]'"
+  sclean
+
+  echo "== commands: Edit Link"
+  XR="${DATA:?}/kbroot"
+  for P in sftp scp; do
+    cclean; echo a > "$H/a.txt"; mkdir "$H/dir"; echo in > "$H/dir/in.txt"; ln -s a.txt "$H/lnk"; ln -s dir "$H/dl"; chmod 777 "$H/dir"
+    PC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:$P WINSCP_AC_UTF8=on"; EL="WINSCP_DIALOG_ACCEPT=editlink WINSCP_DIALOG_SET=editlink.target"
+    gui $PC WINSCP_DIALOG_SHOTS=$SH $EL="dir/in.txt" WINSCP_UITEST="$N;focus|right|lnk;menu|Files|Edit Link;print|right;focus|right|a.txt;menu|Files"
+    chk "$P: a link points somewhere else; nothing is left behind" "[ \"\$(readlink $H/lnk)\" = dir/in.txt ] && [ \"\$(ls -A $H | tr '\n' ' ')\" = 'a.txt dir dl lnk ' ] && [ \"\$(cat $H/a.txt)\" = a ] && [ -s $SH/editlink.png ] && ghas ' -Edit Link'"
+    gui $PC $EL="a b ñ" WINSCP_UITEST="$N;focus|right|dl;menu|Files|Edit Link"
+    chk "$P: a link to a directory: the link is changed, the directory and what is in it stay (a target that does not exist is fine)" "[ \"\$(readlink $H/dl)\" = 'a b ñ' ] && [ \"\$(cat $H/dir/in.txt)\" = in ] && [ \"\$(ls -A $H/dir)\" = in.txt ]"
+    gui $PC $EL= WINSCP_UITEST="$N;focus|right|lnk;menu|Files|Edit Link"; chk "$P: an empty target is refused" "ghas 'what it points to' && [ \"\$(readlink $H/lnk)\" = dir/in.txt ]"
+    # the connection breaks at each step: there is always a link to the former or the new target, and the message names it
+    for step in 1 2 3 4; do
+      rm -f "$H"/.lnk* "$H/lnk"; ln -s a.txt "$H/lnk"; sleep 1
+      gui $PC FREESCP_EDITLINK_BREAK=$step WINSCP_QUERY_ANSWER=OK $EL="dir/in.txt" WINSCP_UITEST="endurance|0|0|0|1;$N;focus|right|lnk;menu|Files|Edit Link"
+      LS="$(cd "$H" && for f in lnk .lnk*; do [ -L "$f" ] && printf '%s>%s ' "$(echo "$f" | sed 's/-[0-9a-f]*$//')" "$(readlink "$f")"; done)"
+      case $step in 1) W1="lnk>a.txt ";; 2) W1="lnk>a.txt .lnk.new>dir/in.txt ";; 3) W1=".lnk.new>dir/in.txt .lnk.old>a.txt ";; 4) W1="lnk>dir/in.txt .lnk.old>a.txt ";; esac
+      chk "$P: the connection breaks at step $step: no target is lost, and it is said [$LS]" "[ \"\$LS\" = \"\$W1\" ] && ghas 'dialog. Edit Link' && { [ $step -lt 3 ] || ghas 'is now called'; }"
+    done
+    rm -f "$H"/.lnk* "$H/lnk"
+  done
+  cclean; ln -s a "$X/lnk"; mkdir "$X/d"; echo i > "$X/d/i"; ln -s d "$X/dl"
+  gui WINSCP_DIALOG_ACCEPT=editlink WINSCP_DIALOG_SET="editlink.target=d/i" WINSCP_UITEST="$L;focus|left|lnk;menu|Files|Edit Link;focus|left|dl;menu|Files|Edit Link"
+  chk "local links, also one to a directory" "[ \"\$(readlink $X/lnk)\" = d/i ] && [ \"\$(readlink $X/dl)\" = d/i ] && [ \"\$(ls -A $X | tr '\n' ' ')\" = 'd dl lnk ' ] && [ \"\$(cat $X/d/i)\" = i ]"
+  chmod 555 "$X"; gui WINSCP_DIALOG_ACCEPT=editlink WINSCP_DIALOG_SET="editlink.target=x" WINSCP_UITEST="$L;focus|left|lnk;menu|Files|Edit Link"; chmod 755 "$X"
+  chk "...in a directory that cannot be written: an error, and the link is as it was" "ghas 'Error changing link' && [ \"\$(readlink $X/lnk)\" = d/i ]"
+
+  echo "== commands: names and files on the clipboard"
+  cclean; echo 1 > "$X/a.txt"; echo 2 > "$X/b c.txt"; mkdir "$X/dir" "$X/to"; echo 3 > "$X/dir/in.txt"; echo r > "$H/r ñ.txt"; mkdir "$H/rd" "$H/rto"; echo q > "$H/rd/q.txt"; chmod 777 "$H/rd" "$H/rto"
+  gui WINSCP_UITEST="$L;select|left|a.txt, b c.txt;menu|Files|File Names|Copy to Clipboard;clipboard;menu|Files|File Names|Copy to Clipboard (Include Paths);clipboard"
+  chk "names, with and without their directory, in quotes when there is a blank" "ghas '^.clipboard. <a.txt.n\"b c.txt\">\$' && ghas '^.clipboard. <$X/a.txt.n\"$X/b c.txt\">\$'"
+  gui $AC WINSCP_UITEST="$N;select|left|a.txt, dir;activate|left;menu|Files|Copy to Clipboard;clipfiles;activate|right;menu|Files|Paste from Clipboard;waitidle;print|right"
+  chk "local files are offered to other applications, and pasted in the remote panel they are uploaded" "ghas '^.clipfiles. <$X/dir , $X/a.txt> ours=0\$' && cmp -s $X/a.txt $H/a.txt && cmp -s $X/dir/in.txt $H/dir/in.txt && [ -f $X/a.txt ] && [ -d $X/dir ]"
+  gui WINSCP_UITEST="clipurls|$X/b c.txt|$X/dir;go|left|$X/to;activate|left;menu|Files|Paste from Clipboard;waitidle;clipurls|$X/gone;menu|Files|Paste from Clipboard"
+  chk "files copied in Finder are pasted in a local panel; what is gone is said" "cmp -s '$X/b c.txt' '$X/to/b c.txt' && cmp -s $X/dir/in.txt $X/to/dir/in.txt && ghas 'do not exist anymore'"
+  gui WINSCP_UITEST="$L;clipurls|$X/a.txt;activate|left;menu|Files|Paste from Clipboard;waitidle;clipurls|$X/dir;go|left|$X/dir;menu|Files|Paste from Clipboard;waitidle;print|left"
+  chk "a file is not pasted over itself, a directory not into itself" "[ \"\$(cat $X/a.txt)\" = 1 ] && [ \"\$(grep -c 'source and the target are the same' $GO)\" = 2 ] && [ \"\$(find $X/dir | wc -l | tr -d ' ')\" = 2 ]"
+  gui $AC WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="$N;activate|right;select|right|r *, rd;menu|Files|Copy to Clipboard;clipfiles;go|right|/config;go|left|$X/to;activate|left;menu|Files;menu|Files|Paste from Clipboard;waitidle;print|left;queueprint"
+  chk "remote files pasted in the local panel are downloaded, though the panel shows another directory by then" "ghas 'ours=1' && cmp -s '$H/r ñ.txt' '$X/to/r ñ.txt' && cmp -s $H/rd/q.txt $X/to/rd/q.txt && ghas 'r ñ.txt=done' && ghas 'Copy to Clipboard, Paste from Clipboard'"
+  gui $AC WINSCP_UITEST="$N;activate|right;select|right|r *;menu|Files|Copy to Clipboard;go|left|$X/to;activate|left;go|right|/config;menu|Files|Paste from Clipboard;waitidle"
+  chk "...the Download dialog cancelled: nothing" "! ghas 'added to the transfer queue' && [ -z \"\$(find $X/to -newer $X/to/rd/q.txt -name 'r*' -type f)\" ]"
+  for P in sftp scp; do
+    rm -rf "$H/rto"; mkdir "$H/rto"; chmod 777 "$H/rto"; sleep 1
+    gui WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:$P WINSCP_AC_UTF8=on WINSCP_UITEST="$N;activate|right;select|right|r *;menu|Files|Copy to Clipboard;go|right|$R/rto;menu|Files|Paste from Clipboard;say;print|right;go|right|$R;menu|Files|Paste from Clipboard"
+    chk "$P: pasted in another directory of the server: duplicated there; over themselves: an error" "cmp -s '$H/r ñ.txt' '$H/rto/r ñ.txt' && ghas 'say. Duplicated 1 of 1' && ghas 'dialog. Paste: 1 of 1' && [ \"\$(cat '$H/r ñ.txt')\" = r ]"
+  done
+  gui $AC WINSCP_UITEST="$N;activate|right;select|right|rd;menu|Files|Copy to Clipboard;connect|127.0.0.1:2224:jumper:jump456:sftp;menu|Files|Paste from Clipboard;closetab|0;activate|left;menu|Files|Paste from Clipboard"
+  chk "another server, a session that is closed: said, nothing is done" "ghas 'from one server to another is not supported' && ghas 'has been closed'"
+  gui WINSCP_UITEST="cliptext|$X/dir;activate|left;menu|Files|Paste from Clipboard;print|left"; chk "a path in the clipboard: the panel goes there" "ghas '^.panel left. $X/dir\$'"
+  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="cliptext|sftp://me:secret@127.0.0.1:2223/config/x;menu|Files|Paste from Clipboard"
+  chk "a URL: the Login dialog with it, nothing is connected unasked" "ghas '^.field. login.*=<127.0.0.1>' && ghas '^.field. login.*=<me>' && ! ghas 'Connected'"
+  if [ "$(uname)" = Darwin ]; then
+    # Finder copies the empty directory the clipboard holds: the files come in its place
+    mkdir -p "$X/finder"; echo mine > "$X/finder/r ñ.txt"
+    ( for i in $(seq 1 100); do F="$(sed -n 's/^.clipfiles. <\(.*FreeSCP-.*\)> ours=1/\1/p' "$GO" 2>/dev/null)"; [ -n "$F" ] && break; sleep 0.2; done; sleep 1; cp -R "$F" "$X/finder/"; echo "$F" > "$X/fake" ) &
+    gui $AC WINSCP_UITEST="$N;activate|right;select|right|r *, rd;menu|Files|Copy to Clipboard;clipfiles;go|right|/config;wait|5000;waitidle"; wait
+    chk "macOS: pasted in Finder they are downloaded there; what is there already is not replaced; nothing of ours is left" \
+        "[ \"\$(ls -A $X/finder | wc -l | tr -d ' ')\" = 3 ] && [ \"\$(cat '$X/finder/r ñ.txt')\" = mine ] && [ \"\$(cat '$X/finder/r ñ 2.txt')\" = r ] && cmp -s $H/rd/q.txt $X/finder/rd/q.txt && [ ! -e \"\$(cat $X/fake)\" ]"
+  fi
+  echo "== commands: file mask editor"
+  sclean; cclean; mkdir "$X/temp" "$X/keep"; for f in a.html b.css c.bak temp/t.html keep/k.html; do echo x > "$X/$f"; done
+  ME="WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_DUMP=1"
+  # (a ';' cannot be given to a scripted dialog: lists with ',')
+  gui $ME "WINSCP_DIALOG_SET=select.mask=*.html, a?.css | *.bak, temp/;select.maskEdit=1" WINSCP_DIALOG_ACCEPT=editmask WINSCP_UITEST="$L;activate|left;selectdialog|left"
+  chk "a mask is taken apart into its four lists" "ghas 'editmask.includeFiles=<\*.html\\\\na?.css>' && ghas 'editmask.excludeFiles=<\*.bak>' && ghas 'editmask.includeDirectories=<>' && ghas 'editmask.excludeDirectories=<temp/*>' && [ -s $SH/editmask.png ]"
+  gui $ME "WINSCP_DIALOG_SET=select.mask=nothing;select.maskEdit=1;editmask.includeFiles=*.html\n b.css \n\n;editmask.excludeFiles=c*;select.dirs=0" WINSCP_DIALOG_ACCEPT=select,editmask WINSCP_UITEST="$L;activate|left;selectdialog|left;print|left"
+  chk "and put together again: Select Files uses it" "ghas 'select.mask=<\*.html; b.css | c\*>' && [ \"\$(marked left)\" = 'a.html,b.css,' ]"
+  gui $ME "WINSCP_DIALOG_SET=filter.maskEdit=1;editmask.includeFiles=x;editmask.excludeDirectories=x;editmask.clear=1;editmask.excludeAll=1" WINSCP_DIALOG_ACCEPT=filter,editmask WINSCP_UITEST="$L;activate|left;filter|left|dialog;print|left"
+  chk "Filter: Clear, All (do not recurse)" "ghas 'filter.mask=<| \*/>' && ghas 'editmask.includeFiles=<>' && [ \"\$(names left)\" = 'a.html,b.css,c.bak,' ]"
+  gui $ME "WINSCP_DIALOG_SET=filter.mask=*.css;filter.maskEdit=1;editmask.includeFiles=*>12zz" WINSCP_DIALOG_ACCEPT=editmask WINSCP_UITEST="$L;activate|left;filter|left|dialog"
+  chk "a mask that is not valid is refused, the field stays as it was" "ghas 'dialog. Edit file mask: The file mask is not valid' && ghas 'filter.mask=<\*.css>'"
+  gui $AC $ME "WINSCP_DIALOG_SET=copy.transferSettings=1;transfersettings.fileMaskEdit=1;editmask.includeFiles=*.html;editmask.excludeDirectories=temp" WINSCP_DIALOG_ACCEPT=copy,transfersettings,editmask WINSCP_UITEST="$N;selectall|left;copy|left;waitidle"
+  chk "in the transfer settings: that is what is transferred" "[ \"\$(cd $H && find . -type f | sort | tr '\n' ' ')\" = './a.html ./keep/k.html ' ]"
+  echo "== commands: Generate URL"
+  sclean; cclean; echo x > "$H/ä b;1.txt"; echo y > "$H/y.txt"; sleep 1
+  GU="WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_DUMP=1"; SU="menu|Tabs|Generate Session URL/Code"; url() { sed -n 's/^.field. generateurl.result=<\(.*\)>$/\1/p' "$GO"; }
+  gui $AC $GU WINSCP_UITEST="$N;$SU"; chk "a session's URL, without its password [$(url)]" "[ \"\$(url)\" = 'sftp://winscp@127.0.0.1:2223/config/e2e-cmd/' ] && ! ghas winscp123 && [ -s $SH/generateurl.png ]"
+  gui $AC $GU "WINSCP_DIALOG_SET=generateurl.urlPassword=1;generateurl.hostKey=1;generateurl.save=1;generateurl.specific=1;generateurl.remoteDir=0;generateurl.copy=1" WINSCP_UITEST="$N;$SU;clipboard"
+  chk "with all of it when asked for; Copy to Clipboard" "url | grep -Eq '^winscp-sftp://winscp:winscp123;fingerprint=[A-Za-z0-9_-]+@127.0.0.1:2223/;save\$' && ghas \"clipboard. <\$(url)>\""
+  gui $AC $GU WINSCP_UITEST="$N;$SU"; chk "the next time the password has to be asked for again, the rest is remembered" "url | grep -q '^winscp-sftp://winscp;fingerprint=' && ! ghas winscp123"
+  sclean
+  gui $AC $GU FREESCP_URL_TAB=script WINSCP_UITEST="$N;$SU"
+  chk "a script, without the password [$(url | cut -c1-120)]" "url | grep -Eq '^open sftp://winscp@127.0.0.1:2223/ -hostkey=.*# Your command 1.*exit' && ! ghas winscp123 && ! ghas 'rawsettings Cache'"
+  gui $AC $GU FREESCP_URL_TAB=script "WINSCP_DIALOG_SET=generateurl.scriptPassword=1" WINSCP_UITEST="$N;$SU"; chk "...with it when asked for" "url | grep -q '^open sftp://winscp:winscp123@'"
+  if [ "${E2E_HAVE_JUMP:-1}" = 1 ]; then
+    gui WINSCP_AUTOCONNECT=freescp-e2e-sshd:2222:winscp:winscp123:sftp WINSCP_AC_TUNNEL=127.0.0.1:2224:jumper:jump456 $GU "WINSCP_DIALOG_SET=generateurl.rawSettings=1" WINSCP_UITEST="$SU"
+    if ghas 'autoconnect. failed'; then skip "URL of a session through a tunnel (the tunnel's server is not reachable)"; else
+      chk "Advanced settings: the tunnel is in it, its password is not" "url | grep -q 'x-tunnelhostname=127' && ! ghas jump456 && ! url | grep -qi 'tunnelpassword'"; fi
+  fi
+  # secrets that the engine writes among the ordinary settings
+  FA="WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp WINSCP_AC_OPTIONS=ftpAccount=acc-secret;ftpListAll=2"
+  gui $FA $GU "WINSCP_DIALOG_SET=generateurl.rawSettings=1" WINSCP_UITEST="$SU"; chk "Advanced settings: the FTP account is a secret, too" "url | grep -q '^ftp://winscp;x-' && ! ghas acc-secret"
+  gui $FA $GU FREESCP_URL_TAB=script WINSCP_UITEST="$SU"; chk "...and not in a script" "url | grep -q '^open ftp://winscp@' && ! ghas acc-secret"
+  read -r TAK TSK TTOK <<< "$(python3 "$(dirname "$0")/e2e/ststoken.py" 9101 minioadmin minioadmin123 2>&1 | tail -1)"
+  gui "WINSCP_AUTOCONNECT=127.0.0.1:9101:$TAK:$TSK:s3" "WINSCP_AC_OPTIONS=s3Token=$TTOK" $GU "WINSCP_DIALOG_SET=generateurl.rawSettings=1" WINSCP_UITEST="$SU"
+  chk "...nor the session token of S3" "[ -n '$TTOK' ] && url | grep -q '^s3plain://.*x-s3' && ! url | grep -qi sessiontoken && ! ghas '$TTOK'"
+  sclean         # (the ticks are remembered)
+  gui $AC $GU WINSCP_UITEST="$N;selectall|right;activate|right;menu|Files|File Names|Generate File URL"
+  chk "files' URLs, one for each line, encoded" "url | grep -q 'sftp://winscp@127.0.0.1:2223/config/e2e-cmd/y.txt' && url | grep -q '/%C3%A4%20b%3B1.txt'"
+  echo "== commands: the queue's file list, Once Empty, Hide when Empty"
+  sclean; cclean; mkdir -p "$X/t/deep/er"; echo 1 > "$X/t/one.txt"; echo 2 > "$X/t/deep/two.txt"; : > "$X/t/deep/er/empty.txt"; head -c 1500000 /dev/urandom > "$X/big.bin"; echo s > "$X/small.txt"
+  gui $AC WINSCP_UITEST="$N;queuemenu;select|left|t, small.txt;xfer|left;waitidle;queuefiles|t;menu|Options|Queue|File List;queuefiles|t;queuefiles|small.txt;shot|$SH/queuefiles.png"
+  chk "the files of an item, with their directories, also empty ones" "ghas 'queuefiles. visible=0' && [ \"\$(sed -n 's/^.queuefiles. visible=1 <\(.*\)>/\1/p' $GO | head -1 | tr ',' '\n' | sed 's/ //g' | sort | tr '\n' ' ')\" = 't/deep/er/empty.txt t/deep/two.txt t/one.txt ' ] && ghas 'visible=1 <small.txt>' && diff -r $X/t $H/t"
+  chk "Once Empty is gray when nothing is queued" "ghas 'queuemenu. -Once Empty(-\*Stay Idle, -Disconnect Session, -Sleep Computer, -Shut Down Computer), Options(Show, \*Hide when Empty, Hide, File List)'"
+  gui $AC WINSCP_UITEST="queuefiles|x"; chk "File List is remembered" "ghas 'queuefiles. visible=1'"
+  gui $AC WINSCP_UITEST="$N;queueshown;select|left|small.txt;xfer|left;waitidle;queueshown;queue|clear;queueshown;menu|Options|Queue|Show;queueshown;queue|clear;queueshown"
+  chk "Hide when Empty: there with the first transfer, gone when cleared; Show: always" "[ \"\$(sed -n 's/^.queueshown. //p' $GO | tr '\n' ' ')\" = '0 1 0 1 1 ' ]"
+  gui $AC WINSCP_UITEST="queueshown;$N;menu|Options|Queue|Hide;queueshown;select|left|small.txt;xfer|left;waitidle;queueshown;menu|Options|Queue|Hide when Empty;queueshown"
+  chk "...remembered; Hide: a transfer does not bring it up" "[ \"\$(sed -n 's/^.queueshown. //p' $GO | tr '\n' ' ')\" = '1 0 0 1 ' ]"
+  Q="setxfer|speed=500;$N;select|left|big.bin;xfer|left;wait|300"; E="menu|Options|Queue|Once Empty"
+  gui $AC WINSCP_UITEST="$Q;$E|Disconnect Session;queuemenu;waitidle;wait|1500;tabnames;mainstatus;setxfer|defaults=1"
+  chk "Once Empty > Disconnect Session: after the last transfer, which is whole" "ghas 'Once Empty(Stay Idle, \*Disconnect Session' && ghas \"mainstatus. protocol=''\" && cmp -s $X/big.bin $H/big.bin && ghas 'tabnames. .*~#'"
+  gui $AC FREESCP_COUNTDOWN_MS=1500 WINSCP_UITEST="$Q;$E|Shut Down Computer;mainstatus;waitidle;wait|2500;mainstatus;queuemenu;setxfer|defaults=1"
+  chk "Shut Down Computer: counts down first, then only (nothing is really shut down in a test)" "ghas 'query. The computer is going to be shut down. .Shut Down|Cancel. -> Shut Down' && [ \$(grep -c '^.power. shut down' $GO) = 1 ] && ghas \"protocol='SFTP-3'\" && ghas \"protocol=''\" && ! ghas 'power. sleep'"
+  gui $AC WINSCP_QUERY_ANSWER=Cancel FREESCP_COUNTDOWN_MS=9000 WINSCP_UITEST="$Q;$E|Sleep Computer;waitidle;wait|1500;mainstatus;select|left|small.txt;xfer|left;waitidle;wait|1500;mainstatus;setxfer|defaults=1"
+  chk "the countdown cancelled: nothing happens, nor after the next transfer" "ghas 'query. The computer is going to sleep. .Sleep|Cancel. -> Cancel' && ! ghas '^.power' && [ \$(grep -c \"mainstatus. protocol='SFTP-3'\" $GO) = 2 ] && [ \$(grep -c '^.query' $GO) = 1 ]"
+  gui $AC FREESCP_COUNTDOWN_MS=6000 WINSCP_UITEST="$Q;$E|Sleep Computer;$E|Stay Idle;waitidle;wait|1500;mainstatus;setxfer|defaults=1"; chk "Stay Idle takes it back" "! ghas 'query. The computer' && ! ghas '^.power' && ghas \"protocol='SFTP-3'\""
+  echo "== commands: bookmarks of a site, location profiles"
+  sclean; cclean; mkdir -p "$X/l1" "$X/l2" "$H/r1" "$H/r2"; chmod 777 "$H"/r?; sleep 1; J="connect|127.0.0.1:2224:jumper:jump456:sftp"; AB="WINSCP_DIALOG_ACCEPT=addbookmark"
+  gui $AC $AB WINSCP_UITEST="go|left|$X/l1;go|right|$R/r1;bookmark|right;bookmark|right;bookmarks|site;bookmarks;$J;bookmarks|site;go|left|$X/l1;menu|Remote|Bookmarks"
+  chk "a bookmark of this site: there once, not in another site's list nor in the shared one" "[ \"\$(sed -n 's/^.bookmarks. *//p' $GO | tr '\n' ';')\" = '$R/r1;;;' ]"
+  gui $AC $AB "WINSCP_DIALOG_SET=addbookmark.shared=1" WINSCP_UITEST="go|right|$R/r2;bookmark|right;bookmarks|site;bookmarks;menu|Remote;nav|right|/config;menu|Remote|Bookmarks|$R/r1;print|right"
+  chk "a shared one; both in the menu, which opens them" "[ \"\$(sed -n 's/^.bookmarks. *//p' $GO | tr '\n' ';')\" = '$R/r1;$R/r2;' ] && ghas 'Bookmarks($R/r1, $R/r2, Remove current directory)' && ghas '^.panel right. $R/r1\$'"
+  gui $AC WINSCP_UITEST="go|right|$R/r2;bookmark|right"; gui $AC WINSCP_UITEST="bookmarks|site"; chk "...cancelled: not added; kept after a restart" "ghas '^.bookmarks. $R/r1\$'"
+  OD="WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_ACCEPT=opendir"
+  gui $AC $OD "WINSCP_DIALOG_SET=opendir.siteBookmarks=0" WINSCP_UITEST="opendir|right;print|right"; chk "Open Directory: a site bookmark" "ghas '^.panel right. $R/r1\$' && [ -s $SH/opendir.png ]"
+  gui $AC $OD "WINSCP_DIALOG_SET=opendir.path=$R/r2;opendir.siteBookmarksAdd=1;opendir.siteBookmarksUp=1;opendir.bookmarks=0;opendir.bookmarksRemove=1;opendir.path=$R" WINSCP_UITEST="opendir|right;print|right;bookmarks|site;bookmarks"
+  chk "...Add, Up, Remove" "ghas '^.bookmarks. $R/r2 , $R/r1\$' && ghas '^.bookmarks. \$' && ghas '^.panel right. $R\$'"
+  gui $AC WINSCP_UITEST="go|right|$R/r1;menu|Remote|Bookmarks|Remove current directory;bookmarks|site"; chk "Remove current directory" "ghas '^.bookmarks. $R/r2\$'"
+  LP="WINSCP_DIALOG_SHOTS=$SH"; PN="WINSCP_DIALOG_ACCEPT=profiles,profilename,profilefolder"
+  gui $AC $LP $PN "WINSCP_DIALOG_SET=opendir.toProfiles=1;profiles.siteProfilesAdd=1;profilename.name=One" WINSCP_UITEST="go|left|$X/l1;go|right|$R/r1;opendir|right;profiles|site;profiles;nav|left|$X;nav|right|$R;menu|Remote;menu|Remote|Bookmarks|One;print|left;print|right"
+  chk "Location Profiles: both directories under a name, which opens both panels" "ghas '^.profiles. /One=$X/l1,$R/r1\$' && ghas '^.profiles. \$' && ghas 'Bookmarks(One)' && ghas '^.panel left. $X/l1\$' && ghas '^.panel right. $R/r1\$' && [ -s $SH/profiles.png ]"
+  gui $AC $LP $PN "WINSCP_DIALOG_SET=profiles.siteProfiles=0;profiles.siteProfilesMove=1;profilefolder.name=Work" WINSCP_UITEST="go|left|$X/l2;go|right|$R/r2;opendir|left;profiles|site;print|left;print|right;menu|Local"
+  chk "Ctrl+O opens them from then on; Move To a folder; OK opens the chosen one" "ghas '^.profiles. Work/One=$X/l1,$R/r1\$' && ghas '^.panel left. $X/l1\$' && ghas '^.panel right. $R/r1\$' && ghas 'Bookmarks(Work(One))'"
+  gui $AC $LP $PN "WINSCP_DIALOG_SET=profiles.siteProfiles=0;profiles.local=$X/l2;profiles.siteProfilesAdd=1;profilename.name=Two;profiles.siteProfiles=0.1;profiles.siteProfilesUp=1" WINSCP_UITEST="go|left|$X/l2;go|right|$R/r2;opendir|left;profiles|site"
+  chk "Add in that folder, Up" "ghas '^.profiles. Work/Two=$X/l2,$R/r2 ; Work/One=$X/l1,$R/r1\$'"
+  gui $AC $LP WINSCP_DIALOG_ACCEPT=profiles,profilename "WINSCP_DIALOG_SET=profiles.siteProfiles=0.0;profiles.siteProfilesRename=1;profilename.name=One" WINSCP_UITEST="opendir|left;profiles|site"; chk "a name twice in a folder is refused" "ghas 'already exists' && ghas 'Work/Two='"
+  gui $AC $LP WINSCP_DIALOG_ACCEPT=profiles,profilename "WINSCP_DIALOG_SET=profiles.siteProfiles=0;profiles.siteProfilesRename=1;profilename.name=Play" WINSCP_UITEST="opendir|left;profiles|site"; chk "Rename of the folder" "ghas 'Play/Two=.* ; Play/One='"
+  gui $AC $LP WINSCP_DIALOG_ACCEPT=profiles "WINSCP_DIALOG_SET=profiles.siteProfiles=0;profiles.siteProfilesRemove=1" WINSCP_UITEST="opendir|left;profiles|site"; chk "removing a folder asks first" "ghas 'Delete selected Location Profile folder' && ghas 'Play/One='"
+  gui $AC $LP WINSCP_DIALOG_ACCEPT=profiles "WINSCP_DIALOG_SET=profiles.siteProfiles=0.0;profiles.siteProfilesRemove=1;profiles.local=$X/nowhere;profiles.remote=$R/nowhere" WINSCP_UITEST="go|left|$X;go|right|$R;opendir|left;profiles|site;print|left;print|right"
+  chk "Remove; directories that are gone: said, the panels stay" "ghas '^.profiles. Play/One=' && ghas 'does not exist' && ghas '^.panel left. $X\$' && ghas '^.panel right. $R\$'"
+  gui $AC $LP WINSCP_DIALOG_ACCEPT=opendir "WINSCP_DIALOG_SET=profiles.toBookmarks=1;opendir.path=$R/r2" WINSCP_UITEST="opendir|right;print|right;menu|Remote"; chk "back to the bookmarks" "ghas '^.panel right. $R/r2\$' && ghas 'Bookmarks($R/r2'"
+  sclean; cclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+# "Overwrite remote file 'x'?" with all of WinSCP's answers. After each one whole files are compared, on both sides.
+if want answers; then
+  GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 150 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  # (every run says where both panels have to be: "go" stops it otherwise)
+  asked() { grep -ac '^\[ask\] [OD]' "$GO"; }
+  marked() { awk -v side="$1" '$0 ~ "panel " side {p=1; next} /^\[panel/{p=0} p && /^  \*/{print $2}' "$GO" | tr '\n' ','; }
+  sclean() { if [ "$(uname)" = Darwin ]; then defaults delete "${DOM:?}" >/dev/null 2>&1; else rm -f "${HOME:?}/.config/${ORG:?}/WinSCP.conf"; fi; true; }
+  X="${W:?}/ans"; sclean
+  # is <file> (relative) what it was in <source dir> at the start / what the target had?
+  same() { cmp -s "$1" "$2" || { echo "        | differs: $1 $2"; return 1; }; }
+  # the files of this test: three that exist at the target (two older, one newer there) and one that does not, a directory with both kinds
+  mkfixture() { local d="$1"; rm -rf "${d:?}"; mkdir -p "$d/src/dir" "$d/dst/dir"
+    for f in a.txt b.txt n.txt new.txt dir/in.txt dir/fresh.txt; do echo "source $f, the longer one of the two" > "$d/src/$f"; done
+    for f in a.txt b.txt n.txt dir/in.txt; do echo "target $f" > "$d/dst/$f"; done
+    touch -t 202501010101 "$d/src/a.txt" "$d/src/b.txt" "$d/src/dir/in.txt" "$d/src/new.txt" "$d/dst/n.txt"; touch -t 202402020202 "$d/dst/a.txt" "$d/dst/b.txt" "$d/dst/dir/in.txt" "$d/src/n.txt"; }
+  # remote side of each protocol: put / fetch a whole tree
+  rfill() { # rfill <from dir> : the remote directory holds exactly this
+    if [ "$name" = s3 ]; then run $S3 -- "ls|/testbucket" "rm|e2e-ans"; run $S3 -- "ls|/testbucket" "mkdir|e2e-ans" "ls|/testbucket/e2e-ans" $(cd "$1" && for f in *; do echo "put|$1/$f|/testbucket/e2e-ans"; done)
+    else rm -rf "${rh:?}"; mkdir -p "$rh"; cp -Rp "$1/." "$rh/"; chmod -R 777 "$rh"; sleep 1; fi; }
+  rget() { # the remote directory as it is now -> $X/now
+    rm -rf "$X/now"; mkdir -p "$X/now"
+    if [ "$name" = s3 ]; then run $S3 -- "ls|/testbucket" "get|/testbucket/e2e-ans|$X/now"; mv "$X"/now/e2e-ans/* "$X/now/"; rmdir "$X/now/e2e-ans"; else cp -Rp "$rh/." "$X/now/"; fi; }
+  # play <up/down> <move/copy> <files> <FREESCP_ASK> : F5 / F6 on the fixture. Afterwards $S and $T are the two sides
+  play() {
+    local SHOTS="WINSCP_DIALOG_SHOTS=$SH"; [ "$name" != "no queue" ] || SHOTS="A=1"      # (with pictures the login's questions are not answered)
+    mkfixture "$X/f"; rm -rf "$X/here"; mkdir -p "$X/here"
+    if [ $1 = up ]; then cp -Rp "$X/f/src/." "$X/here/"; rfill "$X/f/dst"; from=left; else cp -Rp "$X/f/dst/." "$X/here/"; rfill "$X/f/src"; from=right; fi
+    gui WINSCP_AUTOCONNECT="$ac" "WINSCP_PROMPT_ANSWERS=pw-secret|246810" $SHOTS WINSCP_DIALOG_ACCEPT=copy "FREESCP_ASK=$4" \
+        FREESCP_ASK_OPEN_MS=${OPEN:-0} WINSCP_UITEST="go|left|$X/here;go|right|$rd;select|$from|$3;$2|$from;waitidle;queueprint;print|$from"
+    rget; if [ $1 = up ]; then S="$X/here"; T="$X/now"; else S="$X/now"; T="$X/here"; fi; }
+  F="$X/f"
+  for e in "sftp|127.0.0.1:2223:winscp:winscp123:sftp|/config/e2e-ans|$DATA/sshhome/e2e-ans" "scp|127.0.0.1:2223:winscp:winscp123:scp|/config/e2e-ans|$DATA/sshhome/e2e-ans" \
+           "ftp|127.0.0.1:21:winscp:winscp123:ftp|/home/winscp/e2e-ans|$DATA/ftphome/e2e-ans" "dav|127.0.0.1:8087:winscp:winscp123:dav|/e2e-ans|$DATA/davdata/data/e2e-ans" \
+           "s3|127.0.0.1:9101:minioadmin:minioadmin123:s3|/testbucket/e2e-ans|" "no queue|127.0.0.1:2231:twofa:pw-secret:sftp|/e2e-ans|$DATA/kbroot/e2e-ans"; do
+    IFS='|' read -r name ac rd rh <<< "$e"
+    [ "$name" != "no queue" ] || [ "${E2E_HAVE_KBDINT:-0}" = 1 ] || { skip "without a queue (asyncssh)"; continue; }
+    echo "== answers: $name"
+    for d in up down; do
+      play $d copy "a.txt, b.txt, new.txt" "No;Yes"
+      chk "$name, $d: No keeps that file, Yes replaces the other, what does not exist is not asked about" \
+          "[ \$(asked) = 2 ] && { same $T/a.txt $F/dst/a.txt && same $T/b.txt $F/src/b.txt || { same $T/a.txt $F/src/a.txt && same $T/b.txt $F/dst/b.txt; }; } && same $T/new.txt $F/src/new.txt && { [ '$name$d' = scpup ] || ghas 'skipped: the existing file was kept'; } && [ -s $SH/overwrite.png ]"
+      chk "$name, $d: the kept one stays selected; the source is untouched" "marked $from | grep -Eqx '[ab].txt,' && same $S/a.txt $F/src/a.txt && same $S/b.txt $F/src/b.txt && same $S/new.txt $F/src/new.txt"
+      play $d copy "a.txt, b.txt, n.txt" "Yes to All"
+      chk "$name, $d: Yes to All: asked once" "[ \$(asked) = 1 ] && same $T/a.txt $F/src/a.txt && same $T/b.txt $F/src/b.txt && same $T/n.txt $F/src/n.txt"
+      play $d copy "a.txt, b.txt, new.txt" "No to All"
+      chk "$name, $d: No to All: asked once, the others are transferred" "[ \$(asked) = 1 ] && same $T/a.txt $F/dst/a.txt && same $T/b.txt $F/dst/b.txt && same $T/new.txt $F/src/new.txt"
+      if [ "$name" = sftp ] || [ "$name" = "no queue" ]; then
+        # the window is really there, for longer than every timer of the application, while the transfer holds the engine
+        OPEN=2500 play $d copy "a.txt, b.txt, new.txt" "Yes;No"
+        chk "$name, $d: the question stays open for a while: nothing hangs, the answers count" \
+            "[ \$(asked) = 2 ] && [ \$(grep -ac 'was open for as long as it should' $GO) = 2 ] && ! ghas REENTRANT && { same $T/a.txt $F/src/a.txt && same $T/b.txt $F/dst/b.txt || { same $T/a.txt $F/dst/a.txt && same $T/b.txt $F/src/b.txt; }; } && same $T/new.txt $F/src/new.txt"
+      fi
+      play $d copy "a.txt, b.txt" "Cancel"
+      chk "$name, $d: Cancel: nothing is changed, and it does not look as if it were" "same $T/a.txt $F/dst/a.txt && same $T/b.txt $F/dst/b.txt && ! ghas 'txt=done'"
+      if [ "$name" != s3 ]; then
+        play $d copy "a.txt, b.txt, n.txt" "Newer only"
+        chk "$name, $d: Newer only: asked once, the newer one at the target stays" "[ \$(asked) = 1 ] && same $T/a.txt $F/src/a.txt && same $T/b.txt $F/src/b.txt && same $T/n.txt $F/dst/n.txt"
+      fi
+      play $d move "a.txt, b.txt, new.txt" "No;Yes"
+      chk "$name, $d: moving: what was not to be overwritten is still there, on both sides" \
+          "{ [ -f $S/a.txt ] && same $S/a.txt $F/src/a.txt && same $T/a.txt $F/dst/a.txt && same $T/b.txt $F/src/b.txt && [ ! -e $S/b.txt ]; } || { same $S/b.txt $F/src/b.txt && same $T/b.txt $F/dst/b.txt && same $T/a.txt $F/src/a.txt && [ ! -e $S/a.txt ]; }"
+      chk "$name, $d: ...and the new one has moved" "same $T/new.txt $F/src/new.txt && [ ! -e $S/new.txt ]"
+      if [ "$name$d" != scpup ]; then
+        play $d copy "dir" "No"
+        chk "$name, $d: a file in a directory: also asked, the rest is transferred" "[ \$(asked) = 1 ] && same $T/dir/in.txt $F/dst/dir/in.txt && same $T/dir/fresh.txt $F/src/dir/fresh.txt && ghas 'dir=skipped: some of the existing files were kept'"
+        chk "$name, $d: ...without New name, which might be the name of another file there" "! grep -a '^.ask' $GO | grep -q 'New name'"
+        play $d move "dir" "No"
+        chk "$name, $d: ...moving it: that file and its directory stay" "same $S/dir/in.txt $F/src/dir/in.txt && same $T/dir/in.txt $F/dst/dir/in.txt && same $T/dir/fresh.txt $F/src/dir/fresh.txt"
+      else
+        play $d copy "dir" "No"; chk "$name, $d: a directory is asked about as a whole (WinSCP's limit of SCP): No" "ghas \"ask. Directory 'dir' already exists\" && same $T/dir/in.txt $F/dst/dir/in.txt && [ ! -e $T/dir/fresh.txt ]"
+      fi
+      case "$name" in sftp|ftp|"no queue")
+        play $d copy "a.txt" "New name=other.txt"
+        chk "$name, $d: New name: both are there" "same $T/other.txt $F/src/a.txt && same $T/a.txt $F/dst/a.txt && same $S/a.txt $F/src/a.txt"
+        play $d copy "a.txt" "New name=b.txt"
+        chk "$name, $d: ...a name that is taken is refused" "ghas 'the name b.txt is taken' && same $T/b.txt $F/dst/b.txt && same $T/a.txt $F/dst/a.txt && [ ! -e $T/other.txt ]";; esac
+      case "$name" in sftp|"no queue")
+        play $d copy "a.txt" "Append;Yes"; cat "$F/dst/a.txt" "$F/src/a.txt" > "$X/both"
+        chk "$name, $d: Append: the file at the end of the other one, once" "same $T/a.txt $X/both && same $S/a.txt $F/src/a.txt && ghas 'ask. Do you want to append file' && [ -s $SH/appendorresume.png ]";; esac
+      case "$name" in sftp|ftp|"no queue")
+        # what is there is the beginning of the file: Resume adds the rest and nothing else
+        mkfixture "$F"; head -c 700001 /dev/urandom > "$X/whole"; head -c 300000 "$X/whole" > "$X/part"; rm -rf "$X/here" "$X/r"; mkdir -p "$X/here" "$X/r"
+        if [ $d = up ]; then cp "$X/whole" "$X/here/big.bin"; cp "$X/part" "$X/r/big.bin"; from=left; else cp "$X/part" "$X/here/big.bin"; cp "$X/whole" "$X/r/big.bin"; from=right; fi
+        rfill "$X/r"; [ "$name" = ftp ] && AN="Resume" || AN="Append;No"
+        gui WINSCP_AUTOCONNECT="$ac" "WINSCP_PROMPT_ANSWERS=pw-secret|246810" "FREESCP_ASK=$AN" WINSCP_UITEST="go|left|$X/here;go|right|$rd;select|$from|big.bin;xfer|$from;waitidle;queueprint"
+        rget; chk "$name, $d: Resume: the rest is transferred, the file is whole" "same $X/now/big.bin $X/whole && same $X/here/big.bin $X/whole && ghas 'big.bin=done'";; esac
+    done
+  done
+
+  echo "== answers: remembered, asked for, unattended"
+  name=sftp; ac=127.0.0.1:2223:winscp:winscp123:sftp; rd=/config/e2e-ans; rh="$DATA/sshhome/e2e-ans"
+  play up copy "a.txt, b.txt" "Yes!"; chk "Never ask me again: not for the second one" "[ \$(asked) = 1 ] && same $T/a.txt $F/src/a.txt && same $T/b.txt $F/src/b.txt"
+  play up copy "a.txt" "No"; chk "...nor after a restart" "[ \$(asked) = 0 ] && same $T/a.txt $F/src/a.txt"
+  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="preferences.confirmOverwrite=1" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs"
+  play up copy "a.txt" "No"; chk "Preferences turn it on again" "[ \$(asked) = 1 ] && same $T/a.txt $F/dst/a.txt"
+  Q() { gui WINSCP_AUTOCONNECT="$ac" "FREESCP_ASK=$1" WINSCP_UITEST="go|left|$X/here;go|right|$rd;$2"; rget; }
+  play up copy "a.txt" "No"; Q "Yes" "setting|queue/autoPopup|false;select|left|a.txt;xfer|left;wait|2500;queueprint;print|right;select|left|new.txt;xfer|left;wait|2500;queueprint;showquery|a.txt;waitidle;queueprint;setting|queue/autoPopup|true"
+  chk "without questions popping up the transfer waits as Query, others go on; Show Query asks" "[ \$(asked) = 1 ] && ghas 'a.txt=question\$' && ghas 'new.txt=done , a.txt=question' && ghas 'new.txt=done , a.txt=done' && same $X/now/a.txt $F/src/a.txt"
+  play up copy "a.txt" "No"; Q "Yes" "setting|queue/autoPopup|false;select|left|a.txt, b.txt;xfer|left;wait|2500;queue|cancel|a.txt;setting|queue/autoPopup|true;waitidle;queueprint"
+  chk "a waiting question can be cancelled in the queue: nothing is changed" "[ \$(asked) = 1 ] && ghas 'a.txt=cancelled' && same $X/now/a.txt $F/dst/a.txt && same $X/now/b.txt $F/src/b.txt"
+  play up copy "a.txt" "No"
+  Q "No;Yes" "select|left|a.txt;xfer|left;wait|100;closetab|0;wait|1500;tabs"; chk "closing the tab while a question waits: no crash, no hang, nothing changed" "[ $RC = 0 ] && ghas 'tabs. count=[01]' "
+  mkfixture "$F"; rfill "$F/dst"; mkdir -p "$X/two/x"; cp -p "$F/src/a.txt" "$X/two/a.txt"; echo "in x" > "$X/two/x/a.txt"
+  gui WINSCP_AUTOCONNECT="$ac" "FREESCP_ASK=No;Yes" WINSCP_UITEST="go|right|$rd;dropurl|right|$X/two/a.txt|dir;waitidle;dropurl|right|$X/two/a.txt|;waitidle"; rget
+  chk "dropped on a folder that has no such file: not asked; beside it: asked" "[ \$(asked) = 1 ] && same $X/now/dir/a.txt $F/src/a.txt && same $X/now/a.txt $F/dst/a.txt"
+
+  echo "== answers: local files over FTP"
+  name=ftp; ac=127.0.0.1:21:winscp:winscp123:ftp; rd=/home/winscp/e2e-ans; rh="$DATA/ftphome/e2e-ans"
+  FT() { gui WINSCP_AUTOCONNECT="$ac" "FREESCP_ASK=$1" WINSCP_UITEST="$2go|left|$X/he:re;go|right|$rd;selectall|$3;xfer|$3;waitidle;queueprint;setxfer|defaults=1"; rget; }
+  rm -rf "$X/he:re" "$X/r"; mkdir -p "$X/he:re" "$X/r"; echo "remote, the older" > "$X/r/old.txt"; echo "remote, the newer" > "$X/r/new.txt"; echo "remote, longer é" > "$X/r/ñ é.txt"; echo "colon" > "$X/r/a:b.txt"
+  for f in old.txt new.txt "ñ é.txt"; do echo "local $f" > "$X/he:re/$f"; done; touch -t 202001010101 "$X/r/old.txt" "$X/he:re/new.txt"; touch -t 202501010101 "$X/r/new.txt" "$X/he:re/old.txt" "$X/he:re/ñ é.txt" "$X/r/ñ é.txt"
+  rfill "$X/r"; FT "" "setxfer|newer=1;" right
+  chk "\"New and updated files only\": a newer local file is not overwritten, an older one is" "[ \"\$(cat '$X/he:re/old.txt')\" = 'local old.txt' ] && same '$X/he:re/new.txt' $X/r/new.txt"
+  chk "a name and a directory with ':' stay as they are" "same '$X/he:re/a:b.txt' '$X/r/a:b.txt' && ! ls $X | grep -q he_re && ! ls '$X/he:re' | grep -q a_b"
+  FT "No;No;No;No" "" right
+  chk "a name that is not ASCII is asked about, too" "[ \$(asked) = 4 ] && ghas \"ask. Overwrite local file 'ñ é.txt'\" && [ \"\$(cat '$X/he:re/ñ é.txt')\" = 'local ñ é.txt' ]"
+  rfill "$X/r"; FT "No to All" "" left; chk "...and up" "[ \$(asked) = 1 ] && same '$X/now/ñ é.txt' '$X/r/ñ é.txt'"
+
+  echo "== answers: copies on this computer"
+  mkfixture "$F"
+  L() { rm -rf "$X/l1" "$X/l2"; cp -Rp "$F/src" "$X/l1"; cp -Rp "$F/dst" "$X/l2"; gui WINSCP_DIALOG_ACCEPT=copy "FREESCP_ASK=$1" WINSCP_UITEST="go|left|$X/l1;go|right|$X/l2|local;select|left|$2;$3|left;waitidle"; }
+  L "No;Yes" "a.txt, b.txt, new.txt" copy; chk "local: No, Yes" "[ \$(asked) = 2 ] && same $X/l2/a.txt $F/dst/a.txt && same $X/l2/b.txt $F/src/b.txt && same $X/l2/new.txt $F/src/new.txt"
+  L "Newer only" "a.txt, b.txt, n.txt" move; chk "local: moving, Newer only: the older one stays on both sides" "[ \$(asked) = 1 ] && same $X/l2/a.txt $F/src/a.txt && [ ! -e $X/l1/a.txt ] && same $X/l2/n.txt $F/dst/n.txt && same $X/l1/n.txt $F/src/n.txt"
+  L "Cancel" "a.txt, new.txt" move; chk "local: Cancel" "same $X/l2/a.txt $F/dst/a.txt && same $X/l1/a.txt $F/src/a.txt && [ ! -e $X/l2/new.txt ]"
+
+  echo "== answers: the connection breaks in the middle"
+  # a slow transfer over a connection that is dropped and comes back
+  name=sftp; rd=/config/e2e-ans; rh="$DATA/sshhome/e2e-ans"
+  BP=2262; BC="$X/ctl"; mkdir -p "$X"; echo 127.0.0.1:2223 > "$BC"; python3 "$(dirname "$0")/e2e/switchfwd.py" $BP "$BC" > /dev/null 2>&1 & BF=$!; sleep 1
+  gui WINSCP_AUTOCONNECT=127.0.0.1:$BP:winscp:winscp123:sftp WINSCP_QUERY_ANSWER=Accept WINSCP_UITEST="mainstatus"       # (its host key is known from now on)
+  head -c 3000000 /dev/urandom > "$X/whole"; head -c 1000000 "$X/whole" > "$X/part"
+  broken() { # broken <up/down> <answer> <what is there already>
+    rm -rf "$X/here" "$X/r"; mkdir -p "$X/here" "$X/r"; echo 127.0.0.1:2223 > "$BC"
+    if [ $1 = up ]; then cp "$X/whole" "$X/here/big.bin"; cp "$3" "$X/r/big.bin"; from=left; else cp "$3" "$X/here/big.bin"; cp "$X/whole" "$X/r/big.bin"; from=right; fi
+    rfill "$X/r"; ( sleep 1; for i in $(seq 1 60); do grep -aq 'uitest. xfer' "$GO" && break; sleep 0.3; done; sleep 4; echo drop > "$BC"; sleep 2; echo 127.0.0.1:2223 > "$BC" ) & local cut=$!
+    gui WINSCP_AUTOCONNECT=127.0.0.1:$BP:winscp:winscp123:sftp WINSCP_QUERY_ANSWER=Reconnect "FREESCP_ASK=$2" WINSCP_UITEST="setxfer|speed=250;go|left|$X/here;go|right|$rd;select|$from|big.bin;xfer|$from;waitidle;queueprint;setxfer|defaults=1"
+    wait $cut; rget; [ $1 = up ] && R="$X/now/big.bin" || R="$X/here/big.bin"; [ $1 = up ] && O="$X/here/big.bin" || O="$X/now/big.bin"; }
+  for d in up down; do
+    broken $d "Append;No" "$X/part"; chk "$d: resuming, cut off: it goes on and the file is whole" "same $R $X/whole && same $O $X/whole && ghas 'big.bin=done'"
+    broken $d "Yes" "$X/part";       chk "$d: overwriting, cut off: also, and it is not asked again" "same $R $X/whole && [ \$(asked) = 1 ] && ghas 'big.bin=done'"
+    broken $d "Append;Yes" "$X/part"; SZ=$(sz "$R"); head -c 1000000 "$R" > "$X/head"; tail -c +1000001 "$R" > "$X/tail"; head -c $((SZ-1000000)) "$X/whole" > "$X/exp"
+    chk "$d: appending, cut off: not begun again - what was there is there, then a part of the file, and it says so ($SZ bytes)" \
+        "[ $SZ -gt 1000000 ] && [ $SZ -lt 4000000 ] && same $X/head $X/part && same $X/tail $X/exp && ghas 'big.bin=failed: The connection was lost while the file was being appended'"
+  done
+  kill $BF 2>/dev/null; wait $BF 2>/dev/null
+  name=s3; run $S3 -- "ls|/testbucket" "rm|e2e-ans"
+  rm -rf "${DATA:?}/sshhome/e2e-ans" "${DATA:?}/ftphome/e2e-ans" "${DATA:?}/davdata/data/e2e-ans" "${DATA:?}/kbroot/e2e-ans" "${X:?}"
+  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+if want prefs; then
+  echo "== prefs: the search box of Preferences and of Advanced Site Settings"
+  export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  GO="$W/prefs.out"; PD="$W/prefs"; mkdir -p "$PD/shots"
+  CONF="$HOME/.config/${ORG:?}/WinSCP.conf"        # the settings of this test run only
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  sclean() { if [ "$(uname)" = Darwin ]; then defaults delete "${DOM:?}" >/dev/null 2>&1; else rm -f "${CONF:?}"; fi; true; }
+  # setprefs <field=value;...> [commands] : Preferences, OK, then the commands
+  setprefs() { local s=";$1"; s="${s//;/;preferences.}"
+               gui WINSCP_DIALOG_SET="${s#;}" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs${2:+;$2}"; }
+  prefis() { if [ "$(uname)" = Darwin ]; then defaults read "$DOM" "${1/\//.}" | sed 's/^1$/true/;s/^0$/false/'; else sed -n "/^\[${1%%/*}\]/,/^\[/s/^${1#*/}=//p" "$CONF"; fi; }
+  sclean
+  gui WINSCP_DIALOG_SET="preferences.search=reconnect" WINSCP_UITEST="prefs"
+  chk "only the pages that have it stay in the tree, with the page above them" "[ $RC -eq 0 ] && ghas '<reconnect> pages=<Transfer,Endurance> '"
+  chk "... and the results say where they are" "ghas 'Endurance › Automatic reconnect/Keep reconnecting for:'"
+  gui WINSCP_DIALOG_SET="preferences.search=Reconn" WINSCP_UITEST="prefs"
+  chk "a capital letter: the case counts (WinSCP)" "ghas '<Reconn>.*Reconnect after:' && ! ghas '<Reconn>.*if it stalls'"
+  gui WINSCP_DIALOG_SET="preferences.search=zzqq" WINSCP_UITEST="prefs"
+  chk "nothing found: no page, no result" "ghas '<zzqq> pages=<> results=<>'"
+  gui WINSCP_UITEST="searchpage|stalls"
+  chk "the page opened from the results: what was found is marked there, and only that" "ghas 'page Endurance marks=1'"
+  chk "... Enter in the search box does not press OK, Escape ends the search and not the dialog" "ghas 'enter: open escape: open text=<>'"
+  gui WINSCP_DIALOG_SET="advanced.search=proxy" WINSCP_DIALOG_SHOTS="$PD/shots" WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_UITEST="login"
+  chk "Advanced Site Settings has it, too" "ghas '<proxy> pages=<[^>]*Proxy'"
+
+  echo "== prefs: logging - no secret in a log unless it is asked for (real logins, Debug 2)"
+  LD="$PD/logs"; mkdir -p "$LD"; LS="python3 $(dirname "$0")/e2e/logsecrets.py"
+  # logcase <name> <secrets, comma separated> <login options...> [-- commands]: the same login, without and with "Log passwords"
+  logcase() {
+    local name="$1" secrets="${2//,/ }" f="$LD/$1.log" n; shift 2
+    local o=(); while [ $# -gt 0 ] && [ "$1" != -- ]; do o+=("$1"); shift; done; [ "${1:-}" = -- ] && shift; [ $# -gt 0 ] || set -- ls
+    for n in 0 1; do rm -f "$f"
+      run "${o[@]}" log="$f" loglevel=2 logsensitive=$n -- "$@"; local rc=$RC
+      # (the engine is given a converted key with a passphrase of its own, never the user's)
+      [ $name$n = key1 ] && { chk "key: ... and with the box ticked only the passphrase of the converted copy" "grep -Eq 'Passphrase: [0-9a-f]{64}' $f && $LS $f $secrets"; continue; }
+      if [ $n = 0 ]; then
+        cp "$FREESCP_LOG_DIR/freescp.log" "$LD/diag.txt" 2>/dev/null
+        chk "$name: logged in, nothing secret in the log ($(sz "$f") bytes)" "[ $rc -eq 0 ] && [ $(sz "$f") -gt 800 ] && [ $(perm "$f") = 600 ] && $LS $f $secrets && $LS $LD/diag.txt $secrets"
+      else chk "$name: ... and with the box ticked it is there (so the check above looks in the right place)" "[ $rc -eq 0 ] && ! $LS $f $secrets >/dev/null"; fi
+    done
+  }
+  logcase sftp winscp123 $SSH
+  logcase scp winscp123 $SSH proto=scp utf8=on
+  logcase prompt winscp123 port=2223 user=winscp answers=winscp123
+  logcase key keypass port=2223 user=winscp key="$K/k_enc" pass=keypass
+  logcase ftp winscp123 $FTP
+  logcase ftps winscp123 port=2121 user=winscp pass=winscp123 proto=ftp tls=1 answers=x
+  logcase webdav winscp123 $DAV
+  logcase s3 minioadmin123 $S3 -- "ls|/testbucket"
+  logcase tunnel winscp123,jump456 host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 tunnel=127.0.0.1:2224:jumper:jump456
+  logcase tunnelkey winscp123,keypass host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 tunnel=127.0.0.1:2224:jumper:keypass tunnelkey="$K/k_enc"
+  if [ -n "$IP" ]; then
+    logcase socks winscp123,ppass host=$IP port=2223 user=winscp pass=winscp123 proxy=socks5:127.0.0.1:11081:puser:ppass
+    logcase httpproxy winscp123,ppass host=$IP port=2223 user=winscp pass=winscp123 proxy=http:127.0.0.1:13129:puser:ppass
+  else skip "logging through a proxy: no non-localhost address"; fi
+  [ "${E2E_HAVE_KBDINT:-0}" = 1 ] && logcase twofa pw-secret,246810 port=2231 user=twofa pass=pw-secret "answers=pw-secret|246810"
+  # the password can be part of a proxy's command
+  python3 "$(dirname "$0")/e2e/proxy.py" telnet 2196 "$LD/telnet.txt" > /dev/null 2>&1 & TPID=$!; sleep 1
+  logcase telnetproxy winscp123,ppass-s3c $SSH proxy=telnet:127.0.0.1:2196:puser:ppass-s3c x.proxyLocalhost=1 "x.proxyTelnetCommand=connect %host %port as %user with %pass\\n"
+  kill $TPID; wait $TPID 2>/dev/null
+  logcase localproxy winscp123,ppass-s3c $SSH proxy=local:127.0.0.1:1:puser:ppass-s3c x.proxyLocalhost=1 "x.proxyLocalCommand=nc %host %port # %pass"
+  logcase ftpaccount winscp123 $FTP x.ftpAccount=acc-s3cret
+  run $SSH pass=not-the-one log="$LD/wrong.log" loglevel=2 -- ls
+  chk "a password that is refused is not in it either" "[ $RC -eq 1 ] && [ -s $LD/wrong.log ] && $LS $LD/wrong.log not-the-one"
+
+  echo "== prefs: logging - files, levels, sizes"
+  for l in -1 0 1 2; do run $SSH log="$LD/lev$l.log" loglevel=$l -- ls; done
+  chk "Reduced, Normal, Debug 1, Debug 2: each says more" "[ $(sz $LD/lev-1.log) -gt 0 ] && [ $(sz $LD/lev-1.log) -lt $(sz $LD/lev0.log) ] && [ $(sz $LD/lev0.log) -lt $(sz $LD/lev1.log) ] && [ $(sz $LD/lev1.log) -lt $(sz $LD/lev2.log) ]"
+  mkdir -p "$LD/pat"; ( umask 000; run $SSH log="$LD/pat/!S_!@_!Y!M!D-!T_!P_!!.log" logxml="$LD/pat/!S.xml" -- "mkdir|e2e-xml" ls "rm|e2e-xml" )
+  chk "WinSCP's patterns in the name" "ls $LD/pat | grep -Eq '^winscp@127.0.0.1_127.0.0.1_$(date +%Y%m%d)-[0-9]{6}_[0-9]+_!\.log$'"
+  chk "both logs are the user's alone, whatever the umask" "[ \"\$(for f in $LD/pat/*; do perm \$f; done | sort -u)\" = 600 ]"
+  chk "the XML log is XML, with what was done" "python3 -c 'import sys,xml.dom.minidom as m; d=m.parse(sys.argv[1]); assert d.getElementsByTagName(\"mkdir\") and d.getElementsByTagName(\"rm\")' $LD/pat/winscp@127.0.0.1.xml"
+  chk "times with milliseconds, in both" "grep -Eq '^\. [0-9-]{10} [0-9:]{8}\.[0-9]{3} ' $LD/pat/*.log && grep -Eq 'start=.[0-9-]{10}T[0-9:]{8}\.[0-9]{3}Z' $LD/pat/*.xml"
+  echo old > "$LD/ap.log"; chmod 644 "$LD/ap.log"; cp "$LD/ap.log" "$LD/ov.log"
+  run $SSH log="$LD/ap.log" -- ls; run $SSH log="$LD/ov.log" logappend=0 -- ls parallel
+  chk "Append keeps what the file had, Overwrite does not; a file others could read is closed to them" "head -1 $LD/ap.log | grep -q '^old' && ! grep -q '^old' $LD/ov.log && [ $(perm $LD/ap.log) = 600 ]"
+  chk "Overwrite: a second connection of the session does not empty the log of the first" "[ $(grep -c 'Session name:' $LD/ov.log) = 2 ]"
+  run $SSH log="$LD/rot.log" loglevel=2 logmax=20000 logkeep=3 -- ls ls ls ls ls ls
+  chk "rotated: no file larger than asked for, not more of them than asked for" "[ -f $LD/rot.log.1 ] && [ -f $LD/rot.log.3 ] && [ ! -e $LD/rot.log.4 ] && [ \"\$(for f in $LD/rot.log*; do [ \$(sz \$f) -le 20000 ] && [ \$(perm \$f) = 600 ] || echo bad; done)\" = '' ]"
+  mkdir -p "$LD/ro"; chmod 555 "$LD/ro"; echo precious > "$LD/target"; ln -s "$LD/target" "$LD/link.log"; mkfifo "$LD/pipe.log"
+  [ "$(id -u)" = 0 ] && rmdir "$LD/ro"           # (root can write everywhere)
+  for f in "$LD/ro/x.log" "$LD/none/x.log" "$LD/link.log" "$LD/pipe.log" "$LD"; do
+    printf data > "$W/lf.txt"; run $SSH log="$f" loglevel=1 -- "put|$W/lf.txt|/config" ls "rm|lf.txt"
+    chk "a log that cannot be written (${f#$PD/}): said once, and everything works" "[ $RC -eq 0 ] && [ $(grep -c '^LOGFAILED' $OUT) = 1 ] && has \"LOGFAILED .*turned off\""
+  done
+  chk "... and the file behind a link is not touched" "[ \"\$(cat $LD/target)\" = precious ]"
+  run $SSH logxml="$LD/none/x.xml" -- ls; chk "the same for the XML log" "[ $RC -eq 0 ] && has LOGFAILED"
+
+  echo "== prefs: logging - the page"
+  AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"; sclean
+  setprefs "logEnabled=1;logLevel=Debug 1;logFile=$LD/gui/!S.log;logXml=1;logXmlFile=$LD/gui/!S.xml" ""
+  mkdir -p "$LD/gui"; GL="$LD/gui/winscp@127.0.0.1"
+  gui $AC WINSCP_UITEST="nav|right|/config"
+  chk "set in Preferences, used after a restart" "[ $RC -eq 0 ] && grep -q 'Log level: Debug 1' $GL.log && [ -s $GL.xml ] && $LS $LD/gui winscp123"
+  gui WINSCP_DIALOG_SET="preferences.logEnabled=0;preferences.logSensitive=1;preferences.logFile=/x" WINSCP_UITEST="prefs"; rm -f "$GL.log"
+  gui $AC WINSCP_UITEST="nav|right|/config"; chk "Cancel changes nothing" "[ -s $GL.log ] && $LS $GL.log winscp123"
+  rm -f "$GL.log"; gui $AC WINSCP_DIALOG_SET="preferences.logEnabled=0" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="nav|right|/config;prefs;nav|right|/"
+  chk "turned off: an open session stops at once" "[ -s $GL.log ] && grep -q 'config' $GL.log && ! tail -5 $GL.log | grep -q 'Opening directory \"/\"'"
+  rm -f "$GL.log"; gui $AC WINSCP_DIALOG_SET="preferences.logEnabled=1" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs;nav|right|/config"
+  chk "... turned on: it begins at once" "[ -s $GL.log ]"
+  setprefs "logRotate=1;logMaxSize=lots" ""; chk "a size that is none is refused" "ghas \"'lots' is not a valid size\""
+  gui $AC WINSCP_DIALOG_SET="preferences.logFile=$LD/none/x.log" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="nav|right|/config;prefs;nav|right|/;wait|300;mainstatus"
+  chk "a log that cannot be written: the window says so, the session stays" "ghas 'dialog. Logging: .*turned off' && ghas \"protocol='SFTP\""
+  # Parallel transfers write a lot into a log that is rotated all the time, and its path is changed to one that cannot be written
+  mkdir -p "$DATA/sshhome/e2e-prefs/ts" "$LD/rr"; for i in 1 2 3 4 5 6; do head -c 3000000 /dev/urandom > "$DATA/sshhome/e2e-prefs/ts/f$i.bin"; done
+  CRASHED=0; GOT=0
+  for k in 1 2 3 4 5; do
+    sclean; setprefs "logEnabled=1;logLevel=Debug 2;logFile=$LD/rr/!S.log;logRotate=1;logMaxSize=3K;logDeleteOld=1;logMaxCount=2;transferLimit=3" ""; mkdir -p "$PD/rr$k"
+    gui $AC WINSCP_DIALOG_SET="preferences.logFile=$LD/none/x.log" WINSCP_DIALOG_ACCEPT=preferences \
+      WINSCP_UITEST="nav|left|$PD/rr$k;nav|right|/config/e2e-prefs/ts;setxfer|speed=2000;select|right|*;xfer|right|left;wait|600;prefs;waitidle"
+    [ $RC -eq 0 ] || CRASHED=$((CRASHED+1)); for i in 1 2 3 4 5 6; do cmp -s "$PD/rr$k/f$i.bin" "$DATA/sshhome/e2e-prefs/ts/f$i.bin" && GOT=$((GOT+1)); done
+  done
+  chk "... in the middle of parallel transfers, five times: all 30 files arrive, nothing crashes" "[ $CRASHED -eq 0 ] && [ $GOT -eq 30 ]"
+  sclean; setprefs "logEnabled=1;logLevel=Debug 2;logFile=$LD/m/!S.log" ""; mkdir -p "$LD/m"
+  gui WINSCP_UITEST="savesite|e2e-log/x y|127.0.0.1:2223:winscp:winscp123|proxy-s3cret|tunnel-s3cret;master|set|M4ster-s3cret;connectsite|e2e-log/x y;mainstatus"
+  chk "a saved site with a master password: neither is in a log" "ghas \"protocol='SFTP\" && $LS $LD/m winscp123 M4ster-s3cret proxy-s3cret tunnel-s3cret && $LS $FREESCP_LOG_DIR/freescp.log winscp123 M4ster-s3cret"
+  chk "!S is the site's name" "[ -s \"$LD/m/e2e-log-x-y.log\" ]"
+
+  echo "== prefs: interface, panel font, sizes, internal editor"
+  sclean; PL="$PD/files"; mkdir -p "$PL"; head -c 1234567 /dev/zero > "$PL/a.bin"; head -c 999 /dev/zero > "$PL/b.bin"; printf 'x' > "$PL/c.bin"; printf 'one\ttwo\n' > "$PL/t.txt"
+  gui WINSCP_UITEST="look"; chk "the default theme is the system's, as before" "ghas '^.look. window=light'"
+  setprefs "theme=Dark" "look;nav|left|$PL;print|left"; chk "Dark: at once" "ghas '^.look. window=dark text=light'"
+  chk "... in every part of the window, also those with a style sheet" "ghas 'mixed=<>'"
+  gui WINSCP_UITEST="look"; chk "... and after a restart" "ghas '^.look. window=dark text=light'"
+  gui WINSCP_DIALOG_SET="preferences.theme=Light" WINSCP_UITEST="prefs;look"; chk "Cancel leaves it" "ghas '^.look. window=dark'"
+  setprefs "theme=Light" look; chk "Light: at once" "ghas '^.look. window=light text=dark'"
+  setprefs "theme=Automatic" look; chk "Automatic: the system's again" "ghas '^.look. window=light'"
+  sizes() { sed -n '/^\[panel left/,/^\[/p' "$GO" | grep -E '[abc]\.bin' | awk -F' \\| ' '{print $2}' | tr '\n' ';'; }
+  gui WINSCP_UITEST="nav|left|$PL;print|left"; chk "sizes in kilobytes, as before" "[ \"\$(sizes)\" = '1,206 KB;1 KB;1 KB;' ]"
+  gui WINSCP_DIALOG_SET="preferences.sizeFormat=Bytes" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="nav|left|$PL;prefs;print|left"; chk "in bytes, at once" "[ \"\$(sizes)\" = '1,234,567;999;1;' ]"
+  gui WINSCP_UITEST="nav|left|$PL;print|left"; chk "... and after a restart" "[ \"\$(sizes)\" = '1,234,567;999;1;' ]"
+  setprefs "sizeFormat=Short format" "nav|left|$PL;print|left"; chk "short" "[ \"\$(sizes)\" = '1.17 MB;999 B;1 B;' ]"
+  setprefs "sizeFormat=Kilobytes" ""
+  gui WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="look;prefs"; ROW0=$(sed -n 's/^\[look\].*row=//p' "$GO")
+  FONT="$(sed -n 's/^\[field\] preferences.panelFont=<\([^>]*\)> items=<\(.*\)>$/\1|\2/p' "$GO" | awk -F'|' '{ for (i = 2; i <= NF; i++) if ($i != $1 && $i !~ /[^A-Za-z ]/) { print $i; exit } }')"
+  if [ -z "$FONT" ]; then skip "panel font: this machine has one font only"; else
+    gui WINSCP_DIALOG_SET="preferences.panelFontOwn=1;preferences.panelFont=$FONT;preferences.panelFontSize=22" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="nav|left|$PL;select|left|b.bin;prefs;look;print|left"
+    chk "a panel font of one's own ($FONT, 22): at once, with higher rows; the selection stays" "ghas \"^.look. .*font=$FONT 22 \" && [ \$(sed -n 's/^\\[look\\].*row=//p' $GO) -gt $ROW0 ] && ghas '^  . b.bin' && ghas '^  \\* *b.bin'"
+    gui WINSCP_UITEST=look; chk "... and after a restart" "ghas \"^.look. .*font=$FONT 22 \""
+    setprefs "panelFontOwn=0" look; chk "... and back" "[ \"\$(sed -n 's/^\\[look\\].*row=//p' $GO)\" = '$ROW0' ]"
+  fi
+  EF="nav|left|$PL;focus|left|t.txt;activate|left;edit|left|t.txt"
+  gui WINSCP_UITEST="$EF;editlook;editinfo"; chk "the editor as before: tabulators of 8, no wrapping, UTF-8" "ghas 'tab=8 wrap=0' && ghas 'encoding=UTF-8 '"
+  gui WINSCP_DIALOG_SET="preferences.editorWrap=1;preferences.editorTabSize=3;preferences.editorTextColor=#102030;preferences.editorBackground=#fffff0;preferences.editorEncoding=1;preferences.editorFontOwn=1;preferences.editorFontSize=17" \
+    WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="$EF;prefs;editlook"
+  chk "font, colors, tabulators, wrapping: at once in an open editor" "ghas ' 17 text=#102030 background=#fffff0 tab=3 wrap=1'"
+  gui WINSCP_UITEST="$EF;editlook;editappend|señal;editsave"; chk "... and after a restart; the default encoding is what a plain text gets" "ghas ' 17 text=#102030 background=#fffff0 tab=3 wrap=1' && LC_ALL=C grep -q \$'se\\xf1al' $PL/t.txt"
+  printf 'ma\xc3\xb1ana\n' > "$PL/t.txt"; gui WINSCP_UITEST="$EF;editinfo"; chk "... a file that is UTF-8 stays UTF-8" "ghas 'encoding=UTF-8 '"
+  setprefs "editorTextColor=default;editorBackground=#101010" "$EF;editlook"; chk "a dark background alone: the text is light" "ghas 'text=#ffffff background=#101010'"
+
+  echo "== prefs: double-click, inaccessible directories, confirmations, beep, queue list"
+  sclean; R="$DATA/sshhome/e2e-prefs"; RB="$DATA/run"; C1="docker exec -u root freescp-e2e-sshd"
+  rm -rf "${R:?}" "$PD/to"; mkdir -p "$R" "$PD/to"; echo remote > "$R/r.txt"; head -c 3000000 /dev/urandom > "$R/slow.bin"
+  NV="nav|right|/config/e2e-prefs;nav|left|$PD/to"
+  gui $AC WINSCP_UITEST="$NV;dblclick|right|r.txt;editinfo"; chk "double-click edits, as before" "ghas 'editor. encoding=' && ! ghas '^.open'"
+  gui $AC WINSCP_DIALOG_SET="preferences.doubleClick=Open" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="$NV;prefs;dblclick|right|r.txt;editinfo"
+  chk "Open: at once" "ghas '^.open. /.*r.txt' && ghas 'editor. none'"
+  gui $AC WINSCP_UITEST="$NV;dblclick|right|r.txt"; chk "... and after a restart" "ghas '^.open. /.*r.txt'"
+  setprefs "doubleClick=Copy" ""
+  gui $AC WINSCP_DIALOG_SHOTS="$PD/shots" WINSCP_UITEST="$NV;dblclick|right|r.txt;waitidle"; chk "Copy: asks first (Cancel copies nothing)" "[ -s $PD/shots/copy.png ] && [ ! -e $PD/to/r.txt ]"
+  gui $AC WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="$NV;dblclick|right|r.txt;waitidle"; chk "... OK copies, the original stays" "cmp -s $PD/to/r.txt $R/r.txt"
+  setprefs "confirmDoubleClickCopy=0" ""; rm -f "$PD/to/r.txt" "$PD/shots/copy.png"
+  gui $AC WINSCP_DIALOG_SHOTS="$PD/shots" WINSCP_UITEST="$NV;dblclick|right|r.txt;waitidle"; chk "Copy without asking" "[ ! -e $PD/shots/copy.png ] && cmp -s $PD/to/r.txt $R/r.txt"
+
+  # (/root there is root's alone)
+  gui $AC WINSCP_UITEST="nav|right|/;print|right"; chk "directories that cannot be entered are shown, as before" "ghas ' root/' && ghas ' etc/'"
+  gui $AC WINSCP_DIALOG_SET="preferences.showInaccessible=0" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="nav|right|/;prefs;print|right;status|right"
+  chk "... or not: only that one is gone, and counted as hidden" "! ghas ' root/' && ghas ' etc/' && ghas ' home/' && ghas ' init' && ghas '1 hidden'"
+
+  sclean; DR="$NV;clearsel|right;select|right|r.txt;drop|right|left"; rm -f "$PD/to/r.txt"
+  gui $AC WINSCP_UITEST="$DR;waitidle"; chk "dropping on the other panel copies without a question, as before" "cmp -s $PD/to/r.txt $R/r.txt"
+  setprefs "confirmDrop=1" ""; rm -f "$PD/to/r.txt"
+  gui $AC WINSCP_UITEST="$DR;waitidle"; chk "Drag & drop operations confirmed: Cancel copies nothing" "[ $RC -eq 0 ] && [ ! -e $PD/to/r.txt ]"
+  gui $AC WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="$DR;waitidle"; chk "... OK copies" "cmp -s $PD/to/r.txt $R/r.txt"
+
+  gui $AC WINSCP_UITEST="closewindow"; chk "closing with a session open: no question, as before" "ghas 'closewindow. closed' && ! ghas 'Terminate'"
+  setprefs "confirmClosing=1" ""
+  gui $AC WINSCP_MESSAGE_CANCEL=1 WINSCP_UITEST="closewindow;mainstatus"; chk "confirmed: WinSCP's question, Cancel keeps everything" "ghas \"Terminate session 'winscp@127.0.0.1' and close application without saving a workspace?\" && ghas 'closewindow. stays' && ghas \"protocol='SFTP\""
+  gui $AC WINSCP_UITEST="connect|127.0.0.1:21:winscp:winscp123:ftp;closewindow"; chk "... with several" "ghas 'Terminate all sessions and close application without saving a workspace?' && ghas 'closewindow. closed'"
+  gui WINSCP_UITEST="closewindow"; chk "... none without a session" "! ghas Terminate && ghas 'closewindow. closed'"
+
+  SLOW="$NV;setxfer|speed=1000;clearsel|right;select|right|slow.bin;xfer|right|left;waitidle;wait|1500"
+  rm -f "$PD/to/slow.bin"; gui $AC WINSCP_UITEST="$SLOW"; chk "no beep, as before" "cmp -s $PD/to/slow.bin $R/slow.bin && ! ghas '^.beep'"
+  setprefs "beep=1;beepAfter=1" ""; rm -f "$PD/to/slow.bin"; gui $AC WINSCP_UITEST="$SLOW"; chk "a beep when a transfer of 3 s ends, for more than 1 s" "[ \$(grep -c '^.beep' $GO) = 1 ]"
+  setprefs "beep=1;beepAfter=60" ""; rm -f "$PD/to/slow.bin"; gui $AC WINSCP_UITEST="$SLOW"; chk "... not for more than 60 s" "cmp -s $PD/to/slow.bin $R/slow.bin && ! ghas '^.beep'"
+
+  sclean; QX="clearsel|right;select|right|r.txt;xfer|right|left;queueview;waitidle"
+  rm -f "$PD/to/r.txt"; gui $AC WINSCP_UITEST="$NV;queueview;$QX;wait|600;queueview;queue|clear;queueview"
+  chk "the queue list: shown when a transfer starts, keeps it, hidden when empty - as before" "[ \"\$(grep '^.queueview' $GO | tr '\\n' ' ')\" = '[queueview] hidden rows=0 [queueview] shown rows=1 [queueview] shown rows=1 [queueview] hidden rows=0 ' ]"
+  setprefs "queueShow=1;queueKeep=Never" "queueview"; chk "Show: at once, also when empty" "ghas '^.queueview. shown rows=0'"
+  rm -f "$PD/to/r.txt"; gui $AC WINSCP_UITEST="$NV;$QX;wait|600;queueview"; chk "Never: a completed transfer goes at once, the list stays" "[ \"\$(grep '^.queueview' $GO | tail -1)\" = '[queueview] shown rows=0' ] && cmp -s $PD/to/r.txt $R/r.txt"
+  setprefs "queueHide=1" ""; rm -f "$PD/to/r.txt"; gui $AC WINSCP_UITEST="$NV;$QX"; chk "Hide: not even while transfers run" "ghas '^.queueview. hidden' && ! ghas '^.queueview. shown' && cmp -s $PD/to/r.txt $R/r.txt"
+  gui WINSCP_UITEST="menu|Options|Queue|Show"; gui WINSCP_UITEST="queueview"; chk "Options > Queue > Show is the same setting, and is kept" "ghas '^.queueview. shown rows=0'"
+  setprefs "queueHide=1" "queueview"; chk "...so Preferences have the last word" "ghas '^.queueview. hidden'"
+  setprefs "confirmResume=0;queueAutoPopup=0;panelSearch=2" ""; gui WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="prefs"
+  chk "Trans&fer resuming, prompts of the queue, incremental search: kept" "ghas 'preferences.panelSearch=<All columns>' && [ \"\$(prefis prefs/confirmResume) \$(prefis queue/autoPopup)\" = 'false false' ]"
+  setprefs "confirmResume=1;queueAutoPopup=1;panelSearch=0" ""; chk "...and turned on again" "[ \"\$(prefis prefs/confirmResume) \$(prefis queue/autoPopup)\" = 'true true' ]"
+  chmod 000 "$R/r.txt"; setprefs "queueHideWhenEmpty=1" ""; $C1 chown root /config/e2e-prefs/r.txt; rm -f "$PD/to/r.txt"
+  gui $AC WINSCP_UITEST="$NV;$QX;wait|600;queueview;queueprint"; chk "a failed one stays, and with it the list" "[ \"\$(grep '^.queueview' $GO | tail -1)\" = '[queueview] shown rows=1' ] && ghas 'r.txt=failed'"
+  setprefs "queueKeep=15 seconds" ""; echo again > "$R/s.txt"
+  gui $AC WINSCP_UITEST="$NV;clearsel|right;select|right|s.txt;xfer|right|left;waitidle;wait|9000;queueview;wait|8000;queueview"; chk "15 seconds: there after 9, gone after 17" "[ \"\$(grep '^.queueview' $GO | tr '\\n' ' ')\" = '[queueview] shown rows=1 [queueview] hidden rows=0 ' ]"
+  $C1 rm -rf /config/e2e-prefs
+
+  echo "== prefs: the synchronization summary, the separate shell session"
+  sclean; mkdir -p "$R" "$PD/sy"; echo one > "$PD/sy/one.txt"
+  SY="nav|left|$PD/sy;nav|right|/config/e2e-prefs;sync|left"; SA="WINSCP_DIALOG_SET=synchronize.remote=1 WINSCP_DIALOG_ACCEPT=synchronize,checklist"
+  gui $AC $SA WINSCP_UITEST="$SY"; chk "synchronizing ends with a summary, as before" "ghas 'dialog. Synchronize: Synchronization was completed' && [ -s $R/one.txt ]"
+  setprefs "syncSummary=0;beep=1;beepAfter=0" ""; echo two > "$PD/sy/two.txt"
+  gui $AC $SA WINSCP_UITEST="$SY"; chk "... or without one; and with a beep" "! ghas 'dialog. Synchronize:' && ghas '^.beep' && [ -s $R/two.txt ]"
+  CU="nav|right|/config/e2e-prefs;customadd|e2ePwd|show|pwd;custom|right|e2ePwd"
+  sclean; gui $AC WINSCP_UITEST="$CU"; chk "a separate shell session is asked about, as before" "ghas 'dialog. Do you want to open a separate shell session' && ghas '/config/e2e-prefs'"
+  sclean; setprefs "confirmShell=0" ""; gui $AC WINSCP_UITEST="$CU"; chk "... or opened without asking" "! ghas 'dialog. Do you want' && ghas 'result. /config/e2e-prefs'"
+
+  echo "== prefs: file colors"
+  sclean; FC="$R/fc"; FL="$PD/fc"
+  for d in "$FC" "$FL"; do mkdir -p "$d/node_modules" "$d/src"; for n in a.php config.php b.jpg .hid.php plain.txt; do echo x > "$d/$n"; done; head -c 2000000 /dev/zero > "$d/big.txt"; done
+  FN="nav|left|$FL;nav|right|/config/e2e-prefs/fc"; col() { sed -n 's/^\[colors\] \(.*\) |.*/\1/p' "$GO" | sed -n "${1}p"; }
+  # addcolor <mask> <color> : as the user does it (before the selected one, which is the first)
+  addcolor() { gui WINSCP_DIALOG_SET="preferences.fileColorAdd=1;filecolor.mask=$1;filecolor.color=$2" WINSCP_DIALOG_ACCEPT=preferences,filecolor WINSCP_DIALOG_SHOTS="$PD/shots" WINSCP_UITEST="prefs"; }
+  gui $AC WINSCP_UITEST="$FN;colors|left;colors|right"; chk "no colors, as before" "[ -z \"$(col 1)$(col 2)\" ] && ghas '^.colors'"
+  addcolor "*.php" "#b00000"; addcolor "*>1M" "#7000a0"; addcolor "config.*" "#006000"; addcolor "node_modules/" "#0040c0"
+  gui $AC WINSCP_UITEST="$FN;colors|left;colors|right"
+  WANT="node_modules=#0040c0 a.php=#b00000 big.txt=#7000a0 config.php=#006000"
+  chk "colors by name, size and directory, the first mask that matches wins, in both panels" "[ \"\$(col 1 | sed 's/ *.hid.php=[^ ]*//')\" = '$WANT' ] && [ \"\$(col 2 | sed 's/ *.hid.php=[^ ]*//')\" = '$WANT' ]"
+  chk "a hidden file has the color, dimmed, and can be read" "[ \"\$(col 1 | grep -o '.hid.php=[^ ]*')\" != '.hid.php=#b00000' ] && col 1 | grep -q '.hid.php=' && awk '/least contrast/ { if (\$NF < 3) exit 1 }' $GO"
+  gui $AC WINSCP_UITEST="dark;$FN;colors|left;shot|$PD/shots/fc-dark.png"; chk "dark: the same files, colors that can be read there" "[ \"\$(col 1 | sed 's/=[^ ]*//g')\" = 'node_modules .hid.php a.php big.txt config.php' ] && awk '/least contrast/ { if (\$NF < 3) exit 1 }' $GO && ! ghas 'a.php=#b00000'"
+  gui WINSCP_UITEST="nav|left|$FL;colors|left;dark;wait|100;colors|left"; chk "... also when the theme changes while they are shown" "[ -n \"\$(col 1)\" ] && [ \"\$(col 1)\" != \"\$(col 2)\" ]"
+  gui WINSCP_DIALOG_SET="preferences.fileColorRemove=1" WINSCP_UITEST="prefs;nav|left|$FL;colors|left"; chk "Cancel removes nothing" "col 1 | grep -q node_modules"
+  gui WINSCP_DIALOG_SET="preferences.fileColorDown=1;preferences.fileColorDown=1;preferences.fileColorDown=1;preferences.fileColorUp=1;preferences.fileColorUp=1;preferences.fileColorRemove=1" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="nav|left|$FL;prefs;colors|left"
+  chk "Up, Down, Remove: at once" "! col 1 | grep -q node_modules && col 1 | grep -q 'config.php=#006000'"
+  sclean; addcolor "/config/e2e-prefs/fc/*.php" "#b00000"; gui $AC WINSCP_UITEST="$FN;colors|left;colors|right"
+  chk "a mask with a path: only there" "[ -z \"\$(col 1)\" ] && col 2 | grep -q 'a.php=#b00000'"
+  sclean; addcolor "* | *.php" "#b00000"; gui WINSCP_UITEST="nav|left|$FL;colors|left"; chk "a mask with an exception" "col 1 | grep -q 'b.jpg=' && ! col 1 | grep -q 'php='"
+  sclean; addcolor "*>12zz" "#b00000"; chk "a mask that is none is refused and not kept" "ghas 'dialog. File color:'"
+  gui WINSCP_UITEST="nav|left|$FL;colors|left"; chk "... and colors nothing" "ghas '^.colors' && [ -z \"\$(col 1)\" ]"
+  mkdir -p "$PD/many"; ( cd "$PD/many" && seq -f 'f%05g.txt' 1 6000 | xargs touch ); sclean; for m in 1 2 3; do addcolor "*x$m*; *.a$m; /none/*.b$m" "#b0000$m"; done
+  T0=$(date +%s); gui WINSCP_UITEST="nav|left|$PD/many;refresh|left;refresh|left"; chk "a directory with 6000 files is not slow because of them" "[ $RC -eq 0 ] && [ $(( $(date +%s) - T0 )) -le 8 ]"
+  $C1 rm -rf /config/e2e-prefs
+  sclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
 turn
 
 #==============================================================================================
@@ -3248,7 +3870,7 @@ PY
   chk "with a tunnel the command connects to the tunnel's host" "[ $RC -eq 0 ] && [ \"\$(cat $L/pump.log)\" = '127.0.0.1 2224' ]"
   run $SSH $LC "x.proxyLocalCommand=echo no route today >&2; exit 3" -- ls;  chk "a command that fails: what it said is in the message" "[ $RC -eq 1 ] && has 'no route today'"
   run $SSH $LC "x.proxyLocalCommand=e2e-no-such-program %host" -- ls;        chk "a command that does not exist" "[ $RC -eq 1 ] && has 'e2e-no-such-program'"
-  run $SSH $LC timeout=5 "x.proxyLocalCommand=sleep 987" -- ls;              chk "a command that never answers: given up, and ended" "[ $RC -eq 1 ] && [ \$(left 'sleep 987') = 0 ]"
+  run $SSH $LC timeout=5 "x.proxyLocalCommand=sleep 987$$" -- ls;              chk "a command that never answers: given up, and ended" "[ $RC -eq 1 ] && [ \$(left 'sleep 987$$') = 0 ]"
   run $SSH proxy=local:ph:77 x.proxyLocalhost=1 "answers=u2|p2" "x.proxyLocalCommand=$PUMP %host %port %user %pass" -- ls;    chk "%user and %pass that are not known are asked for" "[ $RC -eq 0 ] && has PROMPT && grep -q '2223 u2 p2$' $L/pump.log"
   run $FTP $LC "x.proxyLocalCommand=$PUMP %host %port" -- ls;                chk "FTP cannot use one: an error, not a connection past the proxy" "[ $RC -eq 1 ] && has 'SFTP and SCP only'"
 
@@ -3569,6 +4191,18 @@ if want encrypt; then
   chk "the panels show names and sizes, a transfer goes up" "same '$L/gl/up ñ.txt' 'g/up ñ.txt' && ghas 'ed.txt' && [ -s $SH/encrypted.png ]"
   gui $ES WINSCP_UITEST="$N;select|right|ed.txt;edit|right;editinfo;editappend|more\\n;editsave;wait|2500;editclose"; esettle
   chk "the internal editor: opened readable, saved encrypted, over the same file" "[ \"\$(EX cat $EK \"\$(raw g/ed.txt)\")\" = \"\$(printf 'line\nmore')\" ] && [ \$(ls $EH/g | wc -l) = 4 ]"
+  mkdir -p "$L/ov" "$L/gen"; echo longer-than-before > "$L/ov/plain.txt"; printf 'line\nand quite some more\n' > "$L/ov/ed.txt"
+  gui $ES WINSCP_DIALOG_SHOTS=$L/gen WINSCP_DIALOG_ACCEPT=copy FREESCP_ASK="No" WINSCP_UITEST="nav|left|$L/ov;nav|right|$ER/g;select|left|ed.txt;copy|left;waitidle;queueprint"; esettle
+  chk "a file that exists: asked, and \"No\" keeps it" "ghas '^\[ask\]' && [ \"\$(EX cat $EK \"\$(raw g/ed.txt)\")\" = \"\$(printf 'line\nmore')\" ]"
+  gui $ES WINSCP_DIALOG_SHOTS=$L/gen WINSCP_DIALOG_ACCEPT=copy FREESCP_ASK="Append" WINSCP_UITEST="nav|left|$L/ov;nav|right|$ER/g;select|left|ed.txt;copy|left;waitidle;queueprint"; esettle
+  EC="$(EX cat $EK "$(raw g/ed.txt)" 2>/dev/null)"; chk "Append is not possible with an encrypted file: it is whole, the former or the new one [$(echo "$EC" | tr '\n' '/')]" "[ \"\$EC\" = \"\$(printf 'line\nmore')\" ] || [ \"\$EC\" = \"\$(cat $L/ov/ed.txt)\" ]"
+  gui $ES WINSCP_DIALOG_SHOTS=$L/gen WINSCP_DIALOG_ACCEPT=copy FREESCP_ASK="New name=other ñ.txt" WINSCP_UITEST="nav|left|$L/ov;nav|right|$ER/g;select|left|plain.txt;copy|left;waitidle;queueprint"
+  chk "New name: a new, encrypted file; the readable one stays" "same $L/ov/plain.txt 'g/other ñ.txt' && [ \"\$(cat $EH/g/plain.txt)\" = readable ]"
+  printf 'line\nmore' > "$L/ed.txt"; for f in "g/other ñ.txt" g/ed.txt; do f="$(raw "$f")"; rm -f "$f"; done; EX put $EK "$L/ed.txt" "$EH/g" ed.txt > /dev/null; esettle
+  gui $ES WINSCP_DIALOG_SHOTS=$L/gen WINSCP_DIALOG_DUMP=1 "WINSCP_DIALOG_SET=generateurl.urlPassword=1;generateurl.rawSettings=1;generateurl.copy=1" WINSCP_UITEST="$N;menu|Tabs|Generate Session URL/Code;clipboard"; U1="$(cat "$GO")"
+  gui $ES WINSCP_DIALOG_SHOTS=$L/gen WINSCP_DIALOG_DUMP=1 FREESCP_URL_TAB=script "WINSCP_DIALOG_SET=generateurl.scriptPassword=1;generateurl.copy=1" WINSCP_UITEST="$N;menu|Tabs|Generate Session URL/Code;clipboard"; printf '%s' "$U1" > "$L/url1"
+  chk "Generate Session URL and script, with the password: the key is in neither, and the script says so" \
+      "grep -aq 'winscp123@' $L/url1 && ghas 'winscp123@' && ! grep -aqi $EK $L/url1 && ! grep -aqi $EK $GO && ! grep -aqi encryptkey= $L/url1 && ghas 'Its key is not in this script'"
   printf '#!/bin/sh\n( sleep 1; printf "external\\n" >> "$1" ) &\n' > "$L/fake-ed.sh"; chmod +x "$L/fake-ed.sh"
   gui WINSCP_DIALOG_SET="editorpref.editorCommand=\"$L/fake-ed.sh\" !.!;editorpref.editorMask=*.e2eext" WINSCP_DIALOG_ACCEPT=editorpref WINSCP_UITEST="editoradd"
   gui $ES WINSCP_UITEST="$N;select|right|ed.e2eext;edit|right;wait|4000"; esettle

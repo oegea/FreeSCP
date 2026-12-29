@@ -2,6 +2,7 @@
 // propsdialog.cpp — see propsdialog.h.
 //---------------------------------------------------------------------------
 #include "propsdialog.h"
+#include "editmask.h"
 
 #include <QCompleter>
 #include <QComboBox>
@@ -218,9 +219,9 @@ PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & rq)
 //===========================================================================
 // Create Link
 //===========================================================================
-bool showLinkDialog(QWidget * parent, QString & name, QString & target, bool & symbolic, bool canSymbolic, bool canHard)
+bool showLinkDialog(QWidget * parent, QString & name, QString & target, bool & symbolic, bool canSymbolic, bool canHard, bool edit)
 {
-  QDialog d(parent); d.setWindowTitle("Add Link");
+  QDialog d(parent); const QString title = edit ? "Edit Link" : "Add Link"; d.setWindowTitle(title);
   auto * lay = new QVBoxLayout(&d);
   auto * form = new QFormLayout; form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);     // macOS keeps them short otherwise
   auto * nameEdit = new QLineEdit(name); nameEdit->setObjectName("name"); nameEdit->setMinimumWidth(340);
@@ -232,16 +233,17 @@ bool showLinkDialog(QWidget * parent, QString & name, QString & target, bool & s
   cbHard->setChecked(!symbolic || !canSymbolic);
   cbHard->setEnabled(canSymbolic && canHard);
   lay->addWidget(cbHard);
+  if (edit) { nameEdit->setEnabled(false); cbHard->hide(); }
   auto * bb = okCancel(d);
   lay->addWidget(bb);
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
     if (nameEdit->text().trimmed().isEmpty() || targetEdit->text().trimmed().isEmpty())
-    { appMessage(&d, "Add Link", "Enter the name of the link and what it points to."); return; }
-    if (nameEdit->text().contains('/')) { appMessage(&d, "Add Link", "The link name cannot contain \"/\": it is created in the current directory."); return; }
+    { appMessage(&d, title, "Enter the name of the link and what it points to."); return; }
+    if (nameEdit->text().contains('/')) { appMessage(&d, title, "The link name cannot contain \"/\": it is created in the current directory."); return; }
     d.accept();
   });
-  nameEdit->setFocus();
-  if (execDialog(d, "link") != QDialog::Accepted) return false;
+  if (edit) { targetEdit->setFocus(); targetEdit->selectAll(); } else nameEdit->setFocus();
+  if (execDialog(d, edit ? "editlink" : "link") != QDialog::Accepted) return false;
   name = nameEdit->text().trimmed(); target = targetEdit->text().trimmed(); symbolic = !cbHard->isChecked();
   return true;
 }
@@ -295,7 +297,8 @@ bool maskDialog(QWidget * parent, const QString & title, const QString & prompt,
   auto * label = new QLabel(prompt);
   auto * edit = new QLineEdit(mask); edit->setObjectName("mask"); edit->setMinimumWidth(360);
   label->setBuddy(edit);
-  lay->addWidget(label); lay->addWidget(edit);
+  auto * row = new QHBoxLayout; row->addWidget(edit, 1); row->addWidget(editMaskButton(edit));
+  lay->addWidget(label); lay->addLayout(row);
   auto * hint = new QLabel(kMaskHint); hint->setStyleSheet("color: gray;");
   lay->addWidget(hint);
   QCheckBox * cbDirs = nullptr;
@@ -330,66 +333,6 @@ bool showSelectDialog(QWidget * parent, bool select, QString & mask, bool & appl
 bool showFilterDialog(QWidget * parent, QString & mask)
 {
   return maskDialog(parent, "Filter", "Show only the files matching this &mask (empty shows all):", "filter", true, mask, nullptr);
-}
-
-//===========================================================================
-// Open Directory + bookmarks
-//===========================================================================
-QStringList bookmarkList() { return QSettings().value("bookmarks").toStringList(); }
-void setBookmarkList(const QStringList & list) { QSettings s; s.setValue("bookmarks", list); s.sync(); }
-
-bool showOpenDirectoryDialog(QWidget * parent, const QString & current, const QStringList & recent, QString & chosen)
-{
-  QDialog d(parent); d.setWindowTitle("Open directory"); d.resize(480, 380);
-  auto * lay = new QVBoxLayout(&d);
-  auto * label = new QLabel("&Open directory:");
-  auto * edit = new QLineEdit(current); edit->setObjectName("path"); label->setBuddy(edit);
-  lay->addWidget(label); lay->addWidget(edit);
-  auto * tabs = new QTabWidget; lay->addWidget(tabs, 1);
-
-  auto * bmPage = new QWidget; auto * bmLay = new QHBoxLayout(bmPage);
-  auto * list = new QListWidget; list->setObjectName("bookmarks");
-  list->addItems(bookmarkList());
-  bmLay->addWidget(list, 1);
-  auto * btns = new QVBoxLayout;
-  auto * bAdd = new QPushButton("&Add"); bAdd->setToolTip("Bookmark the path typed above");
-  auto * bRemove = new QPushButton("&Remove");
-  auto * bUp = new QPushButton("&Up"); auto * bDown = new QPushButton("&Down");
-  btns->addWidget(bAdd); btns->addWidget(bRemove); btns->addWidget(bUp); btns->addWidget(bDown); btns->addStretch(1);
-  bmLay->addLayout(btns);
-  tabs->addTab(bmPage, "Bookmarks");
-
-  auto * recentList = new QListWidget; recentList->addItems(recent);
-  tabs->addTab(recentList, "Recent directories");
-
-  auto save = [&] { QStringList b; for (int i = 0; i < list->count(); ++i) b << list->item(i)->text(); setBookmarkList(b); };
-  QObject::connect(bAdd, &QPushButton::clicked, &d, [&] {
-    const QString p = edit->text().trimmed();
-    if (p.isEmpty()) return;
-    if (list->findItems(p, Qt::MatchExactly).isEmpty()) { list->addItem(p); save(); }
-    list->setCurrentRow(list->count() - 1);
-  });
-  QObject::connect(bRemove, &QPushButton::clicked, &d, [&] { delete list->takeItem(list->currentRow()); save(); });
-  auto moveRow = [&](int delta) {
-    const int r = list->currentRow(), to = r + delta;
-    if (r < 0 || to < 0 || to >= list->count()) return;
-    list->insertItem(to, list->takeItem(r)); list->setCurrentRow(to); save();
-  };
-  QObject::connect(bUp, &QPushButton::clicked, &d, [&] { moveRow(-1); });
-  QObject::connect(bDown, &QPushButton::clicked, &d, [&] { moveRow(1); });
-  for (QListWidget * l : { list, recentList })
-  {
-    QObject::connect(l, &QListWidget::currentTextChanged, &d, [edit](const QString & t) { if (!t.isEmpty()) edit->setText(t); });
-    QObject::connect(l, &QListWidget::itemDoubleClicked, &d, [&d, edit](QListWidgetItem * it) { edit->setText(it->text()); d.accept(); });
-  }
-
-  auto * bb = okCancel(d, "Open");
-  lay->addWidget(bb);
-  QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] { if (!edit->text().trimmed().isEmpty()) d.accept(); });
-  edit->setFocus(); edit->selectAll();
-  if (execDialog(d, "opendir") != QDialog::Accepted) return false;
-  chosen = edit->text().trimmed();
-  return !chosen.isEmpty();
 }
 
 //===========================================================================

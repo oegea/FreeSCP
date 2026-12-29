@@ -49,13 +49,15 @@ brought in line (see ../history/status-log-2026.md).
 Of its 300 commands 154 have the same caption here; most of the others are one command repeated for each panel.
 - ✅ **Security** (2026-12-29): file encryption ([ADR 12](../adr/0012-file-encryption-key.md)), Install Public Key into Server (also generate and display
   keys), Change Password (SSH servers other than OpenSSH; not FTP, as in WinSCP).
-- ⬜ **Finding and marking**: file colors by mask, Select / Unselect Files with Same Extension, Restore Selection, file mask editor.
-- ⬜ **Everyday**: Edit With, Generate URL / Code, copy and paste files with the clipboard, Transfer Files in Clipboard, Path from Other Panel, Explore
-  Directory (open in Finder), command line below the panels, Edit Link, Clear Caches.
-- ⬜ **Queue**: Once Empty (sleep, shut down), Hide when Empty, file list of an item.
-- ⬜ **Panels**: sort menu, show / hide / reset / size columns (extension, link target), file sizes in bytes or short, a tab with two local panels.
+- ✅ **Finding and marking**: same extension, Restore Selection, file mask editor and the search by typing are done. File colors by mask, too.
+- 🟡 **Everyday**: Edit With, Edit Link, Generate URL / Code, files on the clipboard, Path from Other Panel, Explore Directory, Clear Caches are done.
+  Not there: the command line below the panels; remote files pasted in other applications on Linux (drag them); pasting from one server to
+  another; *Generate Code...* of a transfer, and code for batch files, PowerShell and .NET (they need Windows). *Transfer Files in Clipboard* is an
+  empty command in WinSCP, too. *Clear Caches* is gray as long as directories are always read again.
+- ✅ **Queue**: Once Empty, Show / Hide when Empty / Hide, file list of an item.
+- 🟡 **Panels**: sort menu and columns are done. Not there: a tab with two local panels.
 - ⬜ **Synchronize**: moved files found and moved on the server instead of uploaded again.
-- ⬜ **Location profiles**, extensions (`.WinSCPextension`).
+- 🟡 Location profiles are done (without keyboard shortcuts of their own). Not there: extensions (`.WinSCPextension`).
 
 ## High value, next
 - 🟡 **Drag OUT** — files and folders. macOS: file promises, downloaded by the queue after the drop. Linux: local copies made when the
@@ -83,48 +85,46 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - 🟡 **Advanced Site Settings**: still missing are the pages TLS/SSL, WebDAV and Bugs (SSH); keyboard-interactive options,
   certificate, "Bypass authentication"; single-DES; local tunnel port; VMS options; FTP proxy types. Left out on purpose: GSSAPI (not in the
   port), PuTTY terminal settings.
-- ⬜ **Preferences**: search box; interface, window, languages, file colors, internal editor, drag & drop, network, logging, integration,
-  storage; more confirmations, "beep when work finishes", double-click operation, panel font, size format, queue options.
+- 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Not there: window, languages, drag & drop, network, integration,
+  storage. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
   directories. Not there: *Generate Code...*, the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
 - ⬜ **Synchronize**: selected files only, move detection, commands and size calculation in the checklist.
-- ⬜ **Open directory**: bookmarks per site and shared ones, location profiles. **Properties**: checksum tab, Calculate.
-- ⬜ File mask editor ("Edit..."), Help buttons, drop-down histories in the dialogs.
+- ⬜ **Properties**: checksum tab, Calculate. Keyboard shortcuts of shared bookmarks.
+- ⬜ Help buttons, drop-down histories in the dialogs.
 
 ## Transfer
 - ✅ Transfer settings: presets, autoselected by host, user and directory, and settings for one transfer.
-- 🟡 Resume: automatic via `.filepart` (verified on SFTP); no explicit "Resume / Append" choice in the overwrite prompt; FTP REST untested.
+- ✅ Resume: automatic via `.filepart` (SFTP); *Append* and *Resume* in the overwrite question (SFTP; FTP: Resume), as WinSCP.
 - 🟡 Speed limit: per preset; no per-queue-item change while running.
 - ✅ Queue (2026-12-28): WinSCP's own, in the background; suspend / resume, order, cancel, execute now per file.
-  Progress on the Dock icon / launcher and a notification when it is empty (2026-12-29). Not there: speed limit per item, "once empty" actions (nor kept across a restart, as in WinSCP).
+  Progress on the Dock icon / launcher and a notification when it is empty (2026-12-29). Not there: speed limit per item (nor kept across a restart, as in WinSCP).
 - ⬜ Remote↔remote (site-to-site) transfer.
 
 ## Navigation / panels
 - ⬜ **Explorer mode** (single pane + tree) — only Commander now.
 - 🟡 Workspaces: done; not there: "Save passwords" for sessions that are not saved sites, connecting all tabs at once.
-- 🟡 Bookmarks: Open Directory dialog (Ctrl+O) and the Local / Remote > Bookmarks menus; no per-session
-  bookmarks and no bookmark toolbar.
-- 🟡 Columns: WinSCP's default sets, widths remembered; no add/remove/reorder, sort order not persisted.
+- 🟡 Bookmarks: of the site and shared ones, Open Directory dialog (Ctrl+O) and the Local / Remote > Bookmarks menus; no bookmark toolbar.
+- ✅ Columns: chosen, moved, widths and sort order remembered per side.
 
 ## Operations
 - 🟡 Owner / group: by name or id (SFTP-3 sends ids only: a name must be one the session has seen); no
   drop-down of the server's users and groups.
-- ⬜ Edit an existing link's target; touch / set timestamps.
+- ⬜ Touch / set timestamps.
 - 🟡 Duplicate: files everywhere but FTP; a directory only where the server copies trees (SCP, WebDAV).
   WinSCP falls back to a second shell session (we open one for custom commands only) or a local temporary copy.
 - ✅ Custom commands (2026-12-28): remote and local, WinSCP's patterns and default list, prompts, results,
   Enter... / Last, keyboard shortcuts, Preferences > Commands. Not there: extensions (`.WinSCPextension`),
   the custom commands toolbar, stopping a remote command while it runs.
-- 🟡 Internal editor: encodings detected (UTF-8 / BOM / UTF-16 / ISO-8859-1), not selectable; no
-  "save in another encoding", no colour / font options.
+- 🟡 Internal editor: encodings detected (UTF-8 / BOM / UTF-16 / ISO-8859-1), only the default one is selectable; no
+  "save in another encoding".
 - ✅ Editor list (0.6.0): Preferences > Editors as in WinSCP - internal editor, an external editor's
   command (`!.!`, a macOS `.app` opened with `open -a`) or the associated application, chosen by
-  file mask; F4 uses the first match, a remote file is uploaded on every save. Not done: "Edit with"
-  menu, text-only editors, the external editor options (text mode, separate process).
+  file mask; F4 uses the first match, a remote file is uploaded on every save; Edit With. Not done: text-only editors, the external editor options (text mode, separate process).
 - 🟡 Compare Files: read-only side-by-side view done; no merge / external diff tool hook (WinSCP does this through extensions).
 
 ## UI / polish
-- ⬜ **Dark theme** (option) + font/color config.
+- ✅ Theme (automatic, light, dark), fonts of the panels and the editor (2026-12-29).
 - 🟡 Toolbars: WinSCP's arrangement, own icons; not configurable, no bookmark bar.
 - 🟡 Free space: in Server and Protocol Information (SFTP, WebDAV); not in the status bar.
 - ⬜ Full Preferences (WinSCP has ~15 pages: Storage, Logging, Integration, Editors list, presets…).
@@ -150,6 +150,11 @@ portable INI mode.
 - File names are transferred verbatim: no `%XX` replacement of the characters Windows forbids.
 - What the transfer settings leave out is shown as "Skipped" in the queue and stays selected; WinSCP's queue does not say it. Of a copied
   (not moved) folder it is not known.
+- The overwrite question has all answers as buttons (WinSCP hides some in drop-downs). *New name* is not offered for a file inside a folder: whether
+  the name is free there is not known. Uploads over SCP and local copies are asked about before they start. *Yes to All* is for the files started
+  together.
+- Edit Link makes the new link before it removes the old one (WinSCP deletes first).
+- *Once Empty*: sleep and shut down count down for a minute first.
 - SCP, as in WinSCP: uploading cannot tell newer files, and downloading cannot tell empty directories: both are transferred.
 - Sync browsing mirror is relative + no-ops if the subdir doesn't exist (WinSCP is similar).
 - Every selected file is a queue item of its own, and all transfers go to the queue. WinSCP makes one item of

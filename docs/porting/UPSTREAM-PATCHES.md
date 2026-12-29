@@ -282,6 +282,9 @@ All `#ifndef _WIN32`; upstream behaves the same as we did.
 - **source/core/Terminal.cpp**, `#ifndef _WIN32`: `OpenTunnel()` reserves the local port it chooses (`ReserveTunnelPort`) until
   `CloseTunnel()`. Upstream checks that it is free, but binds it only after the tunnel has authenticated; parallel transfers could choose the
   same one. `IsListenerFree()` sets `SO_REUSEADDR`: on Unix a port is refused for up to a minute after its last connection.
+- **source/core/SessionInfo.cpp** — `TSessionLog::DoAddToSelf` returns when `CheckSize` has rotated the log and the new file could not be
+  opened (no permission any more, or the path was changed in Preferences meanwhile): it wrote to a NULL file and crashed. Guarded
+  with `#ifndef _WIN32`; the same is wrong on Windows.
 
 ## Remote recycle bin
 
@@ -322,3 +325,10 @@ All `#ifndef _WIN32`. Upstream behaves the same as we did; found with files of a
   unencrypted), and of several files with one decrypted name only one gets it (deleting one of them deleted another).
 - **source/core/Terminal.cpp**, `GetEncryptedFileName()`, `EncryptFileName()`: the first new file in a directory that cannot be listed was "assumed
   not to be encrypted" and uploaded readable. Now only its parent directories are.
+
+## Local paths in the FTP engine
+
+- **source/filezilla/FtpControlSocket.cpp** — local paths (`#ifdef _WIN32` / `#else`): the overwrite question splits the local
+  path at the last `/` instead of `\\`. The whole path was taken for the file's name, and a new name typed there was created in the
+  working directory of the process. `:` is no longer replaced by `_` in local paths: it is allowed here (and the whole path was
+  searched, directories too).

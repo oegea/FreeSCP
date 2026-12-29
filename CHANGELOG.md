@@ -31,6 +31,37 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   the server. The file is only added to, never rewritten. Also there: *Generate New Key Pair* (with `ssh-keygen`) and *Display Public Key*.
 - **Change Password** (Tabs menu) on SSH servers that offer it - not OpenSSH, as in WinSCP. A password that has expired is asked for when you log
   in. The password stored with the site follows once the server has accepted the new one.
+- **When a file exists already** WinSCP's question comes for that file, with the sizes and dates of both: *Yes*, *No*, *Newer only*, *Append*,
+  *Resume*, *New name*, *Yes / No to All*, *Cancel*, *Never ask me again* - also for transfers in the queue, which waits as *Query*. An
+  append that is cut off by a lost connection is not begun again; the queue says so.
+- **Columns** can be shown, hidden, dragged to another place, sized automatically and reset, with *Ext* and *Link target* (and permissions of
+  local files); each side remembers its own, and its sort order. A menu on the column headers and on the empty part of a list.
+- **Search by typing** as in WinSCP: the status line shows it, Tab goes to the next one.
+- Mark > *Restore Selection* and *Select / Unselect Files with Same Extension*; Go To > *Explore Directory* and *Path from Other Panel*; *Clear Caches*.
+- **Copy to Clipboard and Paste** for files: between the panels, with Finder and other applications (remote files to other applications: macOS
+  only). A pasted URL opens the Login dialog with it, a pasted path goes there.
+- **Edit With**: one of the configured editors, the internal one, or another one for this time. **Edit Link**: where a symbolic link points to.
+- **File mask editor**: *Edit...* next to the mask in Select, Filter, Find and the transfer settings.
+- **Generate Session URL / Code** and **Generate File URL**. A password is only in them when you tick it.
+- **Queue**: the files of an item (*File List*), *Once Empty* (disconnect, sleep, shut down - with a minute to cancel it), *Show / Hide when
+  Empty / Hide*.
+- **Bookmarks of a site** besides the shared ones, and **location profiles**: a local and a remote directory that are opened together.
+- **A search box in Preferences** and in Advanced Site Settings, as in WinSCP: it lists where the text is, leaves only those pages in the tree
+  and marks it there (Ctrl+F).
+- **Session log** (Preferences > Logging): to a file of your choice with WinSCP's patterns (`!S`, `!Y`, `!T`...), in four levels, append or
+  overwrite, with a maximal size and number of files; and an XML log of what is changed on the servers. Only you can read the files, and
+  passwords are not in them unless you ask for it. If a log cannot be written, FreeSCP says so and the session goes on.
+- **Light or dark theme** whatever the system uses (Preferences > Environment > Interface); also on Linux desktops that have no such setting.
+- Panels: a font of your choice, and file sizes in bytes, kilobytes or a short format (Preferences > Panels).
+- Internal editor: font, colors, tabulator size, word wrap and the encoding of new files (Preferences > Editors > Internal editor).
+- What a double-click on a file does: open, copy or edit it (Preferences > Panels).
+- Preferences > Environment: confirmations for dragging files to the other panel, for closing FreeSCP with open sessions, for the separate shell
+  session and the summary after synchronizing; a beep when something that took long has finished.
+- Transfer queue: always shown, hidden when empty or always hidden; completed transfers can disappear after a while (Preferences > Transfer >
+  Background). Failed ones stay.
+- **File colors**: names in the colors you give to file masks, by name, directory, size or age, in both panels; the first mask that matches wins
+  (Preferences > Panels > File colors). They stay readable in the light and the dark theme.
+- Remote directories you have no permission to enter can be left out of the panel (Preferences > Panels > Remote).
 - **Remote recycle bin** for a site (Advanced > Environment > Recycle bin): deleted files, and with SFTP overwritten ones, are moved to a
   directory of the server. What cannot be moved there is not deleted. Shift+Delete deletes for good.
 - A site's daylight saving time mode and time zone offset (Advanced > Environment), and MLSD on or off (Advanced > Environment > FTP).
@@ -56,6 +87,10 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - Transfer settings that cannot be read (damaged, or saved by a newer version) are no longer replaced by the defaults without a word.
 - Dragging a large remote file to the other panel no longer waits until it has been downloaded once for nothing.
 - Local folders can be dragged to other applications, not only files.
+- *Copy Path to Clipboard* in the Files menu is now File Names > *Copy to Clipboard* (Ctrl+Shift+C: names) and *... (Include Paths)*
+  (Ctrl+Alt+C); for the URL there is *Generate File URL*.
+- Sorting by size or date begins with the largest and the newest, as in WinSCP.
+- With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
 
 ### Fixed
 - SFTP: files from before 1970 were shown with dates after 2038.
@@ -65,6 +100,10 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   completed.
 - SCP: "Exclude hidden files" had no effect on downloads.
 - A site whose second password the Keychain refused was not saved, but its first password had been changed already.
+- **FTP: "New and updated files only" overwrote a local file that was newer**: the time of the local file was not read.
+- FTP: a local file whose name is not ASCII was overwritten without being asked about; `:` in local names and directories became `_`.
+- Pasting or dropping a local file into the directory it is in, or a directory into itself, is refused.
+- Messages of the engine with a date (a server's certificate, for example) showed "Tuesday tt" instead of it.
 
 ## 0.8.1 - 2026-12-29
 
