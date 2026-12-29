@@ -719,3 +719,8 @@ developer's Mac, under the developer's account. Never read an item's *password* 
 macOS asks the person at the Mac for the keychain's password - a dialog in the middle of a test run,
 about a keychain they do not know. Read the passwords through the app; `security` without `-w`
 (existence, attributes) asks nothing.
+
+**k. C functions that return their own memory are per thread on Windows, not on Unix.** `inet_ntoa`, `localtime`, `gmtime`
+(`gethostbyname` on Linux): two parallel FTP connections read each other's half-written address on macOS, once in some 250 runs.
+The engine's sources get per-thread versions (`winscp/PerThread.h`). When upstream starts to use another one, add it there
+(`nm -u` on the application lists what is imported). Do not rerun a check that fails once in a while: repeat it in a loop, with the session log.

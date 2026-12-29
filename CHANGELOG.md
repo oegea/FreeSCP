@@ -25,6 +25,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - Qt 6.9.3 in the macOS app.
 
 ### Fixed
+- **macOS: two FTP transfers at the same time could mix up the address of the server**; one of them then failed after 15 seconds
+  (in theory, with two different servers, it could have gone to the other one). Since 0.8.0.
 - Several transfers at once through an SSH tunnel: now and then one failed with "Error while tunneling the connection", or all of them
   with "Cannot find free local listening port number" after many files.
 - Closing FreeSCP asks when a transfer is running in the foreground, too.

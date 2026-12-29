@@ -1200,7 +1200,6 @@ if want panels; then
   gui $AC WINSCP_UITEST="endurance|5000|200|60000|0;$N;dropsession;nav|right|$RP/sub;wait|600;print|right;mainstatus;tabs"
   chk "a lost session gets WinSCP's Reconnect (pressed by itself); the tab and the directory come back" \
       "ghas 'connection to the server was lost. \\[Reconnect|OK\\] -> Reconnect' && ghas '^\\[panel right\\] $RP\$' && ghas '  r1.txt\\|  rl ' && ghas \"protocol='SFTP-\" && ghas 'tabs\\] count=1 current=0 engine-active=0'"
-  rm -rf /tmp/dlq
   gui $AC WINSCP_UITEST="endurance|5000|200|60000|0;$N;nav|left|$PL/dirA;dropsession;select|right|rl;xfer|right;waitidle;wait|600;select|right|rl;xfer|right;waitidle;print|left"
   chk "a transfer that fails because the session is gone offers the reconnect; the next transfer works" "ghas 'connection to the server was lost. \\[Reconnect|OK\\] -> Reconnect' && [ \"\$(cat $PL/dirA/rl 2>/dev/null)\" = r1 ]"
   gui $AC WINSCP_UITEST="endurance|5000|200|60000|0;connect|127.0.0.1:2224:jumper:jump456:sftp;tabs;dropsession;nav|right|/config/logs;wait|600;tabs;tab|0;print|right"
