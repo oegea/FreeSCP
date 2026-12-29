@@ -748,6 +748,11 @@ sections take turns now (`turn` in `e2e-features.sh`).
 only. `TSessionData d(L"");` works as long as the stack happens to hold zeros there: *Generate Session URL* passed its tests in one branch and
 crashed after merging another. Always `std::unique_ptr<TSessionData> d(new TSessionData(L""))`.
 
+**p. `isalnum()` in a UTF-8 locale of macOS says yes to single bytes above 127**, and Qt sets the user's locale at start. libs3 decides with it
+which bytes of an object's name become `%XX`: every S3 file with a name that is not ASCII was refused in the application, while the same
+code worked in the command-line test tool, which has no locale. `native/libs3/ascii_ctype.h` replaces it. Test names that are not ASCII
+through the application, too.
+
 ## 26. Light and dark at run time, log files (2026-12-29)
 
 - **A widget with a style sheet keeps the palette it was first drawn with, and so does everything inside of it.** `QApplication::setPalette()`

@@ -34,4 +34,4 @@ target_include_directories(libs3 PUBLIC
   ${CMAKE_SOURCE_DIR}/neon          # neon_config_unix.h
   ${LIBS_DIR}/expat/lib)
 target_link_libraries(libs3 PUBLIC neon expat OpenSSL::SSL OpenSSL::Crypto)
-target_compile_options(libs3 PRIVATE -std=gnu++17 -include cstring -w -Wno-everything)
+target_compile_options(libs3 PRIVATE -std=gnu++17 "SHELL:-include cstring" "SHELL:-include ${CMAKE_CURRENT_SOURCE_DIR}/ascii_ctype.h" -w -Wno-everything)
