@@ -845,6 +845,12 @@ void __fastcall TSessionLog::DoAddToSelf(TLogLineType Type, const UnicodeString 
       }
       int Writing = UtfLine.Length();
       CheckSize(Writing);
+#ifndef _WIN32  // WINSCP-NATIVE-PORT: the log was rotated and could not be opened again (reported by OpenLogFile)
+      if (FFile == NULL)
+      {
+        return;
+      }
+#endif
       FCurrentFileSize += fwrite(UtfLine.c_str(), 1, Writing, static_cast<FILE *>(FFile));
 #ifndef _WIN32
       fflush(static_cast<FILE *>(FFile));   // flush every line so a stalled/killed session still leaves a usable log

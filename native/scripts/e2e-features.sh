@@ -3080,6 +3080,16 @@ if want prefs; then
   setprefs "logRotate=1;logMaxSize=lots" ""; chk "a size that is none is refused" "ghas \"'lots' is not a valid size\""
   gui $AC WINSCP_DIALOG_SET="preferences.logFile=$LD/none/x.log" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="nav|right|/config;prefs;nav|right|/;wait|300;mainstatus"
   chk "a log that cannot be written: the window says so, the session stays" "ghas 'dialog. Logging: .*turned off' && ghas \"protocol='SFTP\""
+  # Parallel transfers write a lot into a log that is rotated all the time, and its path is changed to one that cannot be written
+  mkdir -p "$DATA/sshhome/e2e-prefs/ts" "$LD/rr"; for i in 1 2 3 4 5 6; do head -c 3000000 /dev/urandom > "$DATA/sshhome/e2e-prefs/ts/f$i.bin"; done
+  CRASHED=0; GOT=0
+  for k in 1 2 3 4 5; do
+    sclean; setprefs "logEnabled=1;logLevel=Debug 2;logFile=$LD/rr/!S.log;logRotate=1;logMaxSize=3K;logDeleteOld=1;logMaxCount=2;transferLimit=3" ""; mkdir -p "$PD/rr$k"
+    gui $AC WINSCP_DIALOG_SET="preferences.logFile=$LD/none/x.log" WINSCP_DIALOG_ACCEPT=preferences \
+      WINSCP_UITEST="nav|left|$PD/rr$k;nav|right|/config/e2e-prefs/ts;setxfer|speed=2000;select|right|*;xfer|right|left;wait|600;prefs;waitidle"
+    [ $RC -eq 0 ] || CRASHED=$((CRASHED+1)); for i in 1 2 3 4 5 6; do cmp -s "$PD/rr$k/f$i.bin" "$DATA/sshhome/e2e-prefs/ts/f$i.bin" && GOT=$((GOT+1)); done
+  done
+  chk "... in the middle of parallel transfers, five times: all 30 files arrive, nothing crashes" "[ $CRASHED -eq 0 ] && [ $GOT -eq 30 ]"
   sclean; setprefs "logEnabled=1;logLevel=Debug 2;logFile=$LD/m/!S.log" ""; mkdir -p "$LD/m"
   gui WINSCP_UITEST="savesite|e2e-log/x y|127.0.0.1:2223:winscp:winscp123|proxy-s3cret|tunnel-s3cret;master|set|M4ster-s3cret;connectsite|e2e-log/x y;mainstatus"
   chk "a saved site with a master password: neither is in a log" "ghas \"protocol='SFTP\" && $LS $LD/m winscp123 M4ster-s3cret proxy-s3cret tunnel-s3cret && $LS $FREESCP_LOG_DIR/freescp.log winscp123 M4ster-s3cret"
