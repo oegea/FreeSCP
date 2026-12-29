@@ -50,6 +50,8 @@
 #            file names a shell would take for something else, Preferences > Commands
 #   queue    the transfer queue: suspend, resume, order, cancel, execute now, moves with all protocols;
 #            browsing and queueing more meanwhile; tunnels, keys, a cut connection, closing with transfers left
+#   dragout  remote files and directories dragged to other applications (what the drop writes, without a mouse),
+#            the Dock icon / launcher entry and the notification when the queue is empty (none is really shown)
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -64,7 +66,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue sites update}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites update}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -2388,6 +2390,106 @@ if want queue; then
   else skip "one-time code (asyncssh)"; fi
   chk "no engine call from inside a dialog the engine is waiting on" "! grep -q REENTRANT $FREESCP_LOG_DIR/freescp.log 2>/dev/null"
   rm -rf "$H" "$QS" "$W/qd"; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+if want dragout; then
+  GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
+  DD="$W/drop"; dfresh() { chmod -R u+rwx "$DD" 2>/dev/null; rm -rf "$DD"; mkdir -p "$DD"; }
+  AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"; H="$DATA/sshhome/e2e-drag"
+  # what is in the staging directories the run has printed (nothing may be left of them)
+  staged() { sed -n 's/^\[dragstaging\] //p' "$GO" | sort -u; }
+  stagedleft() { local n=0; while IFS= read -r d; do [ -n "$d" ] && [ -e "$d" ] && n=$((n+1)); done < <(staged); echo $n; }
+
+  for e in "sftp|127.0.0.1:2223:winscp:winscp123:sftp|/config|$DATA/sshhome" "scp|127.0.0.1:2223:winscp:winscp123:scp|/config|$DATA/sshhome" "ftp|127.0.0.1:21:winscp:winscp123:ftp|/home/winscp|$DATA/ftphome"; do
+    IFS='|' read -r name conn base hd <<< "$e"
+    R="$hd/e2e-drag"; chmod -R u+rwx "$R" 2>/dev/null; rm -rf "$R"; mkdir -p "$R/tree/sub/empty" "$R/partly/deep"; chmod 755 "$R"
+    head -c 3000000 /dev/urandom > "$R/big.bin"; echo one > "$R/one.txt"; echo deep > "$R/tree/sub/d.txt"; echo r > "$R/tree/r.txt"; echo c > "$R/with:colon é.txt"
+    echo fine > "$R/partly/deep/fine.txt"; echo no > "$R/partly/no.txt"; chmod 000 "$R/partly/no.txt"
+    echo "== dragout: $name"
+    dfresh; gui WINSCP_AUTOCONNECT=$conn WINSCP_AC_UTF8=on WINSCP_UITEST="nav|left|$DD;nav|right|$base/e2e-drag;select|right|*;dragto|$DD;dragstaging;waitidle;queueprint;print|left"
+    rm -rf "$W/want"; mkdir "$W/want"; cp -R "$R/tree" "$R/big.bin" "$R/one.txt" "$R/with:colon é.txt" "$W/want/"
+    chk "$name: files and directories, also empty ones, arrive where they were dropped" "diff -r '$W/want/tree' '$DD/tree' && [ -d '$DD/tree/sub/empty' ] && cmp -s '$R/big.bin' '$DD/big.bin' && cmp -s '$R/one.txt' '$DD/one.txt' && cmp -s '$R/with:colon é.txt' '$DD/with:colon é.txt'"
+    chk "$name: the panel that shows the directory shows them" "ghas ' tree/ ' && ghas ' one.txt '"
+    if [ $name = scp ]; then     # (the protocol gives a directory up at the first file it cannot read)
+      chk "scp: a directory that fails is not there, and the user is told" "[ ! -e '$DD/partly' ] && ghas 'partly=failed: ' && ghas '^\\[dragto\\] partly not written' && ghas 'dialog\\].*1 of 5 item(s) failed'"
+      rm -rf "$DD/partly (incomplete)"; N=4
+    else
+      chk "$name: a directory that fails in part is called incomplete, and the user is told" \
+          "[ -f '$DD/partly (incomplete)/deep/fine.txt' ] && [ ! -e '$DD/partly' ] && ghas 'partly=failed: .*partly (incomplete)' && ghas '^\\[dragto\\] partly not written' && ghas 'dialog\\].*1 of 5 item(s) failed'"; N=5
+    fi
+    chk "$name: nothing else is left behind" "[ \$(ls -A '$DD' | wc -l) -eq $N ] && [ \$(staged | wc -l) -ge 1 ] && [ \$(stagedleft) = 0 ]"
+    dfresh; echo mine > "$DD/one.txt"; mkdir "$DD/tree"; echo mine > "$DD/tree/r.txt"
+    gui WINSCP_AUTOCONNECT=$conn WINSCP_UITEST="nav|right|$base/e2e-drag;select|right|one.txt;dragto|$DD;waitidle;select|right|tr*;dragto|$DD;waitidle"
+    chk "$name: what is already there is not touched: a new name, as in Finder" "[ \"\$(cat '$DD/one.txt')\" = mine ] && [ \"\$(cat '$DD/tree/r.txt')\" = mine ] && [ ! -e '$DD/tree/sub' ] && cmp -s '$R/one.txt' '$DD/one 2.txt' && cmp -s '$R/tree/sub/d.txt' '$DD/tree 2/sub/d.txt'"
+  done
+
+  echo "== dragout: what can go wrong"
+  ln -s tree "$H/dirlink"; ln -s one.txt "$H/filelink"; ln -s nowhere "$H/broken"
+  dfresh; gui $AC WINSCP_UITEST="nav|right|/config/e2e-drag;select|right|*link;dragto|$DD;waitidle;select|right|broken;dragto|$DD;waitidle;queueprint"
+  chk "links: a file's content; a link to a directory and a broken one are told, not silently missing" \
+      "cmp -s '$H/one.txt' '$DD/filelink' && [ \$(ls -A '$DD' | wc -l) -eq 1 ] && ghas 'dirlink=failed: Nothing was transferred' && ghas 'broken=failed'"
+  dfresh; gui $AC WINSCP_UITEST="setxfer|speed=500;nav|right|/config/e2e-drag;select|right|big.bin;dragto|$DD;wait|2500;dragstaging;queueprint;queue|cancel|big.bin;waitidle;queueprint;setxfer|defaults=1"
+  chk "cancelled: nothing is there, and nobody waits for it any longer" "ghas 'big.bin=active' && ghas 'big.bin=cancelled' && [ -z \"\$(ls -A '$DD')\" ] && ghas 'big.bin not written' && [ \$(stagedleft) = 0 ] && ! ghas 'dialog\\] Transfer'"
+  dfresh; gui $AC WINSCP_UITEST="setxfer|speed=500;nav|right|/config/e2e-drag;select|right|big.bin;dragto|$DD;wait|2500;dragstaging"
+  chk "leaving FreeSCP while it is downloaded: nothing half-written stays" "[ $RC -eq 0 ] && [ \$(staged | wc -l) -eq 1 ] && [ \$(stagedleft) = 0 ] && [ -z \"\$(ls -A '$DD')\" ]"
+  dfresh; gui $AC WINSCP_UITEST="setxfer|speed=500;nav|right|/config/e2e-drag;select|right|big.bin;dragto|$DD;wait|2000;closewindow;queueprint;setxfer|defaults=1"
+  chk "closing the window meanwhile asks first" "ghas 'still some background transfers' && ghas '^\\[closewindow\\] stays' && ghas 'big.bin=active'"
+  dfresh; gui $AC WINSCP_MESSAGE_OK=1 WINSCP_UITEST="setxfer|speed=500;nav|right|/config/e2e-drag;select|right|tree;select|right|big.bin;dragto|$DD;wait|2000;dragstaging;closetab|0;wait|7000;queueprint;setxfer|defaults=1"
+  chk "its tab is closed meanwhile: cancelled, nothing is there" "ghas 'big.bin=cancelled' && ghas 'big.bin not written' && [ -z \"\$(ls -A '$DD')\" ] && [ \$(staged | wc -l) -eq 1 ] && [ \$(stagedleft) = 0 ]"
+  dfresh; gui $AC WINSCP_UITEST="nav|right|/config/e2e-drag;select|right|one.txt;draghold;nav|right|/config;connect|127.0.0.1:21:winscp:winscp123:ftp;dragto|$DD;waitidle;queueprint"
+  chk "asked for when the panel shows another session: still the file that was dragged" "cmp -s '$H/one.txt' '$DD/one.txt'"
+  dfresh; gui $AC WINSCP_UITEST="nav|right|/config/e2e-drag;select|right|*;draghold;connect|127.0.0.1:21:winscp:winscp123:ftp;closetab|0;dragto|$DD;waitidle"
+  chk "asked for after its session was closed: told (once, not for each file), nothing is written" "ghas 'The session has been closed' && [ \$(grep -ac 'dialog\\]' $GO) = 1 ] && ghas 'one.txt not written' && [ -z \"\$(ls -A '$DD')\" ]"
+  dfresh; gui $AC WINSCP_UITEST="nav|right|/config/e2e-drag;select|right|one.txt;draghold;dropsession;dragto|$DD;waitidle"
+  chk "asked for after the connection was lost: the queue has its own, it arrives" "[ $RC -eq 0 ] && cmp -s '$H/one.txt' '$DD/one.txt'"
+  dfresh; chmod 555 "$DD"; gui $AC WINSCP_UITEST="nav|right|/config/e2e-drag;select|right|one.txt;dragto|$DD;waitidle"; chmod 755 "$DD"
+  chk "a directory that cannot be written to: told before anything is downloaded" "ghas 'dialog\\].*1 item(s) could not be transferred' && ghas 'ermission denied' && ghas 'one.txt not written' && [ -z \"\$(ls -A '$DD')\" ]"
+  dfresh; gui $AC WINSCP_UITEST="nav|left|$DD;nav|right|/config/e2e-drag;select|right|tree;drop|right|left|;waitidle;print|right"
+  chk "a drop on the other panel is a transfer as before" "diff -r '$H/tree' '$DD/tree'"
+  if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
+    dfresh; gui WINSCP_AUTOCONNECT=127.0.0.1:2231:twofa:pw-secret:sftp "WINSCP_PROMPT_ANSWERS=pw-secret|246810" WINSCP_UITEST="select|right|hello.txt;dragto|$DD;waitidle;queueprint"
+    chk "a login with a one-time code: over the session itself" "[ -s $DD/hello.txt ] && ghas 'hello.txt=done' && ghas 'hello.txt written'"
+  else skip "one-time code (asyncssh)"; fi
+  if [ "$(uname)" = Darwin ]; then
+    dfresh; echo mine > "$DD/one.txt"; gui $AC WINSCP_UITEST="nav|right|/config/e2e-drag;select|right|*;promise|$DD;waitidle"
+    chk "macOS: the promises of the drag keep the names, and answer for each file whether it is there" \
+        "ghas '^\\[promise\\] tree=' && ghas '^\\[promise\\] with:colon é.txt=' && ghas '^\\[promise\\] broken!' && ghas '^\\[promise\\] one.txt!' && diff -r '$H/tree' '$DD/tree' && [ \"\$(cat '$DD/one.txt')\" = mine ]"
+  fi
+
+  echo "== dragout: local copies for the drag (where files cannot be promised)"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-drag;select|right|tree;dragurls;dragend|outside|taken;setxfer|speed=1000;select|right|big.bin;dragurls;dragend|outside;waitidle;wait|300;mainstatus;dragurls;setxfer|defaults=1"
+  chk "a small directory is offered at once; a large file when it is dragged again" "[ \"\$(grep -a '^\\[dragurls\\]' $GO | sed 's/.*dragout.[0-9]*//' | tr '\\n' ' ')\" = '/tree> [dragurls] <> /big.bin> ' ] && ghas 'dragend\\] The files are being downloaded'"
+  gui $AC WINSCP_UITEST="setxfer|speed=300;nav|right|/config/e2e-drag;select|right|big.bin;dragurls;dragend|inside;waitidle;queueprint;setxfer|defaults=1"
+  chk "dropped on the other panel instead: that download is given up" "ghas 'big.bin=cancelled'"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-drag;select|right|partly;dragurls;dragurls;waitidle"
+  chk "a directory that is not complete is never offered" "[ \$(grep -ac '^\\[dragurls\\] <>' $GO) = 2 ] && ghas 'dialog\\] Transfer'"
+
+  echo "== dragout: Dock icon or launcher, and the notification"
+  dfresh; gui $AC WINSCP_UITEST="appactive|0;setxfer|speed=1000;nav|right|/config/e2e-drag;select|right|one.txt;dragto|$DD;select|right|big.bin;dragto|$DD;wait|2300;desktop;waitidle;wait|1500;desktop;setxfer|defaults=1;select|right|broken;dragto|$DD;select|right|one.txt;dragto|$DD;waitidle;wait|1500"
+  chk "progress and number while they run, nothing afterwards" "ghas '^\\[desktop\\] 1 at [1-9][0-9]*%' && [ \"\$(grep -a '^\\[desktop\\]' $GO | tail -1)\" = '[desktop] nothing' ]"
+  chk "one notification for each time the queue is empty, with what failed" "[ \$(grep -ac '^\\[notification\\]' $GO) = 2 ] && ghas 'Transfer queue is empty. | 2 items transferred\\.' && ghas '| 1 item transferred, 1 failed\\.'"
+  dfresh; gui $AC WINSCP_UITEST="appactive|1;nav|right|/config/e2e-drag;select|right|one.txt;dragto|$DD;waitidle;wait|1500;appactive|0;setxfer|speed=500;select|right|big.bin;dragto|$DD;wait|1500;queue|cancel|big.bin;waitidle;wait|1500;setxfer|defaults=1"
+  chk "none while the user is looking, none for what was cancelled" "! ghas '^\\[notification\\]'"
+  dfresh; gui $AC WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="preferences.notifications=0" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs;appactive|0;nav|right|/config/e2e-drag;select|right|one.txt;dragto|$DD;waitidle;wait|1500"
+  gui $AC WINSCP_UITEST="appactive|0;nav|right|/config/e2e-drag;select|right|one.txt;dragto|$DD;waitidle;wait|1500"
+  chk "turned off in Preferences: none, also after a restart" "! ghas '^\\[notification\\]' && [ -f '$DD/one 2.txt' ]"
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
+  if [ "$(uname)" = Linux ]; then
+    # a bus of our own, with somebody who only writes down what is said
+    SOCK="$W/bus"; dbus-daemon --session --nofork --address="unix:path=$SOCK" > "$W/bus.log" 2>&1 & BUS=$!; sleep 1
+    dbus-monitor --address "unix:path=$SOCK" > "$W/bus.mon" 2>&1 & MON=$!; sleep 1
+    dfresh; gui $AC FREESCP_TEST_DBUS="unix:path=$SOCK" WINSCP_UITEST="appactive|0;setxfer|speed=1000;nav|right|/config/e2e-drag;select|right|big.bin;dragto|$DD;waitidle;wait|1500;setxfer|defaults=1"
+    sleep 0.5; { kill $MON $BUS; wait $MON $BUS; } 2>/dev/null
+    chk "D-Bus: launcher entry updated and cleared, the notification sent; no notification server is no problem" \
+        "[ $RC -eq 0 ] && grep -q 'com.canonical.Unity.LauncherEntry' $W/bus.mon && grep -q 'application://FreeSCP.desktop' $W/bus.mon && grep -q 'member=Notify' $W/bus.mon && grep -q '1 item transferred' $W/bus.mon"
+  fi
+  chk "no engine call from inside a dialog the engine is waiting on" "! grep -q REENTRANT $FREESCP_LOG_DIR/freescp.log 2>/dev/null"
+  for R in "$DATA/sshhome/e2e-drag" "$DATA/ftphome/e2e-drag"; do chmod -R u+rwx "$R" 2>/dev/null; rm -rf "$R"; done
+  dfresh; rm -rf "$DD" "$W/want"; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
 #==============================================================================================

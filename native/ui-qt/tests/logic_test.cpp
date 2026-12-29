@@ -15,6 +15,10 @@
 #include "../editorlogic.h"
 #include "../terminallogic.h"
 #include "../sitelogic.h"
+#include "../dragfiles.h"
+#include "../queuerun.h"
+#include <fstream>
+#include <sstream>
 
 using textdiff::Row;
 
@@ -568,6 +572,54 @@ int main()
     // names are compared exactly (a remote file system is case sensitive)
     r = compareDirectories({ F("Readme", 1, 1) }, { F("readme", 1, 1) }, byTime);
     assert(J(r.left) == "Readme," && J(r.right) == "readme,");
+  }
+
+  // dragfiles: files get their place when they are complete, and never replace anything
+  {
+    namespace fs = std::filesystem;
+    using namespace dragfiles;
+    assert(numbered("a.txt", 1, false) == "a.txt" && numbered("a.txt", 2, false) == "a 2.txt" && numbered("a.b", 3, true) == "a.b 3");
+    assert(numbered(".profile", 2, false) == ".profile 2" && numbered("plain", 2, false) == "plain 2");
+    char t[] = "/tmp/fsc-logic-XXXXXX";
+    const std::string base = ::mkdtemp(t);
+    auto write = [](const std::string & p, const char * x) { std::ofstream(p) << x; };
+    auto read = [](const std::string & p) { std::ifstream f(p); std::stringstream s; s << f.rdbuf(); return s.str(); };
+    std::string e;
+    write(base + "/x.txt", "old");
+    std::string st = stagingIn(base, e);
+    struct stat m; assert(!st.empty() && ::stat(st.c_str(), &m) == 0 && (m.st_mode & 077) == 0);
+    assert(arrived(st).empty());
+    write(st + "/x.txt", "new");
+    assert(arrived(st) == st + "/x.txt");
+    assert(place(st + "/x.txt", base, "x.txt", e) == "x 2.txt" && read(base + "/x.txt") == "old" && read(base + "/x 2.txt") == "new");
+    // a link that leads nowhere takes the name as well; so does an empty directory
+    fs::create_symlink("nowhere", base + "/l"); write(st + "/l", "new");
+    assert(place(st + "/l", base, "l", e) == "l 2" && fs::is_symlink(base + "/l"));
+    fs::create_directory(base + "/d"); fs::create_directories(st + "/d/sub");
+    assert(!holdsFiles(st + "/d"));
+    write(st + "/d/sub/f", "f");
+    assert(holdsFiles(st + "/d"));
+    assert(place(st + "/d", base, "d", e) == "d 2" && fs::is_empty(base + "/d") && read(base + "/d 2/sub/f") == "f");
+    write(st + "/y", "y");
+    assert(place(st + "/y", base + "/missing", "y", e).empty() && !e.empty() && read(st + "/y") == "y");
+    discard(st); assert(!present(st)); discard(""); assert(stagingIn(base + "/missing", e).empty());
+    fs::remove_all(base);
+  }
+  // queuerun: the Dock icon and the notification
+  {
+    QueueRun r;
+    assert(r.percent() == 0 && r.unfinished() == 0 && r.summary().empty());
+    r.add(1, true); r.add(2, true); r.add(-1, false);
+    r.progress(1, 50); r.progress(2, 400); r.progress(9, 10); r.state(9, QueueRun::Done);
+    assert(r.unfinished() == 3 && r.percent() == 50);
+    r.state(1, QueueRun::Done); r.state(-1, QueueRun::Failed); r.state(2, QueueRun::Cancelled);
+    assert(r.unfinished() == 0 && r.percent() == 100 && r.summary() == "1 item transferred.");       // what an editor saves is not counted
+    r.state(2, QueueRun::Failed);
+    assert(r.summary() == "1 item transferred, 1 failed.");
+    r.state(1, QueueRun::Failed);
+    assert(r.summary() == "0 items transferred, 2 failed.");
+    r.state(1, QueueRun::Cancelled); r.state(2, QueueRun::Cancelled);
+    assert(r.summary().empty());
   }
 
   std::printf("ui logic: all assertions passed\n");

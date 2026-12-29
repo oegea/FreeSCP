@@ -2794,6 +2794,29 @@ SessionQueue * QueueOf(int id, TQueueItemProxy ** proxy)
   return nullptr;
 }
 
+// The queue of a session that takes new transfers, made when it is first needed
+SessionQueue * AcceptingQueue(Sess & s)
+{
+  for (auto & x : g_queues) if (x->session == s.id && x->accepts) return x.get();
+  std::unique_ptr<SessionQueue> fresh(new SessionQueue());
+  fresh->session = s.id; fresh->params = s.params;
+  fresh->queue.reset(new TTerminalQueue(s.term.get(), Configuration));
+  fresh->queue->TransfersLimit = g_queueLimit;
+  fresh->queue->KeepDoneItemsFor = -1;                // until we have seen how they ended (RefreshQueue)
+  HookQueue(fresh.get());
+  g_queues.push_back(std::move(fresh));
+  return g_queues.back().get();
+}
+
+// Remote files that are being dragged out, as they were listed when the drag began (engine::dragPrepare)
+struct DragFiles
+{
+  int session = 0;
+  std::map<std::string, std::unique_ptr<TRemoteFile>> files;
+};
+std::map<int, DragFiles> g_drags;
+int g_nextDrag = 1;
+
 // The session has a new connection: its queue keeps the former one until its transfers have ended
 void RetireQueue(int session, std::unique_ptr<Sess> & old)
 {
@@ -2842,19 +2865,7 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
   try
   {
     const int session = AS().id;
-    SessionQueue * q = nullptr;
-    for (auto & x : g_queues) if (x->session == session && x->accepts) q = x.get();
-    if (q == nullptr)
-    {
-      std::unique_ptr<SessionQueue> fresh(new SessionQueue());
-      fresh->session = session; fresh->params = g_lastParams;
-      fresh->queue.reset(new TTerminalQueue(g_terminal.get(), Configuration));
-      fresh->queue->TransfersLimit = g_queueLimit;
-      fresh->queue->KeepDoneItemsFor = -1;                // until we have seen how they ended (RefreshQueue)
-      HookQueue(fresh.get());
-      q = fresh.get();
-      g_queues.push_back(std::move(fresh));
-    }
+    SessionQueue * q = AcceptingQueue(AS());
     TCopyParamType cp; FillCopyParam(cp);
     const int params = cpNoConfirmation | FLAGMASK(move, cpDelete);
     std::unordered_map<std::string, TRemoteFile *> listing;
@@ -2901,7 +2912,8 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
   return ids;
 }
 
-std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> & sources, const std::string & targetDir)
+// `session`, `dir`: where the remote files are
+static std::vector<size_t> ConflictsOf(const Sess & session, const std::string & dir, bool upload, const std::vector<std::string> & sources, const std::string & targetDir)
 {
   auto server = [](const ConnectOptions & o) { return o.user + "@" + o.host + ":" + std::to_string(o.port) + ":" + std::to_string((int)o.protocol); };
   auto join = [](std::string dir, const std::string & path) {
@@ -2925,8 +2937,7 @@ std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> &
     }
   std::vector<size_t> r;
   if (busy.empty()) return r;
-  const std::string here = server(AS().params.o) + ":";
-  std::string dir; if (!upload && g_terminal) dir = ToU8(UnixExcludeTrailingBackslash(g_terminal->CurrentDirectory));
+  const std::string here = server(session.params.o) + ":";
   for (size_t i = 0; i < sources.size(); i++)
   {
     const std::string to = upload ? here + join(targetDir, sources[i]) : local(join(targetDir, sources[i]));
@@ -2934,6 +2945,73 @@ std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> &
     for (const std::string & b : busy) if (overlap(to, b) || overlap(from, b)) { r.push_back(i); break; }
   }
   return r;
+}
+
+std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> & sources, const std::string & targetDir)
+{
+  std::string dir; if (!upload && g_terminal) dir = ToU8(UnixExcludeTrailingBackslash(g_terminal->CurrentDirectory));
+  return ConflictsOf(AS(), dir, upload, sources, targetDir);
+}
+
+//--- dragging out of the application ---
+int dragPrepare(const std::vector<std::string> & names)
+{
+  ENGINE_LOCK;
+  if (!remoteConnected() || g_terminal->Files == nullptr) return 0;
+  try
+  {
+    DragFiles d; d.session = AS().id;
+    for (const std::string & name : names)
+    {
+      TRemoteFile * f = FindInListing(FromU8(name));
+      if (f == nullptr) return 0;
+      d.files[name].reset(f->Duplicate(true));          // standalone: with its full path, the listing may go
+    }
+    const int id = g_nextDrag++;
+    g_drags[id] = std::move(d);
+    return id;
+  }
+  catch (...) { return 0; }
+}
+void dragRelease(int drag) { ENGINE_LOCK; g_drags.erase(drag); }
+
+int dragDownload(int drag, const std::string & name, const std::string & targetDir, std::string * error)
+{
+  ENGINE_LOCK;
+  auto fail = [&](const std::string & m) { if (error) *error = m; return 0; };
+  auto d = g_drags.find(drag);
+  if (d == g_drags.end()) return fail("The files are no longer known.");
+  Sess * s = nullptr;
+  for (auto & x : g_sess) if (x->id == d->second.session) s = x.get();
+  if (s == nullptr || !s->term || !s->params.valid) return fail("The session has been closed.");
+  auto f = d->second.files.find(name);
+  if (f == d->second.files.end()) return fail("The files are no longer known.");
+  TDownloadQueueItem * item = nullptr;
+  try
+  {
+    f->second->Terminal = s->term.get();                // it may have reconnected since
+    const UnicodeString full = UnixExcludeTrailingBackslash(f->second->FullFileName);
+    if (!ConflictsOf(*s, ToU8(UnixExcludeTrailingBackslash(UnixExtractFilePath(full))), false, { name }, targetDir).empty())
+      return fail("An unfinished transfer is using the same file or folder.");
+    SessionQueue * q = AcceptingQueue(*s);
+    TCopyParamType cp; FillCopyParam(cp);
+    std::unique_ptr<TStrings> files(new TStringList());
+    files->AddObject(full, f->second.get());            // (the item makes its own copy)
+    item = new TDownloadQueueItem(s->term.get(), files.get(), IncludeTrailingBackslash(FromU8(targetDir)), &cp, cpNoConfirmation, false);
+    std::unique_ptr<QueueEntry> e(new QueueEntry());
+    const int id = g_nextQueueId++;
+    e->item.id = id; e->item.session = s->id; e->item.source = ToU8(full); e->item.target = targetDir;
+    LogLine("queue: dragged out " + e->item.source + " -> " + targetDir);
+    RefreshQueue(q);                                    // as in queueAdd
+    q->queue->Enabled = false;
+    q->queue->AddItem(item); item = nullptr;
+    g_queueIndex[id] = e.get(); g_queueEntries.push_back(std::move(e));
+    RefreshQueue(q, { id });
+    q->queue->Enabled = g_queueEnabled;
+    return id;
+  }
+  catch (Exception & E) { delete item; return fail(ExceptionToU8(E)); }
+  catch (...) { delete item; return fail("unknown error"); }
 }
 
 std::vector<QueueItem> queueItems()

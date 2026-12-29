@@ -46,8 +46,9 @@ Site Settings, Preferences, main toolbar, queue and panels compared with WinSCP'
 brought in line (see ../history/status-log-2026.md).
 
 ## High value, next
-- 🟡 **Drag OUT of folders** — drag-out works for files; remote *directories* aren't exported yet
-  (needs recursive temp download or macOS file promises).
+- 🟡 **Drag OUT** — files and folders. macOS: file promises, downloaded by the queue after the drop. Linux: local copies made when the
+  drag begins; what is not ready within a second has to be dragged again. Not there: a drop that tells its directory on Linux (XDS on X11,
+  Ark's D-Bus interface in KDE), moving instead of copying, the overwrite question (a new name is used).
 - ⬜ **Synchronize two local directories** (new in WinSCP 6.6; engine side merged, needs a native
   replacement for the Windows shell copy/delete + UI).
 - 🟡 **Keep remote directory up to date**: done (delete files, subdirectories, synchronize on start).
@@ -71,7 +72,7 @@ brought in line (see ../history/status-log-2026.md).
   directory", synchronized browsing per site, directory cache and symbolic link options; keyboard-interactive options, certificate, agent
   forwarding, GSSAPI; proxy: Telnet / local command, localhost, DNS at the proxy; local tunnel port.
 - ⬜ **Preferences**: search box; interface, window, languages, file colors, internal editor, drag & drop, network, logging, integration,
-  storage; more confirmations, notifications, double-click operation, panel font, size format, queue options.
+  storage; more confirmations, "beep when work finishes", double-click operation, panel font, size format, queue options.
 - ⬜ **Transfer settings**: presets, BOM / EOF marks, ignore permission errors, calculate total size, empty directories.
 - ⬜ **Synchronize**: selected files only, move detection, commands and size calculation in the checklist.
 - ⬜ **Open directory**: bookmarks per site and shared ones, location profiles. **Properties**: checksum tab, Calculate.
@@ -82,7 +83,7 @@ brought in line (see ../history/status-log-2026.md).
 - 🟡 Resume: automatic via `.filepart` (verified on SFTP); no explicit "Resume / Append" choice in the overwrite prompt; FTP REST untested.
 - 🟡 Speed limit: global setting done; no per-queue-item change while running.
 - ✅ Queue (2026-12-28): WinSCP's own, in the background; suspend / resume, order, cancel, execute now per file.
-  Not there: speed limit per item, "once empty" actions, a completion notification (nor kept across a restart, as in WinSCP).
+  Progress on the Dock icon / launcher and a notification when it is empty (2026-12-29). Not there: speed limit per item, "once empty" actions (nor kept across a restart, as in WinSCP).
 - ⬜ Remote↔remote (site-to-site) transfer.
 
 ## Navigation / panels

@@ -10,6 +10,17 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - **Linux: saved passwords are kept in the desktop's keyring** (GNOME Keyring, KWallet, KeePassXC), as in the Keychain on macOS. Those stored
   so far are moved there at start. Without a keyring everything stays as it was; *Preferences > Security* says how passwords are stored
   and can turn it off.
+- **Remote files and folders can be dragged to Finder** (and other macOS applications that accept promised files): nothing is downloaded
+  before they are dropped, they go through the transfer queue, and they appear when they are complete. What is already there is never
+  replaced; the new one is called "name 2".
+- On Linux, folders can be dragged to a file manager, too. What takes longer than a moment to download is dragged a second time, when it is
+  ready (the status bar says so).
+- While transfers run, the Dock icon (macOS) or the launcher (Linux desktops that support it) shows their progress and how many are left.
+- A notification when the transfer queue is empty and another application is in front (Preferences > Environment turns it off).
+
+### Changed
+- Dragging a large remote file to the other panel no longer waits until it has been downloaded once for nothing.
+- Local folders can be dragged to other applications, not only files.
 
 ### Fixed
 - A site whose second password the Keychain refused was not saved, but its first password had been changed already.

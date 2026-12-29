@@ -9,7 +9,7 @@ SUDO=(); [ "$(id -u)" = 0 ] || SUDO=(sudo)
 root() { ${SUDO[@]+"${SUDO[@]}"} "$@"; }
 PACKAGES=(clang lld cmake ninja-build python3 qt6-base-dev libqt6svg6-dev qt6-qpa-plugins libssl-dev
   nasm autoconf automake libtool pkg-config zlib1g-dev libgl1-mesa-dev
-  openssh-server xvfb file desktop-file-utils libxkbcommon-x11-0 libxcb-cursor0
+  openssh-server xvfb dbus file desktop-file-utils libxkbcommon-x11-0 libxcb-cursor0
   libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 "$@")
 missing() { for p in "${PACKAGES[@]}"; do dpkg-query -W -f '${Status}' "$p" 2>/dev/null | grep -q '^install ok installed' || echo "$p"; done; }
 OPTIONS=(-y --no-install-recommends -o Acquire::Retries=5 -o Acquire::http::Timeout=20)
