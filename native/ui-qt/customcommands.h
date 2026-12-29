@@ -28,6 +28,7 @@ struct Command
   bool copyResults = false;
   bool remoteFiles = false;    // local only: hand over the remote paths instead of downloading the files
   QString shortcut;            // QKeySequence::PortableText
+  bool adHoc = false;          // typed for once (Enter...): it has no name of its own
 };
 typedef std::vector<Command> List;
 

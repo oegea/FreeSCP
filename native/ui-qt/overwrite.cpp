@@ -38,7 +38,7 @@ QString askNewName(QWidget * parent, const QString & name, const std::function<b
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
     const QString n = edit->text().trimmed();
     if (n.isEmpty() || n.contains('/') || n == "." || n == "..") { appMessage(&d, d.windowTitle(), T("Enter a file name (without \"/\").")); return; }
-    if (n == name || (taken && taken(n))) { appMessage(&d, d.windowTitle(), QString("\"%1\" already exists, or it cannot be found out.").arg(n)); return; }
+    if (n == name || (taken && taken(n))) { appMessage(&d, d.windowTitle(), T("\"%1\" already exists, or it cannot be found out.", n)); return; }
     d.accept();
   });
   edit->setFocus(); edit->selectAll();
@@ -143,13 +143,12 @@ engine::TransferQuestion overwriteQuestion(const ExistingFile & f, bool remote)
 {
   engine::TransferQuestion q;
   q.overwrite = q.neverAsk = true; q.file = s8(f.name); q.upload = remote;
-  if (f.folder) q.mainInstruction = s8(QString("Directory '%1' already exists. Overwrite?").arg(f.name));
+  if (f.folder) q.mainInstruction = s8(T("Directory '%1' already exists. Overwrite?", f.name));
   else
   {
     q.mainInstruction = s8(QString(remote ? T("Overwrite remote file '%1'?") : T("Overwrite local file '%1'?")).arg(f.name));
     const auto line = [](qint64 size, std::int64_t time, bool seconds) { return QString("%L1 bytes, %2").arg(size).arg(formatPanelTime(time, seconds)); };
-    q.message = s8(QString("Destination directory already contains file '%1'.\nChoose, if you want to overwrite the file or skip this transfer and keep existing file.\n \nNew:\t%2\nExisting:\t%3")
-                   .arg(f.name, line(f.newSize, f.newTime, f.newSeconds), line(f.oldSize, f.oldTime, f.oldSeconds)));
+    q.message = s8(T("Destination directory already contains file '%1'.\nChoose, if you want to overwrite the file or skip this transfer and keep existing file.\n \nNew:\t%2\nExisting:\t%3", f.name, line(f.newSize, f.newTime, f.newSeconds), line(f.oldSize, f.oldTime, f.oldSeconds)));
   }
   q.buttons = { { A::Yes, s8(T("Yes")) }, { A::YesToAll, s8(T("Yes to All")) } };
   if (!f.folder) q.buttons.push_back({ A::Newer, s8(T("Newer only")) });

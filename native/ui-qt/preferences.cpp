@@ -342,8 +342,7 @@ bool show(Context & context)
     {
       if (on) appMessage(&d, T("Preferences"), error);
       // a keyring that is gone for good must not keep the user from saving sites without it
-      else if (appMessage(&d, T("Preferences"), error + "\n\nTurn it off all the same? The passwords that are in it stay there; "
-                          "new ones are stored unprotected, as typed.", QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
+      else if (appMessage(&d, T("Preferences"), T("%1\n\nTurn it off all the same? The passwords that are in it stay there; new ones are stored unprotected, as typed.", error), QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
         secrets::setUseKeychain(false, &error, true);
     }
     refreshSec();

@@ -208,7 +208,7 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items)
       for (int k : { 0, (int)i.kind }) { ++n[k]; if (i.checked) { ++c[k]; bytes[k] += size; } }
     }
     for (int k = 0; k <= 6; ++k)
-      texts[k]->setText(n[k] == 0 ? QString("N/A") : QString("%L1 of %L2").arg(c[k]).arg(n[k]) + (bytes[k] > 0 ? " (" + u8(engine::formatSize(bytes[k])) + ")" : QString()));
+      texts[k]->setText(n[k] == 0 ? T("N/A") : bytes[k] > 0 ? T("%L1 of %L2 (%3)", c[k], n[k], u8(engine::formatSize(bytes[k]))) : T("%L1 of %L2", c[k], n[k]));
     ok->setEnabled(c[0] > 0);
     bAll->setEnabled(c[0] < n[0]); bNone->setEnabled(c[0] > 0);
     bool anyOn = false, anyOff = false; const auto sel = list->selectedItems();

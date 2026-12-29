@@ -48,8 +48,8 @@ QString keychainService(const QString & key)
   QString service = "FreeSCP";
   if (key == "proxyPass") service += " proxy";
   else if (key == "tunnelPass") service += " tunnel";
-  else if (key == "s3Token") service += T(" session token");
-  else if (key == "encryptKey") service += T(" encryption key");
+  else if (key == "s3Token") service += " session token";
+  else if (key == "encryptKey") service += " encryption key";
   const QString org = QCoreApplication::organizationName();
   if (org != "WinSCP-native-port") service += " [" + org + "]";
   return service;
@@ -60,9 +60,10 @@ keychain::Item keychainItem(const QString & site, const QString & key, const QSt
   keychain::Item item;
   item.service = keychainService(key);
   item.account = site;
-  const QString what = (key == "proxyPass") ? " - proxy" : (key == "tunnelPass") ? T(" - SSH tunnel") : (key == "s3Token") ? T(" - session token") : (key == "encryptKey") ? T(" - encryption key") : "";
+  const QString what = (key == "proxyPass") ? " - proxy" : (key == "tunnelPass") ? " - SSH tunnel" : (key == "s3Token") ? " - session token" : (key == "encryptKey") ? " - encryption key" : "";
+  // English in every language: they name an item that is there already
   item.label = "FreeSCP: " + QString(site).replace("%2F", "/") + what + (who.isEmpty() ? QString() : " (" + who + ")");
-  item.description = T("FreeSCP saved site password");
+  item.description = "FreeSCP saved site password";
   return item;
 }
 
@@ -74,11 +75,12 @@ bool keychainWrite(const keychain::Item & item, const QString & plain, QString *
   return true;
 }
 
+QString capital(QString text) { if (!text.isEmpty()) text[0] = text[0].toUpper(); return text; }
 // For a sentence of its own: "The keyring is locked."
-QString sentence(QString text)
+QString sentence(const QString & said)
 {
+  const QString text = capital(said);
   if (text.isEmpty()) return text;
-  text[0] = text[0].toUpper();
   return text.endsWith('.') ? text : text + ".";
 }
 
@@ -98,9 +100,8 @@ void keychainRefused(const QString & error, QWidget * parent)
   gKeychainLost = true;
   fprintf(stderr, "[keychain] %s\n", error.toUtf8().constData());
   if (!gKeychainWarned && !uiScripted())
-    appMessage(parent, T("Saved passwords"), "The saved password could not be read from "
-               + (keychain::configured() ? keychain::describe() : T("the keychain"))
-               + ". Type the password when you connect.\n\n" + sentence(error));
+    appMessage(parent, T("Saved passwords"), T("The saved password could not be read from %1. Type the password when you connect.\n\n%2",
+                                                keychain::configured() ? keychain::describe() : T("the keychain"), sentence(error)));
   gKeychainWarned = true;
 }
 
@@ -113,8 +114,7 @@ void removeItem(const keychain::Item & item, QWidget * parent)
   gKeychainRefusedWrite = true;
   fprintf(stderr, "[keychain] the item \"%s\" was not deleted: %s\n", item.label.toUtf8().constData(), error.toUtf8().constData());
   if (!gLeftWarned && !uiScripted())
-    appMessage(parent, T("Saved passwords"), "A password that is not needed any more could not be deleted from " + keychain::describe()
-               + ". You can delete it there (\"" + item.label + "\").\n\n" + sentence(error));
+    appMessage(parent, T("Saved passwords"), T("A password that is not needed any more could not be deleted from %1. You can delete it there (\"%2\").\n\n%3", keychain::describe(), item.label, sentence(error)));
   gLeftWarned = true;
 }
 
@@ -161,7 +161,7 @@ bool recodeAll(Form to, const QString & newMaster, bool haveOld, const QString &
         std::string plain;
         if (!haveOld || !engine::unprotectSecret(s8(stored.mid(4)), s8(oldMaster), plain))
         {
-          if (error) *error = QString("The password stored for the site \"%1\" cannot be decrypted with the current master password. Nothing was changed.").arg(QString(site).replace("%2F", "/"));
+          if (error) *error = T("The password stored for the site \"%1\" cannot be decrypted with the current master password. Nothing was changed.", QString(site).replace("%2F", "/"));
           return false;
         }
         c.plain = u8(plain);
@@ -172,7 +172,7 @@ bool recodeAll(Form to, const QString & newMaster, bool haveOld, const QString &
         const keychain::Result r = keychain::read(keychainItem(site, key, c.who), secret, &err);
         if (r == keychain::Result::Failed)
         {
-          if (error) *error = QString("The password of the site \"%1\" cannot be read from %2: %3. Nothing was changed.").arg(QString(site).replace("%2F", "/"), keychain::describe(), err);
+          if (error) *error = T("The password of the site \"%1\" cannot be read from %2: %3. Nothing was changed.", QString(site).replace("%2F", "/"), keychain::describe(), err);
           return false;
         }
         // An item that is gone: no password, as it already was. The marker stays: it may be in another
@@ -207,7 +207,7 @@ bool recodeAll(Form to, const QString & newMaster, bool haveOld, const QString &
       if (!stored)
       {
         for (const keychain::Item & w : written) keychain::remove(w, nullptr);
-        if (error) *error = QString("The password of the site \"%1\" cannot be stored in %2: %3. Nothing was changed.").arg(QString(c.site).replace("%2F", "/"), keychain::describe(), err);
+        if (error) *error = T("The password of the site \"%1\" cannot be stored in %2: %3. Nothing was changed.", QString(c.site).replace("%2F", "/"), keychain::describe(), err);
         return false;
       }
       value = kKeychainMarker;
@@ -222,7 +222,7 @@ bool recodeAll(Form to, const QString & newMaster, bool haveOld, const QString &
   s.sync();
   if (s.status() != QSettings::NoError)      // the keychain may hold the only copy
   {
-    if (error) *error = "The settings could not be written. Nothing was deleted from " + (keychain::configured() ? keychain::describe() : T("the keychain")) + ".";
+    if (error) *error = T("The settings could not be written. Nothing was deleted from %1.", keychain::configured() ? keychain::describe() : T("the keychain"));
     return false;
   }
   if (to != Form::Keychain)
@@ -272,17 +272,17 @@ QString stateText()
   if (keychainWanted())
   {
     if (!keychain::available(&why))
-      return "The saved passwords are kept in " + keychain::describe() + ", which cannot be used now. " + sentence(why);
+      return T("The saved passwords are kept in %1, which cannot be used now. %2", keychain::describe(), sentence(why));
 #ifdef Q_OS_MACOS
-    return "The saved passwords are kept in " + keychain::describe() + ", one item per site (see Keychain Access).";
+    return T("The saved passwords are kept in %1, one item per site (see Keychain Access).", keychain::describe());
 #else
-    return "The saved passwords are kept in " + keychain::describe() + ", one item per site."
-           + (anyStoredAs(Form::Plain) ? T(" Some are still stored unprotected, as typed: they are moved when FreeSCP starts and the keyring is unlocked.") : "");
+    return T("The saved passwords are kept in %1, one item per site.", keychain::describe())
+           + (anyStoredAs(Form::Plain) ? " " + T("Some are still stored unprotected, as typed: they are moved when FreeSCP starts and the keyring is unlocked.") : "");
 #endif
   }
   const QString plain = T("No master password is set: the saved passwords are stored unprotected, as typed.");
   if (keychain::configured() && !keychain::available(&why))
-    return plain + " " + keychain::describe().replace(0, 1, "T") + " cannot be used. " + sentence(why);
+    return plain + " " + capital(T("%1 cannot be used.", keychain::describe())) + " " + sentence(why);
   return plain;
 }
 
@@ -303,8 +303,7 @@ void startup(QWidget * parent)
   {
     fprintf(stderr, "[keychain] the saved passwords stay as they were: %s\n", error.toUtf8().constData());
     if (!uiScripted())
-      appMessage(parent, T("Saved passwords"), "The passwords of the saved sites could not be moved to " + keychain::describe()
-                 + ", they are stored as before.\n\n" + error);
+      appMessage(parent, T("Saved passwords"), T("The passwords of the saved sites could not be moved to %1, they are stored as before.\n\n%2", keychain::describe(), error));
     keychain::retry();
   }
 }
@@ -366,9 +365,7 @@ QString toStored(const QString & site, const QString & key, const QString & plai
     // never as plain text because the keychain refused: the site is not saved
     fprintf(stderr, "[keychain] %s\n", error.toUtf8().constData());
     if (!uiScripted())
-      appMessage(parent, T("Saved passwords"), "The password could not be stored in " + keychain::describe()
-                 + ", so the site was not saved.\n\n" + sentence(error)
-                 + "\n\nTo store passwords without it, turn it off in Preferences > Security.");
+      appMessage(parent, T("Saved passwords"), T("The password could not be stored in %1, so the site was not saved.\n\n%2\n\nTo store passwords without it, turn it off in Preferences > Security.", keychain::describe(), sentence(error)));
     if (ok) *ok = false;
     return QString();
   }
@@ -458,7 +455,7 @@ bool setUseKeychain(bool on, QString * error, bool leaveThem)
   QString why;
   if (!keychain::configured() || (on && !keychain::available(&why)))
   {
-    if (error) *error = "No keychain is available." + (why.isEmpty() ? QString() : " " + sentence(why));
+    if (error) *error = T("No keychain is available.") + (why.isEmpty() ? QString() : " " + sentence(why));
     return false;
   }
   if (!masterEnabled() && !(leaveThem && !on) && !recodeAll(on ? Form::Keychain : Form::Plain, QString(), false, QString(), false, error)) return false;
@@ -473,7 +470,7 @@ bool showMasterPasswordDialog(QWidget * parent)
   d.setWindowTitle(had ? T("Change master password") : T("Set master password"));
   auto * lay = new QVBoxLayout(&d);
   auto * intro = new QLabel(had
-    ? (keychainWanted() ? "Enter the current master password, and a new one - or tick \"Remove\" to keep the passwords in " + keychain::describe() + " again."
+    ? (keychainWanted() ? T("Enter the current master password, and a new one - or tick \"Remove\" to keep the passwords in %1 again.", keychain::describe())
                         : T("Enter the current master password, and a new one - or tick \"Remove\" to store the passwords unprotected again."))
     : T("The passwords of your saved sites (also tunnel and proxy passwords) will be stored encrypted with AES-256, "
       "with a key made from this master password. You are asked for it once each time FreeSCP starts and a saved "

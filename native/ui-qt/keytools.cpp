@@ -36,7 +36,7 @@ engine::PublicKeyLine publicKeyOf(QWidget * parent, const QString & title, const
   {
     QString pass; bool given = true;
     if (uiScripted()) { pass = qEnvironmentVariable("WINSCP_KEY_PASSPHRASE"); given = attempt == 0 && !pass.isEmpty(); }
-    else pass = QInputDialog::getText(parent, title, (attempt == 0 ? QString() : T("Wrong passphrase.\n\n")) + QString("Passphrase for key \"%1\":").arg(QFileInfo(keyFile).fileName()),
+    else pass = QInputDialog::getText(parent, title, (attempt == 0 ? QString() : T("Wrong passphrase.") + "\n\n") + T("Passphrase for key \"%1\":", QFileInfo(keyFile).fileName()),
                                       QLineEdit::Password, QString(), &given);
     if (!given) return k;
     k = engine::publicKeyLine(s8(keyFile), s8(pass));
@@ -89,13 +89,13 @@ QString generateKeyPair(QWidget * parent)
     auto refuse = [&](const QString & text, QWidget * w) { appMessage(&d, title, text); w->setFocus(); };
     QString f = file->text().trimmed(); if (f.startsWith("~/")) f = QDir::homePath() + f.mid(1);
     if (!f.startsWith('/')) { refuse(T("Enter the full path of the private key file."), file); return; }
-    for (const QString & x : { f, f + ".pub" }) if (QFileInfo::exists(x) || QFileInfo(x).isSymLink()) { refuse(QString("\"%1\" already exists. Choose another name.").arg(x), file); return; }
+    for (const QString & x : { f, f + ".pub" }) if (QFileInfo::exists(x) || QFileInfo(x).isSymLink()) { refuse(T("\"%1\" already exists. Choose another name.", x), file); return; }
     if (pass->text() != again->text()) { refuse(T("The two passphrases are not the same."), again); return; }
     if (!pass->text().isEmpty() && pass->text().size() < 5) { refuse(T("The passphrase needs at least five characters."), pass); return; }
     const QString dir = QFileInfo(f).path();
     if (!QFileInfo(dir).isDir())
     {
-      if (dir != QDir::homePath() + "/.ssh" || !QDir().mkdir(dir)) { refuse(QString("The directory \"%1\" does not exist.").arg(dir), file); return; }
+      if (dir != QDir::homePath() + "/.ssh" || !QDir().mkdir(dir)) { refuse(T("The directory \"%1\" does not exist.", dir), file); return; }
       QFile::setPermissions(dir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     }
     const Kind & k = kinds[type->currentIndex()];
@@ -112,7 +112,7 @@ QString generateKeyPair(QWidget * parent)
     if (!ended) { p.kill(); p.waitForFinished(2000); }
     QApplication::restoreOverrideCursor();
     if (!ended || p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0 || !QFileInfo::exists(f) || !QFileInfo::exists(f + ".pub"))
-    { refuse("The key pair could not be made.\n\n" + QString::fromUtf8(p.readAll()).trimmed(), file); return; }
+    { refuse(T("The key pair could not be made.\n\n%1", QString::fromUtf8(p.readAll()).trimmed()), file); return; }
     made = f; d.accept();
   });
   if (execDialog(d, "generatekey") != QDialog::Accepted) return QString();
@@ -174,8 +174,7 @@ bool installPublicKey(QWidget * parent, const engine::ConnectOptions * site, QSt
     own.open = true;
   }
   if (!engine::sshIsOpenSsh()
-      && appMessage(parent, title, "Install public key to non-OpenSSH server?\n\nInstalling public key is supported for OpenSSH server only (authorized_keys file).\n\nYour server is "
-                    + u8(engine::sshImplementation()) + ".", QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return false;
+      && appMessage(parent, title, T("Install public key to non-OpenSSH server?\n\nInstalling public key is supported for OpenSSH server only (authorized_keys file).\n\nYour server is %1.", u8(engine::sshImplementation())), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return false;
   std::string message, error;
   QApplication::setOverrideCursor(Qt::WaitCursor);
   const bool ok = engine::installPublicKey(k.line, &message, &error);

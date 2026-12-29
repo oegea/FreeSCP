@@ -32,7 +32,7 @@ QString statusText(OSStatus status)
   // what the user did, not the Security framework's "The user name or passphrase you entered is not
   // correct" for an access that was denied
   if (status == errSecAuthFailed || status == errSecInteractionNotAllowed || status == errSecUserCanceled)
-    return QString("access to the keychain item was not allowed (%1)").arg(status);
+    return T("access to the keychain item was not allowed (%1)", status);
   QString text;
   if (CFStringRef msg = SecCopyErrorMessageString(status, nullptr))
   {
@@ -40,7 +40,7 @@ QString statusText(OSStatus status)
     if (CFStringGetCString(msg, buf, sizeof(buf), kCFStringEncodingUTF8)) text = QString::fromUtf8(buf);
     CFRelease(msg);
   }
-  return text.isEmpty() ? QString("error %1").arg(status) : QString("%1 (%2)").arg(text).arg(status);
+  return text.isEmpty() ? T("error %1", status) : QString("%1 (%2)").arg(text).arg(status);
 }
 
 CFStringRef cfString(const QString & s)
@@ -135,7 +135,7 @@ QString describe()
   switch (backend(&file))
   {
     case Backend::Default: return T("the macOS Keychain");
-    case Backend::File: return "the keychain " + file;
+    case Backend::File: return T("the keychain %1", file);
     default: return QString();
   }
 }

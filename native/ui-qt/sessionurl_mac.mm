@@ -16,6 +16,6 @@ bool macMakeDefaultUrlHandler(const QStringList & schemes, QString * error)
   for (const QString & s : schemes)
     if (LSSetDefaultHandlerForURLScheme((__bridge CFStringRef)s.toNSString(), (__bridge CFStringRef)bundle) != noErr) failed << s;
 #pragma clang diagnostic pop
-  if (!failed.isEmpty() && error) *error = "macOS did not accept it for: " + failed.join(", ");
+  if (!failed.isEmpty() && error) *error = T("macOS did not accept it for: %1", failed.join(", "));
   return failed.isEmpty();
 }

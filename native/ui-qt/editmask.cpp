@@ -22,7 +22,7 @@ bool showEditMaskDialog(QWidget * parent, QString & mask)
 {
   engine::FileMaskParts parts;
   std::string err;
-  if (!engine::splitFileMask(s8(mask), parts, &err)) { appMessage(parent, T("Edit file mask"), "The file mask is not valid:\n" + u8(err)); return false; }
+  if (!engine::splitFileMask(s8(mask), parts, &err)) { appMessage(parent, T("Edit file mask"), T("The file mask is not valid:\n%1", u8(err))); return false; }
 
   QDialog d(parent); d.setWindowTitle(T("Edit file mask")); d.resize(560, 520);
   auto * lay = new QVBoxLayout(&d);
@@ -75,7 +75,7 @@ bool showEditMaskDialog(QWidget * parent, QString & mask)
   QObject::connect(clear, &QPushButton::clicked, &d, [&] { kept.clear(); for (QPlainTextEdit * e : { inFiles, outFiles, inDirs, outDirs }) e->clear(); });
   read();
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-  QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] { if (valid) d.accept(); else appMessage(&d, T("Edit file mask"), "The file mask is not valid:\n" + shown->text()); });
+  QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] { if (valid) d.accept(); else appMessage(&d, T("Edit file mask"), T("The file mask is not valid:\n%1", shown->text())); });
   if (execDialog(d, "editmask") != QDialog::Accepted) return false;
   mask = result;
   return true;

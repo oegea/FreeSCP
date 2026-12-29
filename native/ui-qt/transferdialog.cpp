@@ -38,9 +38,9 @@ bool validateTransferSettings(const Settings & x, QString * error)
 {
   std::string why;
   if (!x.textMask.empty() && !engine::validateFileMask(x.textMask, &why))
-  { if (error) *error = "The text file mask is not valid.\n" + u8(why); return false; }
+  { if (error) *error = T("The text file mask is not valid.\n%1", u8(why)); return false; }
   if (!x.fileMask.empty() && !engine::validateFileMask(x.fileMask, &why))
-  { if (error) *error = "The file mask is not valid.\n" + u8(why); return false; }
+  { if (error) *error = T("The file mask is not valid.\n%1", u8(why)); return false; }
   if (x.setRights && !QRegularExpression("^[0-7]{3,4}$").match(u8(x.rightsOctal)).hasMatch())
   { if (error) *error = T("Permissions must be 3 or 4 octal digits, for example 644."); return false; }
   if (x.resumeThresholdKB < 0) { if (error) *error = T("The resume threshold cannot be negative."); return false; }
@@ -239,7 +239,7 @@ bool readSettings(Reader & r, Settings & x, QString * why)
   r.boolean("addXToDirs", x.addXToDirs); r.boolean("preserveTimeDirs", x.preserveTimeDirs); r.boolean("ignorePermErrors", x.ignorePermErrors);
   r.boolean("preserveReadOnly", x.preserveReadOnly); r.boolean("calculateSize", x.calculateSize); r.boolean("removeBomEof", x.removeBomEof);
   r.boolean("excludeEmptyDirs", x.excludeEmptyDirs); r.boolean("encryptNewFiles", x.encryptNewFiles);
-  if (!r.bad.isEmpty()) { *why = "The value of \"" + r.bad.first() + "\" is not known."; return false; }
+  if (!r.bad.isEmpty()) { *why = T("The value of \"%1\" is not known.", r.bad.first()); return false; }
   return validateTransferSettings(x, why);
 }
 void writeSettings(QSettings & s, const Settings & x)
@@ -356,7 +356,7 @@ Store load(QStringList * problems)
   QSettings s;
   if (gFileDamaged || s.status() == QSettings::FormatError)
   {
-    problems->append(QString("The settings file \"%1\" is damaged. Saved sites and other settings may be missing. The default transfer settings and the predefined presets are used.\nThe damaged file is kept as \"%1.damaged\".").arg(s.fileName()));
+    problems->append(T("The settings file \"%1\" is damaged. Saved sites and other settings may be missing. The default transfer settings and the predefined presets are used.\nThe damaged file is kept as \"%1.damaged\".", s.fileName()));
     gDefaultsUnreadable = gPresetsUnreadable = true;
     return x;                        // half a set would transfer files in a way nobody has chosen
   }
@@ -369,7 +369,7 @@ Store load(QStringList * problems)
     if (newer || !readSettings(r, x.standard, &why))
     {
       x.standard = Settings(); gDefaultsUnreadable = true;
-      problems->append("The default transfer settings cannot be read. WinSCP's defaults are used instead: binary transfers, no file mask.\n" + why);
+      problems->append(T("The default transfer settings cannot be read. WinSCP's defaults are used instead: binary transfers, no file mask.\n%1", why));
     }
   }
   s.endGroup();
@@ -383,7 +383,7 @@ Store load(QStringList * problems)
   if (stored && (newer || !ok || count < 0 || count > 10000))
   {
     gPresetsUnreadable = true;
-    problems->append(QString("The transfer settings presets cannot be read. The predefined ones are used instead, and no preset is selected automatically.\n")
+    problems->append(T("The transfer settings presets cannot be read. The predefined ones are used instead, and no preset is selected automatically.") + "\n"
                      + (newer ? T("They were saved by a newer version of FreeSCP.") : T("The settings are damaged.")));
   }
   else if (stored)
@@ -405,9 +405,9 @@ Store load(QStringList * problems)
       s.endGroup();
       if (good) { x.list.push_back(p); continue; }
       gPresetsUnreadable = true;
-      problems->append(QString("The transfer settings preset \"%1\" cannot be read and is not available%2.\n%3")
-                       .arg(p.name.empty() ? QString("#%1").arg(i + 1) : plainName(u8(p.name)),
-                            p.hasRule ? T(": it is not selected automatically either") : QString(), why));
+      problems->append(T(p.hasRule ? TN("The transfer settings preset \"%1\" cannot be read and is not available: it is not selected automatically either.\n%2")
+                                   : TN("The transfer settings preset \"%1\" cannot be read and is not available.\n%2"),
+                         p.name.empty() ? QString("#%1").arg(i + 1) : plainName(u8(p.name)), why));
     }
   }
   s.endGroup();
@@ -444,11 +444,11 @@ bool autoSelect(const engine::TransferRule & where, Announcement * message)
   apply();
   if (message != nullptr)
   {
-    message->title = i >= 0 ? QString("Transfer settings preset '%1' was automatically selected.").arg(plainName(gCurrent))
+    message->title = i >= 0 ? T("Transfer settings preset '%1' was automatically selected.", plainName(gCurrent))
                    : gCurrent.isEmpty() ? T("Returned back to default transfer settings.")
-                   : QString("Returned back to transfer settings preset '%1'.").arg(plainName(gCurrent));
+                   : T("Returned back to transfer settings preset '%1'.", plainName(gCurrent));
     message->details = u8(engine::transferInfo(settingsOf(gStore, gCurrent), "\n", engine::transferLimits(engine::TransferSide::Any)));
-    if (i >= 0) message->details += "\n\nAutoselection rule:\n" + u8(engine::transferRuleInfo(gStore.list[(size_t)i].rule, "\n"));
+    if (i >= 0) message->details += "\n\n" + T("Autoselection rule:") + "\n" + u8(engine::transferRuleInfo(gStore.list[(size_t)i].rule, "\n"));
   }
   return true;
 }
@@ -505,7 +505,7 @@ bool presetDialog(QWidget * parent, const Store & s, Mode mode, int index, engin
     if (!engine::validatePresetName(s8(n), &err)) { appMessage(&d, d.windowTitle(), u8(err)); return; }
     const int other = indexOf(s, n);
     if (other >= 0 && !(mode == Mode::Edit && other == index))
-    { name->setFocus(); appMessage(&d, d.windowTitle(), QString("Transfer settings preset with description '%1' already exists.").arg(n)); return; }
+    { name->setFocus(); appMessage(&d, d.windowTitle(), T("Transfer settings preset with description '%1' already exists.", n)); return; }
     if (!validateTransferSettings(frame->get(), &why)) { appMessage(&d, d.windowTitle(), why); return; }
     if (hasRule->isChecked() && !validRule(rule(), &why)) { appMessage(&d, d.windowTitle(), why); return; }
     d.accept();
@@ -542,7 +542,7 @@ QWidget * preferencesPage(QDialog * dialog, std::shared_ptr<Store> s, const engi
     announce->setEnabled(std::any_of(s->list.begin(), s->list.end(), [](const engine::TransferPreset & p) { return p.hasRule; }));
     if (i < 0) { info->clear(); return; }
     QString t = transferSummary(i == 0 ? s->standard : s->list[(size_t)i - 1].settings);
-    if (i > 0 && s->list[(size_t)i - 1].hasRule) t += "\nAutoselection rule: " + u8(engine::transferRuleInfo(s->list[(size_t)i - 1].rule, "; "));
+    if (i > 0 && s->list[(size_t)i - 1].hasRule) t += "\n" + T("Autoselection rule: %1", u8(engine::transferRuleInfo(s->list[(size_t)i - 1].rule, "; ")));
     info->setText(t);
   };
   auto fill = [=](int select) {
@@ -588,7 +588,7 @@ void fillToolbarMenu(QMenu * menu)
   auto * text = new QLabel; text->setWordWrap(true); text->setTextFormat(Qt::PlainText); text->setMargin(6); text->setStyleSheet("color: gray;");
   text->setFixedWidth(350); text->setAlignment(Qt::AlignTop); text->setFixedHeight(text->fontMetrics().height() * 3 + 12);
   auto add = [&](const QString & name) {
-    QAction * a = menu->addAction(name.isEmpty() ? T("&Default") : name); a->setObjectName("preset:" + plainName(name));
+    QAction * a = menu->addAction(name.isEmpty() ? T("&Default") : name); a->setObjectName("preset:" + (name.isEmpty() ? QString("Default") : plainName(name)));
     a->setCheckable(true); a->setChecked(indexOf(gStore, name) == indexOf(gStore, gCurrent));
     QObject::connect(a, &QAction::triggered, menu, [name] { choose(name); });
     QObject::connect(a, &QAction::hovered, text, [text, name, limits] { text->setText(transferSummary(settingsOf(gStore, name), limits)); });
@@ -648,7 +648,7 @@ void TransferChoice::fillMenu()                // CopyParamListPopup, CopyParamL
     const Settings x = presets::settingsOf(presets::store(), name);
     // "Binary" is all defaults, and still means something where there is another mode
     if (!name.isEmpty() && !engine::transferUsable(x, limits) && !(x == presets::settingsOf(presets::Store(), QString()) && (limits & (engine::tlMaskOnly | engine::tlNoMode)) == 0)) return;
-    QAction * a = add(name.isEmpty() ? T("&Default") : name, "preset:" + presets::plainName(name), [this, name] {
+    QAction * a = add(name.isEmpty() ? T("&Default") : name, "preset:" + (name.isEmpty() ? QString("Default") : presets::plainName(name)), [this, name] {
       FPreset = name; FSettings = presets::settingsOf(presets::store(), name); refresh(); });
     a->setCheckable(true); a->setChecked(FPreset == name && x == FSettings); any = any || a->isChecked();
   };

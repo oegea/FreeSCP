@@ -71,7 +71,7 @@ EditorWindow::EditorWindow(QWidget * parent, const QString & title) : QMainWindo
   lay->addWidget(FFindBar);
   setCentralWidget(central);
 
-  auto notFound = [this](const QString & what) { statusBar()->showMessage(QString("\"%1\" was not found").arg(what), 4000); };
+  auto notFound = [this](const QString & what) { statusBar()->showMessage(T("\"%1\" was not found", what), 4000); };
   connect(nextBtn, &QPushButton::clicked, this, [this, notFound] { if (!findNext(FFindEdit->text(), FCase->isChecked())) notFound(FFindEdit->text()); });
   connect(prevBtn, &QPushButton::clicked, this, [this, notFound] { if (!findNext(FFindEdit->text(), FCase->isChecked(), true)) notFound(FFindEdit->text()); });
   connect(FFindEdit, &QLineEdit::returnPressed, this, [this, notFound] { if (!findNext(FFindEdit->text(), FCase->isChecked())) notFound(FFindEdit->text()); });
@@ -128,7 +128,7 @@ EditorWindow::EditorWindow(QWidget * parent, const QString & title) : QMainWindo
     if (ok) goToLine(n);
   });
   tb->addSeparator();
-  auto * enc = new QToolButton; enc->setObjectName("encoding"); enc->setText(T("Encoding   ")); enc->setToolTip(T("Change file encoding"));
+  auto * enc = new QToolButton; enc->setObjectName("encoding"); enc->setText(T("Encoding") + "   "); enc->setToolTip(T("Change file encoding"));
   enc->setToolButtonStyle(Qt::ToolButtonTextOnly);      // (the blanks: room for the arrow) enc->setPopupMode(QToolButton::InstantPopup); enc->setFocusPolicy(Qt::NoFocus);
   FEncodings = new QMenu(enc); enc->setMenu(FEncodings);
   connect(FEncodings, &QMenu::aboutToShow, this, [this] { fillEncodings(); });
@@ -260,8 +260,7 @@ QByteArray EditorWindow::encoded(bool * cancelled)
   if (FKind.mixedEol)
   {
     // the file had several kinds of line ending; the editor works with one
-    const auto r = appMessage(this, T("Save"), QString("This file mixes different line endings. Saving writes %1 on every line.\n\nSave it?")
-                                              .arg(editorlogic::eolName(FKind.eol)), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes);
+    const auto r = appMessage(this, T("Save"), T("This file mixes different line endings. Saving writes %1 on every line.\n\nSave it?", editorlogic::eolName(FKind.eol)), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes);
     if (r != QMessageBox::Yes) { if (cancelled) *cancelled = true; return QByteArray(); }
     FKind.mixedEol = false;
   }
@@ -322,7 +321,7 @@ bool EditorWindow::changeEncoding(Encoding encoding)
   // what is not text in it stays as it is: with replacement characters it would be damaged by the next save
   if (!editorlogic::readAs(FBytes.toStdString(), encoding, k) || !show_(FBytes, k, &why))
   {
-    appMessage(this, T("Error"), QString("Error loading file '%1' using '%2' encoding.").arg(FBase.section("  ", 0, 0), editorlogic::encodingName(encoding)) + (why.isEmpty() ? QString() : "\n\n" + why));
+    appMessage(this, T("Error"), T("Error loading file '%1' using '%2' encoding.", FBase.section("  ", 0, 0), editorlogic::encodingName(encoding)) + (why.isEmpty() ? QString() : "\n\n" + why));
     return false;
   }
   FChosen = true;
@@ -336,7 +335,7 @@ bool EditorWindow::reload()
   if (isModified() && appMessage(this, T("Reload"), T("Discard the changes and read the file again?"),
                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) != QMessageBox::Yes) return false;
   QByteArray bytes; QString error;
-  if (!onReload(bytes, &error)) { appMessage(this, T("Reload"), "The file could not be read again:\n\n" + error); return false; }
+  if (!onReload(bytes, &error)) { appMessage(this, T("Reload"), T("The file could not be read again:\n\n%1", error)); return false; }
   const int line = FEdit->textCursor().blockNumber() + 1;
   QString refusal;
   // in the encoding the user has chosen; without one, or if it is not in that anymore, in what it is now
@@ -418,17 +417,17 @@ void EditorWindow::updateStatus()
   if (c.positionInBlock() < block.size())
   {
     const uint cp = block.at(c.positionInBlock()).unicode();
-    ch = QString("   Character: %1 (0x%2)").arg(cp).arg(QString::number(cp, 16).toUpper().rightJustified(2, QChar('0')));
+    ch = "   " + T("Character: %1 (0x%2)", cp, QString::number(cp, 16).toUpper().rightJustified(2, QChar('0')));
   }
-  FPos->setText(QString("Line: %1/%2   Column: %3%4").arg(c.blockNumber() + 1).arg(FEdit->blockCount()).arg(c.positionInBlock() + 1).arg(ch));
-  FEnc->setText(QString("Encoding: %1   %2%3").arg(editorlogic::encodingName(FKind.encoding), editorlogic::eolName(FKind.eol), FKind.mixedEol ? " (mixed)" : ""));
+  FPos->setText(T("Line: %1/%2", c.blockNumber() + 1, FEdit->blockCount()) + "   " + T("Column: %1", c.positionInBlock() + 1) + ch);
+  FEnc->setText(T("Encoding: %1", editorlogic::encodingName(FKind.encoding)) + "   " + (FKind.mixedEol ? T("%1 (mixed)", editorlogic::eolName(FKind.eol)) : QString(editorlogic::eolName(FKind.eol))));
 }
 
 void EditorWindow::closeEvent(QCloseEvent * e)
 {
   if (isModified())
   {
-    const auto r = appMessage(this, T("Editor"), QString("The file \"%1\" was modified. Save the changes?").arg(FBase.section("  ", 0, 0)),
+    const auto r = appMessage(this, T("Editor"), T("The file \"%1\" was modified. Save the changes?", FBase.section("  ", 0, 0)),
                               QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
     if (r == QMessageBox::Cancel) { e->ignore(); return; }
     if (r == QMessageBox::Save && !save()) { e->ignore(); return; }

@@ -726,7 +726,7 @@ public:
     }
     std::string listError;
     std::vector<engine::DirEntry> entries = FRemote ? engine::listRemoteDir(s8(path), &listError, path != FPath) : engine::listLocalDir(s8(path));
-    if (!FRemote && !QFileInfo(path).isDir()) listError = s8(QString("Directory \"%1\" does not exist or cannot be read.").arg(path));
+    if (!FRemote && !QFileInfo(path).isDir()) listError = s8(T("Directory \"%1\" does not exist or cannot be read.", path));
     if (!listError.empty())
     {
       // WinSCP reports the error and stays where it was; it never shows an unreadable directory as
@@ -774,7 +774,7 @@ public:
     FFilter = mask.trimmed();
     FFilterBtn->setChecked(!FFilter.isEmpty());
     FFilterBtn->setToolTip(FFilter.isEmpty() ? T("Filter: show only the files matching a mask")
-                                             : "Filter: " + FFilter + " (click to show all files)");
+                                             : T("Filter: %1 (click to show all files)", FFilter));
     applyFilters();
     updateStatus();
     if (onStatusChanged) onStatusChanged();
@@ -838,8 +838,8 @@ public:
         {
           case ColName:
             it = new QStandardItem(u8(e.name)); it->setIcon(e.encrypted ? lockedIconFor(e) : iconFor(e));
-            if (e.encrypted) it->setToolTip(u8(e.name) + "\nEncrypted on the server");
-            else if (e.undecryptable) it->setToolTip(u8(e.name) + "\nThis name cannot be decrypted with the encryption key of this session");
+            if (e.encrypted) it->setToolTip(T("%1\nEncrypted on the server", u8(e.name)));
+            else if (e.undecryptable) it->setToolTip(T("%1\nThis name cannot be decrypted with the encryption key of this session", u8(e.name)));
             if (e.isLink && !e.linkTarget.empty()) it->setToolTip(u8(e.name) + " \xE2\x86\x92 " + u8(e.linkTarget));
             break;
           case ColSize:
@@ -944,13 +944,13 @@ public:
     for (const auto & e : FEntries) { if (e.isParent) continue; ++count; total += e.isDir ? FDirSizes.value(u8(e.name), 0) : (qint64)e.size; }
     const QStringList sel = selectedItems();
     for (const QString & n : sel) selBytes += sizeOf(n);
-    return QString("%1 of %2 in %3 of %4").arg(u8(engine::formatSize(selBytes)), u8(engine::formatSize(total))).arg(sel.size()).arg(count);
+    return T("%1 of %2 in %3 of %4", u8(engine::formatSize(selBytes)), u8(engine::formatSize(total)), sel.size(), count);
   }
   QString statusRightText() const
   {
     QStringList parts;
-    if (!FFilter.isEmpty()) parts << QString("%1 filtered (%2)").arg(FFilteredCount).arg(FFilter);
-    if (FHiddenCount > 0) parts << QString("%1 hidden").arg(FHiddenCount);
+    if (!FFilter.isEmpty()) parts << T("%1 filtered (%2)", FFilteredCount, FFilter);
+    if (FHiddenCount > 0) parts << T("%1 hidden", FHiddenCount);
     return parts.join("   ");
   }
   void updateStatus() { FStatus->setText(FSearching ? searchText() : statusText()); FStatusRight->setText(statusRightText()); if (onStatusLine) onStatusLine(); }
@@ -959,7 +959,7 @@ public:
   // Settings "panel/search" (WinSCP's PanelSearch): 0 = beginning of name only, 1 = any part of name, 2 = all columns, 3 = off.
   bool searching() const { return FSearching; }
   QString searchText() const
-  { return "Search: " + (FSearch.isEmpty() ? T("(start typing)") : FSearch) + (FSearchNext && !FSearch.isEmpty() ? T(" (press Tab for next)") : ""); }
+  { return FSearch.isEmpty() ? T("Search: %1", T("(start typing)")) : FSearchNext ? T("Search: %1 (press Tab for next)", FSearch) : T("Search: %1", FSearch); }
   void startSearch() { FView->setFocus(); if (!FSearching) { FSearching = true; FSearchNext = false; updateStatus(); } }
   void endSearch() { if (!FSearching) return; FSearching = FSearchNext = false; FSearch.clear(); updateStatus(); }
   void search(const QString & text, bool skipCurrent, bool backwards)
@@ -1140,7 +1140,7 @@ public:
     QString t = (mt.isValid() && !mt.isDefault()) ? mt.comment() : QString();
     // no description on this system (the comment is then just the MIME name): "TXT File", as Windows
     // shows a type it has no name for
-    if (t.isEmpty() || t.contains('/')) t = (ext == "txt") ? T("Text Document") : ext.toUpper() + " File";
+    if (t.isEmpty() || t.contains('/')) t = (ext == "txt") ? T("Text Document") : T("%1 File", ext.toUpper());
     else t[0] = t[0].toUpper();
     byExt.insert(ext, t);
     return t;

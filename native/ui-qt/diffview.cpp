@@ -143,7 +143,7 @@ private:
 bool readAll(const QString & path, QByteArray & data, QString * error)
 {
   QFile f(path);
-  if (!f.open(QIODevice::ReadOnly)) { if (error) *error = "Cannot read " + path + ": " + f.errorString(); return false; }
+  if (!f.open(QIODevice::ReadOnly)) { if (error) *error = T("Cannot read %1: %2", path, f.errorString()); return false; }
   data = f.readAll();
   return true;
 }
@@ -174,7 +174,7 @@ QString showFileComparison(QWidget * parent, const DiffSide & left, const DiffSi
   QString err;
   if (!li.isFile() || !ri.isFile())
   {
-    QString m = "Cannot compare: " + (li.isFile() ? right.path : left.path) + " is not a file.";
+    QString m = T("Cannot compare: %1 is not a file.", (li.isFile() ? right.path : left.path));
     appMessage(parent, T("Compare Files"), m);
     return m;
   }
@@ -187,7 +187,7 @@ QString showFileComparison(QWidget * parent, const DiffSide & left, const DiffSi
     QFile fa(left.path), fb(right.path);
     bool same = (li.size() == ri.size()) && fa.open(QIODevice::ReadOnly) && fb.open(QIODevice::ReadOnly);
     while (same && !fa.atEnd()) same = (fa.read(1 << 20) == fb.read(1 << 20));
-    QString m = QString(same ? T("The files are identical.") : T("The files are different.")) + " (Too large to show side by side.)";
+    QString m = same ? T("The files are identical. (Too large to show side by side.)") : T("The files are different. (Too large to show side by side.)");
     appMessage(parent, T("Compare Files"), m + "\n\n" + sizes);
     return m;
   }
@@ -250,8 +250,8 @@ QString showFileComparison(QWidget * parent, const DiffSide & left, const DiffSi
     };
     QString eol;
     if (lcrlf != rcrlf)
-      eol = QString(" &nbsp; Line endings differ (%1 vs %2) \xE2\x80\x94 ignored in the comparison.").arg(lcrlf ? "CR/LF" : "LF", rcrlf ? "CR/LF" : "LF");
-    legend->setText(chip(c.changed, "changed") + chip(c.onlyHere, T("only on this side")) + chip(c.missing, T("missing on this side")) + eol);
+      eol = " &nbsp; " + T("Line endings differ (%1 vs %2) \xE2\x80\x94 ignored in the comparison.", lcrlf ? "CR/LF" : "LF", rcrlf ? "CR/LF" : "LF");
+    legend->setText(chip(c.changed, T("changed")) + chip(c.onlyHere, T("only on this side")) + chip(c.missing, T("missing on this side")) + eol);
   }
   lay->addWidget(legend);
 
@@ -293,7 +293,7 @@ QString showFileComparison(QWidget * parent, const DiffSide & left, const DiffSi
     lp->setRows(ltext, lno, llook); rp->setRows(rtext, rno, rlook);
     lp->verticalScrollBar()->setValue(keep);
     summary->setText(blocks == 0 ? T("No differences with these options")
-                                 : QString("%1 difference%2 \xC2\xB7 %3 / %4 lines").arg(blocks).arg(blocks == 1 ? "" : "s").arg(ll.size()).arg(rl.size()));
+                                 : T(blocks == 1 ? TN("%1 difference \xC2\xB7 %2 / %3 lines") : TN("%1 differences \xC2\xB7 %2 / %3 lines"), blocks, ll.size(), rl.size()));
     prevBtn->setEnabled(blocks > 0); nextBtn->setEnabled(blocks > 0);
   };
   auto jump = [&](bool forward) {
@@ -311,8 +311,7 @@ QString showFileComparison(QWidget * parent, const DiffSide & left, const DiffSi
 
   rebuild();
   if (!blockStarts.empty()) { lp->gotoRow(blockStarts.front()); rp->gotoRow(blockStarts.front()); }
-  const QString result = QString("The files are different: %1 difference%2 (%3 / %4 lines).")
-                           .arg(blocks).arg(blocks == 1 ? "" : "s").arg(ll.size()).arg(rl.size());
+  const QString result = T(blocks == 1 ? TN("The files are different: %1 difference (%2 / %3 lines).") : TN("The files are different: %1 differences (%2 / %3 lines)."), blocks, ll.size(), rl.size());
   execDialog(d, "diff");
   return result;
 }

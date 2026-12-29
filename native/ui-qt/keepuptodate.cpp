@@ -127,7 +127,7 @@ public:
     FRemoteRoot = FRemote->text().trimmed();
     while (FRemoteRoot.size() > 1 && FRemoteRoot.endsWith('/')) FRemoteRoot.chop(1);
     if (FRoot.isEmpty() || !QFileInfo(FRoot).isDir())
-    { appMessage(this, windowTitle(), QString("The local directory \"%1\" does not exist.").arg(FLocal->text())); return; }
+    { appMessage(this, windowTitle(), T("The local directory \"%1\" does not exist.", FLocal->text())); return; }
     if (FRemoteRoot.isEmpty()) { appMessage(this, windowTitle(), T("Enter the remote directory.")); return; }
     // the remote directory must exist and be readable before anything is deleted or uploaded on its account
     if (!FCtx.acquire || !FCtx.acquire()) { appMessage(this, windowTitle(), T("Another operation is running. Try again when it has finished.")); return; }
@@ -135,7 +135,7 @@ public:
     for (const engine::DirEntry & e : engine::listRemoteDir(s8(FRemoteRoot), &err))
       if (e.undecryptable && err.empty()) err = s8(T("There are names in it that cannot be decrypted with the encryption key of this session."));
     if (FCtx.release) FCtx.release();
-    if (!err.empty()) { appMessage(this, windowTitle(), QString("The remote directory \"%1\" cannot be opened:\n\n%2").arg(FRemoteRoot, u8(err))); return; }
+    if (!err.empty()) { appMessage(this, windowTitle(), T("The remote directory \"%1\" cannot be opened:\n\n%2", FRemoteRoot, u8(err))); return; }
 
     QSettings s;
     s.setValue("keepuptodate/delete", FDelete->isChecked()); s.setValue("keepuptodate/subdirs", FSubdirs->isChecked());
@@ -146,7 +146,7 @@ public:
     FStop->setEnabled(true);
     int n = 0;
     FSnapshot = takeSnapshot(FRoot, FSubdirs->isChecked(), &n);
-    line(QString("Watching %1 (%2 entries) -> %3").arg(FRoot).arg(n).arg(FRemoteRoot));
+    line(said("Watching %1 (%2 entries) -> %3", FRoot, n, FRemoteRoot));
     setStatus();
     FTimer->start(1000);
     if (FInitial->isChecked()) synchronize(std::vector<std::string>{ std::string() });
@@ -160,7 +160,7 @@ public:
     FWatching = false; FStopping = false;
     for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FSubdirs, FInitial, FStart, FTransfer->box(), FTransfer->buttons()[0], FTransfer->buttons()[1] }) w->setEnabled(true);
     FStop->setEnabled(false);
-    line(T("Stopped."));
+    line(said("Stopped."));
     setStatus();
     if (FCloseWhenStopped) accept();
   }
@@ -182,23 +182,27 @@ protected:
   void reject() override { close(); }      // Escape: stop first
 
 private:
-  void line(const QString & text)
+  // in the window in the user's language, in the log in English
+  struct Line { QString shown, logged; };
+  template <class... A> static Line said(const char * english, const A &... args)
+  { return { translate::format(T(english), { translate::Arg(args)... }), translate::format(QString::fromUtf8(english), { translate::Arg(args)... }) }; }
+  void line(const Line & text)
   {
-    const QString l = QDateTime::currentDateTime().toString("HH:mm:ss") + "  " + text;
+    const QString l = QDateTime::currentDateTime().toString("HH:mm:ss") + "  " + text.shown;
     FLog->addItem(l); FLog->scrollToBottom();
     while (FLog->count() > 2000) delete FLog->takeItem(0);
-    if (FCtx.log) FCtx.log("[keep up to date] " + text);
+    if (FCtx.log) FCtx.log("[keep up to date] " + text.logged);
   }
   void setStatus()
   {
     FStatus->setText(!FWatching ? T("Not watching.")
-                     : QString("Watching for changes\xE2\x80\xA6  %1 change(s) synchronized, %2 error(s).").arg(FDone).arg(FErrors));
+                     : T("Watching for changes\xE2\x80\xA6  %1 change(s) synchronized, %2 error(s).", FDone, FErrors));
   }
 
   void poll()
   {
     if (!FWatching || FBusy) return;
-    if (!QFileInfo(FRoot).isDir()) { line(T("The local directory is gone.")); ++FErrors; stop(); return; }
+    if (!QFileInfo(FRoot).isDir()) { line(said("The local directory is gone.")); ++FErrors; stop(); return; }
     QElapsedTimer t; t.start();
     keeplogic::Snapshot now = takeSnapshot(FRoot, FSubdirs->isChecked(), nullptr);
     FTimer->setInterval(qBound(1000, int(t.elapsed()) * 20, 30000));     // a big tree is scanned less often
@@ -239,14 +243,14 @@ private:
 
   void synchronize(const std::vector<std::string> & roots)
   {
-    if (!FCtx.acquire || !FCtx.acquire()) { line(T("Another operation is running: will retry.")); FRetry = roots; FRetryTimer.start(); return; }
+    if (!FCtx.acquire || !FCtx.acquire()) { line(said("Another operation is running: will retry.")); FRetry = roots; FRetryTimer.start(); return; }
     FBusy = true;
     FStatus->setText(T("Synchronizing\xE2\x80\xA6"));
     const std::string local = s8(FRoot), remote = s8(FRemoteRoot);
     const bool del = FDelete->isChecked(), subdirs = FSubdirs->isChecked();
     // TSynchronizeDialog::GetCopyParams: files that do not keep their time would look changed for ever
     engine::TransferSettings xfer = FTransfer->settings(); xfer.preserveTime = true; xfer.newerOnly = false;
-    struct Result { QStringList lines; int done = 0, errors = 0; std::vector<std::string> failed; };
+    struct Result { QList<Line> lines; int done = 0, errors = 0; std::vector<std::string> failed; };
     auto result = std::make_shared<Result>();
     std::thread([this, roots, local, remote, del, subdirs, xfer, result] {
       for (const std::string & rel : roots)
@@ -276,27 +280,31 @@ private:
               child = anc; anc = keeplogic::parentOf(anc);
             }
             std::string upErr;
-            if (found && engine::uploadToRemote(local + "/" + child, ancRemote, &upErr, false, &xfer)) { result->lines << "Upload  " + u8(child) + "/"; ++result->done; }
-            else { result->lines << "Error in " + where + ": " + u8(found ? upErr : probe).section('\n', 0, 0); ++result->errors; result->failed.push_back(rel); }
+            if (found && engine::uploadToRemote(local + "/" + child, ancRemote, &upErr, false, &xfer)) { result->lines << said("Upload  %1/", u8(child)); ++result->done; }
+            else { result->lines << said("Error in %1: %2", where, u8(found ? upErr : probe).section('\n', 0, 0)); ++result->errors; result->failed.push_back(rel); }
             continue;
           }
         }
         const std::vector<engine::SyncItem> items = engine::synchronizeCollect(l, r, 0, del, &err, subdirs, &xfer);
-        if (!err.empty()) { result->lines << "Error in " + (where.isEmpty() ? T("the directory") : where) + ": " + u8(err).section('\n', 0, 0); ++result->errors; result->failed.push_back(rel); engine::synchronizeRelease(); continue; }
+        if (!err.empty()) { result->lines << said(where.isEmpty() ? TN("Error in the directory: %2") : TN("Error in %1: %2"), where, u8(err).section('\n', 0, 0)); ++result->errors; result->failed.push_back(rel); engine::synchronizeRelease(); continue; }
         if (!items.empty())
         {
           std::string applyErr;
           const bool ok = engine::synchronizeApply(&applyErr);
           for (const engine::SyncItem & it : items)
-            result->lines << QString("%1  %2%3%4").arg(u8(it.action), where, u8(it.name), it.isDir ? "/" : "");
+            
+            {
+              const QString at = "  " + where + u8(it.name) + (it.isDir ? "/" : "");
+              result->lines << Line{ T(u8(it.action)) + at, u8(it.action) + at };
+            }
           if (ok) result->done += static_cast<int>(items.size());
-          else { result->lines << "Error: " + u8(applyErr).section('\n', 0, 0); ++result->errors; result->failed.push_back(rel); }
+          else { result->lines << said("Error: %1", u8(applyErr).section('\n', 0, 0)); ++result->errors; result->failed.push_back(rel); }
         }
         engine::synchronizeRelease();
       }
       QMetaObject::invokeMethod(this, [this, result] {
         if (FCtx.release) FCtx.release();
-        for (const QString & l : result->lines) line(l);
+        for (const Line & l : result->lines) line(l);
         FDone += result->done; FErrors += result->errors;
         FBusy = false;
         if (!result->failed.empty()) { FRetry = result->failed; FRetryTimer.start(); }

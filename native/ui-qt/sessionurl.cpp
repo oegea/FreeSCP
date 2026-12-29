@@ -76,7 +76,7 @@ const char * const kDesktopFile = "freescp-url-handler.desktop";
 QString applicationsDir() { return QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation); }
 bool run(const QString & program, const QStringList & arguments, QString * error)
 {
-  if (QStandardPaths::findExecutable(program).isEmpty()) { if (error) *error = QString("The program \"%1\" is not installed.").arg(program); return false; }
+  if (QStandardPaths::findExecutable(program).isEmpty()) { if (error) *error = T("The program \"%1\" is not installed.", program); return false; }
   QProcess p; p.start(program, arguments);
   if (p.waitForFinished(15000) && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0) return true;
   if (error) *error = QString("%1: %2").arg(program, QString::fromLocal8Bit(p.readAllStandardError()).trimmed());
@@ -186,9 +186,9 @@ preferences::PrefPage preferences::integrationPage()
   auto * box = new QGroupBox(T("URL addresses")); auto * v = new QVBoxLayout(box); lay->addWidget(box); lay->addStretch(1);
   auto * button = new QPushButton(T("Register to handle &URL addresses")); button->setObjectName("registerUrls"); button->setAutoDefault(false);
   auto * menu = new QMenu(button); button->setMenu(menu);
-  auto * hint = new QLabel(QString("Links like sftp://user@example.com/ in other applications open FreeSCP: sftp, scp, ftp, ftps, ftpes, dav, davs, s3, and the same with \"winscp-\" before them. "
+  auto * hint = new QLabel(T("Links like sftp://user@example.com/ in other applications open FreeSCP: sftp, scp, ftp, ftps, ftpes, dav, davs, s3, and the same with \"winscp-\" before them. "
                                    "Host and user name are always shown before anything is connected.") +
-                           (sessionurl::canRegister() ? QString() : T(" macOS knows this from the application; what is chosen here is which application opens them if there are several.")));
+                           (sessionurl::canRegister() ? QString() : " " + T("macOS knows this from the application; what is chosen here is which application opens them if there are several.")));
   hint->setWordWrap(true); hint->setStyleSheet("color: gray;");
   auto * state = new QLabel; state->setObjectName("urlState"); state->setVisible(sessionurl::canRegister());
   v->addWidget(button); v->addWidget(hint); v->addWidget(state);
@@ -197,7 +197,7 @@ preferences::PrefPage preferences::integrationPage()
   auto act = [page, show](const QString & question, bool (*what)(QString *)) {
     if (!question.isEmpty() && appMessage(page, T("Confirm"), question, QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) != QMessageBox::Yes) return;
     QString error;
-    if (!what(&error)) appMessage(page, T("Preferences"), "Cannot register application to handle URL addresses.\n\n" + error);
+    if (!what(&error)) appMessage(page, T("Preferences"), T("Cannot register application to handle URL addresses.\n\n%1", error));
     show();
   };
   auto add = [menu](const QString & text, const char * name, const std::function<void()> & f) { auto * a = menu->addAction(text); a->setObjectName(name); QObject::connect(a, &QAction::triggered, menu, f); };

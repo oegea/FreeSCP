@@ -160,7 +160,7 @@ PrefPage panelsPage(QDialog *)
 {
   auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
   auto * common = new QGroupBox(T("Common")); auto * cl = new QVBoxLayout(common);
-  auto * hidden = new QCheckBox("&Show hidden files (" + QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_H).toString(QKeySequence::NativeText) + ")"); hidden->setObjectName("showHidden"); hidden->setChecked(gShowHidden);
+  auto * hidden = new QCheckBox(T("&Show hidden files (%1)", QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_H).toString(QKeySequence::NativeText))); hidden->setObjectName("showHidden"); hidden->setChecked(gShowHidden);
   auto * alt = new QCheckBox(T("Alternating row colors")); alt->setObjectName("altColors"); alt->setChecked(gAltColors);
   auto * size = new QComboBox; size->setObjectName("sizeFormat"); size->addItems({ T("Bytes"), T("Kilobytes"), T("Short format") }); size->setCurrentIndex(gUi.sizeFormat);
   auto * sizeLabel = new QLabel(T("Show file si&zes in:")); sizeLabel->setBuddy(size);
@@ -441,7 +441,7 @@ PrefPage loggingPage(QDialog * dialog)
   PrefPage p; p.name = TN("Logging"); p.widget = page;
   p.check = [=] {
     if (on->isChecked() && rotate->isChecked() && parseSize(size->currentText()) < 0)
-      return QString("'%1' is not a valid size. Enter for example 500K, 10M or 1G.").arg(size->currentText());
+      return T("'%1' is not a valid size. Enter for example 500K, 10M or 1G.", size->currentText());
     return QString();
   };
   p.apply = [=](QSettings & s) {

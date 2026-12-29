@@ -120,8 +120,8 @@ inline bool localCopyOrMove(const QString & src, const QString & dst, bool move,
   // (on a case-insensitive volume "File.txt" exists when "file.txt" does: renaming to another case is fine)
   const bool sameEntry = move && fs::equivalent(from, to, ec) && fromN.parent_path() == toN.parent_path();
   ec.clear();
-  if (!sameEntry && fs::exists(fs::symlink_status(to, ec))) return fail(QString("\"%1\" already exists.").arg(dst));
-  if (!fs::is_directory(to.parent_path(), ec)) return fail(QString("The directory \"%1\" does not exist.").arg(QFile::decodeName(to.parent_path().c_str())));
+  if (!sameEntry && fs::exists(fs::symlink_status(to, ec))) return fail(T("\"%1\" already exists.", dst));
+  if (!fs::is_directory(to.parent_path(), ec)) return fail(T("The directory \"%1\" does not exist.", QFile::decodeName(to.parent_path().c_str())));
   const bool isDir = fs::is_directory(fs::symlink_status(from, ec));
   if (isDir)
   {

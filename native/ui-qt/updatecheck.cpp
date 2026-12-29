@@ -64,14 +64,11 @@ void showAvailable(QWidget * parent, const QString & latest, const QString & not
   icon->setPixmap(QPixmap(":/winscp.png").scaled(64, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation));
   icon->setAlignment(Qt::AlignTop);
   row->addWidget(icon);
-  auto * body = new QLabel(QString(
-      "<h3 style='margin:0 0 6px 0'>FreeSCP %1 is available</h3>"
-      "<p style='margin:0'>You are using version %2. %3</p>"
-      "<p style='margin:10px 0 0 0;color:gray'>FreeSCP only asked for the latest version number; nothing "
-      "about you or this computer was sent. You can turn this check off in Preferences.</p>")
-      .arg(latest.toHtmlEscaped(), QStringLiteral(FREESCP_VERSION),
-           cannot.isEmpty() ? T("It can be downloaded and installed now; you are asked before FreeSCP restarts.")
-                            : QString("It is a free download on the FreeSCP website. (It cannot be installed from here: %1)").arg(cannot.toHtmlEscaped())));
+  auto * body = new QLabel("<h3 style='margin:0 0 6px 0'>" + T("FreeSCP %1 is available", latest.toHtmlEscaped()) + "</h3><p style='margin:0'>" + T("You are using version %1.", FREESCP_VERSION) + " "
+      + (cannot.isEmpty() ? T("It can be downloaded and installed now; you are asked before FreeSCP restarts.")
+                          : T("It is a free download on the FreeSCP website. (It cannot be installed from here: %1)", cannot.toHtmlEscaped()))
+      + "</p><p style='margin:10px 0 0 0;color:gray'>"
+      + T("FreeSCP only asked for the latest version number; nothing about you or this computer was sent. You can turn this check off in Preferences.") + "</p>");
   body->setTextFormat(Qt::RichText); body->setWordWrap(true); body->setMinimumWidth(380); body->setMaximumWidth(440);
   row->addWidget(body, 1);
   lay->addLayout(row);
@@ -178,7 +175,7 @@ void check(QWidget * parent, bool manual)
     if (newer) showAvailable(guard, latest, notes);
     else if (manual)
       appMessage(dialogParent(guard), T("Check for Updates"),
-                 known ? QString("You have the latest version of FreeSCP (%1).").arg(QStringLiteral(FREESCP_VERSION))
+                 known ? T("You have the latest version of FreeSCP (%1).", QStringLiteral(FREESCP_VERSION))
                        : T("Could not check for a new version right now.\n\nYou can see every release at freescp.com/releases.html."));
   });
 }

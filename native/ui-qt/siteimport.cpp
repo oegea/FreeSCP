@@ -25,8 +25,9 @@ bool askSiteName(QWidget * parent, const QString & original, QString & name, boo
   auto * form = new QFormLayout;
   auto * edName = new QLineEdit(siteBaseName(name)); edName->setObjectName("siteName");
   auto * cbFolder = new QComboBox; cbFolder->setObjectName("siteFolder"); cbFolder->setEditable(true);
-  cbFolder->addItem("<none>"); cbFolder->addItems(siteFolders());
-  cbFolder->setCurrentText(siteFolder(name).isEmpty() ? "<none>" : siteFolder(name));
+  const QString none = T("<none>");                   // the first entry; a folder cannot be called so ("<" in it, in every language)
+  cbFolder->addItem(none); cbFolder->addItems(siteFolders());
+  cbFolder->setCurrentText(siteFolder(name).isEmpty() ? none : siteFolder(name));
   form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
   form->addRow(T("&Site name:"), edName);
   form->addRow(T("&Folder:"), cbFolder);
@@ -46,15 +47,15 @@ bool askSiteName(QWidget * parent, const QString & original, QString & name, boo
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   QString result;
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
-    const QString folder = (cbFolder->currentText() == "<none>") ? QString() : cleanSiteName(cbFolder->currentText());
+    const QString folder = (cbFolder->currentText() == none) ? QString() : cleanSiteName(cbFolder->currentText());
     const QString n = edName->text().trimmed();
     if (n.isEmpty()) return;
     if (n.contains('/')) { appMessage(&d, T("Save session as site"), T("A site name cannot contain '/'. Choose the folder below it.")); return; }
     result = u8(sitelogic::join(s8(folder), s8(n)));
     for (QString f = folder; !f.isEmpty(); f = siteFolder(f))
-      if (!f.contains('/') && workspaceNames().contains(f)) { appMessage(&d, T("Save session as site"), QString("'%1' is workspace, not site folder.").arg(f)); return; }
+      if (!f.contains('/') && workspaceNames().contains(f)) { appMessage(&d, T("Save session as site"), T("'%1' is workspace, not site folder.", f)); return; }
     if (result != original && savedSiteNames().contains(result)
-        && appMessage(&d, T("Save session as site"), QString("Site with name '%1' already exists. Overwrite?").arg(result),
+        && appMessage(&d, T("Save session as site"), T("Site with name '%1' already exists. Overwrite?", result),
                       QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
     d.accept();
   });
@@ -156,9 +157,9 @@ QStringList showImportSites(QWidget * parent)
   if (kSources[source->currentIndex()] == engine::SiteSource::WinScpIni && !original.empty())
     engine::importHostKeys(s8(file->text().trimmed()), original);
   if (refused > 0)
-    appMessage(parent, T("Import sites"), QString("%1 site(s) were not imported: their passwords could not be stored (master password / keychain).").arg(refused));
+    appMessage(parent, T("Import sites"), T("%1 site(s) were not imported: their passwords could not be stored (master password / keychain).", refused));
   if (!warnings.isEmpty())
-    appMessage(parent, T("Import sites"), QString("%1 site(s) imported. Not everything could be taken over:\n\n").arg(added.size())
-               + warnings.mid(0, 12).join("\n") + (warnings.size() > 12 ? QString("\n\xE2\x80\xA6 and %1 more").arg(warnings.size() - 12) : QString()));
+    appMessage(parent, T("Import sites"), T("%1 site(s) imported. Not everything could be taken over:", added.size()) + "\n\n"
+               + warnings.mid(0, 12).join("\n") + (warnings.size() > 12 ? "\n" + T("\xE2\x80\xA6 and %1 more", warnings.size() - 12) : QString()));
   return added;
 }

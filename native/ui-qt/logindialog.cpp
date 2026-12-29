@@ -150,16 +150,16 @@ QString routeSummary(const engine::ConnectOptions & o)
 {
   QStringList parts;
   if (o.tunnel && !o.tunnelHost.empty())
-    parts << QString("SSH tunnel via %1%2").arg(o.tunnelUser.empty() ? QString() : u8(o.tunnelUser) + "@", u8(o.tunnelHost));
+    parts << T("SSH tunnel via %1", (o.tunnelUser.empty() ? QString() : u8(o.tunnelUser) + "@") + u8(o.tunnelHost));
   if (o.proxyMethod == 5) parts << T("local proxy command");
   else if (o.proxyMethod != 0 && !o.proxyHost.empty())
   {
     static const char * names[] = { "", "SOCKS4", "SOCKS5", "HTTP", TN("Telnet") };
-    parts << QString("%1 proxy %2:%3").arg(names[qBound(0, o.proxyMethod, 4)], u8(o.proxyHost)).arg(o.proxyPort);
+    parts << T("%1 proxy %2:%3", names[qBound(0, o.proxyMethod, 4)], u8(o.proxyHost), o.proxyPort);
   }
   if (o.protocol == engine::Protocol::Ftp && !o.ftpPassive) parts << T("active mode");
-  if (o.utf8Names == 1) parts << "UTF-8 names";
-  else if (o.utf8Names == 2) parts << "non-UTF-8 names";
+  if (o.utf8Names == 1) parts << T("UTF-8 names");
+  else if (o.utf8Names == 2) parts << T("non-UTF-8 names");
   if (o.serverCrLf && (o.protocol == engine::Protocol::Sftp || o.protocol == engine::Protocol::Scp)) parts << T("CR/LF server");
   if (o.encryptFiles && o.protocol == engine::Protocol::Sftp) parts << T("encrypts files");
   if (!o.useAgent && (o.protocol == engine::Protocol::Sftp || o.protocol == engine::Protocol::Scp)) parts << T("no SSH agent");
@@ -338,7 +338,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     engine::ConnectOptions tmp = adv; tmp.protocol = currentProtocol();
     QString sum = routeSummary(tmp);
     if (isSsh(tmp.protocol) && !tmp.keyFile.empty())
-      sum = "Private key " + u8(tmp.keyFile).section('/', -1) + (sum.isEmpty() ? QString() : " \xC2\xB7 " + sum);
+      sum = T("Private key %1", u8(tmp.keyFile).section('/', -1)) + (sum.isEmpty() ? QString() : " \xC2\xB7 " + sum);
     advSummary->setText(sum); advSummary->setVisible(!sum.isEmpty());
   };
 
@@ -537,12 +537,12 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
   auto refused = [&](const QString & title, const QString & text) { appMessage(&dlg, title, text); return false; };
   auto folderNameFree = [&](const QString & path) {
     return findNode(NodeFolder, path) == nullptr && !workspaceNames().contains(path)
-           ? true : refused(T("Site folder"), QString("Site folder or workspace with name '%1' already exists.").arg(path));
+           ? true : refused(T("Site folder"), T("Site folder or workspace with name '%1' already exists.", path));
   };
   auto newFolder = [&](const QString & typed) {
     const QString path = cleanSiteName(typed);
     if (path.isEmpty() || !folderNameFree(path)) return;
-    if (workspaceNames().contains(path.section('/', 0, 0))) { refused(T("Site folder"), QString("'%1' is workspace, not site folder.").arg(path.section('/', 0, 0))); return; }
+    if (workspaceNames().contains(path.section('/', 0, 0))) { refused(T("Site folder"), T("'%1' is workspace, not site folder.", path.section('/', 0, 0))); return; }
     emptyFolders << path;
     reloadSites(openFolders());
     selectNode(NodeFolder, path);
@@ -550,7 +550,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
   auto moveSite = [&](const QString & from, const QString & to) {
     if (from == to) return;
     const bool exists = savedSiteNames().contains(to);
-    if (exists && appMessage(&dlg, T("Sites"), QString("Site with name '%1' already exists. Overwrite?").arg(to),
+    if (exists && appMessage(&dlg, T("Sites"), T("Site with name '%1' already exists. Overwrite?", to),
                              QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
     const QString left = siteFolder(from);
     const QStringList open = openFolders();
@@ -582,14 +582,14 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     const int kind = kindOf(it); const QString path = pathOf(it);
     if (kind == NodeNewSite) return;
     const QStringList in = (kind == NodeFolder) ? sitesIn(path) : QStringList();
-    QString question = (kind == NodeSite) ? QString("Are you sure you want to delete site '%1'?").arg(path)
-      : (kind == NodeFolder) ? QString("Are you sure you want to delete site folder '%1' with %2 site(s)?").arg(path).arg(in.size())
-      : QString("Are you sure you want to delete workspace '%1' with %2 session(s)?").arg(path).arg(loadWorkspace(path).size());
+    QString question = (kind == NodeSite) ? T("Are you sure you want to delete site '%1'?", path)
+      : (kind == NodeFolder) ? T("Are you sure you want to delete site folder '%1' with %2 site(s)?", path, in.size())
+      : T("Are you sure you want to delete workspace '%1' with %2 session(s)?", path, loadWorkspace(path).size());
     // The key is nowhere else, unless the user has kept it
     int keys = 0; for (const QString & n : kind == NodeSite ? QStringList(path) : in) keys += siteEncrypts(n) ? 1 : 0;
     if (keys > 0)
-      question += QString("\n\n") + (kind == NodeSite ? T("The site has an encryption key, which is deleted, too.") : QString("%1 of them have an encryption key, which is deleted, too.").arg(keys))
-                  + " Without the key you will not be able to read your encrypted files.";
+      question += "\n\n" + (kind == NodeSite ? T("The site has an encryption key, which is deleted, too. Without the key you will not be able to read your encrypted files.")
+                                         : T("%1 of them have an encryption key, which is deleted, too. Without the key you will not be able to read your encrypted files.", keys));
     if (!(kind == NodeFolder && in.isEmpty())
         && appMessage(&dlg, T("Confirm"), question, QMessageBox::Ok | QMessageBox::Cancel, uiScripted() ? QMessageBox::Ok : QMessageBox::Cancel) != QMessageBox::Ok) return;
     secrets::askAgain();
@@ -637,7 +637,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     QList<QTreeWidgetItem *> hits; int at = -1;
     eachItem([&](QTreeWidgetItem * it) { if (matches(it)) { if (it == sites->currentItem()) at = hits.size(); hits << it; } });
     if (!hits.isEmpty()) { QTreeWidgetItem * h = hits[at < 0 ? 0 : (at + step + hits.size()) % hits.size()]; selectNode(kindOf(h), pathOf(h)); }
-    searchLabel->setText(hits.isEmpty() ? QString("Not found: %1").arg(search) : QString("Search: %1").arg(search));
+    searchLabel->setText(hits.isEmpty() ? T("Not found: %1", search) : T("Search: %1", search));
     searchLabel->setVisible(!search.isEmpty());
   };
   sites->onKey = [&](QKeyEvent * ev) -> bool {

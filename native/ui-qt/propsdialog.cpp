@@ -66,7 +66,7 @@ PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & rq)
   PropsResult res;
   QDialog d(parent);
   const bool single = rq.names.size() == 1;
-  d.setWindowTitle(single ? rq.names.first() + " Properties" : QString("%1 files Properties").arg(rq.names.size()));
+  d.setWindowTitle(single ? T("%1 Properties", rq.names.first()) : T("%1 files Properties", rq.names.size()));
 
   auto * outer = new QVBoxLayout(&d);
   auto * tabs = new QTabWidget; outer->addWidget(tabs);
@@ -255,8 +255,8 @@ bool showRemoteCopyDialog(QWidget * parent, bool move, const QStringList & names
 {
   QDialog d(parent); d.setWindowTitle(move ? T("Move") : T("Duplicate"));
   auto * lay = new QVBoxLayout(&d);
-  const QString what = names.size() == 1 ? QString("file \"%1\"").arg(names.first()) : QString("%1 files").arg(names.size());
-  lay->addWidget(new QLabel(QString("%1 %2 to remote directory:").arg(move ? T("Move") : T("Duplicate"), what)));
+  lay->addWidget(new QLabel(names.size() == 1 ? (move ? T("Move file \"%1\" to remote directory:", names.first()) : T("Duplicate file \"%1\" to remote directory:", names.first()))
+                                              : move ? T("Move %1 files to remote directory:", names.size()) : T("Duplicate %1 files to remote directory:", names.size())));
   auto * dirEdit = new QLineEdit(targetDir); dirEdit->setObjectName("target"); dirEdit->setMinimumWidth(400);
   lay->addWidget(dirEdit);
   auto * nameEdit = new QLineEdit(newName); nameEdit->setObjectName("name");
@@ -314,7 +314,7 @@ bool maskDialog(QWidget * parent, const QString & title, const QString & prompt,
     std::string err;
     if (m.isEmpty() && !allowEmpty) { appMessage(&d, title, T("Enter a file mask.")); return; }
     if (!m.isEmpty() && !engine::validateFileMask(s8(m), &err))
-    { appMessage(&d, title, "The file mask is not valid:\n" + u8(err)); edit->setFocus(); return; }
+    { appMessage(&d, title, T("The file mask is not valid:\n%1", u8(err))); edit->setFocus(); return; }
     d.accept();
   });
   edit->setFocus(); edit->selectAll();
@@ -390,7 +390,7 @@ void showSessionInfoDialog(QWidget * parent, const engine::SessionInformation & 
     if (!space || !space(pathEdit->text().trimmed(), si, &err))
     { new QTreeWidgetItem(spaceTable, QStringList{ T("Not available"), err }); return; }
     auto row = [&](const QString & label, std::int64_t v) {
-      new QTreeWidgetItem(spaceTable, QStringList{ label, v > 0 ? u8(engine::formatSize(v)) + QString("  (%L1 bytes)").arg((qlonglong)v) : T("Unknown") });
+      new QTreeWidgetItem(spaceTable, QStringList{ label, v > 0 ? T("%1  (%L2 bytes)", u8(engine::formatSize(v)), v) : T("Unknown") });
     };
     row(T("Bytes on device"), si.total); row(T("Free bytes on device"), si.unused);
     row(T("Total bytes for user"), si.totalForUser); row(T("Free bytes for user"), si.unusedForUser);

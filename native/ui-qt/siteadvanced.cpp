@@ -287,7 +287,7 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   auto * psTelnetLabel = new QLabel(T("Telnet co&mmand:")); auto * psTelnet = new QLineEdit(u8(o.proxyTelnetCommand)); psTelnet->setObjectName("proxyTelnetCommand");
   auto * psLocalLabel = new QLabel(T("Local proxy co&mmand:")); auto * psLocal = new QLineEdit(u8(o.proxyLocalCommand)); psLocal->setObjectName("proxyLocalCommand");
   psTelnetLabel->setBuddy(psTelnet); psLocalLabel->setBuddy(psLocal);
-  psTelnet->setToolTip(patterns); psLocal->setToolTip(patterns + "\n%proxyhost, %proxyport expand to the proxy's hostname and port\n\nRun by /bin/sh; its standard input and output are the connection.");
+  psTelnet->setToolTip(patterns); psLocal->setToolTip(patterns + "\n" + T("%proxyhost, %proxyport expand to the proxy's hostname and port\n\nRun by /bin/sh; its standard input and output are the connection."));
   psLocal->setPlaceholderText("nc -X 5 -x %proxyhost:%proxyport %host %port");
   auto * psLocalhost = new QCheckBox(T("Co&nsider proxying local host connections")); psLocalhost->setObjectName("proxyLocalhost"); psLocalhost->setChecked(o.proxyLocalhost);
   auto * psDns = new QComboBox; psDns->setObjectName("proxyDns"); psDns->addItems({ T("Auto"), T("No"), T("Yes") });
@@ -355,10 +355,10 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   cbAgent->setEnabled(isSsh(o.protocol) || tnOn->isChecked());
   QObject::connect(tnOn, &QCheckBox::toggled, &d, [=](bool on) { cbAgent->setEnabled(isSsh(o.protocol) || on); });
   const QString agSock = u8(engine::agentSocket());
-  auto * auState = new QLabel(engine::agentAvailable() ? "An agent is running: " + agSock
+  auto * auState = new QLabel(engine::agentAvailable() ? T("An agent is running: %1", agSock)
     : agSock.isEmpty() ? T("No agent found: the SSH_AUTH_SOCK environment variable is not set. "
                                  "You can enter the agent's socket in Preferences > Security.")
-    : "No agent found at " + agSock + ". You can enter the agent's socket in Preferences > Security.");
+    : T("No agent found at %1. You can enter the agent's socket in Preferences > Security.", agSock));
   auState->setObjectName("agentState"); auState->setWordWrap(true);
   auto * auHint = new QLabel(T("For SFTP and SCP sites, and for the SSH tunnel of any site. The keys held by the agent are "
                              "tried before the private key file and the password. If the agent holds many keys and the server gives up "
@@ -672,8 +672,9 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
       if (ecOn->isChecked() && !unread && !engine::validateEncryptKey(key, &error))
       { tabs->setCurrentIndex(14); ecKey->setFocus(); appMessage(&d, T("Encryption"), u8(error)); return; }
       if (original.encryptFiles && !unread && (!ecOn->isChecked() || had.compare(u8(key), Qt::CaseInsensitive) != 0)
-          && appMessage(&d, T("Encryption"), QString("The encryption key of this site will be %1.\n\nWithout the former key you will not be able to read the files that are encrypted with it. "
-                                                  "Do you want to continue?").arg(ecOn->isChecked() ? "replaced" : "removed"),
+          && appMessage(&d, T("Encryption"), ecOn->isChecked()
+               ? T("The encryption key of this site will be replaced.\n\nWithout the former key you will not be able to read the files that are encrypted with it. Do you want to continue?")
+               : T("The encryption key of this site will be removed.\n\nWithout the former key you will not be able to read the files that are encrypted with it. Do you want to continue?"),
                         QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) { tabs->setCurrentIndex(14); return; }
     }
     d.accept();

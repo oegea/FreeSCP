@@ -157,7 +157,7 @@ bool editDialog(QWidget * parent, Command & c, Mode mode, const List & list, con
     if (mode != Mode::AdHoc && (mode == Mode::Add || n != original))
       for (const Command & other : list)
         if (other.name.compare(n, Qt::CaseInsensitive) == 0)
-        { appMessage(&d, d.windowTitle(), QString("Custom command with description '%1' already exists.").arg(n)); name->setFocus(); return; }
+        { appMessage(&d, d.windowTitle(), T("Custom command with description '%1' already exists.", n)); name->setFocus(); return; }
     const engine::CommandTraits t = engine::commandTraits(s8(command->text()), local->isChecked());
     if (!t.error.empty()) { appMessage(&d, d.windowTitle(), u8(t.error)); command->setFocus(); return; }
     const QString k = keys->keySequence().toString(QKeySequence::PortableText);
@@ -165,7 +165,7 @@ bool editDialog(QWidget * parent, Command & c, Mode mode, const List & list, con
     {
       bool used = taken.contains(k);
       for (const Command & other : list) used = used || (other.shortcut == k);
-      if (used) { appMessage(&d, d.windowTitle(), QString("The keyboard shortcut %1 is already in use.").arg(keys->keySequence().toString(QKeySequence::NativeText))); keys->setFocus(); return; }
+      if (used) { appMessage(&d, d.windowTitle(), T("The keyboard shortcut %1 is already in use.", keys->keySequence().toString(QKeySequence::NativeText))); keys->setFocus(); return; }
     }
     d.accept();
   });
@@ -246,7 +246,7 @@ bool ask(QWidget * parent, const Command & c, const QString & localDir, QString 
   {
     QDialog d(parent);
     const QString name = QString(c.name).remove('&').remove(QChar(0x2026));
-    d.setWindowTitle(name.isEmpty() ? T("Custom Command") : QString("'%1' command parameters").arg(name));
+    d.setWindowTitle(name.isEmpty() ? T("Custom Command") : T("'%1' command parameters", name));
     auto * form = new QFormLayout(&d); form->setRowWrapPolicy(QFormLayout::WrapAllRows);
     std::vector<QLineEdit *> edits;
     for (const engine::CommandPrompt & p : prompts)
@@ -318,7 +318,7 @@ bool runLocal(QWidget * parent, const QString & name, const engine::LocalCommand
   out += p.readAllStandardOutput(); err += p.readAllStandardError();
   if (output != nullptr) *output = QString::fromUtf8(out);
   if (p.exitStatus() == QProcess::NormalExit && (p.exitCode() == 126 || p.exitCode() == 127))   // the shell could not run it
-  { error = QString::fromUtf8(err).trimmed(); if (error.isEmpty()) error = "The command could not be run: " + u8(line.command); return false; }
+  { error = QString::fromUtf8(err).trimmed(); if (error.isEmpty()) error = T("The command could not be run: %1", u8(line.command)); return false; }
   return true;
 }
 

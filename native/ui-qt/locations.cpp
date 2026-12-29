@@ -175,7 +175,7 @@ struct ProfilePage : QWidget
       const Profile & p = list[i];
       auto * it = p.folder.isEmpty() ? new QTreeWidgetItem(tree) : new QTreeWidgetItem(parents.value(p.folder));
       it->setText(0, p.name); it->setIcon(0, appIcon("bookmark")); it->setData(0, Index, i);
-      it->setToolTip(0, QString("Local: %1\nRemote: %2").arg(p.local, p.remote));
+      it->setToolTip(0, T("Local: %1\nRemote: %2", p.local, p.remote));
       if (i == select) hit = it;
     }
     tree->expandAll();
@@ -202,7 +202,7 @@ struct ProfilePage : QWidget
     text = e->text().trimmed();
     return true;
   }
-  bool named(const QString & name) { if (validName(name)) return true; appMessage(dialog, T("Location profiles"), QString("'%1' is not valid Location Profile name.").arg(name)); return false; }
+  bool named(const QString & name) { if (validName(name)) return true; appMessage(dialog, T("Location profiles"), T("'%1' is not valid Location Profile name.", name)); return false; }
   void add()
   {
     Profile p; p.local = local->text().trimmed(); p.remote = remote->text().trimmed(); p.folder = currentFolder();
@@ -231,11 +231,11 @@ struct ProfilePage : QWidget
     if (i >= 0)
     {
       if (!named(name)) return;
-      for (const Profile & p : list) if (p.folder == list[i].folder && p.name == name) { appMessage(dialog, T("Location profiles"), QString("\"%1\" already exists.").arg(name)); return; }
+      for (const Profile & p : list) if (p.folder == list[i].folder && p.name == name) { appMessage(dialog, T("Location profiles"), T("\"%1\" already exists.", name)); return; }
       list[i].name = name; kept(i); return;
     }
-    if (!validName(name)) { appMessage(dialog, T("Location profiles"), QString("'%1' is not valid Location Profile folder name.").arg(name)); return; }
-    if (folders().contains(name)) { appMessage(dialog, T("Location profiles"), QString("Location Profile folder with name '%1' already exists.").arg(name)); return; }
+    if (!validName(name)) { appMessage(dialog, T("Location profiles"), T("'%1' is not valid Location Profile folder name.", name)); return; }
+    if (folders().contains(name)) { appMessage(dialog, T("Location profiles"), T("Location Profile folder with name '%1' already exists.", name)); return; }
     for (Profile & p : list) if (p.folder == was) p.folder = name;
     kept(-1, name);
   }
@@ -244,7 +244,7 @@ struct ProfilePage : QWidget
     const int i = current(); if (i < 0) return;
     QString f = list[i].folder;
     if (!ask(dialog, T("Move Location Profile"), T("New &folder name:"), "profilefolder", f) || f == list[i].folder) return;      // empty: out of its folder
-    for (const Profile & p : list) if (p.folder == f && p.name == list[i].name) { appMessage(dialog, T("Location profiles"), QString("\"%1\" already exists.").arg(p.name)); return; }
+    for (const Profile & p : list) if (p.folder == f && p.name == list[i].name) { appMessage(dialog, T("Location profiles"), T("\"%1\" already exists.", p.name)); return; }
     list[i].folder = f; kept(i);
   }
   void shift(int by) { const int i = current(), k = i >= 0 ? neighbour(i, by) : -1; if (k < 0) return; std::swap(list[i], list[k]); kept(k); }

@@ -3,7 +3,9 @@
 
 WinSCP's files name each text by its place (form, component, property; or the id of a resource string). FreeSCP looks texts up by
 their English original, so this pairs both: "ui" = English text of a form or resource string -> translation; "engine" = id of a resource
-string -> translation (what LoadStr() returns to the engine). Texts that only FreeSCP has are in i18n/own_<LANG>.json, by hand.
+string -> translation (what LoadStr() returns to the engine). In "ui" the arguments are those of T() (%1, %2; WinSCP's are %s, %d), and
+texts made of parts ("caption|hint", "**question**, blank line, explanation") are there in parts, too.
+Texts that only FreeSCP has are in i18n/own_<LANG>.json, by hand (checktexts.py).
 
 Usage: native/tools/gentranslations.py [--check]      writes native/ui-qt/i18n/<LANG>.json; --check only compares (CI)
 """
@@ -62,7 +64,7 @@ def form_texts(path):
                 else:
                     while (v == '' or v.endswith('+')) and i + 1 < len(lines) and re.match(r"\s*['#]", lines[i + 1]):
                         i += 1
-                        v = v.rstrip('+').rstrip() + lines[i].strip()
+                        v = v.rstrip('+').rstrip() + ' ' + lines[i].strip()       # ('a' + 'b' is not 'a''b')
                     if re.match(r"['#]", v):
                         out['.'.join(stack[1:] + [m.group(1)])] = dfm_string(v)
         i += 1
@@ -76,7 +78,7 @@ def resource_ids():
         for m in re.finditer(r'#define\s+(\w+)\s+(\d+)', read(h)):
             ids[m.group(1)] = int(m.group(2))
     for rc in glob.glob(os.path.join(ROOT, 'source', 'resource', 'Texts*.rc')):
-        for m in re.finditer(r'^\s+(\w+)\s*,\s*((?:"(?:[^"\\]|\\.|"")*"\s*)+)', read(rc), re.M):
+        for m in re.finditer(r'^[ \t]+(\w+)\s*,((?:\s*"(?:[^"\\]|\\.|"")*")+)', read(rc), re.M):
             texts[m.group(1)] = unescape(''.join(re.findall(r'"((?:[^"\\]|\\.|"")*)"', m.group(2))).replace('""', '"'))
     return ids, texts
 
@@ -103,6 +105,32 @@ def placeholders(t):
     return re.findall(r'%(?:\d+:)?[-+ 0-9.]*[a-zA-Z]', t.replace('%%', ''))
 
 
+def arguments(t):
+    """'%s of %d' -> '%1 of %2'; None if there are too many"""
+    n = 0
+    def number(m):
+        nonlocal n
+        if m.group(0) == '%%':
+            return '%'
+        n += 1
+        at = int(m.group(1)) + 1 if m.group(1) else n
+        return f'%{at}' if at < 10 else '%0'
+    t = re.sub(r'%%|%(?:(\d+):)?[-+ 0-9.]*[a-zA-Z]', number, t)
+    return None if '%0' in t else t
+
+
+def parts(original, text):
+    """the pairs a text is made of: caption|hint, main question / explanation"""
+    out = []
+    for split in (lambda t: t.split('|'), lambda t: [p.strip('*') for p in re.split(r'\n *\n', t)]):
+        a, b = split(original), split(text)
+        if len(a) > 1 and len(a) == len(b):
+            out += [(x.strip(), y.strip()) for x, y in zip(a, b)]
+    if original.startswith('**') and text.startswith('**'):
+        out.append((original.replace('**', ''), text.replace('**', '').strip()))
+    return [(a, b) for a, b in out if b and re.search(r'[A-Za-z]{2}', a) and placeholders(a) == placeholders(b)]
+
+
 def generate():
     forms = {os.path.basename(p): form_texts(p) for p in glob.glob(os.path.join(ROOT, 'source', '**', '*.dfm'), recursive=True)}
     ids, english = resource_ids()
@@ -111,7 +139,11 @@ def generate():
         lang = os.path.basename(path)[:-4]
         if lang in ('version', 'XXE', 'XXK'):
             continue
-        votes, engine, refused = collections.defaultdict(collections.Counter), {}, 0
+        votes, lesser, engine, refused = collections.defaultdict(collections.Counter), collections.defaultdict(collections.Counter), {}, 0
+        def vote(to, a, b):
+            a, b = arguments(a), arguments(b)
+            if a and b and key(a):
+                to[key(a)][b] += 1
         for section, entries in ini(path).items():
             source = forms.get(section) if section.endswith('.dfm') else english if section.startswith('Texts') else None
             if source is None:
@@ -123,12 +155,17 @@ def generate():
                 if placeholders(original) != placeholders(text):
                     refused += 1
                     continue
-                votes[key(original)][text] += 1
+                vote(votes, original, text)
+                for a, b in parts(original, text):
+                    vote(lesser, a, b)
                 if source is english and name in ids:
                     engine[str(ids[name])] = text
         if len(engine) < MIN_ENGINE * len([n for n in english if n in ids and re.search('[A-Za-z]{2}', english[n])]):
             report.append(f'{lang}: left out ({len(engine)} messages)')
             continue
+        for k, c in lesser.items():
+            if k not in votes:
+                votes[k] = c
         ui = {k: c.most_common(1)[0][0] for k, c in votes.items() if c.most_common(1)[0][0] != k}
         result[lang] = {'engine': dict(sorted(engine.items(), key=lambda x: int(x[0]))), 'ui': dict(sorted(ui.items()))}
         report.append(f'{lang}: {len(ui)} texts, {len(engine)} messages, {refused} refused (arguments differ)')

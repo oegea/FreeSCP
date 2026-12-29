@@ -348,13 +348,13 @@ bool moveSiteFolder(const QString & from, const QString & to, QString * error)
   {
     const QString t = u8(sitelogic::moved(s8(n), s8(from), s8(to)));
     if (t == n) continue;
-    if (all.contains(t) && !sites.contains(t)) { if (error) *error = QString("A site named \"%1\" already exists.").arg(t); return false; }
+    if (all.contains(t) && !sites.contains(t)) { if (error) *error = T("A site named \"%1\" already exists.", t); return false; }
     moves.append({ n, t });
   }
   for (const auto & m : moves)
     if (!renameSite(m.first, m.second))
     {
-      if (error) *error = QString("The site \"%1\" was not moved: its password could not be read or stored (master password / keychain).").arg(m.first);
+      if (error) *error = T("The site \"%1\" was not moved: its password could not be read or stored (master password / keychain).", m.first);
       return false;
     }
   return true;
