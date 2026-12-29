@@ -11,6 +11,7 @@
 #include "Configuration.h"
 #include "SessionData.h"
 #include "Terminal.h"
+#include "FileSystems.h"
 #include "Queue.h"
 #include <StrUtils.hpp>
 #include "CopyParam.h"
@@ -41,6 +42,7 @@
 #include <unistd.h>
 #include <sys/random.h>     // getentropy
 #include <sys/stat.h>
+#include <random>
 #include <fcntl.h>
 extern "C" {
 // native/putty/src/uxagent.c
@@ -2041,8 +2043,65 @@ bool remoteCreateLink(const std::string & nameUtf8, const std::string & targetUt
   catch (...) { if (error) *error = g_lastTransferError.empty() ? "unknown error" : g_lastTransferError; return false; }
 }
 
+bool remoteEditLink(const std::string & nameUtf8, const std::string & targetUtf8, std::string * error)
+{
+  ENGINE_LOCK;
+  auto fail = [&](const std::string & m) { if (error) *error = m; return false; };
+  if (error) error->clear();
+  if (!remoteConnected()) return fail("not connected");
+  if (targetUtf8.empty()) return fail("The link name and its target cannot be empty.");
+  TRemoteFile * rf = FindInListing(FromU8(nameUtf8));
+  if (rf == nullptr) return fail("file not in current listing");
+  if (!rf->IsSymLink) return fail("It is not a symbolic link.");
+  if (rf->LinkTo == FromU8(targetUtf8)) return true;
+  if (!g_terminal->IsCapable[fcSymbolicLink]) return fail("The server does not support symbolic links.");
+  const UnicodeString name = FromU8(nameUtf8);
+  char tag[32]; snprintf(tag, sizeof(tag), "%08x", (unsigned)std::random_device()());
+  const UnicodeString fresh = UnicodeString(L".") + name + FromU8(std::string(".new-") + tag), former = UnicodeString(L".") + name + FromU8(std::string(".old-") + tag);
+  // FREESCP_EDITLINK_BREAK=<step>: the connection is gone at that step (tests)
+  const char * breakAt = getenv("FREESCP_EDITLINK_BREAK");
+  int step = 0;
+  std::string why;
+  auto attempt = [&](const std::function<void()> & f) {
+    ++step;
+    g_lastTransferError.clear(); g_userDeclined = false;
+    try
+    {
+      if (breakAt != nullptr && atoi(breakAt) == step) g_terminal->Close();
+      if (!g_terminal->Active) { why = "The connection to the server was lost."; return false; }
+      f();
+      if (!g_lastTransferError.empty()) { why = g_lastTransferError; return false; }
+      if (g_userDeclined) { why = "The name is in use."; return false; }
+      return true;
+    }
+    catch (Exception & E) { why = OpError(E); }
+    catch (...) { why = "unknown error"; }
+    return false;
+  };
+  // (the engine wants the entry it works on, which is in a listing read after it was made)
+  auto entry = [&](const UnicodeString & n) {
+    g_terminal->ReadDirectory(true);
+    TRemoteFile * f = FindInListing(n);
+    if (f == nullptr || !f->IsSymLink) throw Exception(L"The link is not there.");
+    return f;
+  };
+  auto rename = [&](const UnicodeString & from, const UnicodeString & to) { return attempt([&] { g_terminal->RenameFile(entry(from), to); }); };
+  auto remove = [&](const UnicodeString & n) {
+    return attempt([&] { int params = dfNoRecursive; TRemoteFile * f = entry(n); g_terminal->DeleteFile(UnixExcludeTrailingBackslash(f->FullFileName), f, &params); }); };
+  if (!attempt([&] { g_terminal->CreateLink(fresh, FromU8(targetUtf8), true); })) return fail(why);
+  if (!rename(name, former)) { const std::string first = why; remove(fresh); return fail(first); }
+  if (!rename(fresh, name))
+  {
+    const std::string first = why;
+    if (rename(former, name)) { remove(fresh); return fail(first); }
+    return fail(first + "\n\nThe former link is now called \"" + ToU8(former) + "\", the new one \"" + ToU8(fresh) + "\".");
+  }
+  if (!remove(former) && error) *error = "The former link could not be deleted, it is now called \"" + ToU8(former) + "\".\n\n" + why;
+  return true;
+}
+
 namespace {
-bool CopyOrMove(bool move, const std::string & nameUtf8, const std::string & targetDirUtf8, const std::string & newNameUtf8, std::string * error)
+bool CopyOrMove(bool move, const std::string & nameUtf8, const std::string & targetDirUtf8, const std::string & newNameUtf8, std::string * error, TRemoteFile * held = nullptr)
 {
   ENGINE_LOCK;
   if (!engine::remoteConnected()) { if (error) *error = "not connected"; return false; }
@@ -2051,7 +2110,7 @@ bool CopyOrMove(bool move, const std::string & nameUtf8, const std::string & tar
   { if (error) *error = move ? "The server does not support moving files." : "The server does not support duplicating files."; return false; }
   try
   {
-    TRemoteFile * rf = FindInListing(FromU8(nameUtf8));
+    TRemoteFile * rf = held != nullptr ? held : FindInListing(FromU8(nameUtf8));
     if (rf == nullptr) { if (error) *error = "file not in current listing"; return false; }
     const UnicodeString full = UnixExcludeTrailingBackslash(rf->FullFileName);
     const UnicodeString target = UnixIncludeTrailingBackslash(FromU8(targetDirUtf8));
@@ -3010,25 +3069,36 @@ bool CloseQueues(int timeoutMs)
 
 bool queueSupported() { ENGINE_LOCK; return remoteConnected() && g_lastParams.valid && !g_lastParams.interactive; }
 
+static std::vector<size_t> ConflictsOf(const Sess & session, const std::string & dir, bool upload, const std::vector<std::string> & sources, const std::string & targetDir);
 std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, bool move, std::string * error,
-                          const TransferSettings * settings)
+                          const TransferSettings * settings, int held)
 {
   ENGINE_LOCK;
   std::vector<int> ids;
-  if (!remoteConnected()) { if (error) *error = "not connected"; return ids; }
+  auto h = g_drags.find(held);
+  if (held != 0 && (upload || h == g_drags.end())) { if (error) *error = "The files are no longer known."; return ids; }
+  Sess * s = &AS();
+  if (held != 0) { s = nullptr; for (auto & x : g_sess) if (x->id == h->second.session) s = x.get(); }
+  if (s == nullptr || !s->term || !s->params.valid) { if (error) *error = held != 0 ? "The session has been closed." : "not connected"; return ids; }
+  if (held == 0 && !remoteConnected()) { if (error) *error = "not connected"; return ids; }
+  TTerminal * const term = s->term.get();
   std::vector<TQueueItem *> items; std::vector<std::unique_ptr<QueueEntry>> entries;
   try
   {
-    const int session = AS().id;
-    SessionQueue * q = AcceptingQueue(AS());
+    const int session = s->id;
+    SessionQueue * q = AcceptingQueue(*s);
     TCopyParamType cp;                                    // (the items keep a copy of it)
-    if (upload) FillCopyParam(cp, SettingsInUse(settings)); else FillDownloadCopyParam(cp, SettingsInUse(settings), g_terminal.get());
+    if (upload) FillCopyParam(cp, SettingsInUse(settings)); else FillDownloadCopyParam(cp, SettingsInUse(settings), term);
     const int params = cpNoConfirmation | FLAGMASK(move, cpDelete);
     std::unordered_map<std::string, TRemoteFile *> listing;
-    if (!upload && g_terminal->Files != nullptr)
+    if (held != 0) for (auto & f : h->second.files) { f.second->Terminal = term; listing[f.first] = f.second.get(); }
+    else if (!upload && g_terminal->Files != nullptr)
       for (int i = 0; i < g_terminal->Files->Count; i++) listing[ToU8(g_terminal->Files->Files[i]->FileName)] = g_terminal->Files->Files[i];
     if (!upload) for (const std::string & source : sources)       // all or none
       if (listing.count(source) == 0) { if (error) *error = "file not in current listing"; return ids; }
+    if (held != 0 && !sources.empty())
+      if (const std::string from = ToU8(UnixExcludeTrailingBackslash(UnixExtractFilePath(UnixExcludeTrailingBackslash(listing[sources[0]]->FullFileName))));
+          !ConflictsOf(*s, from, false, sources, targetDir).empty()) { if (error) *error = "An unfinished transfer is using the same file or folder."; return ids; }
     for (const std::string & source : sources)
     {
       std::unique_ptr<TStrings> files(new TStringList());
@@ -3039,7 +3109,7 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
         e->item.source = source;
         files->Add(FromU8(source));
         e->item.folder = IsLocalFolder(source);
-        auto * item = new WatchedItem<TUploadQueueItem>(g_terminal.get(), files.get(), UnixIncludeTrailingBackslash(FromU8(targetDir)), &cp, params, false);
+        auto * item = new WatchedItem<TUploadQueueItem>(term, files.get(), UnixIncludeTrailingBackslash(FromU8(targetDir)), &cp, params, false);
         if (move) item->movedFrom = source;
         e->skipped = item->skipped; items.push_back(item);
       }
@@ -3050,7 +3120,7 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
         e->item.source = ToU8(full);
         files->AddObject(full, rf->second);
         e->item.folder = rf->second->IsDirectory;
-        auto * item = new WatchedItem<TDownloadQueueItem>(g_terminal.get(), files.get(), IncludeTrailingBackslash(FromU8(targetDir)), &cp, params, false);
+        auto * item = new WatchedItem<TDownloadQueueItem>(term, files.get(), IncludeTrailingBackslash(FromU8(targetDir)), &cp, params, false);
         e->skipped = item->skipped; items.push_back(item);
       }
       LogLine("queue: " + std::string(upload ? "upload " : "download ") + e->item.source + " -> " + targetDir + (move ? " (move)" : ""));
@@ -3135,6 +3205,19 @@ int dragPrepare(const std::vector<std::string> & names)
   catch (...) { return 0; }
 }
 void dragRelease(int drag) { ENGINE_LOCK; g_drags.erase(drag); }
+
+bool heldDuplicate(int held, const std::string & nameUtf8, const std::string & targetDirUtf8, std::string * error)
+{
+  ENGINE_LOCK;
+  auto h = g_drags.find(held);
+  auto fail = [&](const char * m) { if (error) *error = m; return false; };
+  if (h == g_drags.end()) return fail("The files are no longer known.");
+  if (h->second.session != AS().id || !g_terminal) return fail("The files belong to another session.");
+  auto f = h->second.files.find(nameUtf8);
+  if (f == h->second.files.end()) return fail("The files are no longer known.");
+  f->second->Terminal = g_terminal.get();
+  return CopyOrMove(false, nameUtf8, targetDirUtf8, std::string(), error, f->second.get());
+}
 
 int dragDownload(int drag, const std::string & name, const std::string & targetDir, std::string * error)
 {
@@ -3315,6 +3398,24 @@ ConnectOptions sessionOptions(int i)
 { ENGINE_LOCK; if (i < 0) i = g_active; return (i >= 0 && i < (int)g_sess.size()) ? g_sess[i]->params.o : ConnectOptions(); }
 
 //--- sites of other programs ---
+namespace { ImportedSite SiteOf(TSessionData * d, bool winScp); }
+bool parseSessionUrl(const std::string & url, ConnectOptions & o)
+{
+  ENGINE_LOCK;
+  try
+  {
+    int info = 0;
+    std::unique_ptr<TSessionData> d(StoredSessions->ParseUrl(FromU8(url), nullptr, info));
+    if (!d || FLAGCLEAR(info, piProtocolDefined) || d->HostName.IsEmpty()) return false;
+    // where and who, nothing else: a URL can also carry raw settings, and it may come from anywhere
+    const ConnectOptions all = SiteOf(d.get(), false).o;
+    o = ConnectOptions();
+    o.host = all.host; o.port = all.port; o.user = all.user; o.password = all.password; o.protocol = all.protocol;
+    o.tls = all.tls; o.ftpExplicitTls = all.ftpExplicitTls; o.remoteDir = all.remoteDir;
+    return true;
+  }
+  catch (...) { return false; }
+}
 namespace {
 
 // The text of a password as WinSCP stores it in its INI file (source/core/Security.cpp: hexadecimal,

@@ -40,7 +40,7 @@ struct PropsResult
 PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & request);
 
 // Create Link. `name` is pre-filled; returns false if cancelled.
-bool showLinkDialog(QWidget * parent, QString & name, QString & target, bool & symbolic, bool canSymbolic, bool canHard);
+bool showLinkDialog(QWidget * parent, QString & name, QString & target, bool & symbolic, bool canSymbolic, bool canHard, bool edit = false);   // edit: of the link `name`
 
 // Duplicate / Move on the server: target directory and (for a single entry) the new name.
 bool showRemoteCopyDialog(QWidget * parent, bool move, const QStringList & names, QString & targetDir, QString & newName);

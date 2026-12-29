@@ -218,9 +218,9 @@ PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & rq)
 //===========================================================================
 // Create Link
 //===========================================================================
-bool showLinkDialog(QWidget * parent, QString & name, QString & target, bool & symbolic, bool canSymbolic, bool canHard)
+bool showLinkDialog(QWidget * parent, QString & name, QString & target, bool & symbolic, bool canSymbolic, bool canHard, bool edit)
 {
-  QDialog d(parent); d.setWindowTitle("Add Link");
+  QDialog d(parent); const QString title = edit ? "Edit Link" : "Add Link"; d.setWindowTitle(title);
   auto * lay = new QVBoxLayout(&d);
   auto * form = new QFormLayout; form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);     // macOS keeps them short otherwise
   auto * nameEdit = new QLineEdit(name); nameEdit->setObjectName("name"); nameEdit->setMinimumWidth(340);
@@ -232,16 +232,17 @@ bool showLinkDialog(QWidget * parent, QString & name, QString & target, bool & s
   cbHard->setChecked(!symbolic || !canSymbolic);
   cbHard->setEnabled(canSymbolic && canHard);
   lay->addWidget(cbHard);
+  if (edit) { nameEdit->setEnabled(false); cbHard->hide(); }
   auto * bb = okCancel(d);
   lay->addWidget(bb);
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
     if (nameEdit->text().trimmed().isEmpty() || targetEdit->text().trimmed().isEmpty())
-    { appMessage(&d, "Add Link", "Enter the name of the link and what it points to."); return; }
-    if (nameEdit->text().contains('/')) { appMessage(&d, "Add Link", "The link name cannot contain \"/\": it is created in the current directory."); return; }
+    { appMessage(&d, title, "Enter the name of the link and what it points to."); return; }
+    if (nameEdit->text().contains('/')) { appMessage(&d, title, "The link name cannot contain \"/\": it is created in the current directory."); return; }
     d.accept();
   });
-  nameEdit->setFocus();
-  if (execDialog(d, "link") != QDialog::Accepted) return false;
+  if (edit) { targetEdit->setFocus(); targetEdit->selectAll(); } else nameEdit->setFocus();
+  if (execDialog(d, edit ? "editlink" : "link") != QDialog::Accepted) return false;
   name = nameEdit->text().trimmed(); target = targetEdit->text().trimmed(); symbolic = !cbHard->isChecked();
   return true;
 }

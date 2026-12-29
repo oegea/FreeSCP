@@ -55,7 +55,7 @@
 #   dragout  remote files and directories dragged to other applications (what the drop writes, without a mouse),
 #            the Dock icon / launcher entry and the notification when the queue is empty (none is really shown)
 #   commands the everyday commands of the menus: columns and their order, sorting, Restore Selection, same extension,
-#            incremental search, Explore Directory, Clear Caches
+#            incremental search, Explore Directory, Clear Caches, Edit With, Edit Link (broken at each step), copy and paste
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -3046,6 +3046,75 @@ if want commands; then
   chk "Path from Other Panel; Explore Directory; Copy Path" "ghas '^.panel right. $X/other\$' && ghas 'Local > Go To > Path from Other Panel disabled' && [ \$(grep -ac '^.explore. $X/other\$' $GO) = 2 ] && ghas '^.clipboard. <$X/other>\$'"
   gui $AC WINSCP_UITEST="$N;menu|Remote;menu|Commands;placemenu|right"
   chk "with a session: no path of the other side; nothing to clear in Clear Caches, as directories are always read again" "ghas 'menu Remote. Go To(Open Directory/Bookmark, -Explore Directory, .*-Path from Other Panel' && ghas 'menu Commands. .*-Clear Caches, Quit' && ghas 'placemenu. Go To(.*), Refresh, .*New(File, Directory, Link)'"
+  echo "== commands: Edit With"
+  sclean; cclean; printf 'one\n' > "$X/e.txt"; printf 'one\n' > "$H/e.txt"; chmod 666 "$H/e.txt"
+  printf '#!/bin/sh\necho edited-by-%s >> "$2"\n' '$1' > "$X/ed.sh"; chmod 755 "$X/ed.sh"; ES="WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_ACCEPT=editwith"
+  gui $ES "WINSCP_DIALOG_SET=editwith.command=$X/ed.sh once" WINSCP_UITEST="$L;focus|left|e.txt;menu|Files|Edit With|Edit With;wait|500;menu|Files;editors"
+  chk "Edit With...: another editor for this one time" "[ \"\$(cat $X/e.txt | tr '\n' ' ')\" = 'one edited-by-once ' ] && ghas 'Edit With(Internal editor, Edit With, Configure)' && [ \$(grep -c '^.editors.' $GO) = 1 ] && [ -s $SH/editwith.png ]"
+  gui $AC $ES "WINSCP_DIALOG_SET=editwith.command=$X/ed.sh kept;editwith.remember=1" WINSCP_UITEST="$N;focus|right|e.txt;menu|Files|Edit With|Edit With;wait|2500;waitidle;menu|Files;editors"
+  chk "...remembered: behind the others, in the menu; a remote file goes back when it is saved" "[ \"\$(cat $H/e.txt | tr '\n' ' ')\" = 'one edited-by-kept ' ] && ghas 'Edit With(Internal editor, $X/ed.sh kept, Edit With, Configure)' && grep -a '^.editors.' $GO | tail -1 | grep -q 'ed.sh kept'"
+  gui WINSCP_DIALOG_ACCEPT=editwith WINSCP_UITEST="$L;focus|left|e.txt;menu|Files|Edit With|Edit With"; chk "without a command: refused" "ghas \"Enter the external editor's command\""
+  gui WINSCP_UITEST="$L;focus|left|e.txt;menu|Files|Edit With|Internal editor;editinfo"; chk "Internal editor, whatever the list says" "ghas '^.editor. .*lines\|^.editor. [^n]'"
+  sclean
+
+  echo "== commands: Edit Link"
+  XR="${DATA:?}/kbroot"
+  for P in sftp scp; do
+    cclean; echo a > "$H/a.txt"; mkdir "$H/dir"; echo in > "$H/dir/in.txt"; ln -s a.txt "$H/lnk"; ln -s dir "$H/dl"; chmod 777 "$H/dir"
+    PC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:$P WINSCP_AC_UTF8=on"; EL="WINSCP_DIALOG_ACCEPT=editlink WINSCP_DIALOG_SET=editlink.target"
+    gui $PC WINSCP_DIALOG_SHOTS=$SH $EL="dir/in.txt" WINSCP_UITEST="$N;focus|right|lnk;menu|Files|Edit Link;print|right;focus|right|a.txt;menu|Files"
+    chk "$P: a link points somewhere else; nothing is left behind" "[ \"\$(readlink $H/lnk)\" = dir/in.txt ] && [ \"\$(ls -A $H | tr '\n' ' ')\" = 'a.txt dir dl lnk ' ] && [ \"\$(cat $H/a.txt)\" = a ] && [ -s $SH/editlink.png ] && ghas ' -Edit Link'"
+    gui $PC $EL="a b ñ" WINSCP_UITEST="$N;focus|right|dl;menu|Files|Edit Link"
+    chk "$P: a link to a directory: the link is changed, the directory and what is in it stay (a target that does not exist is fine)" "[ \"\$(readlink $H/dl)\" = 'a b ñ' ] && [ \"\$(cat $H/dir/in.txt)\" = in ] && [ \"\$(ls -A $H/dir)\" = in.txt ]"
+    gui $PC $EL= WINSCP_UITEST="$N;focus|right|lnk;menu|Files|Edit Link"; chk "$P: an empty target is refused" "ghas 'what it points to' && [ \"\$(readlink $H/lnk)\" = dir/in.txt ]"
+    # the connection breaks at each step: there is always a link to the former or the new target, and the message names it
+    for step in 1 2 3 4; do
+      rm -f "$H"/.lnk* "$H/lnk"; ln -s a.txt "$H/lnk"; sleep 1
+      gui $PC FREESCP_EDITLINK_BREAK=$step WINSCP_QUERY_ANSWER=OK $EL="dir/in.txt" WINSCP_UITEST="endurance|0|0|0|1;$N;focus|right|lnk;menu|Files|Edit Link"
+      LS="$(cd "$H" && for f in lnk .lnk*; do [ -L "$f" ] && printf '%s>%s ' "$(echo "$f" | sed 's/-[0-9a-f]*$//')" "$(readlink "$f")"; done)"
+      case $step in 1) W1="lnk>a.txt ";; 2) W1="lnk>a.txt .lnk.new>dir/in.txt ";; 3) W1=".lnk.new>dir/in.txt .lnk.old>a.txt ";; 4) W1="lnk>dir/in.txt .lnk.old>a.txt ";; esac
+      chk "$P: the connection breaks at step $step: no target is lost, and it is said [$LS]" "[ \"\$LS\" = \"\$W1\" ] && ghas 'dialog. Edit Link' && { [ $step -lt 3 ] || ghas 'is now called'; }"
+    done
+    rm -f "$H"/.lnk* "$H/lnk"
+  done
+  cclean; ln -s a "$X/lnk"; mkdir "$X/d"; echo i > "$X/d/i"; ln -s d "$X/dl"
+  gui WINSCP_DIALOG_ACCEPT=editlink WINSCP_DIALOG_SET="editlink.target=d/i" WINSCP_UITEST="$L;focus|left|lnk;menu|Files|Edit Link;focus|left|dl;menu|Files|Edit Link"
+  chk "local links, also one to a directory" "[ \"\$(readlink $X/lnk)\" = d/i ] && [ \"\$(readlink $X/dl)\" = d/i ] && [ \"\$(ls -A $X | tr '\n' ' ')\" = 'd dl lnk ' ] && [ \"\$(cat $X/d/i)\" = i ]"
+  chmod 555 "$X"; gui WINSCP_DIALOG_ACCEPT=editlink WINSCP_DIALOG_SET="editlink.target=x" WINSCP_UITEST="$L;focus|left|lnk;menu|Files|Edit Link"; chmod 755 "$X"
+  chk "...in a directory that cannot be written: an error, and the link is as it was" "ghas 'Error changing link' && [ \"\$(readlink $X/lnk)\" = d/i ]"
+
+  echo "== commands: names and files on the clipboard"
+  cclean; echo 1 > "$X/a.txt"; echo 2 > "$X/b c.txt"; mkdir "$X/dir" "$X/to"; echo 3 > "$X/dir/in.txt"; echo r > "$H/r ñ.txt"; mkdir "$H/rd" "$H/rto"; echo q > "$H/rd/q.txt"; chmod 777 "$H/rd" "$H/rto"
+  gui WINSCP_UITEST="$L;select|left|a.txt, b c.txt;menu|Files|File Names|Copy to Clipboard;clipboard;menu|Files|File Names|Copy to Clipboard (Include Paths);clipboard"
+  chk "names, with and without their directory, in quotes when there is a blank" "ghas '^.clipboard. <a.txt.n\"b c.txt\">\$' && ghas '^.clipboard. <$X/a.txt.n\"$X/b c.txt\">\$'"
+  gui $AC WINSCP_UITEST="$N;select|left|a.txt, dir;activate|left;menu|Files|Copy to Clipboard;clipfiles;activate|right;menu|Files|Paste from Clipboard;waitidle;print|right"
+  chk "local files are offered to other applications, and pasted in the remote panel they are uploaded" "ghas '^.clipfiles. <$X/dir , $X/a.txt> ours=0\$' && cmp -s $X/a.txt $H/a.txt && cmp -s $X/dir/in.txt $H/dir/in.txt && [ -f $X/a.txt ] && [ -d $X/dir ]"
+  gui WINSCP_UITEST="clipurls|$X/b c.txt|$X/dir;nav|left|$X/to;activate|left;menu|Files|Paste from Clipboard;waitidle;clipurls|$X/gone;menu|Files|Paste from Clipboard"
+  chk "files copied in Finder are pasted in a local panel; what is gone is said" "cmp -s '$X/b c.txt' '$X/to/b c.txt' && cmp -s $X/dir/in.txt $X/to/dir/in.txt && ghas 'do not exist anymore'"
+  gui WINSCP_UITEST="$L;clipurls|$X/a.txt;activate|left;menu|Files|Paste from Clipboard;waitidle;clipurls|$X/dir;nav|left|$X/dir;menu|Files|Paste from Clipboard;waitidle;print|left"
+  chk "a file is not pasted over itself, a directory not into itself" "[ \"\$(cat $X/a.txt)\" = 1 ] && [ \"\$(grep -c 'source and the target are the same' $GO)\" = 2 ] && [ \"\$(find $X/dir | wc -l | tr -d ' ')\" = 2 ]"
+  gui $AC WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="$N;activate|right;select|right|r *, rd;menu|Files|Copy to Clipboard;clipfiles;nav|right|/config;nav|left|$X/to;activate|left;menu|Files;menu|Files|Paste from Clipboard;waitidle;print|left;queueprint"
+  chk "remote files pasted in the local panel are downloaded, though the panel shows another directory by then" "ghas 'ours=1' && cmp -s '$H/r ñ.txt' '$X/to/r ñ.txt' && cmp -s $H/rd/q.txt $X/to/rd/q.txt && ghas 'r ñ.txt=done' && ghas 'Copy to Clipboard, Paste from Clipboard'"
+  gui $AC WINSCP_UITEST="$N;activate|right;select|right|r *;menu|Files|Copy to Clipboard;nav|left|$X/to;activate|left;nav|right|/config;menu|Files|Paste from Clipboard;waitidle"
+  chk "...the Download dialog cancelled: nothing" "! ghas 'added to the transfer queue' && [ -z \"\$(find $X/to -newer $X/to/rd/q.txt -name 'r*' -type f)\" ]"
+  for P in sftp scp; do
+    rm -rf "$H/rto"; mkdir "$H/rto"; chmod 777 "$H/rto"; sleep 1
+    gui WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:$P WINSCP_AC_UTF8=on WINSCP_UITEST="$N;activate|right;select|right|r *;menu|Files|Copy to Clipboard;nav|right|$R/rto;menu|Files|Paste from Clipboard;say;print|right;nav|right|$R;menu|Files|Paste from Clipboard"
+    chk "$P: pasted in another directory of the server: duplicated there; over themselves: an error" "cmp -s '$H/r ñ.txt' '$H/rto/r ñ.txt' && ghas 'say. Duplicated 1 of 1' && ghas 'dialog. Paste: 1 of 1' && [ \"\$(cat '$H/r ñ.txt')\" = r ]"
+  done
+  gui $AC WINSCP_UITEST="$N;activate|right;select|right|rd;menu|Files|Copy to Clipboard;connect|127.0.0.1:2224:jumper:jump456:sftp;menu|Files|Paste from Clipboard;closetab|0;activate|left;menu|Files|Paste from Clipboard"
+  chk "another server, a session that is closed: said, nothing is done" "ghas 'from one server to another is not supported' && ghas 'has been closed'"
+  gui WINSCP_UITEST="cliptext|$X/dir;activate|left;menu|Files|Paste from Clipboard;print|left"; chk "a path in the clipboard: the panel goes there" "ghas '^.panel left. $X/dir\$'"
+  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="cliptext|sftp://me:secret@127.0.0.1:2223/config/x;menu|Files|Paste from Clipboard"
+  chk "a URL: the Login dialog with it, nothing is connected unasked" "ghas '^.field. login.*=<127.0.0.1>' && ghas '^.field. login.*=<me>' && ! ghas 'Connected'"
+  if [ "$(uname)" = Darwin ]; then
+    # Finder copies the empty directory the clipboard holds: the files come in its place
+    mkdir -p "$X/finder"; echo mine > "$X/finder/r ñ.txt"
+    ( for i in $(seq 1 100); do F="$(sed -n 's/^.clipfiles. <\(.*FreeSCP-.*\)> ours=1/\1/p' "$GO" 2>/dev/null)"; [ -n "$F" ] && break; sleep 0.2; done; sleep 1; cp -R "$F" "$X/finder/"; echo "$F" > "$X/fake" ) &
+    gui $AC WINSCP_UITEST="$N;activate|right;select|right|r *, rd;menu|Files|Copy to Clipboard;clipfiles;nav|right|/config;wait|5000;waitidle"; wait
+    chk "macOS: pasted in Finder they are downloaded there; what is there already is not replaced; nothing of ours is left" \
+        "[ \"\$(ls -A $X/finder | wc -l | tr -d ' ')\" = 3 ] && [ \"\$(cat '$X/finder/r ñ.txt')\" = mine ] && [ \"\$(cat '$X/finder/r ñ 2.txt')\" = r ] && cmp -s $H/rd/q.txt $X/finder/rd/q.txt && [ ! -e \"\$(cat $X/fake)\" ]"
+  fi
   sclean; cclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 

@@ -58,7 +58,7 @@ else()
   set(DESKTOP_SOURCES dragout.cpp desktopstatus.cpp)
 endif()
 add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp translate.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp finddialog.cpp diffview.cpp
-  icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp localnetwork.cpp customcommands.cpp resources.qrc ${WINSCP_ICNS})
+  icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp fileclipboard.cpp editwith.cpp localnetwork.cpp customcommands.cpp resources.qrc ${WINSCP_ICNS})
 target_compile_definitions(winscp-qt PRIVATE FREESCP_VERSION="${FREESCP_VERSION}")
 if(APPLE)
   set_source_files_properties(${WINSCP_ICNS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
@@ -89,6 +89,7 @@ if(APPLE)
   target_sources(winscp-qt PRIVATE keychain.cpp)
   target_link_libraries(winscp-qt PRIVATE "-framework Security" "-framework CoreFoundation"   # keychain.cpp
     "-framework Network"   # localnetwork.cpp
+    "-framework CoreServices"   # fileclipboard.cpp
     "-framework AppKit" "-framework UniformTypeIdentifiers" "-framework UserNotifications")   # *_mac.mm
 else()
   find_package(Qt6 REQUIRED COMPONENTS DBus)

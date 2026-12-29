@@ -7,6 +7,8 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QRandomGenerator>
 #include <cstdlib>
 #include <QString>
 #include <cerrno>
@@ -81,6 +83,25 @@ inline bool localCreateLink(const QString & linkPath, const QString & target, bo
   }
   if (rc == 0) return true;
   if (error) *error = QString::fromLocal8Bit(std::strerror(errno));
+  return false;
+}
+
+// Lets the symbolic link at `path` point to `target`: the new one takes its place in one step.
+inline bool localEditLink(const QString & path, const QString & target, QString * error)
+{
+  struct stat st;
+  if (::lstat(QFile::encodeName(path).constData(), &st) != 0 || !S_ISLNK(st.st_mode)) { if (error) *error = "It is not a symbolic link."; return false; }
+  const QFileInfo f(path);
+  QString fresh;
+  for (int i = 0; i < 100; ++i)
+  {
+    fresh = f.path() + "/." + f.fileName() + QString(".new-%1").arg(QRandomGenerator::global()->generate(), 8, 16, QChar('0'));
+    if (::symlink(QFile::encodeName(target).constData(), QFile::encodeName(fresh).constData()) == 0) break;
+    if (errno != EEXIST) { if (error) *error = QString::fromLocal8Bit(std::strerror(errno)); return false; }
+  }
+  if (::rename(QFile::encodeName(fresh).constData(), QFile::encodeName(path).constData()) == 0) return true;
+  if (error) *error = QString::fromLocal8Bit(std::strerror(errno));
+  ::unlink(QFile::encodeName(fresh).constData());
   return false;
 }
 

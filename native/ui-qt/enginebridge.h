@@ -369,11 +369,17 @@ bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & props
 // Create a link named `name` in the current remote directory pointing to `target`
 // (symbolic = false: a hard link, where the server supports it).
 bool remoteCreateLink(const std::string & nameUtf8, const std::string & targetUtf8, bool symbolic, std::string * error = nullptr);
+// Lets the symbolic link `name` of the current remote directory point to `target`. The new link is made under another name and
+// takes the place of the former one, which is deleted last: whatever fails, there is a link. True with `error` set: done, but
+// something is left behind.
+bool remoteEditLink(const std::string & nameUtf8, const std::string & targetUtf8, std::string * error = nullptr);
 
 // Server-side copy ("Duplicate") / move of an entry of the current remote directory into `targetDir`
 // under `newName` (empty = same name). No data passes through this machine.
 bool remoteDuplicate(const std::string & nameUtf8, const std::string & targetDirUtf8, const std::string & newNameUtf8, std::string * error = nullptr);
 bool remoteMoveTo(const std::string & nameUtf8, const std::string & targetDirUtf8, const std::string & newNameUtf8, std::string * error = nullptr);
+// The same as remoteDuplicate with an entry kept by dragPrepare, whatever directory is shown now. Active session only.
+bool heldDuplicate(int held, const std::string & nameUtf8, const std::string & targetDirUtf8, std::string * error = nullptr);
 
 // What the active session's protocol/server can do (WinSCP disables what is not available).
 enum class Capability { ChangeMode, ChangeOwner, ChangeGroup, SymbolicLink, HardLink, RemoteCopy, RemoteMove,
@@ -493,6 +499,8 @@ int activeSessionId();
 int shownSessionId();
 bool engineFree();                  // nothing holds the engine now: a call would not wait
 int sessionIdAt(int i);             // the id of tab i
+// "sftp://user:password@host:port/dir" -> where that is. False if the text is no URL of a protocol of ours.
+bool parseSessionUrl(const std::string & url, ConnectOptions & o);
 std::string sessionLabel(int i);    // "user@host" for tab i
 void switchSession(int i);          // make session i active (subsequent remote calls target it)
 void closeSession(int i);           // close + remove session i
@@ -529,7 +537,8 @@ bool queueSupported();
 // Adds transfers of the active session, one item each: local paths, or names of entries of the current
 // remote directory. They keep `settings` (null = the ones in use now), whatever is changed later. Returns their ids, or none.
 std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, bool move, std::string * error = nullptr,
-                          const TransferSettings * settings = nullptr);
+                          const TransferSettings * settings = nullptr, int held = 0);
+// (held: names of entries kept by dragPrepare instead, of whichever session they are.)
 // Which of these transfers would write to (or read) what an unfinished one is still writing: two
 // connections writing one file would mix them - the second even "resumes" the first one's partial file.
 std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> & sources, const std::string & targetDir);
