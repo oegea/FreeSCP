@@ -1628,6 +1628,16 @@ if want review; then
   if [ -n "$sc" ]; then chk "Open Terminal goes to the server of the tab shown, not the one connected last" "grep -q 'winscp@127.0.0.1' '$sc'"; rm -f "$sc"; else skip "Open Terminal: no script"; fi
   rm -rf "$HR/a/made"
 
+  # dropped on a folder of the list: into that folder; the panel and the session stay where they are
+  mkdir -p "$HR/drop/in" "$HR/drop/other" "$RL/dl/box"; echo d1 > "$HR/drop/r1.txt"; echo d2 > "$HR/drop/r2.txt"; echo up > "$RL/dl/u.txt"; echo own > "$RL/dl/o.txt"; chmod -R 777 "$HR/drop"
+  gui $AC WINSCP_UITEST="nav|left|$RL/dl;nav|right|$RR/drop;select|left|u.txt;drop|left|right|in;waitidle;select|right|r1.txt;drop|right|left|box;waitidle;dropurl|right|$RL/dl/u.txt|other;waitidle;mkdir|right|still-here;print|right"
+  chk "files dropped on a folder go into it: upload, download, from outside; the next command stays in the panel's directory" \
+      "[ $RC -eq 0 ] && [ -f $HR/drop/in/u.txt ] && [ ! -e $HR/drop/u.txt ] && [ -f $RL/dl/box/r1.txt ] && [ ! -e $RL/dl/r1.txt ] && [ -f $HR/drop/other/u.txt ] && [ -d $HR/drop/still-here ]"
+  gui $AC WINSCP_UITEST="nav|left|$RL/dl;nav|right|$RR/drop;select|right|r2.txt;drop|right|right|;drop|right|right|in;select|left|o.txt;drop|left|left|box;select|right|r1.txt;drop|right|right|.."
+  chk "within a panel: moved into the folder (or the parent); dropped beside the folders nothing happens" \
+      "[ $RC -eq 0 ] && [ -f $HR/drop/in/r2.txt ] && [ ! -e $HR/drop/r2.txt ] && [ -f $RL/dl/box/o.txt ] && [ ! -e $RL/dl/o.txt ] && [ -f $HR/r1.txt ] && [ ! -e $HR/drop/r1.txt ]"
+  rm -rf "$HR/drop" "$HR/r1.txt" "$RL/dl"
+
   # the editor's Reload lists the file's own directory: the panel must get its directory back
   gui $AC WINSCP_UITEST="nav|right|$RR/a;select|right|same.txt;edit|right;nav|right|$RR/b;editreload;select|right|same.txt;delete|right;print|right;editclose"
   chk "after Reload in the editor, Delete in the panel deletes the panel's file, not the editor's" "ghas 'reloaded=1' && [ -f $HR/a/same.txt ] && [ ! -e $HR/b/same.txt ]"

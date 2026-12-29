@@ -39,6 +39,7 @@
 #include <QTreeView>
 #include <QPainter>
 #include <QProxyStyle>
+#include <QSet>
 #include <QStyleOption>
 #include <QTabBar>
 #include <QSplitter>
@@ -797,19 +798,31 @@ int main(int argc, char ** argv)
   // gating remote UI actions for the batch (local browsing stays responsive).
   // Overwrite confirmation: returns the names to transfer (all, or non-existing on Skip) or empty on
   // Cancel. Honors the Preferences "Confirm overwrites" toggle.
-  auto confirmOverwrite = [&](FilePanel * dest, QStringList files) -> QStringList {
+  // `dir`: the directory they go to, if it is not the one the panel shows (files dropped on a folder).
+  auto confirmOverwrite = [&](FilePanel * dest, QStringList files, const QString & dir = QString()) -> QStringList {
     if (!gConfirmOverwrite) return files;
-    QStringList existing; for (const QString & f : files) if (dest->contains(f)) existing << f;
+    const bool elsewhere = !dir.isEmpty() && dir != dest->path();
+    QSet<QString> there;
+    if (elsewhere)
+    {
+      std::string err;
+      const std::vector<engine::DirEntry> l = dest->isRemote() ? engine::listRemoteDir(s8(dir), &err) : engine::listLocalDir(s8(dir));
+      if (dest->isRemote()) { std::string back; engine::listRemoteDir(s8(dest->path()), &back); }     // the session's directory stays the panel's
+      if (!err.empty()) { appMessage(&window, "Transfer", "The folder cannot be read, nothing was transferred.\n\n" + u8(err)); return QStringList(); }
+      for (const engine::DirEntry & e : l) there.insert(u8(e.name));
+    }
+    auto contains = [&](const QString & f) { return elsewhere ? there.contains(f) : dest->contains(f); };
+    QStringList existing; for (const QString & f : files) if (contains(f)) existing << f;
     if (existing.isEmpty()) return files;
     QMessageBox box(&window); box.setIcon(QMessageBox::Question); box.setWindowTitle("Confirm overwrite");
-    box.setText(QString("%1 of %2 item(s) already exist in %3.").arg(existing.size()).arg(files.size()).arg(dest->path()));
+    box.setText(QString("%1 of %2 item(s) already exist in %3.").arg(existing.size()).arg(files.size()).arg(elsewhere ? dir : dest->path()));
     if (existing.size() <= 10) box.setInformativeText(existing.join("\n"));
     auto * over = box.addButton("Overwrite", QMessageBox::AcceptRole);
     auto * skip = box.addButton("Skip existing", QMessageBox::ActionRole);
     box.addButton(QMessageBox::Cancel);
     box.exec();
     if (box.clickedButton() == over) return files;
-    if (box.clickedButton() == skip) { QStringList keep; for (const QString & f : files) if (!dest->contains(f)) keep << f; return keep; }
+    if (box.clickedButton() == skip) { QStringList keep; for (const QString & f : files) if (!contains(f)) keep << f; return keep; }
     return QStringList();
   };
 
@@ -830,9 +843,9 @@ int main(int argc, char ** argv)
   auto showsStill = [&](FilePanel * p, const QString & dir, bool remote, int session) {
     return p != nullptr && p->path() == dir && p->isRemote() == remote && (!remote || engine::shownSessionId() == session);
   };
-  std::function<bool(FilePanel *, FilePanel *, const QStringList &, const std::vector<std::string> &, const QString &, bool, bool)> queueTransfer;
-  queueTransfer = [&](FilePanel * from, FilePanel * to, const QStringList & names, const std::vector<std::string> & sources, const QString & fromDir, bool upload, bool move) -> bool {
-    const std::vector<size_t> conflicts = engine::queueConflicts(upload, sources, s8(to->path()));
+  std::function<bool(FilePanel *, FilePanel *, const QStringList &, const std::vector<std::string> &, const QString &, bool, bool, const QString &)> queueTransfer;
+  queueTransfer = [&](FilePanel * from, FilePanel * to, const QStringList & names, const std::vector<std::string> & sources, const QString & fromDir, bool upload, bool move, const QString & toDir) -> bool {
+    const std::vector<size_t> conflicts = engine::queueConflicts(upload, sources, s8(toDir));
     if (!conflicts.empty())
     {
       QStringList busyNames, freeNames; std::vector<std::string> freeSources;
@@ -841,13 +854,13 @@ int main(int argc, char ** argv)
         else { freeNames << names[(int)i]; freeSources.push_back(sources[i]); }
       appMessage(&window, "Transfer", QString("Not added to the queue, because an unfinished transfer is using the same file or folder:\n\n%1\n\nTry again when it has finished.")
                  .arg(busyNames.mid(0, 10).join("\n") + (busyNames.size() > 10 ? "\n\xE2\x80\xA6" : "")));
-      return freeNames.isEmpty() ? false : queueTransfer(from, to, freeNames, freeSources, fromDir, upload, move);
+      return freeNames.isEmpty() ? false : queueTransfer(from, to, freeNames, freeSources, fromDir, upload, move, toDir);
     }
     std::string err;
-    const std::vector<int> ids = engine::queueAdd(upload, sources, s8(to->path()), move, &err);
+    const std::vector<int> ids = engine::queueAdd(upload, sources, s8(toDir), move, &err);
     if (ids.empty()) { appMessage(&window, "Transfer", "The transfer could not be started.\n\n" + u8(err)); return false; }
     auto b = std::make_shared<TransferBatch>();
-    b->from = from; b->to = to; b->fromDir = fromDir; b->toDir = to->path(); b->upload = upload; b->move = move;
+    b->from = from; b->to = to; b->fromDir = fromDir; b->toDir = toDir; b->upload = upload; b->move = move;
     b->session = engine::shownSessionId(); b->total = (int)ids.size();
     batches << b;
     queueDock->show();
@@ -932,20 +945,21 @@ int main(int argc, char ** argv)
   QObject::connect(queueTimer, &QTimer::timeout, &window, pollQueue);
   queueTimer->start(200);
 
-  auto startTransfer = [&](FilePanel * from, FilePanel * to, QStringList files, bool isMove) {
+  auto startTransfer = [&](FilePanel * from, FilePanel * to, QStringList files, bool isMove, const QString & dir = QString()) {
+    const QString toDir = dir.isEmpty() ? to->path() : dir;
     if (files.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
     if (from->isRemote() && to->isRemote())
     { appMessage(&window, "Transfer", "Remote-to-remote is not supported yet."); return; }
     if (busy()) return;
-    files = confirmOverwrite(to, files);
+    files = confirmOverwrite(to, files, toDir);
     if (files.isEmpty()) { window.statusBar()->showMessage("Transfer cancelled"); return; }
     const bool srcRemote = from->isRemote(), dstRemote = to->isRemote();
-    const std::string srcDir = s8(from->path()), dstDir = s8(to->path());
+    const std::string srcDir = s8(from->path()), dstDir = s8(toDir);
     if (srcRemote != dstRemote && engine::queueSupported())
     {
       std::vector<std::string> sources;
       for (const QString & f : files) sources.push_back(srcRemote ? s8(f) : engine::joinPath(srcDir, s8(f)));
-      queueTransfer(from, to, files, sources, from->path(), dstRemote, isMove);
+      queueTransfer(from, to, files, sources, from->path(), dstRemote, isMove, toDir);
       return;
     }
     // A copy on this computer, or a session whose login cannot be repeated for a second connection
@@ -953,7 +967,7 @@ int main(int argc, char ** argv)
     const QString op = srcRemote ? "Download" : (dstRemote ? "Upload" : "Copy");
     queueDock->show();
     std::vector<int> rows; std::vector<std::string> names;
-    for (const QString & f : files) { rows.push_back(queueAdd(isMove ? "Move" : op, u8(engine::joinPath(s8(from->path()), s8(f))), to->path(), from->sizeOf(f))); names.push_back(s8(f)); }
+    for (const QString & f : files) { rows.push_back(queueAdd(isMove ? "Move" : op, u8(engine::joinPath(s8(from->path()), s8(f))), toDir, from->sizeOf(f))); names.push_back(s8(f)); }
     gTransferRunning = true;
     btnCancel->setEnabled(true);
     auto cancel = std::make_shared<std::atomic<bool>>(false);
@@ -1017,31 +1031,41 @@ int main(int argc, char ** argv)
   };
 
   // Drag files from one panel, drop on the other -> transfer (copy).
-  left->onDropFiles  = [&](FilePanel * src, const QStringList & f) { startTransfer(src, left, f, false); };
-  right->onDropFiles = [&](FilePanel * src, const QStringList & f) { startTransfer(src, right, f, false); };
+  // Onto a folder of the list: into that folder (WinSCP); within one panel it moves them there.
+  std::function<void(FilePanel *, const QStringList &, const QString &)> moveIntoFolder;     // set below
+  auto folderPath = [](FilePanel * p, const QString & folder) {
+    return folder.isEmpty() ? p->path() : folder == ".." ? u8(engine::parentDir(s8(p->path()))) : u8(engine::joinPath(s8(p->path()), s8(folder))); };
+  auto dropped = [&, folderPath](FilePanel * src, FilePanel * dest, const QStringList & f, const QString & folder) {
+    if (f.isEmpty()) return;
+    if (src == dest) { if (!folder.isEmpty() && moveIntoFolder) moveIntoFolder(dest, f, folderPath(dest, folder)); return; }
+    startTransfer(src, dest, f, false, folderPath(dest, folder));
+  };
+  left->onDropFiles  = [&, dropped](FilePanel * src, const QStringList & f, const QString & folder) { dropped(src, left, f, folder); };
+  right->onDropFiles = [&, dropped](FilePanel * src, const QStringList & f, const QString & folder) { dropped(src, right, f, folder); };
 
   // External drop (Finder/Nautilus) of local files -> upload (remote panel) or copy (local panel).
-  auto importFiles = [&](FilePanel * dest, const QStringList & absPathsIn) {
+  auto importFiles = [&, folderPath](FilePanel * dest, const QStringList & absPathsIn, const QString & folder) {
     if (busy()) return;
     const bool toRemote = dest->isRemote();
-    const std::string destDir = s8(dest->path());
+    const QString toDir = folderPath(dest, folder);
+    const std::string destDir = s8(toDir);
     // overwrite confirmation by basename
     QStringList baseNames; for (const QString & p : absPathsIn) baseNames << QFileInfo(p).fileName();
-    QStringList keepNames = confirmOverwrite(dest, baseNames);
+    QStringList keepNames = confirmOverwrite(dest, baseNames, toDir);
     if (keepNames.isEmpty()) { window.statusBar()->showMessage("Import cancelled"); return; }
     QStringList absPaths; for (const QString & p : absPathsIn) if (keepNames.contains(QFileInfo(p).fileName())) absPaths << p;
     if (toRemote && engine::queueSupported() && !absPaths.isEmpty())
     {
       QStringList names; std::vector<std::string> sources;
       for (const QString & p : absPaths) { names << QFileInfo(p).fileName(); sources.push_back(s8(p)); }
-      queueTransfer(nullptr, dest, names, sources, QString(), true, false);
+      queueTransfer(nullptr, dest, names, sources, QString(), true, false, toDir);
       return;
     }
     queueDock->show();
     std::vector<int> rows; std::vector<std::string> srcs, nm;
     for (const QString & p : absPaths) {
       QFileInfo fi(p);                                    // files AND folders (engine recurses dirs)
-      rows.push_back(queueAdd(toRemote ? "Upload" : "Copy", fi.absoluteFilePath(), dest->path(), fi.isDir() ? 0 : fi.size()));
+      rows.push_back(queueAdd(toRemote ? "Upload" : "Copy", fi.absoluteFilePath(), toDir, fi.isDir() ? 0 : fi.size()));
       srcs.push_back(s8(p)); nm.push_back(s8(fi.fileName()));
     }
     if (rows.empty()) return;
@@ -1936,6 +1960,14 @@ int main(int argc, char ** argv)
       appMessage(&window, move ? "Move" : "Duplicate",
                  QString("%1 of %2 item(s) could not be %3.\n\n%4").arg(names.size() - ok).arg(names.size()).arg(move ? "moved" : "duplicated", lastErr.trimmed()));
     return ok == names.size();
+  };
+  moveIntoFolder = [&](FilePanel * panel, const QStringList & names, const QString & dir) {
+    if (panel->isRemote() && busy()) return;
+    if (panel->isRemote() && !engine::remoteCapable(engine::Capability::RemoteMove)) { appMessage(&window, "Move", "The server does not support moving files."); return; }
+    if (appMessage(&window, "Move", QString("Move %1 to '%2'?").arg(names.size() == 1 ? "'" + names.first() + "'" : QString("%1 items").arg(names.size()), dir),
+                   QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok) != QMessageBox::Ok) return;
+    const QStringList free = confirmOverwrite(panel, names, dir);
+    if (!free.isEmpty()) copyOrMoveWithin(panel, true, free, dir, QString());
   };
   auto doCopyOrMoveWithin = [&](bool move) {
     if (busy()) return;
@@ -3432,6 +3464,12 @@ int main(int argc, char ** argv)
     FilePanel * from = (a.value(0) == "right" ? right : left), * to = (from == right ? left : right);
     startTransfer(from, to, from->selectedItems(), false);
   };
+  uiCmd["drop"] = [&](const QStringList & a) {     // drop|<from>|<to>|<folder> : the selection dropped on a folder of the list ("" = beside)
+    FilePanel * to = (a.value(1) == "right" ? right : left);
+    to->testDrop(a.value(0) == "right" ? right : left, a.value(2));
+  };
+  uiCmd["dropmark"] = [&](const QStringList & a) { (a.value(0) == "right" ? right : left)->testMark(a.value(1)); };
+  uiCmd["dropurl"] = [&](const QStringList & a) { importFiles(a.value(0) == "right" ? right : left, { a.value(1) }, a.value(2)); };
   uiCmd["copy"] = [&](const QStringList & a) { (a.value(0) == "right" ? right : left)->onActivated(); doCopy(); };   // F5 with its dialog
   uiCmd["move"] = [&](const QStringList & a) { (a.value(0) == "right" ? right : left)->onActivated(); doMove(); };   // F6 with its dialog
   uiCmd["cancelxfer"] = [&](const QStringList &) { btnCancel->click(); };   // the queue's Cancel button

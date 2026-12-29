@@ -1944,3 +1944,7 @@ Same pipeline as 0.7.2 (workflows started by hand on `main`, then the tag).
   alternating rows by default, Rename button, Find on the remote panel only, queue columns / words / icon bar.
 - Known differences: Set Defaults, Paste Session URL, Generate Session URL/Code, desktop icons, known_hosts and KiTTY
   as import sources, the pages of settings the port does not have.
+- Files can be dropped on a folder of a list (they went beside it): upload, download, from Finder, and within a panel
+  (a move, after asking). Files dropped on their own panel were "imported" over themselves: now nothing happens.
+- Qt 6.9.3 in the macOS bundle (was 6.8.3): another project reported a crash of 6.8.3 in Qt's accessibility code when a
+  window closes. Not reproduced here.

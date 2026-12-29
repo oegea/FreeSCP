@@ -19,6 +19,8 @@
 #include <QDateTime>
 #include <QDir>
 #include <QDrag>
+#include <QRubberBand>
+#include <QTimer>
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileIconProvider>
@@ -163,8 +165,9 @@ public:
   std::function<void(const QString &)> onEnterDir;  // user entered a subdir (for sync browsing)
   std::function<void()> onLeaveDir;                 // user went up (for sync browsing)
   std::function<void()> onSwitchPanel;              // Tab pressed -> focus the other panel
-  std::function<void(FilePanel *, const QStringList &)> onDropFiles;  // files dropped from another panel
-  std::function<void(FilePanel *, const QStringList &)> onDropExternal; // local files dropped from Finder
+  // Files dropped from a panel (this one: only on a folder of it), or local files dropped from Finder. `folder`:
+  // the directory of this panel's listing they were dropped on (".." = the parent), empty = beside them.
+  std::function<void(FilePanel *, const QStringList &, const QString & folder)> onDropFiles, onDropExternal;
   std::function<void(const QString &)> onListError;   // a remote directory could not be opened/read
   // A panel toolbar button: "transfer", "edit", "delete", "props", "newfile", "newdir", "newlink",
   // "selectmask", "unselectmask", "find", "filter", "opendir". The panel is active when it fires.
@@ -180,6 +183,9 @@ public:
   void upOne() { navigate(u8(engine::parentDir(s8(FPath)))); }
 
   //--- directory tree (lazy, click-to-navigate) ---
+  // Test hook: what dropping these files on `folder` does.
+  void testMark(const QString & folder) { markDropFolder(folder); }
+  void testDrop(FilePanel * src, const QString & folder) { if (onDropFiles) onDropFiles(src, src->selectedItems(), folder); }
   void setTreeVisible(bool v) { FTree->setVisible(v); FTreeBtn->setChecked(v); if (v && FTreeModel->rowCount() == 0) treeReload(); }
   bool treeVisible() const { return !FTree->isHidden(); }
   void treeReload() {
@@ -910,20 +916,34 @@ protected:
       else if (ev->type() == QEvent::DragEnter || ev->type() == QEvent::DragMove)
       {
         auto * de = static_cast<QDragMoveEvent *>(ev);
-        bool internal = de->mimeData()->hasFormat(kFmt) && s_dragSource && s_dragSource != this;
-        bool external = de->mimeData()->hasUrls();   // files from Finder/Nautilus
-        if (internal || external) { de->acceptProposedAction(); return true; }
+        const bool panels = de->mimeData()->hasFormat(kFmt) && s_dragSource;
+        const QString folder = dropFolder(de->position().toPoint());
+        markDropFolder(folder);
+        // within the panel only onto a folder (its own files used to be "imported" over themselves)
+        if (panels ? (s_dragSource != this || !folder.isEmpty()) : de->mimeData()->hasUrls()) { de->acceptProposedAction(); return true; }
+        de->ignore();
+        return true;
       }
+      else if (ev->type() == QEvent::DragLeave) markDropFolder(QString());
       else if (ev->type() == QEvent::Drop)
       {
         auto * de = static_cast<QDropEvent *>(ev);
-        if (de->mimeData()->hasFormat(kFmt) && s_dragSource && s_dragSource != this)
-        { FilePanel * src = s_dragSource; if (onDropFiles) onDropFiles(src, src->selectedItems()); de->acceptProposedAction(); return true; }
+        const QString folder = dropFolder(de->position().toPoint());
+        markDropFolder(QString());
+        if (de->mimeData()->hasFormat(kFmt) && s_dragSource)
+        {
+          FilePanel * src = s_dragSource;
+          if (src == this && folder.isEmpty()) { de->ignore(); return true; }
+          // after the drag has ended: what follows may ask, and move the files the drag still shows
+          const QStringList names = src->selectedItems();
+          QTimer::singleShot(0, this, [this, src, names, folder] { if (onDropFiles) onDropFiles(src, names, folder); });
+          de->acceptProposedAction(); return true;
+        }
         if (de->mimeData()->hasUrls())   // external (Finder) -> import the local files into this panel
         {
           QStringList paths;
           for (const QUrl & u : de->mimeData()->urls()) if (u.isLocalFile()) paths << u.toLocalFile();
-          if (!paths.isEmpty() && onDropExternal) { onDropExternal(this, paths); de->acceptProposedAction(); return true; }
+          if (!paths.isEmpty() && onDropExternal) { onDropExternal(this, paths, folder); de->acceptProposedAction(); return true; }
         }
       }
     }
@@ -932,6 +952,29 @@ protected:
 
 private:
   void activateSelf() { if (onActivated) onActivated(); }
+
+  // The folder at this place of the list, "" for none - nor for one of those being dragged.
+  QString nameAt(int row) const { return FEntries[(size_t)row].isParent ? QString("..") : u8(FEntries[(size_t)row].name); }
+  QString dropFolder(const QPoint & at) const
+  {
+    const int row = FView->rowAt(at.y());
+    if (row < 0 || row >= (int)FEntries.size() || !FEntries[(size_t)row].isDir) return QString();
+    const QString n = nameAt(row);
+    return (s_dragSource == this && selectedItems().contains(n)) ? QString() : n;
+  }
+  // A frame around the folder the files would go to.
+  void markDropFolder(const QString & name)
+  {
+    if (name == FDropFolder) return;
+    FDropFolder = name;
+    if (FDropMark == nullptr) FDropMark = new QRubberBand(QRubberBand::Rectangle, FView->viewport());
+    FDropMark->hide();
+    for (int r = 0; !name.isEmpty() && r < (int)FEntries.size(); ++r)
+      if (nameAt(r) == name)
+      { QRect rc = FView->visualRect(FModel->index(r, 0)); rc.setLeft(0); rc.setRight(FView->viewport()->width() - 1); FDropMark->setGeometry(rc); FDropMark->show(); }
+  }
+  QRubberBand * FDropMark = nullptr;
+  QString FDropFolder;
 
   void activate(int row)
   {
