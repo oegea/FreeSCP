@@ -1416,7 +1416,7 @@ PY
   chk "...also through setting and removing a master password" "[ \$(grep -ac 'pass=<enc:abcd>' $GO) = 2 ] && [ \$(grep -ac 'pass=<plain:x>' $GO) = 2 ]"
   gui WINSCP_DIALOG_SHOTS=$SH WINSCP_PREFS_TAB=5 WINSCP_UITEST="prefs"
   chk "Preferences > Security renders" "[ -s $SH/preferences.png ]"
-  if [ "$(uname)" = Darwin ]; then SF="$HOME/Library/Preferences/com.winscp-native-port-test.WinSCP.plist"; else SF="$HOME/.config/WinSCP-native-port-test/WinSCP.conf"; fi
+  if [ "$(uname)" = Darwin ]; then SF="$HOME/Library/Preferences/$DOM.plist"; else SF="$HOME/.config/$ORG/WinSCP.conf"; fi
   chk "the settings file with the saved sites is still 0600 after they were written" "[ -f \"$SF\" ] && [ \"\$(perm \"$SF\")\" = 600 ]"
   sclean
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
