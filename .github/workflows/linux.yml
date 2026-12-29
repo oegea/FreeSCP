@@ -1,8 +1,10 @@
 # Builds, tests and packages FreeSCP for Linux (x86-64 and ARM64) as AppImages.
 #
-#  - every push to a `ci-*` branch and every manual run: build + tests, AppImages kept as artifacts
+#  - every pull request, every push to a `ci-*` branch and every manual run: build + tests, AppImages
+#    kept as artifacts. The feature tests run in three parallel jobs on the binaries of the build.
 #  - a `v*` tag (or a manual run with `release_tag`): additionally attaches the AppImages to that
-#    GitHub release (the release must already exist; a draft is fine)
+#    GitHub release (the release must already exist; a draft is fine). This waits for the build only: a
+#    flaky container does not block the files, but the run is red until it is looked at.
 #
 # Built on Ubuntu 22.04 so the result runs on glibc 2.35+ (Ubuntu 22.04, Debian 12, Fedora 36, ...).
 name: Linux
@@ -16,14 +18,23 @@ on:
   push:
     branches: ["ci-*"]
     tags: ["v*"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
 
+# Pull requests run code that nobody has reviewed yet: read-only here; only the job that attaches the
+# files to a release may write.
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: linux-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   appimage:
     name: AppImage (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -37,13 +48,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            clang lld cmake ninja-build python3 qt6-base-dev libqt6svg6-dev qt6-qpa-plugins libssl-dev \
-            nasm autoconf automake libtool pkg-config zlib1g-dev libgl1-mesa-dev \
-            openssh-server xvfb file desktop-file-utils libxkbcommon-x11-0 libxcb-cursor0 \
-            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0
+        run: native/scripts/deps-linux.sh
 
       - name: Build
         run: native/scripts/build-linux.sh Release
@@ -64,30 +69,13 @@ jobs:
       - name: End-to-end tests (engine, SFTP + SCP)
         run: native/scripts/e2e-ssh.sh native/build-linux 127.0.0.1 2222 winscp winscp123
 
-      # The feature suite needs Docker images that only exist for x86-64. It does not gate the
-      # packaging below (a flaky container must not block a release) - read its log before releasing.
-      - name: Feature tests against real servers (SFTP/SCP/FTP/FTPS/WebDAV/S3, tunnel, proxy, 2FA, GUI)
+      - name: Keep the binaries for the feature tests
         if: matrix.arch == 'x86_64'
-        continue-on-error: true
         run: |
-          sudo apt-get install -y --no-install-recommends xxd time python3-venv >/dev/null
-          native/scripts/e2e/servers.sh up "$RUNNER_TEMP/e2e-data"
-          native/scripts/e2e-features.sh native/build-linux "$RUNNER_TEMP/e2e-data" 2>&1 | tee "$RUNNER_TEMP/e2e-features.log"
-          if ! grep -q '^ALL OK' "$RUNNER_TEMP/e2e-features.log"; then
-            echo "::group::diagnostics"
-            sudo apt-get install -y --no-install-recommends gdb curl >/dev/null
-            docker ps -a --format '{{.Names}}  {{.Status}}'
-            for c in ftp dav s3 jump; do echo "--- logs $c"; docker logs --tail 25 freescp-e2e-$c 2>&1; done
-            ls -lan "$RUNNER_TEMP/e2e-data" "$RUNNER_TEMP/e2e-data/davdata" "$RUNNER_TEMP/e2e-data/ftphome" | head -60
-            echo "--- curl ftp"; curl -sS -m 20 -v ftp://winscp:winscp123@127.0.0.1/ 2>&1 | tail -25
-            echo "--- bridge cli ftp under gdb"
-            WINSCP_INI=/tmp/diag.ini timeout 120 gdb -batch -ex run -ex 'thread apply all bt 25' --args \
-              native/build-linux/ui-qt/freescp-bridge-cli port=21 user=winscp pass=winscp123 proto=ftp -- ls 2>&1 | tail -150
-            echo "--- session log"; tail -80 /tmp/freescp-e2e/logs/freescp-session.log 2>/dev/null; tail -80 /tmp/freescp-e2e/logs/freescp.log 2>/dev/null
-            echo "::endgroup::"
-          fi
-          native/scripts/e2e/servers.sh down "$RUNNER_TEMP/e2e-data"
-          grep -q '^ALL OK' "$RUNNER_TEMP/e2e-features.log"
+          tar -czf binaries.tar.gz -C native/build-linux ui-qt/winscp-qt ui-qt/freescp-bridge-cli harness/winscp-harness
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'x86_64'
+        with: { name: test-binaries, path: binaries.tar.gz, retention-days: 2 }
 
       - name: Backtrace (only if the end-to-end tests failed)
         if: failure()
@@ -133,9 +121,53 @@ jobs:
             /tmp/appimage.png
           if-no-files-found: error
 
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
-        env:
+  # The feature suite against real servers in Docker. (Their images only exist for x86-64.)
+  features:
+    name: Features (${{ matrix.name }})
+    needs: appimage
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: connections and transfers, sections: "conn auth agent tunnel proxy ftps xfer resume queue endurance" }
+          - { name: interface, sections: "find sync gui ops panels editor security keychain terminal editors" }
+          - { name: sites and sessions, sections: "sites review selection custom hostkey" }
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+      - run: native/scripts/deps-linux.sh xxd time python3-venv
+      - uses: actions/download-artifact@v4
+        with: { name: test-binaries }
+      - name: Tests
+        run: |
+          mkdir -p native/build-linux && tar -xzf binaries.tar.gz -C native/build-linux
+          native/scripts/e2e/servers.sh up "$RUNNER_TEMP/e2e-data"
+          native/scripts/e2e-features.sh native/build-linux "$RUNNER_TEMP/e2e-data" ${{ matrix.sections }} 2>&1 | tee features.log
+          grep -E '^passed|  FAIL ' features.log >> "$GITHUB_STEP_SUMMARY" || true
+          grep -q '^ALL OK' features.log
+      - name: State of the servers and the logs
+        if: failure()
+        run: |
+          docker ps -a --format '{{.Names}}  {{.Status}}'
+          for c in $(docker ps -a --format '{{.Names}}' | grep '^freescp-e2e'); do echo "--- $c"; docker logs --tail 25 "$c" 2>&1; done
+          tail -80 /tmp/freescp-e2e/logs/freescp.log 2>/dev/null || true
+
+  release:
+    name: Attach to the release
+    needs: appimage
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: "FreeSCP-Linux-*", merge-multiple: true }
+      - env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
-        run: gh release upload "$TAG" FreeSCP-Linux-${{ matrix.arch }}.AppImage --clobber
+        run: gh release upload "$TAG" $(find . -name 'FreeSCP-Linux-*.AppImage') --clobber

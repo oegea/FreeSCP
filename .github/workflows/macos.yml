@@ -8,14 +8,21 @@ on:
   push:
     branches: ["ci-*"]
     tags: ["v*"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**"]
 
 permissions:
   contents: read
+
+concurrency:
+  group: macos-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   universal:
     name: Universal app (arm64 + x86_64)
     runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
