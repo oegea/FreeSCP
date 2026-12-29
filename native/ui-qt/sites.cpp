@@ -7,7 +7,9 @@
 #include "uicommon.h"
 
 #include <QApplication>
+#include <QMap>
 #include <QSettings>
+#include <QVariant>
 
 namespace {
 
@@ -63,6 +65,21 @@ QStringList savedSiteNames()
 }
 
 namespace {
+// engine::SiteOptions <-> the settings
+struct OptionReader
+{
+  QSettings & s;
+  void operator()(const char * key, bool & v) const { v = s.value(key, v).toBool(); }
+  void operator()(const char * key, std::string & v) const { v = s8(s.value(key, u8(v)).toString()); }
+  void operator()(const char * key, int & v, int min, int max) const { v = qBound(min, s.value(key, v).toInt(), max); }
+};
+struct OptionValues
+{
+  QMap<QString, QVariant> & m;
+  void operator()(const char * key, const bool & v) const { m[key] = v; }
+  void operator()(const char * key, const std::string & v) const { m[key] = u8(v); }
+  void operator()(const char * key, const int & v, int, int) const { m[key] = v; }
+};
 // Everything of a site but its passwords, in the group `s` is in.
 void readFields(QSettings & s, engine::ConnectOptions & o)
 {
@@ -81,7 +98,7 @@ void readFields(QSettings & s, engine::ConnectOptions & o)
   o.ftpPassive = s.value("ftpPassive", true).toBool();
   o.serverCrLf = s.value("serverCrLf", false).toBool();
   o.utf8Names = qBound(0, s.value("utf8Names", 0).toInt(), 2);
-  o.proxyMethod = qBound(0, s.value("proxyMethod", 0).toInt(), 3);
+  o.proxyMethod = qBound(0, s.value("proxyMethod", 0).toInt(), 5);
   o.proxyHost = s8(s.value("proxyHost").toString());
   o.proxyPort = s.value("proxyPort", 0).toInt();
   o.proxyUser = s8(s.value("proxyUser").toString());
@@ -99,8 +116,19 @@ void readFields(QSettings & s, engine::ConnectOptions & o)
   o.ftpPingInterval = qBound(1, s.value("ftpPingInterval", 30).toInt(), 3600);
   o.color = s.value("color", 0).toInt() & 0xFFFFFF;
   o.note = s8(s.value("note").toString());
+  engine::eachSiteOption(o, OptionReader{ s });
 }
 } // namespace
+
+QMap<QString, QVariant> changedSiteOptions(const engine::ConnectOptions & o)
+{
+  QMap<QString, QVariant> all, defaults, changed;
+  engine::eachSiteOption(o, OptionValues{ all });
+  const engine::ConnectOptions untouched;
+  engine::eachSiteOption(untouched, OptionValues{ defaults });
+  for (auto i = all.constBegin(); i != all.constEnd(); ++i) if (i.value() != defaults.value(i.key())) changed[i.key()] = i.value();
+  return changed;
+}
 
 bool loadSite(const QString & name, engine::ConnectOptions & o)
 {
@@ -118,6 +146,7 @@ bool loadSite(const QString & name, engine::ConnectOptions & o)
   o.password = s8(secrets::fromStored(key, "pass", s.value("pass").toString(), top, nullptr));
   o.proxyPassword = s8(secrets::fromStored(key, "proxyPass", s.value("proxyPass").toString(), top, nullptr));
   o.tunnelPassword = s8(secrets::fromStored(key, "tunnelPass", s.value("tunnelPass").toString(), top, nullptr));
+  o.s3Token = s8(secrets::fromStored(key, "s3Token", s.value("s3Token").toString(), top, nullptr));
   s.endGroup();
   return true;
 }
@@ -157,6 +186,8 @@ void writeFields(QSettings & s, const engine::ConnectOptions & o)
   if (o.ftpPingInterval != defaults.ftpPingInterval) s.setValue("ftpPingInterval", o.ftpPingInterval);
   if (o.color != 0) s.setValue("color", o.color);
   if (!o.note.empty()) s.setValue("note", u8(o.note));
+  const QMap<QString, QVariant> options = changedSiteOptions(o);
+  for (auto i = options.constBegin(); i != options.constEnd(); ++i) s.setValue(i.key(), i.value());
 }
 } // namespace
 
@@ -187,10 +218,11 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
     value = secrets::toStored(to, key, u8(plain), whoText, top, &ok, &undo);
     return ok;
   };
-  QString pass, proxyPass, tunnelPass;
+  QString pass, proxyPass, tunnelPass, s3Token;
   if (!store("pass", o.password, who(o.user, o.host), pass)
       || !store("proxyPass", o.proxyPassword, who(o.proxyUser, o.proxyHost), proxyPass)
-      || !store("tunnelPass", o.tunnelPassword, who(o.tunnelUser, o.tunnelHost), tunnelPass))
+      || !store("tunnelPass", o.tunnelPassword, who(o.tunnelUser, o.tunnelHost), tunnelPass)
+      || !store("s3Token", o.s3Token, who(o.user, o.host), s3Token))
   {
     secrets::undoStored(undo);               // not saved means none of it, also in the keychain
     return false;
@@ -201,6 +233,7 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
   s.setValue("pass", pass);                  // as typed, encrypted, or "keychain:" (secrets.h)
   s.setValue("proxyPass", proxyPass);
   s.setValue("tunnelPass", tunnelPass);
+  if (!s3Token.isEmpty()) s.setValue("s3Token", s3Token);
   s.endGroup();
   s.sync();                                  // persist immediately (survives an abrupt close)
   return true;
@@ -228,6 +261,31 @@ void deleteSite(const QString & name)
   secrets::forgetSite(siteKey(name), QApplication::activeWindow());                 // its keychain items
   QSettings s;
   s.remove("sites/" + siteKey(name));
+  s.sync();
+}
+
+void rememberSiteDirectories(const QString & name, const QString & remote, const QString & local, bool syncBrowsing)
+{
+  QSettings s;
+  if (name.isEmpty() || !savedSiteNames().contains(name)) return;
+  s.beginGroup("sites/" + siteKey(name));
+  if (!s.value("rememberDir", false).toBool()) return;
+  if (!remote.isEmpty()) s.setValue("remoteDir", remote);
+  if (!local.isEmpty()) s.setValue("localDir", local);
+  if (syncBrowsing) s.setValue("syncBrowsing", true); else s.remove("syncBrowsing");
+  s.endGroup();
+  s.sync();
+}
+
+void confirmSiteCommands(const QString & name, const engine::ConnectOptions & o)
+{
+  if (!savedSiteNames().contains(name)) return;
+  QSettings s;
+  s.beginGroup("sites/" + siteKey(name));
+  engine::ConnectOptions stored;
+  readFields(s, stored);
+  if (engine::siteCommands(stored) == engine::siteCommands(o)) s.remove("commandsUnseen");
+  s.endGroup();
   s.sync();
 }
 

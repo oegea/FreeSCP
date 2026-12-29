@@ -22,6 +22,22 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   ready (the status bar says so).
 - While transfers run, the Dock icon (macOS) or the launcher (Linux desktops that support it) shows their progress and how many are left.
 - A notification when the transfer queue is empty and another application is in front (Preferences > Environment turns it off).
+- **Remote recycle bin** for a site (Advanced > Environment > Recycle bin): deleted files, and with SFTP overwritten ones, are moved to a
+  directory of the server. What cannot be moved there is not deleted. Shift+Delete deletes for good.
+- A site's daylight saving time mode and time zone offset (Advanced > Environment), and MLSD on or off (Advanced > Environment > FTP).
+- Advanced > Environment > Directories: *Remember last used directory*, *Synchronize browsing* for a site, caches of visited directories and
+  directory changes, *Resolve symbolic links* and *Follow symbolic links to directories* (in transfers; deleting a link never touches what
+  it points to).
+- Advanced > Connection: Internet protocol version (Auto, IPv4, IPv6) and *Optimize connection buffer size*.
+- Proxies of type Telnet and **Local** (a command, as OpenSSH's ProxyCommand) for SFTP, SCP and the SSH tunnel; proxies for connections to this
+  computer; where host names are resolved.
+- FTP: account, post login commands, listing of hidden files, the address for passive mode, the HOST command.
+- SSH: compression, the order of ciphers and key exchange methods, when keys are exchanged again. SFTP: server command, protocol version, SCP
+  fallback, POSIX rename, known bugs. SCP/Shell: shell, return code variable, listing command, aliases, `ls` warnings and timestamps.
+- S3: default region, URL style, requester pays, session token (kept as the passwords are), and credentials from the AWS environment or a
+  profile (in the Login dialog).
+- Import Sites takes all of these over. Commands that come with an imported site (a local proxy command, post login commands, shell...) are shown, and only
+  run after you have confirmed them.
 
 ### Changed
 - The transfer settings you had are now the *Default* preset; files are transferred as before.
@@ -33,6 +49,7 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - Local folders can be dragged to other applications, not only files.
 
 ### Fixed
+- SFTP: files from before 1970 were shown with dates after 2038.
 - **Moving files with a file mask (or "New and updated files only") in a session with one-time codes deleted also the files that had been
   left out**, without transferring them.
 - What the transfer settings leave out of a transfer or a move is shown in the queue as *Skipped* and stays selected; it was shown as

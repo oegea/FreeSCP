@@ -23,6 +23,8 @@
 #include <QComboBox>
 #include <QSpinBox>
 #include <QAbstractButton>
+#include <QListWidget>
+#include <QPlainTextEdit>
 #include <QPushButton>
 
 inline QString u8(const std::string & s) { return QString::fromUtf8(s.c_str(), static_cast<qsizetype>(s.size())); }
@@ -203,6 +205,8 @@ inline void applyDialogPresets(QDialog & d, const QString & name)
     const QString obj = key.section('.', 1);
     if (auto * e = d.findChild<QLineEdit *>(obj)) { e->setText(value); continue; }
     if (auto * c = d.findChild<QCheckBox *>(obj)) { c->setChecked(value != "0"); continue; }
+    if (auto * b = d.findChild<QPushButton *>(obj)) { for (int i = 0; i < qMax(1, value.toInt()); ++i) b->click(); continue; }
+    if (auto * l = d.findChild<QListWidget *>(obj)) { l->setCurrentRow(value.toInt()); continue; }
     if (auto * r = d.findChild<QRadioButton *>(obj)) { if (value != "0") r->setChecked(true); continue; }
     if (auto * c = d.findChild<QComboBox *>(obj))
     {
@@ -211,6 +215,7 @@ inline void applyDialogPresets(QDialog & d, const QString & name)
       if (isNum && !c->isEditable()) c->setCurrentIndex(ix); else c->setCurrentText(value);
       continue;
     }
+    if (auto * t = d.findChild<QPlainTextEdit *>(obj)) { t->setPlainText(QString(value).replace("\\n", "\n")); continue; }
     if (auto * sp = d.findChild<QSpinBox *>(obj)) { sp->setValue(value.toInt()); continue; }
     if (auto * b = d.findChild<QAbstractButton *>(obj)) { b->click(); continue; }           // may open another dialog
     if (auto * a = d.findChild<QAction *>(obj)) { a->trigger(); continue; }                 // an entry of a button's menu

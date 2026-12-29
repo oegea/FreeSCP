@@ -81,11 +81,131 @@ struct ConnectResult
 // File-transfer protocol for a remote session.
 enum class Protocol { Sftp = 0, Scp = 1, WebDav = 2, S3 = 3, Ftp = 4 };
 
+// The rest of WinSCP's Advanced Site Settings. To be stored with a site, copied and set by the test tools a
+// member only has to be listed in eachSiteOption(); it is stored when it differs from its default. The defaults
+// are what sites of older versions get: they stay as those sites have always behaved, which is not WinSCP's
+// default everywhere (marked "WinSCP: ...").
+// "Automatic" switches: 0 = auto, 1 = on, 2 = off.
+struct SiteOptions
+{
+  // Environment
+  int timeOffset = 0;             // server time zone offset in minutes: SCP (listings without a zone), FTP without MLSD
+  bool timeOffsetAuto = true;     // FTP: "Detect automatically"
+  bool dstWin = false;            // SFTP/SCP: "Adjust remote timestamp with DST" instead of "to local conventions"
+  // Environment > Recycle bin
+  bool recycleDeleted = false, recycleOverwritten = false;
+  std::string recyclePath;        // empty = /tmp (WinSCP)
+  // Environment > Directories
+  bool rememberDir = false;       // the panels' directories are stored with the site when it is closed (WinSCP: on)
+  bool syncBrowsing = false;      // the interface's Synchronize Browsing, for this session
+  bool cacheDirs = false, cacheDirChanges = false, cachePermanent = false;   // (WinSCP: all on)
+  bool resolveLinks = true;
+  bool followLinks = false;       // transfers go into links to directories
+  // Environment > FTP (automatic switches, but for the first two)
+  std::string ftpAccount, ftpPostLogin;            // post login commands: one per line
+  int ftpListAll = 0, ftpMlsd = 0, ftpForcePasvIp = 0, ftpHost = 0;
+  // Connection
+  int ipVersion = 0;              // 0 = auto, 1 = IPv4, 2 = IPv6: SSH (also to the tunnel's host), FTP
+  bool bufferOpt = true;          // "Optimize connection buffer size"
+  // Connection > Proxy (SSH, also the tunnel's connection)
+  std::string proxyTelnetCommand = "connect %host %port\\n", proxyLocalCommand;
+  bool proxyLocalhost = false;
+  int proxyDns = 0;               // automatic switch
+  // SSH, SSH > Key exchange. The lists are the engine's names in order of preference ("aes,chacha20,...,WARN,...");
+  // empty = the engine's own order, also of later versions.
+  bool compression = false;
+  std::string cipherList, kexList;
+  int rekeyMinutes = 60; std::string rekeyData = "1G";
+  // Environment > SFTP
+  std::string sftpServer;         // empty = the server's sftp subsystem
+  bool scpFallback = false;       // (WinSCP: on)
+  int sftpMaxVersion = -1;        // -1 = auto
+  bool posixRename = false;
+  int sftpRealPath = 0, sftpBugSymlink = 0, sftpBugSignedTs = 0;             // automatic switches
+  // Environment > SCP/Shell
+  std::string shell, returnVar;   // empty = the user's, detected
+  std::string listingCommand = "ls -la";
+  bool clearAliases = true, clearNationalVars = true, ignoreLsWarnings = true, lsFullTime = true, scp1 = false;
+  int lookupGroups = 0;           // automatic switch
+  // S3
+  std::string s3Region;           // empty = us-east-1
+  bool s3VirtualHost = false;     // the bucket in the host name (WinSCP: on) instead of in the path
+  bool s3RequesterPays = false;
+  bool s3Env = false;             // credentials from the AWS environment: the variables, or
+  std::string s3Profile;          // this profile of ~/.aws/credentials and ~/.aws/config; empty = "General"
+  // The site was imported (or is part of something imported) and has commands - siteCommands() - that the user has
+  // not confirmed: connect() asks before anything of it runs.
+  bool commandsUnseen = false;
+};
+// f(key, member) for a switch or a text, f(key, member, min, max) for a number.
+template <class O, class F> void eachSiteOption(O & o, F f)
+{
+  f("timeOffset", o.timeOffset, -26 * 60, 26 * 60);
+  f("timeOffsetAuto", o.timeOffsetAuto);
+  f("dstWin", o.dstWin);
+  f("ftpMlsd", o.ftpMlsd, 0, 2);
+  f("recycleDeleted", o.recycleDeleted);
+  f("recycleOverwritten", o.recycleOverwritten);
+  f("recyclePath", o.recyclePath);
+  f("rememberDir", o.rememberDir);
+  f("syncBrowsing", o.syncBrowsing);
+  f("cacheDirs", o.cacheDirs);
+  f("cacheDirChanges", o.cacheDirChanges);
+  f("cachePermanent", o.cachePermanent);
+  f("resolveLinks", o.resolveLinks);
+  f("followLinks", o.followLinks);
+  f("ftpAccount", o.ftpAccount);
+  f("ftpPostLogin", o.ftpPostLogin);
+  f("ftpListAll", o.ftpListAll, 0, 2);
+  f("ftpForcePasvIp", o.ftpForcePasvIp, 0, 2);
+  f("ftpHost", o.ftpHost, 0, 2);
+  f("ipVersion", o.ipVersion, 0, 2);
+  f("bufferOpt", o.bufferOpt);
+  f("proxyTelnetCommand", o.proxyTelnetCommand);
+  f("proxyLocalCommand", o.proxyLocalCommand);
+  f("proxyLocalhost", o.proxyLocalhost);
+  f("proxyDns", o.proxyDns, 0, 2);
+  f("compression", o.compression);
+  f("cipherList", o.cipherList);
+  f("kexList", o.kexList);
+  f("rekeyMinutes", o.rekeyMinutes, 0, 1440);
+  f("rekeyData", o.rekeyData);
+  f("sftpServer", o.sftpServer);
+  f("scpFallback", o.scpFallback);
+  f("sftpMaxVersion", o.sftpMaxVersion, -1, 6);
+  f("posixRename", o.posixRename);
+  f("sftpRealPath", o.sftpRealPath, 0, 2);
+  f("sftpBugSymlink", o.sftpBugSymlink, 0, 2);
+  f("sftpBugSignedTs", o.sftpBugSignedTs, 0, 2);
+  f("shell", o.shell);
+  f("returnVar", o.returnVar);
+  f("listingCommand", o.listingCommand);
+  f("clearAliases", o.clearAliases);
+  f("clearNationalVars", o.clearNationalVars);
+  f("ignoreLsWarnings", o.ignoreLsWarnings);
+  f("lsFullTime", o.lsFullTime);
+  f("scp1", o.scp1);
+  f("lookupGroups", o.lookupGroups, 0, 2);
+  f("s3Region", o.s3Region);
+  f("s3VirtualHost", o.s3VirtualHost);
+  f("s3RequesterPays", o.s3RequesterPays);
+  f("s3Env", o.s3Env);
+  f("s3Profile", o.s3Profile);
+  f("commandsUnseen", o.commandsUnseen);
+}
+// Sets the member `key` from a text (test tools). False: there is no such member.
+bool setSiteOption(SiteOptions & o, const std::string & key, const std::string & value);
+// SiteOptions::cipherList / kexList as the engine takes it: every algorithm it has, those the list does not name where
+// their importance puts them. Empty = the engine's own order.
+std::string fullAlgorithmList(bool kex, const std::string & list);
+extern const char * const kDefaultRecyclePath;   // "/tmp"
+
 // Everything the Login dialog can configure for one connection.
-struct ConnectOptions
+struct ConnectOptions : SiteOptions
 {
   std::string host; int port = 22;
   std::string user, password;
+  std::string s3Token;            // S3: session token of temporary credentials (a secret, kept as the passwords are)
   Protocol protocol = Protocol::Sftp;
   bool tls = false;               // WebDAV/S3: HTTPS. FTP: TLS (see ftpExplicitTls)
   bool ftpExplicitTls = true;     // FTP + tls: explicit (AUTH TLS, port 21) vs implicit (port 990)
@@ -103,7 +223,8 @@ struct ConnectOptions
   bool tunnel = false;
   std::string tunnelHost; int tunnelPort = 22;
   std::string tunnelUser, tunnelPassword, tunnelKeyFile;   // tunnelPassword = key passphrase if a key is set
-  // Proxy. method: 0 = none, 1 = SOCKS4, 2 = SOCKS5, 3 = HTTP (CONNECT).
+  // Proxy. method: 0 = none, 1 = SOCKS4, 2 = SOCKS5, 3 = HTTP (CONNECT); for SSH connections (SFTP, SCP and
+  // the tunnel) also 4 = Telnet, 5 = a local command.
   int proxyMethod = 0;
   std::string proxyHost; int proxyPort = 0;
   std::string proxyUser, proxyPassword;
@@ -123,6 +244,17 @@ struct ConnectOptions
   std::string siteName, note;
   int color = 0;
 };
+
+// The profiles with credentials in the AWS configuration files, and the access key ID that a session with
+// credentials from the AWS environment uses, if it is known without asking anybody.
+std::vector<std::string> s3Profiles();
+std::string s3EnvAccessKey(const std::string & profile);
+
+// What a site has run without further ado, one line each: a local proxy command (on this computer!), the Telnet
+// proxy's command, post login commands, the SFTP server, the shell, the listing command.
+std::vector<std::string> siteCommands(const ConnectOptions & o);
+// The local proxy command with its patterns (%host, %port, %user, %pass, %proxyhost, %proxyport) filled in.
+std::string localProxyCommand(const ConnectOptions & o, bool hidePassword);
 
 // Sites of other programs (WinSCP's Import Sites, with its own readers). `file`: empty = where that
 // program keeps them. Passwords come along where the program stores them readably; `warning` says what
@@ -226,6 +358,7 @@ struct ServerQuery
   Kind kind = Warning;
   bool identity = false;              // host key / certificate verification
   bool changed = false;               // ... and the cached key does not match (possible attack)
+  bool careful = false;               // Enter refuses (the commands of an imported site)
   std::string mainInstruction;        // the first, bold line
   std::string message;                // the rest
   std::vector<std::string> buttons;   // labels, without '&'
@@ -239,7 +372,11 @@ void setQueryCallback(const std::function<int(const ServerQuery &)> & cb);
 // List the remote directory (empty path = current/home). Sorted dirs-first; includes "..".
 // On failure (cannot change to / read the directory) returns what could be read - usually nothing -
 // and sets `error` to the engine's message; the session stays in its previous directory.
-std::vector<DirEntry> listRemoteDir(const std::string & utf8Path, std::string * error = nullptr);
+// `mayUseCache`: going to another directory, which a site with "Cache visited remote directories" shows as it
+// was read before; everything else (a refresh, looking before an operation) always asks the server.
+std::vector<DirEntry> listRemoteDir(const std::string & utf8Path, std::string * error = nullptr, bool mayUseCache = false);
+// Does the active session look where symbolic links point to? (If not, a link may be a directory.)
+bool remoteResolvesLinks();
 
 //--- protecting stored passwords with a master password ---
 // WinSCP's own scheme (Cryptography.cpp): AES-256 with a key derived from the master password and a
@@ -331,7 +468,11 @@ bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & 
 // Remote file operations on the live SFTP session (TTerminal). `name` is the entry name in the
 // current remote directory (rename/delete look it up in the live listing). Return true on success.
 bool remoteMakeDir(const std::string & nameUtf8, std::string * error = nullptr);
-bool remoteDelete(const std::string & nameUtf8, std::string * error = nullptr);
+// `alternative` (Shift+Delete): the other way than the site's setting - really deleted instead of moved to the
+// remote recycle bin. Nothing is deleted when the recycle bin cannot take the file: that is an error.
+bool remoteDelete(const std::string & nameUtf8, std::string * error = nullptr, bool alternative = false);
+// Would that move the files of the current directory to the recycle bin (the text of the question)?
+bool deleteRecycles(bool alternative = false);
 bool remoteRename(const std::string & oldNameUtf8, const std::string & newNameUtf8,
                   std::string * error = nullptr);
 

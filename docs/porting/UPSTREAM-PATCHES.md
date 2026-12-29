@@ -282,3 +282,28 @@ All `#ifndef _WIN32`; upstream behaves the same as we did.
 - **source/core/Terminal.cpp**, `#ifndef _WIN32`: `OpenTunnel()` reserves the local port it chooses (`ReserveTunnelPort`) until
   `CloseTunnel()`. Upstream checks that it is free, but binds it only after the tunnel has authenticated; parallel transfers could choose the
   same one. `IsListenerFree()` sets `SO_REUSEADDR`: on Unix a port is refused for up to a minute after its last connection.
+
+## Remote recycle bin
+
+All `#ifndef _WIN32`; upstream behaves the same as we did.
+
+- **source/core/Terminal.cpp**, `RecycleFile()`: files of one name recycled within a second (the `index.html` of several directories,
+  deleted by Synchronize) got the same name in the bin and replaced each other: the later ones get `-2`, `-3`. And when an overwritten file
+  could not be moved to the bin and the error was skipped, the transfer overwrote it after all: now that transfer ends.
+- **source/core/SftpFileSystem.cpp**, `SFTPOpenRemote()`: with "Preserve overwritten remote files", the `.filepart` of an upload to be resumed
+  was itself moved to the bin and the rest written into a new file: the result lacked its beginning.
+- **source/core/Terminal.cpp**, `DeleteContentsIfDirectory()`: with "Follow symbolic links to directories", deleting a link to a directory
+  deleted what is in that directory. Links are now only followed by transfers.
+
+## Internet protocol version and buffers with a tunnel
+
+`#ifndef _WIN32`; upstream behaves the same as we did.
+
+- **source/core/SessionData.cpp**, `CreateTunnelData()`: the tunnel's session takes `AddressFamily` and `SendBuf` from the session, as the proxy and
+  the ciphers already. **source/core/SecureShell.cpp**, `StoreToConfig()`: the session that goes through the tunnel connects to 127.0.0.1 whatever the
+  version is (with "IPv6" it could not).
+
+## Timestamps before 1970 (SFTP)
+
+- **source/core/SftpFileSystem.cpp**, `TSFTPPacket::GetFile()` (`#ifndef _WIN32`): the signed 32-bit time of SFTP version 3 is read through `long`, which
+  has 64 bits here: 1960 became 2096.

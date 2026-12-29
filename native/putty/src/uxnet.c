@@ -29,8 +29,12 @@
 #include <pthread.h>
 #include <stdio.h>
 
+#include <sys/resource.h>
+#include <sys/wait.h>
+
 #include "putty.h"
 #include "network.h"
+#include "proxy/proxy.h"
 
 struct SockAddr {
     int refcount;
@@ -55,6 +59,11 @@ typedef struct NetSocket {
     SockAddr *addr;
     struct addrinfo *step;    /* current candidate while connecting */
     int port;
+    /* a local proxy command (platform_new_connection) */
+    DeferredSocketOpener *opener;  /* until the command has been started */
+    pid_t child;                   /* the command, in a process group of its own */
+    int errfd;                     /* what it wrote to stderr (a file without a name), or -1 */
+    bool any_data;
     struct NetSocket *next, *prev;
 } NetSocket;
 
@@ -253,6 +262,45 @@ static void ns_try_flush(NetSocket *s)
     if (after < before && s->plug) plug_sent(s->plug, after);
 }
 
+/* The local proxy command is not needed any more: end it and collect it, not on this thread. */
+static void *ns_reap(void *arg)
+{
+    pid_t child = (pid_t)(intptr_t)arg;
+    int status;
+    kill(-child, SIGTERM);
+    for (int i = 0; i < 50; i++) {
+        if (waitpid(child, &status, WNOHANG) != 0) return NULL;
+        usleep(100000);
+    }
+    kill(-child, SIGKILL);
+    waitpid(child, &status, 0);
+    return NULL;
+}
+static void ns_end_child(NetSocket *s)
+{
+    if (s->opener) { deferred_socket_opener_free(s->opener); s->opener = NULL; }
+    if (s->errfd >= 0) { close(s->errfd); s->errfd = -1; }
+    if (s->child > 0) {
+        pthread_t t;
+        if (pthread_create(&t, NULL, ns_reap, (void *)(intptr_t)s->child) == 0) pthread_detach(t);
+        else kill(-s->child, SIGTERM);
+        s->child = 0;
+    }
+}
+/* The connection has ended. A command that ended without ever giving an answer has failed: say what it said. */
+static void ns_closed(NetSocket *s)
+{
+    if (s->child <= 0 || s->any_data) { plug_closing_normal(s->plug); return; }
+    char text[600], msg[700]; ssize_t n = 0;
+    if (s->errfd >= 0) { usleep(50000); n = pread(s->errfd, text, sizeof(text) - 1, 0); }
+    if (n < 0) n = 0;
+    while (n > 0 && (unsigned char)text[n - 1] <= ' ') n--;
+    text[n] = '\0';
+    for (ssize_t i = 0; i < n; i++) if ((unsigned char)text[i] < ' ') text[i] = ' ';
+    snprintf(msg, sizeof(msg), "Local proxy command ended without a connection%s%s", n > 0 ? ": " : ".", text);
+    plug_closing_error(s->plug, msg);
+}
+
 static Plug *ns_plug(Socket *ss, Plug *p) { NetSocket *s = (NetSocket *)ss; Plug *old = s->plug; if (p) s->plug = p; return old; }
 static void ns_close(Socket *ss)
 {
@@ -262,6 +310,7 @@ static void ns_close(Socket *ss)
         do_select(s->plug, s->fd, false);   /* as windows/network.c: unselect before closing */
         close(s->fd);
     }
+    ns_end_child(s);
     bufchain_clear(&s->output);
     sk_addr_free(s->addr);
     sfree(s);
@@ -349,7 +398,7 @@ Socket *sk_new(SockAddr *addr, int port, bool privport, bool oobinline,
     memset(s, 0, sizeof(*s));
     s->sock.vt = &NetSocket_vt;
     s->plug = p;
-    s->fd = -1;
+    s->fd = s->errfd = -1;
     s->addr = sk_addr_dup(addr);
     s->port = port;
     bufchain_init(&s->output);
@@ -377,6 +426,78 @@ Socket *sk_new(SockAddr *addr, int port, bool privport, bool oobinline,
     return &s->sock;
 }
 
+/* ---------- local proxy command ----------
+ * WinSCP's "Local" proxy: a command whose standard input and output are the connection. On Windows that is a
+ * HandleSocket over two pipes; here the command gets one end of a socket pair and the other end is a NetSocket
+ * like any other. The command is run by /bin/sh, as PuTTY for Unix does. It is only started once the username and
+ * password it may contain are known (local.c), by platform_setup_local_proxy. */
+Socket *platform_new_connection(SockAddr *addr, const char *hostname, int port,
+                                bool privport, bool oobinline, bool nodelay, bool keepalive,
+                                Plug *plug, Conf *conf, Interactor *itr)
+{
+    (void)hostname; (void)privport; (void)oobinline; (void)nodelay; (void)keepalive;
+    if (conf_get_int(conf, CONF_proxy_type) != PROXY_CMD) return NULL;
+    NetSocket *s = snew(NetSocket);
+    memset(s, 0, sizeof(*s));
+    s->sock.vt = &NetSocket_vt;
+    s->plug = plug;
+    s->fd = s->errfd = -1;
+    s->addr = addr;               /* ours now, as in sk_new's callers */
+    s->port = port;
+    bufchain_init(&s->output);
+    s->opener = local_proxy_opener(addr, port, plug, conf, itr);
+    local_proxy_opener_set_socket(s->opener, &s->sock);
+    return &s->sock;
+}
+
+char *platform_setup_local_proxy(Socket *socket, const char *cmd)
+{
+    NetSocket *s = container_of(socket, NetSocket, sock);
+    int sv[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0)
+        return dupprintf("Unable to create a connection to the proxy command: %s", strerror(errno));
+    if (sv[0] >= FD_SETSIZE || sv[1] >= FD_SETSIZE) { close(sv[0]); close(sv[1]); return dupstr("Unable to start the proxy command: Too many open files"); }
+    fcntl(sv[0], F_SETFD, FD_CLOEXEC);
+    fcntl(sv[1], F_SETFD, FD_CLOEXEC);
+    const char *tmp = getenv("TMPDIR");
+    char *errname = dupprintf("%s/.freescp-proxy-XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    int err = mkstemp(errname);
+    if (err >= 0) { unlink(errname); fcntl(err, F_SETFD, FD_CLOEXEC); }
+    sfree(errname);
+    struct rlimit rl;
+    int maxfd = (getrlimit(RLIMIT_NOFILE, &rl) == 0 && rl.rlim_cur < 65536) ? (int)rl.rlim_cur : 65536;
+
+    pid_t child = fork();
+    if (child == 0) {
+        /* only async-signal-safe calls from here on: the process has other threads */
+        setsid();
+        signal(SIGPIPE, SIG_DFL);
+        dup2(sv[1], 0); dup2(sv[1], 1);
+        if (err >= 0) dup2(err, 2);
+        for (int fd = 3; fd < maxfd; fd++) close(fd);
+        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        _exit(127);
+    }
+    int forkerr = errno;
+    close(sv[1]);
+    if (child < 0) {
+        close(sv[0]); if (err >= 0) close(err);
+        return dupprintf("Unable to start the proxy command: %s", strerror(forkerr));
+    }
+    setpgid(child, child);        /* (setsid in the child does the same; whichever comes first) */
+#ifdef SO_NOSIGPIPE
+    { int one = 1; setsockopt(sv[0], SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one)); }
+#endif
+    set_nonblock(sv[0]);
+    s->fd = sv[0]; s->errfd = err; s->child = child;
+    s->connected = s->notify_connected = true;
+    deferred_socket_opener_free(s->opener); s->opener = NULL;     /* frees our caller's state: see local.c */
+    ns_link(s);
+    do_select(s->plug, s->fd, true);
+    if (bufchain_size(&s->output) > 0) ns_try_flush(s);
+    return NULL;
+}
+
 /* ---------- listening sockets (SSH port forwarding: the tunnel's local end) ----------
  * Mirrors windows/network.c: sk_newlistener binds + listens and registers the fd with the engine
  * (do_select); an incoming connection is accepted in select_result and handed to the Plug with
@@ -388,6 +509,7 @@ static Socket *ns_accept(accept_ctx_t ctx, Plug *plug)
     s->sock.vt = &NetSocket_vt;
     s->plug = plug;
     s->fd = ctx.i;
+    s->errfd = -1;
     s->connected = true;
     s->frozen = true;             /* as on Windows: the forwarding unfreezes it once its channel is open */
     bufchain_init(&s->output);
@@ -433,7 +555,7 @@ Socket *sk_newlistener(const char *srcaddr, int port, Plug *plug, bool local_hos
     memset(s, 0, sizeof(*s));
     s->sock.vt = &NetSocket_vt;
     s->plug = plug;
-    s->fd = -1;
+    s->fd = s->errfd = -1;
     s->listener = true;
     s->localhost_only = local_host_only;
     s->port = port;
@@ -506,15 +628,15 @@ void select_result(WPARAM wParam, LPARAM lParam)
         return;
     }
     if ((event & FD_CLOSE) && !(event & FD_READ)) {
-        plug_closing_normal(s->plug);
+        ns_closed(s);
         return;
     }
     if ((event & FD_READ) && !s->frozen) {
         char buf[16384];
         ssize_t n = recv(s->fd, buf, sizeof(buf), 0);
         winscp_socket_rearm(s->fd, FD_READ);   /* we have read: more data is news again */
-        if (n > 0) plug_receive(s->plug, 0, buf, (size_t)n);
-        else if (n == 0) plug_closing_normal(s->plug);
+        if (n > 0) { s->any_data = true; plug_receive(s->plug, 0, buf, (size_t)n); }
+        else if (n == 0) ns_closed(s);
         else if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) plug_closing_error(s->plug, ux_error_string(errno));
     }
 }

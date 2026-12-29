@@ -100,9 +100,10 @@ BOOL KillTimer(HWND hWnd, UINT_PTR id);
 // WSAAsyncSelect: register socket -> (hwnd, baseMsg, eventMask). lEvent==0 unregisters. A background
 // select() thread posts baseMsg with wParam=socket, lParam=MAKELONG(FD_event, 0) on readiness.
 int WSAAsyncSelect(SOCKET s, HWND hWnd, UINT msg, long lEvent);
-// Async gethostbyname is not used on the native path (we resolve synchronously); stub to 0/handle.
+// Used for IPv4-only sessions ("Internet protocol version"). Resolves at once, as the getaddrinfo() of the other
+// sessions does, and posts the answer: `msg`, wParam = the returned handle, lParam = the error in the high word.
 typedef HANDLE HANDLE_WSAGHBN;
-inline HANDLE WSAAsyncGetHostByName(HWND, UINT, const char *, char *, int) { return nullptr; }
+HANDLE WSAAsyncGetHostByName(HWND hWnd, UINT msg, const char * name, char * buf, int bufLen);
 #ifndef MAXGETHOSTSTRUCT
   #define MAXGETHOSTSTRUCT 1024
 #endif

@@ -3980,6 +3980,11 @@ bool __fastcall TTerminal::DeleteContentsIfDirectory(
   const UnicodeString & FileName, const TRemoteFile * File, int Params, TRmSessionAction & Action)
 {
   bool Dir = (File != NULL) && File->IsDirectory && CanRecurseToDirectory(File);
+#ifndef _WIN32
+  // "Follow symbolic links to directories" is about transfers: deleting a link emptied the directory it points to
+  // (UPSTREAM-PATCHES.md)
+  Dir = Dir && !File->IsSymLink;
+#endif
 
   if (Dir && FLAGCLEAR(Params, dfNoRecursive))
   {
@@ -4370,7 +4375,27 @@ bool __fastcall TTerminal::RecycleFile(const UnicodeString & AFileName, const TR
     Params.FileMask = FORMAT(L"*-%s.*", (FormatDateTime(L"yyyymmdd-hhnnss", Now())));
     Params.DontOverwrite = false;
 
+#ifndef _WIN32
+    // Files of the same name recycled within a second (index.html of several directories) replaced each other
+    // in the bin (UPSTREAM-PATCHES.md)
+    for (int Index = 2;
+         FileExists(UnixIncludeTrailingBackslash(Params.Target) + MaskFileName(UnixExtractFileName(FileName), Params.FileMask));
+         Index++)
+    {
+      Params.FileMask = FORMAT(L"*-%s-%d.*", (FormatDateTime(L"yyyymmdd-hhnnss", Now()), Index));
+    }
+#endif
+
     Result = DoMoveFile(FileName, File, &Params);
+
+#ifndef _WIN32
+    // "Preserve overwritten files": without this a file that could not be moved to the bin was overwritten
+    // after all, once the error was skipped (UPSTREAM-PATCHES.md)
+    if (!Result && (OperationProgress != NULL) && (OperationProgress->Operation == foCopy))
+    {
+      Abort();
+    }
+#endif
 
     if (Result && (OperationProgress != NULL) && (OperationProgress->Operation == foDelete))
     {

@@ -18,6 +18,9 @@ struct SshTarget
   std::string tunnelHost, tunnelUser; int tunnelPort = 22;
   std::string tunnelKey;                        // the jump host's key; empty = none (then -J)
   bool agentForward = false;
+  int ipVersion = 0;                            // 4 or 6: only that one (to the jump host, if there is one)
+  bool compression = false;
+  std::string proxyCommand;                     // the site's local proxy command, patterns filled in (not with a jump host)
 };
 
 // Single-quoted for bash / sh.
@@ -55,17 +58,26 @@ inline std::string sshCommand(const SshTarget & t)
   if (!safeName(t.host, true) || !safeName(t.user, false)) return std::string();
   if (tunnel && (!safeName(t.tunnelHost, true) || (!t.tunnelUser.empty() && !safeName(t.tunnelUser, false))))
     return std::string();
+  const std::string family = (t.ipVersion == 4) ? " -4" : (t.ipVersion == 6) ? " -6" : "";
   std::string cmd = "ssh";
+  if (!tunnel) cmd += family;
+  if (t.compression) cmd += " -C";
   if (!t.key.empty()) cmd += " -i " + shellQuote(t.key) + " -o IdentitiesOnly=yes";
   if (tunnel)
   {
     const std::string jump = (t.tunnelUser.empty() ? std::string() : t.tunnelUser + "@") + t.tunnelHost;
-    if (t.tunnelKey.empty())
+    if (t.tunnelKey.empty() && family.empty())
       cmd += " -J " + shellQuote(jump + ":" + std::to_string(t.tunnelPort));
-    else   // -J cannot carry the jump host's key: a ProxyCommand (run by sh -c)
-      cmd += " -o " + shellQuote("ProxyCommand=ssh -i " + shellQuote(t.tunnelKey)
-                                 + " -o IdentitiesOnly=yes -p " + std::to_string(t.tunnelPort)
+    else   // -J cannot carry the jump host's key or the protocol version: a ProxyCommand (run by sh -c)
+      cmd += " -o " + shellQuote("ProxyCommand=ssh" + family + (t.tunnelKey.empty() ? std::string() : " -i " + shellQuote(t.tunnelKey) + " -o IdentitiesOnly=yes")
+                                 + " -p " + std::to_string(t.tunnelPort)
                                  + " -W %h:%p -- " + shellQuote(jump));
+  }
+  else if (!t.proxyCommand.empty())
+  {
+    std::string escaped;                       // ssh has %-patterns of its own
+    for (char c : t.proxyCommand) { escaped += c; if (c == '%') escaped += c; }
+    cmd += " -o " + shellQuote("ProxyCommand=" + escaped);
   }
   if (t.agentForward) cmd += " -o ForwardAgent=yes";
   cmd += " -p " + std::to_string(t.port) + " -- " + shellQuote(t.user + "@" + t.host);

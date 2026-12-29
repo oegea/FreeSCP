@@ -32,12 +32,13 @@ public:
     QHash<QString, QTreeWidgetItem *> by; for (QTreeWidgetItem * it : FItems) by[it->text(0)] = it;
     for (const QString & path : order)
     {
-      QTreeWidgetItem * it = by.value(path.section('/', -1)), * up = path.contains('/') ? by.value(path.section('/', 0, 0)) : nullptr;
+      QTreeWidgetItem * it = by.value(path.section('/', 1)), * up = nullptr;        // (a page may have a '/' in its name: "SCP/Shell")
+      if (it != nullptr) up = by.value(path.section('/', 0, 0)); else it = by.value(path);
       if (up) up->addChild(it); else FTree->addTopLevelItem(it);
     }
     FTree->expandAll();
   }
-  void setCurrentIndex(int i) { FTree->setCurrentItem(FItems[i]); }
+  void setCurrentIndex(int i) { if (FItems[i]->treeWidget() != nullptr) FTree->setCurrentItem(FItems[i]); }
   int count() const { return FItems.size(); }
 private:
   QTreeWidget * FTree; QStackedWidget * FStack; QList<QTreeWidgetItem *> FItems;
