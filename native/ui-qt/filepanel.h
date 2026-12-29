@@ -160,6 +160,7 @@ public:
 
   std::function<void()> onActivated;
   std::function<void()> onStatusChanged;
+  std::function<void(int)> onUndecryptable;   // so many names in it could not be decrypted (file encryption)
   std::function<void()> onDirectoryLoaded;    // navigate() has shown a directory
   std::function<void()> onHome;
   std::function<void()> onFileOpen;   // file (not dir) activated
@@ -568,6 +569,8 @@ public:
     updateNavButtons();
     updateStatus();
     if (onStatusChanged) onStatusChanged();
+    if (onUndecryptable && FRemote)
+      if (const int n = (int)std::count_if(FAll.begin(), FAll.end(), [](const engine::DirEntry & e) { return e.undecryptable; }); n > 0) onUndecryptable(n);
     if (onDirectoryLoaded) onDirectoryLoaded();
   }
 
@@ -636,7 +639,9 @@ public:
         switch (c)
         {
           case ColName:
-            it = new QStandardItem(u8(e.name)); it->setIcon(iconFor(e));
+            it = new QStandardItem(u8(e.name)); it->setIcon(e.encrypted ? lockedIconFor(e) : iconFor(e));
+            if (e.encrypted) it->setToolTip(u8(e.name) + "\nEncrypted on the server");
+            else if (e.undecryptable) it->setToolTip(u8(e.name) + "\nThis name cannot be decrypted with the encryption key of this session");
             if (e.isLink && !e.linkTarget.empty()) it->setToolTip(u8(e.name) + " \xE2\x86\x92 " + u8(e.linkTarget));
             break;
           case ColSize:
@@ -813,6 +818,13 @@ public:
     if (!usable(ic)) ic = genericFile;
     byExt.insert(ext, ic);
     return ic;
+  }
+  QIcon lockedIconFor(const engine::DirEntry & e) const
+  {
+    static QHash<QString, QIcon> byKind;
+    const QString n = u8(e.name), kind = e.isDir ? QString("/") : n.contains('.') ? n.section('.', -1).toLower() : QString();
+    auto it = byKind.find(kind);
+    return it != byKind.end() ? it.value() : *byKind.insert(kind, lockOverlayIcon(iconFor(e)));
   }
   // The "Type" column: what kind of file this is, from its name.
   static QString typeOf(const engine::DirEntry & e) {

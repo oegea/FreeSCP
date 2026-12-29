@@ -7,7 +7,9 @@
 #include "navpages.h"
 #include "uicommon.h"
 
+#include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -562,6 +564,33 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   s3.lay->addStretch(1);
   tabs->addPage(s3.w, "S3");
 
+  //--- Encryption (of files, SFTP) ---
+  Page ec(&onSave);
+  auto * ecOn = new QCheckBox("&Encrypt files"); ecOn->setObjectName("encryptFiles"); ecOn->setChecked(o.encryptFiles);
+  ec.lay->addWidget(ecOn);
+  auto ecG = ec.group("Encryption options");
+  auto * ecKey = ecG.field("Encryption &key:", "encryptKey", new QLineEdit(u8(o.encryptKey)), true); ecKey->setEchoMode(QLineEdit::Password);
+  auto * ecShow = new QCheckBox("&Show key"); ecShow->setObjectName("showEncryptKey"); ecG.grid->addWidget(ecShow, ecG.row(), 0, 1, 2);
+  auto * ecNew = new QPushButton("&Generate Key"); ecNew->setObjectName("generateKey"); ecNew->setAutoDefault(false);
+  ecG.grid->addWidget(ecNew, ecG.row(), 0, Qt::AlignLeft);
+  auto * ecHint = new QLabel("Files and their names are encrypted before they leave this computer (AES-256). Files that are on the server already stay as they are, "
+                             "also when they are overwritten.\n\nThe files cannot be read without the key: keep a copy of it in a safe place. Nobody can recover it.");
+  ecHint->setWordWrap(true); ecHint->setStyleSheet("color: gray;"); ec.lay->addWidget(ecHint); ec.lay->addStretch(1);
+  auto syncEncrypt = [=] { ecG.box->setEnabled(ecOn->isChecked()); };
+  QObject::connect(ecOn, &QCheckBox::toggled, &d, syncEncrypt); syncEncrypt();
+  QObject::connect(ecShow, &QCheckBox::toggled, &d, [=](bool on) { ecKey->setEchoMode(on ? QLineEdit::Normal : QLineEdit::Password); });
+  QObject::connect(ecNew, &QPushButton::clicked, &d, [=, &d] {
+    const QString key = u8(engine::generateEncryptKey());
+    ecKey->setText(key);
+    QueryView q; q.title = "Information"; q.mainInstruction = "Encryption key was generated.";
+    q.message = "You should safely backup the generated encryption key. If you lose it, you won't be able to read your encrypted files.";
+    q.buttons = QStringList{ "OK", "Copy Key" }; q.defaultIndex = 0;
+    if (askQuery(&d, q) == 1) QApplication::clipboard()->setText(key);
+  });
+  auto keyOf = [=] { return s8(ecKey->text().remove(QRegularExpression("\\s")).toUpper()); };
+  onSave << [&o, ecOn, keyOf] { o.encryptFiles = ecOn->isChecked(); o.encryptKey = o.encryptFiles ? keyOf() : std::string(); };
+  tabs->addPage(ec.w, "Encryption");
+
   auto syncTime = [=] {
     const bool ftpTimes = ftp && fpMlsd->currentIndex() == 2;
     tzAuto->setEnabled(ftpTimes);
@@ -571,7 +600,7 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
 
   // in WinSCP's order; pages of another protocol are not there
   QStringList order = { "Environment", "Environment/Directories", "Environment/Recycle bin" };
-  if (sftp) order << "Environment/SFTP";
+  if (sftp) order << "Environment/Encryption" << "Environment/SFTP";
   if (sftp || scp) order << "Environment/" + shellPage;
   if (ftp) order << "Environment/FTP";
   if (o.protocol == engine::Protocol::S3) order << "Environment/S3";
@@ -603,6 +632,19 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
     { tabs->setCurrentIndex(8); appMessage(&d, "Recycle bin", "Please enter the full path of the remote recycle bin."); return; }
     if (!QRegularExpression("^[0-9]{1,9}[KMG]?$", QRegularExpression::CaseInsensitiveOption).match(kxData->text().trimmed()).hasMatch())
     { tabs->setCurrentIndex(12); appMessage(&d, "Key exchange", "Please enter the data before rekey as a number, with K, M or G (0 for no limit)."); return; }
+    if (sftp)
+    {
+      const std::string key = keyOf(); const QString had = u8(original.encryptKey);
+      std::string error;
+      // (a key that could not be read is not there: the rest of the site can be edited all the same)
+      const bool unread = original.encryptFiles && had.isEmpty() && key.empty();
+      if (ecOn->isChecked() && !unread && !engine::validateEncryptKey(key, &error))
+      { tabs->setCurrentIndex(14); ecKey->setFocus(); appMessage(&d, "Encryption", u8(error)); return; }
+      if (!had.isEmpty() && (!ecOn->isChecked() || had.compare(u8(key), Qt::CaseInsensitive) != 0)
+          && appMessage(&d, "Encryption", QString("The encryption key of this site will be %1.\n\nWithout the former key you will not be able to read the files that are encrypted with it. "
+                                                  "Do you want to continue?").arg(ecOn->isChecked() ? "replaced" : "removed"),
+                        QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) { tabs->setCurrentIndex(14); return; }
+    }
     d.accept();
   });
 

@@ -160,6 +160,7 @@ QString routeSummary(const engine::ConnectOptions & o)
   if (o.utf8Names == 1) parts << "UTF-8 names";
   else if (o.utf8Names == 2) parts << "non-UTF-8 names";
   if (o.serverCrLf && (o.protocol == engine::Protocol::Sftp || o.protocol == engine::Protocol::Scp)) parts << "CR/LF server";
+  if (o.encryptFiles && o.protocol == engine::Protocol::Sftp) parts << "encrypts files";
   if (!o.useAgent && (o.protocol == engine::Protocol::Sftp || o.protocol == engine::Protocol::Scp)) parts << "no SSH agent";
   return parts.join(" \xC2\xB7 ");
 }
@@ -577,9 +578,14 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     const int kind = kindOf(it); const QString path = pathOf(it);
     if (kind == NodeNewSite) return;
     const QStringList in = (kind == NodeFolder) ? sitesIn(path) : QStringList();
-    const QString question = (kind == NodeSite) ? QString("Are you sure you want to delete site '%1'?").arg(path)
+    QString question = (kind == NodeSite) ? QString("Are you sure you want to delete site '%1'?").arg(path)
       : (kind == NodeFolder) ? QString("Are you sure you want to delete site folder '%1' with %2 site(s)?").arg(path).arg(in.size())
       : QString("Are you sure you want to delete workspace '%1' with %2 session(s)?").arg(path).arg(loadWorkspace(path).size());
+    // The key is nowhere else, unless the user has kept it
+    int keys = 0; for (const QString & n : kind == NodeSite ? QStringList(path) : in) keys += siteEncrypts(n) ? 1 : 0;
+    if (keys > 0)
+      question += QString("\n\n") + (kind == NodeSite ? QString("The site has an encryption key, which is deleted, too.") : QString("%1 of them have an encryption key, which is deleted, too.").arg(keys))
+                  + " Without the key you will not be able to read your encrypted files.";
     if (!(kind == NodeFolder && in.isEmpty())
         && appMessage(&dlg, "Confirm", question, QMessageBox::Ok | QMessageBox::Cancel, uiScripted() ? QMessageBox::Ok : QMessageBox::Cancel) != QMessageBox::Ok) return;
     secrets::askAgain();

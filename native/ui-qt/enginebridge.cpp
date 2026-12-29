@@ -575,6 +575,16 @@ UnicodeString PrepareKey(const std::string & keyFile, UnicodeString & passphrase
 TAutoSwitch AutoSwitch(int v) { return (v == 1) ? asOn : (v == 2) ? asOff : asAuto; }
 int FromAutoSwitch(TAutoSwitch v) { return (v == asOn) ? 1 : (v == asOff) ? 2 : 0; }
 
+const char * const kEncryptionSftpOnly = "Files can be encrypted with the SFTP protocol only. Choose SFTP, or turn off \"Encrypt files\" "
+  "for this site (with SFTP chosen: Advanced > Environment > Encryption).";
+
+// Which name on the server stands for which file is known from the listings of a connection. Another one (the queue's, the
+// panel's) may have changed it since: a file it has just uploaded would be uploaded a second time, under another name.
+void ForgetNames(TTerminal * term)
+{
+  if (term != nullptr && term->IsEncryptingFiles() && term->Active) term->ClearCaches();
+}
+
 // The options of Advanced Site Settings (engine::SiteOptions).
 void ConfigureSiteOptions(TSessionData * d, const engine::ConnectOptions & o)
 {
@@ -718,6 +728,17 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
   else if (o.utf8Names == 2) d->NotUtf = asOn;    // Off
   d->FingerprintScan = false;
   ConfigureSiteOptions(d, o);
+  if (o.encryptFiles)
+  {
+    // connect() has asked for the key; without it, or with SCP (also as a fallback), files would go out readable
+    std::string error;
+    if (o.protocol != Protocol::Sftp) throw Exception(FromU8(kEncryptionSftpOnly));
+    if (!engine::validateEncryptKey(o.encryptKey, &error)) throw Exception(FromU8(error));
+    d->FSProtocol = fsSFTPonly;
+    d->EncryptKey = FromU8(o.encryptKey);
+    // The server would replace the target: contents that are encrypted under a name that is not, or the reverse
+    d->UsePosixRename = false;
+  }
 }
 
 //--- transfer settings -> TCopyParamType ---
@@ -770,6 +791,7 @@ void FillCopyParam(TCopyParamType & cp, const engine::TransferSettings & x)
   }
   cp.NewerOnly = x.newerOnly;
   cp.ExcludeHiddenFiles = x.excludeHidden;
+  cp.EncryptNewFiles = x.encryptNewFiles;
 }
 void FillCopyParam(TCopyParamType & cp) { FillCopyParam(cp, SettingsInUse(nullptr)); }
 // For downloads. SCP: the engine looks for the dot of a hidden file at the start of its whole path (TSCPFileSystem::SCPSink),
@@ -1049,6 +1071,46 @@ namespace { bool ConfirmCommands(ConnectOptions & o, ConnectResult & r)
   return true;
 } }
 
+// A site that encrypts files is not opened without its key (one that could not be read, or a workspace, which has no
+// secrets): what is uploaded would be readable on the server.
+namespace { bool AskEncryptKey(ConnectOptions & o, ConnectResult & r)
+{
+  if (!o.encryptFiles) { o.encryptKey.clear(); return true; }
+  if (o.protocol != Protocol::Sftp) { r.error = kEncryptionSftpOnly; return false; }
+  std::string error;
+  for (int i = 0; o.encryptKey.empty() || !validateEncryptKey(o.encryptKey, &error); i++)
+  {
+    if (i == 3 || !g_promptCb || g_uiInside || (std::this_thread::get_id() != g_queryThread))
+    { r.error = o.encryptKey.empty() ? "This site encrypts files, and its encryption key is not available." : error; return false; }
+    PromptRequest rq;
+    rq.name = "Encryption key";
+    rq.instructions = (o.encryptKey.empty() ? "This site encrypts files, and its encryption key is not stored." : error)
+                      + "\n\nEnter the encryption key of " + o.user + "@" + o.host + ".";
+    rq.prompts = { "Encryption &key:" }; rq.echo = { false };
+    std::vector<std::string> answers(1);
+    bool given;
+    { UiInside Inside; given = g_promptCb(rq, answers); }
+    if (!given) { r.cancelled = true; r.error = "The connection was cancelled."; return false; }
+    o.encryptKey = answers.empty() ? std::string() : answers[0];
+    while (!o.encryptKey.empty() && isspace((unsigned char)o.encryptKey.back())) o.encryptKey.pop_back();
+  }
+  return true;
+} }
+
+std::string generateEncryptKey() { ENGINE_LOCK; EnsureEngineInited(); return ToU8(BytesToHex(GenerateEncryptKey())); }
+bool validateEncryptKey(const std::string & key, std::string * error)
+{
+  ENGINE_LOCK;
+  EnsureEngineInited();
+  try
+  {
+    const bool hex = !key.empty() && key.size() % 2 == 0 && key.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos;
+    ValidateEncryptKey(hex ? HexToBytes(FromU8(key)) : RawByteString());
+    return true;
+  }
+  catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
+}
+
 ConnectResult connect(const ConnectOptions & requested)
 {
   ConnectOptions o = requested;
@@ -1066,6 +1128,7 @@ ConnectResult connect(const ConnectOptions & requested)
   if (o.proxyMethod > 3 && !o.tunnel && o.protocol != Protocol::Sftp && o.protocol != Protocol::Scp)
   { r.error = "Telnet and local proxies are supported for SFTP and SCP only."; return r; }
   if (!ConfirmCommands(o, r)) return r;
+  if (!AskEncryptKey(o, r)) return r;
   const int before = g_active;
   try
   {
@@ -1271,7 +1334,7 @@ bool TransferSettings::operator==(const TransferSettings & o) const
   auto all = [](const TransferSettings & x) {
     return std::tie(x.mode, x.textMask, x.preserveTime, x.setRights, x.rightsOctal, x.fileNameCase, x.resume, x.resumeThresholdKB,
                     x.speedLimitKB, x.fileMask, x.newerOnly, x.excludeHidden, x.addXToDirs, x.preserveTimeDirs, x.ignorePermErrors,
-                    x.preserveReadOnly, x.calculateSize, x.removeBomEof, x.excludeEmptyDirs);
+                    x.preserveReadOnly, x.calculateSize, x.removeBomEof, x.excludeEmptyDirs, x.encryptNewFiles);
   };
   return all(*this) == all(o);
 }
@@ -1279,7 +1342,7 @@ bool TransferSettings::operator==(const TransferSettings & o) const
 static_assert(tlMaskOnly == cpaIncludeMaskOnly && tlNoMode == cpaNoTransferMode && tlNoMask == cpaNoIncludeMask && tlNoTime == cpaNoPreserveTime &&
               tlNoRights == cpaNoRights && tlNoReadOnly == cpaNoPreserveReadOnly && tlNoIgnorePermErrors == cpaNoIgnorePermErrors &&
               tlNoNewerOnly == cpaNoNewerOnly && tlNoEof == cpaNoRemoveCtrlZ && tlNoBom == cpaNoRemoveBOM && tlNoTimeDirs == cpaNoPreserveTimeDirs &&
-              tlNoSize == cpaNoCalculateSize, "WinSCP's cpa* flags have changed");
+              tlNoSize == cpaNoCalculateSize && tlNoEncrypt == cpaNoEncryptNewFiles, "WinSCP's cpa* flags have changed");
 int transferLimits(TransferSide side)
 {
   if (!engineFree()) return 0;             // a transfer on the session itself holds it for long
@@ -1569,6 +1632,8 @@ std::vector<DirEntry> listRemoteDir(const std::string & utf8Path, std::string * 
           e.ownerName = ToU8(owner); e.groupName = ToU8(group);
           e.isLink = F->IsSymLink;
           if (e.isLink) e.linkTarget = ToU8(F->LinkTo);
+          e.encrypted = F->IsEncrypted;
+          e.undecryptable = !e.encrypted && g_terminal->IsEncryptingFiles() && TEncryption::IsEncryptedFileName(n);
         }
         result.push_back(e);
       }
@@ -1656,6 +1721,8 @@ int openParallelConnection(std::string * error)
 static ParConn * poolGet(int handle)
 { return (handle >= 1 && handle <= (int)g_pool.size()) ? g_pool[handle - 1].get() : nullptr; }
 
+bool encryptingFiles() { ENGINE_LOCK; return remoteConnected() && g_terminal->IsEncryptingFiles(); }
+
 void setProgressSinkVia(int handle, const std::function<bool(const engine::TransferProgress &)> & cb)
 { ParConn * c = poolGet(handle); if (c) c->sink = cb; }
 
@@ -1671,6 +1738,7 @@ bool uploadVia(int handle, const std::string & localPathUtf8, const std::string 
     files->Add(FromU8(localPathUtf8));
     TCopyParamType cp; FillCopyParam(cp);
     g_lastTransferError.clear();
+    ForgetNames(c->term.get());
     bool res = c->term->CopyToRemote(files.get(), UnixIncludeTrailingBackslash(FromU8(remoteDirUtf8)), &cp, cpNoConfirmation, nullptr);
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
     return res;
@@ -1688,6 +1756,7 @@ bool downloadVia(int handle, const std::string & remotePathUtf8, const std::stri
   {
     UnicodeString remote = FromU8(remotePathUtf8);
     UnicodeString dir = UnixExtractFilePath(remote);
+    ForgetNames(c->term.get());
     c->term->ChangeDirectory(dir);
     c->term->ReadCurrentDirectory();
     c->term->ReadDirectory(false);
@@ -1769,6 +1838,7 @@ protected:
   void __fastcall DoTransferExecute(TTerminal * Terminal, TParallelOperation *) override
   {
     WatchSkipped watch(Terminal, skipped.get());
+    ForgetNames(Terminal);
     // Not as a parallel operation (which is one item over several connections; ours never are): for a copy the engine
     // then drops what is left out from its list without a word, and the item looked as if it had been transferred.
     T::DoTransferExecute(Terminal, nullptr);
@@ -1781,6 +1851,7 @@ void FillPlainCopyParam(TCopyParamType & cp)
   cp.Default();
   UnixFileNames(cp);
   cp.ResumeSupport = rsOff;      // a temporary copy needs no .filepart
+  cp.EncryptNewFiles = SettingsInUse(nullptr).encryptNewFiles;
 }
 }
 
@@ -1800,6 +1871,7 @@ bool uploadToRemote(const std::string & localPathUtf8, const std::string & remot
     LogLine("  upload: CopyToRemote ...");
     std::atomic<bool> skipped{ false };
     bool res;
+    ForgetNames(g_terminal.get());
     { WatchSkipped watch(g_terminal.get(), &skipped); res = g_terminal->CopyToRemote(files.get(), target, &cp, cpNoConfirmation | FLAGMASK(move, cpDelete), nullptr); }
     if (left != nullptr) { left->folder = IsLocalFolder(localPathUtf8); left->any = skipped || (move && StillThere(localPathUtf8)); }
     LogLine("  upload: CopyToRemote returned res=" + std::string(res ? "1" : "0"));
@@ -1836,6 +1908,7 @@ bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & 
     std::atomic<bool> skipped{ false };
     if (left != nullptr) left->folder = rf->IsDirectory;       // (rf is gone once a move has deleted it)
     bool res;
+    ForgetNames(g_terminal.get());
     { WatchSkipped watch(g_terminal.get(), &skipped); res = g_terminal->CopyToLocal(files.get(), target, &cp, cpNoConfirmation | FLAGMASK(move, cpDelete), nullptr); }
     if (left != nullptr) left->any = skipped;
     LogLine("  download: CopyToLocal returned res=" + std::string(res ? "1" : "0"));
@@ -1855,6 +1928,8 @@ bool remoteMakeDir(const std::string & nameUtf8, std::string * error)
   {
     UnicodeString dir = UnixIncludeTrailingBackslash(g_terminal->CurrentDirectory) + FromU8(nameUtf8);
     TRemoteProperties props;   // CreateDirectory asserts non-null; empty Valid = no extra props
+    if (g_terminal->IsEncryptingFiles()) { props.Valid = TValidProperties() << vpEncrypt; props.Encrypt = SettingsInUse(nullptr).encryptNewFiles; }
+    ForgetNames(g_terminal.get());
     g_lastTransferError.clear();
     g_terminal->CreateDirectory(dir, &props);
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
@@ -1978,6 +2053,7 @@ bool remoteDelete(const std::string & nameUtf8, std::string * error, bool altern
     // key, so "dir//" was sent and no directory could be deleted there.
     int params = alternative ? dfAlternative : 0;
     g_userDeclined = false;
+    ForgetNames(g_terminal.get());
     g_terminal->DeleteFile(UnixExcludeTrailingBackslash(rf->FullFileName), rf, &params);
     LogLine("  delete: DeleteFile returned");
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; LogLine("  delete: failed: " + g_lastTransferError); return false; }
@@ -2001,6 +2077,7 @@ bool remoteRename(const std::string & oldNameUtf8, const std::string & newNameUt
     { if (error) *error = "Moving or renaming a folder is not supported on S3 (the files in it can be moved)."; return false; }
     g_lastTransferError.clear();
     g_userDeclined = false;
+    ForgetNames(g_terminal.get());
     g_terminal->RenameFile(rf, FromU8(newNameUtf8));
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
     if (g_userDeclined) { if (error) *error = "Not renamed: \"" + newNameUtf8 + "\" already exists and was kept."; return false; }
@@ -2032,6 +2109,7 @@ bool remoteChmod(const std::string & nameUtf8, const std::string & octalUtf8, bo
     props.Rights.Octal = FromU8(octalUtf8);
     props.Recursive = recursive;   // apply to a directory's contents too
     g_lastTransferError.clear();
+    ForgetNames(g_terminal.get());
     g_terminal->ChangeFileProperties(UnixExcludeTrailingBackslash(rf->FullFileName), rf, &props);
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
     return true;
@@ -2217,6 +2295,7 @@ bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, st
     props.Valid = valid;
     props.Recursive = p.recursive;
     g_lastTransferError.clear();
+    ForgetNames(g_terminal.get());
     const UnicodeString full = UnixExcludeTrailingBackslash(rf->FullFileName);
     // SCP runs "chmod -R <mode>" and only then gives the top directory its x back: with a mode
     // without x (644, the usual one for files) chmod locks itself out of the directory on the first
@@ -2245,6 +2324,7 @@ bool remoteCreateLink(const std::string & nameUtf8, const std::string & targetUt
   ENGINE_LOCK;
   if (!remoteConnected()) { if (error) *error = "not connected"; return false; }
   if (nameUtf8.empty() || targetUtf8.empty()) { if (error) *error = "The link name and its target cannot be empty."; return false; }
+  if (g_terminal->IsEncryptingFiles()) { if (error) *error = "Links cannot be created while the site encrypts files."; return false; }
   if (!g_terminal->IsCapable[symbolic ? fcSymbolicLink : fcHardLink])
   { if (error) *error = symbolic ? "The server does not support symbolic links." : "The server does not support hard links."; return false; }
   try
@@ -2287,6 +2367,7 @@ bool CopyOrMove(bool move, const std::string & nameUtf8, const std::string & tar
     files->AddObject(full, rf);
     g_lastTransferError.clear();
     g_userDeclined = false;
+    ForgetNames(g_terminal.get());
     // the "file mask" is the new name: a mask without wildcards replaces the name as a whole
     bool ok = move ? g_terminal->MoveFiles(files.get(), target, newName, false)
                    : g_terminal->CopyFiles(files.get(), target, newName, false);
@@ -2326,6 +2407,8 @@ bool remoteCapable(Capability capability)
     case Capability::TimestampChanging: c = fcTimestampChanging; break;
     case Capability::Checksum: c = fcCalculatingChecksum; break;
   }
+  // a second name that is not encrypted, for contents that are
+  if (c == fcHardLink && g_terminal->IsEncryptingFiles()) return false;
   try { return g_terminal->IsCapable[c]; } catch (...) { return false; }
 }
 
@@ -2524,12 +2607,14 @@ bool shellAvailable()
 {
   ENGINE_LOCK;
   if (!remoteConnected()) return false;
+  if (g_terminal->IsEncryptingFiles()) return false;       // a shell knows neither the names nor the contents (WinSCP)
   try { return g_terminal->IsCapable[fcShellAnyCommand] || g_terminal->CommandSessionOpened; } catch (...) { return false; }
 }
 bool shellPossible()
 {
   ENGINE_LOCK;
   if (!remoteConnected()) return false;
+  if (g_terminal->IsEncryptingFiles()) return false;
   try { return g_terminal->IsCapable[fcShellAnyCommand] || g_terminal->IsCapable[fcSecondaryShell]; } catch (...) { return false; }
 }
 
@@ -2751,6 +2836,17 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
       { if (stopped || !progress(ToU8(Local))) { stopped = true; Continue = false; } };
     g_checklist = g_terminal->SynchronizeCollect(FromU8(localDir), FromU8(remoteDir), m, &cp, params, step, nullptr);
     if (stopped) { synchronizeRelease(); return out; }
+    // With the wrong key every remote file has a name of its own: "Delete files" would have deleted all that is there
+    // (or here), and the rest would have been uploaded once more.
+    if (g_terminal->IsEncryptingFiles() && g_checklist != nullptr && error != nullptr)
+      for (int i = 0; i < g_checklist->Count && error->empty(); i++)
+      {
+        const TSynchronizeChecklist::TItem * it = g_checklist->Item[i];
+        if (it->IsRemoteOnly() && TEncryption::IsEncryptedFileName(it->GetFileName()))
+          *error = "\"" + ToU8(UnixExcludeTrailingBackslash(it->Info2.Directory)) + "\" has names that cannot be decrypted with the encryption key of this session, or that are there "
+                   "twice, such as \"" + ToU8(it->GetFileName()) + "\". Nothing was compared or changed.\n\nIf the key is right, leave them out with the file mask  | *.aesctr.enc";
+      }
+    if (error && !error->empty()) { synchronizeRelease(); return out; }
     if (g_checklist != nullptr) for (int i = 0; i < g_checklist->Count; i++) out.push_back(SyncItemOf(i));
     // a directory that cannot be read is reported, not thrown: without this it compared as empty
     if (error && !g_lastTransferError.empty()) { *error = g_lastTransferError; synchronizeRelease(); out.clear(); }
@@ -2796,6 +2892,7 @@ bool synchronizeApply(std::string * error, SyncStatistics * statistics)
   {
     TCopyParamType cp; FillCopyParam(cp, g_syncSettings);
     g_lastTransferError.clear();
+    ForgetNames(g_terminal.get());
     g_terminal->SynchronizeApply(g_checklist, &cp, g_syncParams, nullptr, nullptr, nullptr, nullptr, &st);
     report();
     // a file that could not be transferred is reported through the error query (and skipped), not thrown
@@ -3594,6 +3691,14 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
   o.password = secret([&] { return d->Password; }, o.user + o.host);
   if (!o.keyFile.empty())
     if (const std::string p = secret([&] { return d->Passphrase; }, o.user + o.host); !p.empty()) o.password = p;
+  if (o.protocol == Protocol::Sftp && !d->EncryptKey.IsEmpty())
+  {
+    // without the key the site still says that it encrypts: connect() then asks for it
+    o.encryptFiles = true;
+    try { o.encryptKey = winScp ? FromWinScp(ToU8(d->EncryptKey), o.user + o.host) : ToU8(d->EncryptKey); } catch (...) {}
+    if (std::string ignored; !validateEncryptKey(o.encryptKey, &ignored))
+    { o.encryptKey.clear(); warn("Its encryption key is protected by a master password or damaged and was not imported. You are asked for it when you connect."); }
+  }
   o.useAgent = d->TryAgent;
   o.agentForward = d->AgentFwd;
   if (d->Tunnel)

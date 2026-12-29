@@ -55,6 +55,8 @@
 #   dragout  remote files and directories dragged to other applications (what the drop writes, without a mouse),
 #            the Dock icon / launcher entry and the notification when the queue is empty (none is really shown)
 #   advanced the options of Advanced Site Settings, each by its effect: recycle bin, times (DST, zone offset), ...
+#   encrypt  file encryption: everything written is compared with an independent implementation (e2e/aesctr.py) and the
+#            reverse; wrong and missing keys, mixed directories, cuts, the queue, editors, Synchronize, where the key is kept
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -69,7 +71,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced encrypt update presets}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -2345,10 +2347,10 @@ if want queue; then
   fi
   head -c 30000000 /dev/urandom > "$QS/cut"
   for A in "pass=winscp123" "key=$K/k_plain"; do
-    python3 "$(dirname "$0")/e2e/cutfwd.py" 2152 2223 8000000 > "$W/cut.log" 2>&1 & CUT=$!; sleep 1
+    python3 "$(dirname "$0")/e2e/cutfwd.py" 2152 2223 8000000 2 > "$W/cut.log" 2>&1 & CUT=$!; sleep 1
     # the first connection is the session's own; the one that is cut must be the queue's
     rm -f "$H/cut"; run port=2152 user=winscp agent=0 $A -- "qput|$QS/cut|/config/e2e-qu" "qwait|45" qlist
-    chk "the transfer goes on by itself (${A%%=*})" "has '^Q 1 done' && cmp -s $QS/cut $H/cut"
+    chk "the transfer goes on by itself (${A%%=*})" "grep -q CUT $W/cut.log && has '^Q 1 done' && cmp -s $QS/cut $H/cut"
     { kill $CUT; wait $CUT; } 2>/dev/null
   done
   run $SSH -- "set|speed=2000" "qput|$QS/big|/config/e2e-qu" "qsleep|800" drop reconnect "qput|$QS/c|/config/e2e-qu" "qwait|40" qlist "ls|/config"
@@ -3382,6 +3384,140 @@ PY
   kill $ADVPIDS 2>/dev/null; ADVPIDS=""; trap - EXIT
   #ADVANCED-END
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+if want encrypt; then
+  EH="$DATA/sshhome/e2e-enc"; ER=/config/e2e-enc; L="$W/enc"; mkdir -p "$EH" "$L"
+  eclean() { rm -rf "${EH:?}"/*; }                            # the test's directory on the server
+  eclean; rm -rf "${L:?}"/*; mkdir -p "$L/src" "$L/back"
+  EK=00112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210; EK2=ff112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210
+  EPY="$DATA/venv/bin/python"; "$EPY" -c "import cryptography" 2>/dev/null || EPY=python3
+  EX() { "$EPY" "$(dirname "$0")/e2e/aesctr.py" "$@"; }      # the independent implementation
+  E="$SSH encryptkey=$EK"
+  # etree <dir> : what is in it, decrypted without FreeSCP;  hashes <local dir> : the same for a local directory
+  etree() { EX tree $EK "$1" 2>&1 | sort; }
+  hashes() { (cd "$1" && find . -mindepth 1 | sed 's|^\./||' | while IFS= read -r f; do if [ -d "$f" ]; then echo "d $f - - enc"; else echo "f $f $(sz "$f" | tr -d ' ') $( (sha256sum "$f" 2>/dev/null || shasum -a 256 "$f") | sed 's/^\\//' | cut -d' ' -f1) enc"; fi; done | sort); }
+  raw() { EX find $EK "$EH" "$1"; }                           # where a file is on the server's disk
+  same() { sleep 1; local p; p="$(raw "$2")" && EX cat $EK "$p" | cmp -s - "$1"; }         # same <local> <path on the server>
+  ( cd "$L/src"; : > empty; for n in 1 15 16 17 31 32 33 47 48 32735 32736 32752 32767 32768 32769 65536 262144 4000001; do head -c $n /dev/urandom > "s$n"; done
+    printf 'hola\n' > "ñandú 日本 é.txt"; printf 'x' > "a"; printf 'y' > "with 'quotes\" & \$(x).txt"; printf 'z' > "%41+=.aesctr.enc"; mkdir -p "carpeta ü/sub/deep" "vacía"; printf 'deep' > "carpeta ü/sub/deep/f" )
+
+  echo "== encrypt: what FreeSCP writes, read by an independent implementation, and the reverse"
+  if ! EX tree $EK "$EH" > "$OUT" 2>&1; then bad "encrypt: needs python's cryptography (servers.sh)"; fi
+  A=(); while IFS= read -r f; do A+=("put|$f|$ER"); done < <(find "$L/src" -mindepth 1 -maxdepth 1)
+  run $E -- "${A[@]}" "ls|$ER"; sleep 1; etree "$EH" > "$L/server"; hashes "$L/src" > "$L/local"
+  chk "uploaded: 0, 1, 15 to 48 bytes, around the blocks, 4 MB; non-ASCII and odd names; directories, also empty: all as they were" "[ $RC -eq 0 ] && [ -s $L/local ] && cmp -s $L/local $L/server"
+  chk "on the server there is no name and no content one could read; an empty file is empty, others 32 bytes longer" \
+      "[ \$(ls $EH | grep -vc '\.aesctr\.enc\$') = 0 ] && ! grep -rqa hola $EH && [ \$(sz \"\$(raw empty)\") = 0 ] && [ \$(sz \"\$(raw s17)\") = 49 ]"
+  chk "the listing shows names and sizes as they are without encryption" "has ' 0 empty .*encrypted' && has ' 1 s1 .*encrypted' && has ' 4000001 s4000001 .*encrypted' && has 'ñandú 日本 é.txt'"
+  A=(); for f in "$L/src"/*; do A+=("get|$ER/$(basename "$f")|$L/back"); done
+  run $E -- "${A[@]}"; chk "downloaded again: identical" "[ $RC -eq 0 ] && diff -r $L/src $L/back"
+  eclean; rm -rf "${L:?}/back"; mkdir "$L/back" "$EH/o"
+  for f in "$L/src"/*; do [ -f "$f" ] && EX put $EK "$f" "$EH/o" > /dev/null; done; sub="$(EX mkdir $EK "$EH/o" "carpeta ü")"; EX put $EK "$L/src/s4000001" "$EH/o/$sub" dentro > /dev/null; sleep 1
+  run $E -- "get|$ER/o|$L/back"; mkdir "$L/want"; find "$L/src" -maxdepth 1 -type f -exec cp {} "$L/want/" \; ; mkdir "$L/want/carpeta ü"; cp "$L/src/s4000001" "$L/want/carpeta ü/dentro"
+  chk "files the other implementation wrote, downloaded with their directory (one with an encrypted name)" "[ $RC -eq 0 ] && diff -r $L/want $L/back/o"
+  head -c 700001 /dev/urandom > "$L/lim"
+  for sp in 373 1113 3333; do
+    rm -f "$L/back/lim"; run $E -- "set|speed=$sp" "put|$L/lim|$ER" "get|$ER/lim|$L/back"
+    chk "with a speed limit (blocks of other sizes, $sp KB/s)" "[ $RC -eq 0 ] && same $L/lim lim && cmp -s $L/lim $L/back/lim"
+  done
+
+  echo "== encrypt: the wrong key, a missing one, other protocols"
+  run $SSH encryptkey=$EK2 -- "ls|$ER/o"
+  chk "a wrong key: the names stay as they are on the server and are marked" "[ $RC -eq 0 ] && [ \$(grep -ac ' undecryptable\$' $OUT) -ge 20 ] && ! has 's32768' "
+  mkdir -p "$L/wrong"; big="$(basename "$(raw o/s4000001)")"
+  run $SSH encryptkey=$EK2 -- "get|$ER/o/$big|$L/wrong"
+  chk "...and such a file is downloaded as it is there, still encrypted" "[ $RC -eq 0 ] && cmp -s $L/wrong/$big $EH/o/$big && [ \"\$(head -c 16 $L/wrong/$big)\" = 'aesctr..........' ]"
+  run $SSH encryptkey=1234 -- ls;                        chk "a key of the wrong length is refused" "[ $RC -eq 1 ] && has 'must have 32 bytes'"
+  run $SSH encryptkey=${EK%0}g -- ls;                    chk "one that is not hexadecimal, too" "[ $RC -eq 1 ] && has 'hexadecimal'"
+  run $SSH x.encryptFiles=1 -- "put|$L/lim|$ER/o"; sleep 1; chk "the site encrypts, its key is not there: not connected, nothing uploaded" "[ $RC -eq 1 ] && has 'encryption key is not available' && [ ! -e $EH/o/lim ]"
+  run $SSH x.encryptFiles=1 "answers=zz|$EK" -- "ls|$ER/o" "drop" reconnect "put|$L/src/a|$ER" "qput|$L/src/s17|$ER" qwait
+  chk "with a user it is asked for, until it can be one; reconnecting and the queue use it" "[ $RC -eq 0 ] && [ \$(grep -ac \"name='Encryption key'\" $OUT) = 2 ] && has ' s32768 ' && same $L/src/a a && same $L/src/s17 s17"
+  run $SSH proto=scp encryptkey=$EK -- "put|$L/lim|$ER/o"; chk "SCP cannot encrypt: refused instead of uploading readable files" "[ $RC -eq 1 ] && has 'SFTP protocol only' && [ ! -e $EH/o/lim ]"
+  if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
+    "$DATA/venv/bin/python" "$(dirname "$0")/e2e/nosftp_sshd.py" 2371 "$W" freescp-e2e-sshd > "$W/nosftp-enc.log" 2>&1 & NOSFTP=$!; sleep 2
+    run port=2371 user=shell pass=only-shell x.scpFallback=1 -- "ls|$ER/o"; FELL=$RC
+    run port=2371 user=shell pass=only-shell x.scpFallback=1 encryptkey=$EK -- "put|$L/lim|$ER/o"; kill $NOSFTP 2>/dev/null; wait $NOSFTP 2>/dev/null
+    chk "\"Allow SCP fallback\" does not lead to readable files either" "[ $FELL -eq 0 ] && [ $RC -eq 1 ] && [ ! -e $EH/o/lim ]"
+  else skip "encrypt: SCP fallback (asyncssh not available)"; fi
+
+  echo "== encrypt: directories with files that are not encrypted"
+  eclean; mkdir -p "$EH/m/plaindir"; echo plain1 > "$EH/m/p.txt"; echo in > "$EH/m/plaindir/i.txt"; echo raw > "$EH/m/my-own-notes-on-encryption.aesctr.enc"; EX put $EK "$L/src/s48" "$EH/m" e.bin > /dev/null; sleep 1
+  echo new > "$L/p.txt"; echo new > "$L/n.txt"
+  run $E -- "ls|$ER/m" "get|$ER/m/p.txt|$L/back" "get|$ER/m/e.bin|$L/back" "get|$ER/m/my-own-notes-on-encryption.aesctr.enc|$L/back" "put|$L/p.txt|$ER/m" "put|$L/n.txt|$ER/m" "put|$L/n.txt|$ER/m/plaindir"; sleep 1
+  chk "both kinds are listed and downloaded, also a file whose name only looks encrypted" \
+      "[ $RC -eq 0 ] && has ' e.bin .* encrypted\$' && ! has ' p.txt .* encrypted' && [ \"\$(cat $L/back/p.txt)\" = plain1 ] && cmp -s $L/back/e.bin $L/src/s48 && [ \"\$(cat $L/back/my-own-notes-on-encryption.aesctr.enc)\" = raw ]"
+  chk "as WinSCP: what is there and not encrypted stays so when it is overwritten, new files are encrypted" "[ \"\$(cat $EH/m/p.txt)\" = new ] && [ ! -e $EH/m/n.txt ] && same $L/n.txt m/n.txt && same $L/n.txt m/plaindir/n.txt"
+  run $E -- "ls|$ER/m" "rename|p.txt|p2.txt" "put|$L/p.txt|$ER/m" "rm|p2.txt"; sleep 1
+  chk "a new file under the name of one that was renamed is a new one: encrypted" "[ $RC -eq 0 ] && [ ! -e $EH/m/p.txt ] && [ ! -e $EH/m/p2.txt ] && same $L/p.txt m/p.txt"
+  mkdir "$EH/dup"; echo one > "$L/one"; echo two > "$L/two"; EX put $EK "$L/one" "$EH/dup" x.txt > /dev/null; EX put $EK "$L/two" "$EH/dup" x.txt > /dev/null; EX put $EK "$L/one" "$EH/dup" y.txt > /dev/null; echo plainy > "$EH/dup/y.txt"; sleep 1
+  DUPS="$(ls "$EH/dup" | sort)"; run $E -- "ls|$ER/dup"
+  chk "two files that decrypt to one name: it is shown once, the other as it is on the server; a readable file keeps its name" "[ \$(grep -ac ' x.txt ' $OUT) = 1 ] && [ \$(grep -ac ' y.txt ' $OUT) = 1 ] && ! has ' y.txt .*encrypted' && [ \$(grep -ac 'undecryptable\$' $OUT) = 2 ]"
+  U="$(sed -n 's/^  - *36 \(.*enc\)  \[.*undecryptable$/\1/p' "$OUT" | head -1)"
+  run $E -- "ls|$ER/dup" "rm|$U" "ls|$ER/dup"; sleep 1
+  chk "...and deleting one deletes that one only" "[ -n '$U' ] && [ $RC -eq 0 ] && [ \"\$(ls $EH/dup | sort)\" = \"\$(echo \"$DUPS\" | grep -vxF -- '$U')\" ]"
+  docker exec freescp-e2e-sshd sh -c "rm -rf /tmp/e2e-drop; mkdir /tmp/e2e-drop; chown winscp /tmp/e2e-drop; chmod 333 /tmp/e2e-drop"
+  run $E -- "put|$L/one|/tmp/e2e-drop"; DROP="$(docker exec freescp-e2e-sshd ls /tmp/e2e-drop)"
+  chk "a directory that cannot be read: nothing goes there readable" "[ -n '$DROP' ] && ! echo '$DROP' | grep -qv 'aesctr.enc\$'"; docker exec freescp-e2e-sshd rm -rf /tmp/e2e-drop
+  run $E -- "set|encrypt=0" "put|$L/one|$ER/m" "qput|$L/two|$ER/m" qwait; sleep 1
+  chk "\"Encrypt new files\" off (Transfer settings)" "[ $RC -eq 0 ] && cmp -s $L/one $EH/m/one && cmp -s $L/two $EH/m/two"
+  run $SSH -- "ls|$ER/m" "put|$L/lim|$ER/m"; sleep 1
+  chk "the option turned off again: the encrypted files are there under their own names" "[ $RC -eq 0 ] && has 'aesctr.enc' && ! has ' e.bin ' && cmp -s $L/lim $EH/m/lim"
+
+  echo "== encrypt: operations on files"
+  for px in 0 1; do
+    eclean; mkdir -p "$EH/a" "$EH/b"; sleep 1
+    run $E x.posixRename=$px -- "put|$L/src/s4000001|$ER/a" "put|$L/src/carpeta ü|$ER/a" "ls|$ER/a" "rename|s4000001|r ñ" "rename|carpeta ü|d2" "mv|r ñ|$ER/b" "mv|d2|$ER/b" "mkdir|new dir" "ls|$ER/b" "dup|r ñ|$ER/a|copy" "ls|$ER/a" "get|$ER/a/copy|$L/back"
+    chk "renamed, moved, duplicated, a directory made (POSIX rename $px): names and contents stay encrypted and readable with the key" \
+        "[ $RC -eq 0 ] && same $L/src/s4000001 'b/r ñ' && same '$L/src/carpeta ü/sub/deep/f' b/d2/sub/deep/f && same $L/src/s4000001 a/copy && cmp -s $L/back/copy $L/src/s4000001 && raw 'a/new dir' >/dev/null && [ \$( (ls $EH/a; ls $EH/b) | grep -vc 'aesctr.enc\$') = 0 ]"
+    echo readable > "$EH/a/over"; EX put $EK "$L/one" "$EH/a" src > /dev/null; EX put $EK "$L/one" "$EH/a" over2 > /dev/null; echo readable2 > "$EH/a/src2"; sleep 1
+    run $E x.posixRename=$px -- "ls|$ER/a" "rename|src|over" "rename|src2|over2" "get|$ER/a/over|$L/back" "get|$ER/a/over2|$L/back"
+    chk "an encrypted file renamed over a readable one, and the reverse (POSIX rename $px): both can be read" "[ $RC -eq 0 ] && cmp -s $L/one $L/back/over && [ \"\$(cat $L/back/over2)\" = readable2 ] && ! grep -aq 'aesctr\.\.\.' $EH/a/over 2>/dev/null"
+  done
+  printf 'one\ntwo\n' > "$L/t.txt"
+  run $E crlf=1 -- "set|mode=text" "put|$L/t.txt|$ER/a" "get|$ER/a/t.txt|$L/back"; chk "text mode (a server with CR/LF): not used, as in WinSCP; nothing is converted" "[ $RC -eq 0 ] && same $L/t.txt a/t.txt && cmp -s $L/t.txt $L/back/t.txt"
+  run $E x.recycleDeleted=1 x.recycleOverwritten=1 x.recyclePath=$ER/b -- "put|$L/two|$ER/a" "ls|$ER/a" "rm|t.txt"; sleep 1; cp "$L/one" "$L/back/two"
+  run $E x.recycleDeleted=1 x.recycleOverwritten=1 x.recyclePath=$ER/b -- "put|$L/back/two|$ER/a" "ls|$ER/b"
+  chk "the remote recycle bin: the former files are in it, encrypted" "[ $RC -eq 0 ] && has ' t-20.*txt .*encrypted' && has ' two-20.*encrypted' && same $L/one a/two"
+  LONG="$(printf 'n%.0s' $(seq 1 167))"; echo long > "$L/$LONG"; echo long > "$L/${LONG}n"
+  run $E -- "put|$L/$LONG|$ER/a" "put|$L/${LONG}n|$ER/a" "qput|$L/${LONG}n|$ER/a|move" qwait qlist
+  chk "the longest name there can be, and one more: an error, and a move keeps the source" "has 'OK   put|$L/$LONG|' && has 'FAIL put|$L/${LONG}n|' && has '^Q 1 failed' && [ -e $L/${LONG}n ] && same $L/$LONG a/$LONG"
+  run $E -- "ls|$ER/a" "ln|l|two" "hardln|h|two" "cc|ls" caps "info"
+  chk "what would go past the encryption is refused: links, commands in a shell" "has 'FAIL ln|' && has 'FAIL hardln|' && has 'FAIL cc|' && has 'SHELL now=0 possible=0' && has 'symlink=0 hardlink=0'"
+  run $E -- "find|$ER|two" "ls|$ER/a" "du|two" "props|two|rights=600" "lsl|$ER/a"; sleep 1
+  chk "find, sizes, permissions" "[ $RC -eq 0 ] && has 'FOUND.* $ER/a/two ' && has 'DU bytes=4 ' && has ' rw------- .*two' && [ \"\$(perm \"\$(raw a/two)\")\" = 600 ]"
+
+  echo "== encrypt: files that are not whole"
+  EX put $EK "$L/src/s4000001" "$EH/a" cut > /dev/null; EX put $EK "$L/src/s48" "$EH/a" cut20 > /dev/null; EX put $EK "$L/src/s48" "$EH/a" other > /dev/null
+  P1="$(raw a/cut)"; P2="$(raw a/cut20)"; P3="$(raw a/other)"; head -c 1000032 "$P1" > "$L/x" && cat "$L/x" > "$P1"; head -c 20 "$P2" > "$L/x" && cat "$L/x" > "$P2"; head -c 80 /dev/urandom > "$P3"; sleep 1
+  rm -f "$L/back/cut" "$L/back/cut20" "$L/back/other"; run $E -- "get|$ER/a/cut|$L/back" "get|$ER/a/cut20|$L/back" "get|$ER/a/other|$L/back" "ls|$ER/a"
+  chk "cut short in its header, or not encrypted at all: an error and no file; cut later: what is there" "has 'FAIL get.*cut20' && has 'FAIL get.*other' && has 'known encryption' && [ ! -e $L/back/cut20 ] && [ ! -e $L/back/other ] && [ \$(sz $L/back/cut) = 1000000 ] && head -c 1000000 $L/src/s4000001 | cmp -s - $L/back/cut"
+  rm -f "$P1" "$P2" "$P3"; head -c 12000000 /dev/urandom > "$L/big"
+  for how in put qput; do
+    python3 "$(dirname "$0")/e2e/cutfwd.py" 2374 2223 5000000 $([ $how = put ] && echo 1 || echo 2) > "$W/cut.log" 2>&1 & CUT=$!; sleep 1
+    TMO=60 run port=2374 user=winscp pass=winscp123 encryptkey=$EK -- "ls|$ER/a" "$how|$L/big|$ER/a" qwait qlist; kill $CUT 2>/dev/null; wait $CUT 2>/dev/null
+    chk "$how, the connection cut in the middle: it is sent again from the beginning, once" "grep -q CUT $W/cut.log && [ $RC -eq 0 ] && same $L/big a/big && [ \$(EX tree $EK $EH/a | grep -c ' big ') = 1 ] && [ \$(ls $EH/a | grep -c filepart) = 0 ]"
+    P1="$(raw a/big)"; rm -f "$P1"; sleep 1
+  done
+  ( "$C" $E -- "set|speed=1500" "put|$L/big|$ER/a" > /dev/null 2>&1 & P=$!; sleep 4; kill -9 $P ) 2>/dev/null; sleep 1
+  run $E -- "ls|$ER/a"; PART="$(sed -n 's/^  - *\([0-9]*\) big .*/\1/p' "$OUT")"
+  run $E -- "put|$L/big|$ER/a"; chk "ended half-way ($PART bytes there): the next upload replaces it, there is no second one" "[ ${PART:-0} -gt 100000 ] && [ $RC -eq 0 ] && same $L/big a/big && [ \$(EX tree $EK $EH/a | grep -c ' big ') = 1 ]"
+
+  echo "== encrypt: the queue, parallel connections, Synchronize"
+  eclean; mkdir "$EH/q" "$L/many" "$L/qback"; for i in $(seq 1 12); do head -c $((i*70001)) /dev/urandom > "$L/many/f$i"; done; sleep 1
+  A=(); for i in $(seq 1 12); do A+=("qput|$L/many/f$i|$ER/q"); done
+  run $E -- "ls|$ER/q" "qlimit|4" "${A[@]}" qwait "parallel|$L/one|$ER/q" "ls|$ER/q" "put|$L/many/f1|$ER/q" "qput|$L/many/f2|$ER/q" qwait; sleep 1
+  hashes "$L/many" > "$L/local"; etree "$EH/q" | grep -v ' one ' > "$L/server"
+  chk "12 files over 4 connections, one over a parallel one, some again on each: every file once, all right" "[ $RC -eq 0 ] && cmp -s $L/local $L/server && same $L/one q/one"
+  run $E -- "ls|$ER/q" "put|$L/two|$ER/q" "qget|f1|$L/qback" "qget|f12|$L/qback" qwait; chk "downloads by the queue" "[ $RC -eq 0 ] && cmp -s $L/many/f1 $L/qback/f1 && cmp -s $L/many/f12 $L/qback/f12"
+  eclean; mkdir "$EH/s" "$L/sback"; sleep 1
+  run $E -- "sync|$L/src|$ER/s|up" "sync|$L/src|$ER/s|up|delete|dry" "sync|$L/src|$ER/s|both|dry" "sync|$L/sback|$ER/s|down" "sync|$L/sback|$ER/s|down|delete|dry"; sleep 1
+  hashes "$L/src" > "$L/local"; etree "$EH/s" > "$L/server"
+  chk "Synchronize up and down: all there, and nothing left to do afterwards" "[ $RC -eq 0 ] && [ \$(grep -ac 'SYNC 0 change' $OUT) = 3 ] && cmp -s $L/local $L/server && diff -r $L/src $L/sback"
+  rm -f "$L/sback/s17"; echo changed > "$L/sback/s1"; touch -t 203001010101 "$L/sback/s1"
+  run $E -- "sync|$L/sback|$ER/s|up|delete" "sync|$L/sback|$ER/s|up|delete|dry"; chk "a change and a deletion follow" "[ $RC -eq 0 ] && has 'SYNC 2 change' && has 'SYNC 0 change' && same $L/sback/s1 s/s1 && ! raw s/s17 >/dev/null"
+  #ENCRYPT-GUI
 fi
 
 echo

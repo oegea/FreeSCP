@@ -1454,6 +1454,20 @@ int main(int argc, char ** argv)
     appMessage(&window, "Error", msg);
   };
   left->onListError = listError; right->onListError = listError;
+  // File encryption has no check of its own: names that make no sense are all there is to tell a wrong key by.
+  // Said once for a session, and again after it has been opened anew.
+  right->onUndecryptable = [&](int n) {
+    static QSet<int> told;
+    const int session = engine::shownSessionId();
+    log(QString("%1 name(s) in %2 cannot be decrypted with the encryption key of this session.").arg(n).arg(right->path()));
+    if (told.contains(session)) return;
+    told.insert(session);
+    QTimer::singleShot(0, &window, [&, n] { afterEngine(&window, [&, n] {
+      appMessage(&window, "Encryption", QString("The names of %1 file(s) or directories here cannot be decrypted with the encryption key of this site.\n\n"
+        "Either the key is not the right one, or they were encrypted with another key. They are shown with the names they have on the server, and "
+        "they are downloaded as they are there: still encrypted.\n\nIf the key is wrong, do not upload anything: it would be encrypted with the wrong key.").arg(n));
+    }); });
+  };
 
   // Edit-and-watch: a remote file opened in an (external) editor is downloaded to temp and watched;
   // saving re-uploads it automatically — the classic WinSCP "edit remote in your editor" magic.
@@ -3941,6 +3955,7 @@ int main(int argc, char ** argv)
       else if (k == "mask") x.fileMask = s8(QString(v).replace('^', '|'));
       else if (k == "newer") x.newerOnly = v != "0";
       else if (k == "hidden") x.excludeHidden = v == "exclude";
+      else if (k == "encrypt") x.encryptNewFiles = v != "0";
       else if (k == "emptydirs") x.excludeEmptyDirs = v == "exclude";
       else if (k == "defaults") x = engine::TransferSettings();
     }
@@ -4141,6 +4156,7 @@ int main(int argc, char ** argv)
     }
     QStringList l; const QMap<QString, QVariant> m = changedSiteOptions(o);
     if (!o.s3Token.empty()) l << "s3Token=" + u8(o.s3Token);
+    if (!o.encryptKey.empty()) l << "encryptKey=" + u8(o.encryptKey);        // (test data only)
     for (auto i = m.constBegin(); i != m.constEnd(); ++i) l << i.key() + "=" + i.value().toString().replace('\n', "\\n");
     fprintf(stdout, "[siteopts] %s ok=%d %s\n", a.value(0).toUtf8().constData(), ok ? 1 : 0, l.join(" ").toUtf8().constData()); fflush(stdout);
   };

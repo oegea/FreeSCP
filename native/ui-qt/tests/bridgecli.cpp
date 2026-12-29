@@ -96,6 +96,7 @@ int main(int argc, char ** argv)
   }
   for (const auto & kv : opt)
     if (kv.first.compare(0, 2, "x.") == 0 && !engine::setSiteOption(o, kv.first.substr(2), kv.second)) { std::fprintf(stderr, "no site option %s\n", kv.first.c_str()); return 3; }
+  if (opt.count("encryptkey")) { o.encryptFiles = true; o.encryptKey = opt["encryptkey"]; }
   o.s3Token = opt["s3token"];                                           // s3token=<session token>
   if (opt.count("forward")) o.agentForward = (opt["forward"] != "0");  // forward=1: agent forwarding
   if (opt.count("agent")) o.useAgent = (opt["agent"] != "0");          // agent=0: do not use the ssh-agent
@@ -193,7 +194,7 @@ int main(int argc, char ** argv)
       std::printf("LS %s : %zu entries\n", engine::remoteCurrentDir().c_str(), list.size());
       for (const auto & e : list)
         std::printf("  %c %12lld %s  [%s] mtime=%lld%s\n", e.isDir ? 'd' : '-', (long long)e.size, e.name.c_str(),
-                    e.modified.c_str(), (long long)e.mtimeSecs, e.mtimeHasSeconds ? "" : " (minutes)");
+                    e.modified.c_str(), (long long)e.mtimeSecs, (e.mtimeHasSeconds ? std::string() : std::string(" (minutes)")).append(e.encrypted ? " encrypted" : e.undecryptable ? " undecryptable" : "").c_str());
     }
     else if (cmd == "put") ok = engine::uploadToRemote(arg(a, 1), arg(a, 2), &err);
     else if (cmd == "putplain") ok = engine::uploadToRemote(arg(a, 1), arg(a, 2), &err, true);
@@ -241,6 +242,7 @@ int main(int argc, char ** argv)
         else if (k == "mask") { for (char & c : v) if (c == '^') c = '|'; x.fileMask = v; }   // '^' stands for '|' (the argument separator)
         else if (k == "newer") x.newerOnly = (v != "0");
         else if (k == "hidden") x.excludeHidden = (v == "exclude");
+        else if (k == "encrypt") x.encryptNewFiles = (v != "0");
         else { ok = false; err = "unknown setting " + k; }
       }
       engine::setTransferSettings(x);

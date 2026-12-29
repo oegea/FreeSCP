@@ -36,6 +36,8 @@ struct DirEntry
   std::string groupName;  // remote: group alone
   bool isLink = false;    // a symbolic link (local or remote)
   std::string linkTarget; // where it points, when known
+  bool encrypted = false;     // file encryption: name (as shown) and contents are encrypted on the server
+  bool undecryptable = false; // ...or the name looks like it, but not with this key: it is shown as it is there
 };
 
 // Engine version/banner (proves winscpcore is linked and callable).
@@ -92,6 +94,9 @@ struct SiteOptions
   int timeOffset = 0;             // server time zone offset in minutes: SCP (listings without a zone), FTP without MLSD
   bool timeOffsetAuto = true;     // FTP: "Detect automatically"
   bool dstWin = false;            // SFTP/SCP: "Adjust remote timestamp with DST" instead of "to local conventions"
+  // Environment > Encryption (SFTP). The key is a secret of ConnectOptions; this says that there has to be one:
+  // connect() asks for a key that is missing, and never goes on without (files would be uploaded readable).
+  bool encryptFiles = false;
   // Environment > Recycle bin
   bool recycleDeleted = false, recycleOverwritten = false;
   std::string recyclePath;        // empty = /tmp (WinSCP)
@@ -144,6 +149,7 @@ template <class O, class F> void eachSiteOption(O & o, F f)
   f("timeOffsetAuto", o.timeOffsetAuto);
   f("dstWin", o.dstWin);
   f("ftpMlsd", o.ftpMlsd, 0, 2);
+  f("encryptFiles", o.encryptFiles);
   f("recycleDeleted", o.recycleDeleted);
   f("recycleOverwritten", o.recycleOverwritten);
   f("recyclePath", o.recyclePath);
@@ -200,12 +206,17 @@ bool setSiteOption(SiteOptions & o, const std::string & key, const std::string &
 std::string fullAlgorithmList(bool kex, const std::string & list);
 extern const char * const kDefaultRecyclePath;   // "/tmp"
 
+// File encryption: a new random key, and whether a typed one can be used (`error`: WinSCP's explanation).
+std::string generateEncryptKey();
+bool validateEncryptKey(const std::string & key, std::string * error);
+
 // Everything the Login dialog can configure for one connection.
 struct ConnectOptions : SiteOptions
 {
   std::string host; int port = 22;
   std::string user, password;
   std::string s3Token;            // S3: session token of temporary credentials (a secret, kept as the passwords are)
+  std::string encryptKey;         // encryptFiles: the AES-256 key, 64 hexadecimal digits (a secret, too)
   Protocol protocol = Protocol::Sftp;
   bool tls = false;               // WebDAV/S3: HTTPS. FTP: TLS (see ftpExplicitTls)
   bool ftpExplicitTls = true;     // FTP + tls: explicit (AUTH TLS, port 21) vs implicit (port 990)
@@ -413,6 +424,7 @@ struct TransferSettings
   bool calculateSize = true;       // add the sizes up before starting (total progress)
   bool removeBomEof = false;       // upload as text: leave out the byte-order mark and the final Ctrl+Z
   bool excludeEmptyDirs = false;
+  bool encryptNewFiles = true;     // a session that encrypts files: also those that are new on the server
   bool operator==(const TransferSettings & o) const;
   bool operator!=(const TransferSettings & o) const { return !(*this == o); }
 };
@@ -422,7 +434,7 @@ TransferSettings transferSettings();
 
 // What of the settings has no meaning somewhere: WinSCP's cpa* flags (CopyParam.h), which gray it out.
 enum TransferLimit { tlMaskOnly = 0x01, tlNoMode = 0x02, tlNoMask = 0x04, tlNoTime = 0x10, tlNoRights = 0x20, tlNoReadOnly = 0x40,
-                     tlNoIgnorePermErrors = 0x80, tlNoNewerOnly = 0x100, tlNoEof = 0x200, tlNoBom = 0x400, tlNoTimeDirs = 0x800,
+                     tlNoIgnorePermErrors = 0x80, tlNoNewerOnly = 0x100, tlNoEof = 0x200, tlNoBom = 0x400, tlNoTimeDirs = 0x800, tlNoEncrypt = 0x2000,
                      tlNoSize = 0x4000 };
 enum class TransferSide { Any, Upload, Download };
 int transferLimits(TransferSide side);     // of the active session; 0 without one, or while the engine is busy
@@ -517,6 +529,7 @@ bool remoteMoveTo(const std::string & nameUtf8, const std::string & targetDirUtf
 enum class Capability { ChangeMode, ChangeOwner, ChangeGroup, SymbolicLink, HardLink, RemoteCopy, RemoteMove,
                         SpaceAvailable, Rename, AnyCommand, TimestampChanging, Checksum };
 bool remoteCapable(Capability capability);
+bool encryptingFiles();     // the active session encrypts files
 
 //--- custom commands (WinSCP's patterns: "!" the file, "!&" the selected files, "!/" the remote path, ...) ---
 // What a command works on, which decides when it can be run. `error`: the patterns are not valid.

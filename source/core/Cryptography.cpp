@@ -752,7 +752,11 @@ TEncryption::~TEncryption() EXCEPT
     ssh_cipher_free(static_cast<ssh_cipher *>(FContext));
   }
   Shred(FKey);
-  if ((FInputHeader.Length() > 0) && (FInputHeader.Length() < GetOverhead()))
+  if ((FInputHeader.Length() > 0) && (FInputHeader.Length() < GetOverhead())
+#ifndef _WIN32
+      && (std::uncaught_exceptions() == 0) // a second exception would end the program
+#endif
+     )
   {
     throw Exception(LoadStr(UNKNOWN_FILE_ENCRYPTION));
   }
@@ -886,8 +890,31 @@ void TEncryption::Aes(RawByteString & Buffer)
   Buffer.SetLength(Size);
 }
 //---------------------------------------------------------------------------
+#ifndef _WIN32
+// The encryption has no check of its own: the wrong key gives other bytes, not an error. What no name can contain
+// (invalid UTF-8, a slash, control characters) tells it, and is therefore not encrypted either (UPSTREAM-PATCHES.md).
+static void CheckFileName(const RawByteString & FileNameUtf, const UnicodeString & FileName)
+{
+  bool Valid =
+    (FileName != L".") && (FileName != L"..") && (FileName.Pos(L"/") == 0) &&
+    (RawByteString(UTF8String(FileName)) == FileNameUtf);
+  for (int Index = 1; Valid && (Index <= FileName.Length()); Index++)
+  {
+    wchar_t C = FileName[Index];
+    Valid = (C >= 0x20) && ((C < 0x7F) || (C > 0x9F)) && (C != 0xFFFD) && (C != 0xFFFE) && (C != 0xFFFF);
+  }
+  if (!Valid)
+  {
+    throw Exception(L"The file name cannot be encrypted or decrypted.");
+  }
+}
+#endif
+//---------------------------------------------------------------------------
 UnicodeString TEncryption::EncryptFileName(const UnicodeString & FileName)
 {
+#ifndef _WIN32
+  CheckFileName(RawByteString(UTF8String(FileName)), FileName);
+#endif
   NeedSalt();
   UTF8String FileNameUtf(FileName);
   RawByteString Buffer(FileNameUtf);
@@ -926,6 +953,9 @@ UnicodeString TEncryption::DecryptFileName(const UnicodeString & FileName)
   Buffer.Delete(1, FSalt.Length());
   Aes(Buffer);
   UnicodeString Result(UTF8ToString(Buffer));
+#ifndef _WIN32
+  CheckFileName(Buffer, Result);
+#endif
   return Result;
 }
 //---------------------------------------------------------------------------

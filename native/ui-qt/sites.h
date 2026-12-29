@@ -37,6 +37,7 @@ void rememberSiteDirectories(const QString & name, const QString & remote, const
 // The user has confirmed the commands of an imported site: it does not ask again, as long as they are these.
 void confirmSiteCommands(const QString & name, const engine::ConnectOptions & o);
 int siteColor(const QString & name);             // without reading (and asking for) its passwords
+bool siteEncrypts(const QString & name);         // it has an encryption key (which goes when the site is deleted)
 QString siteSearchText(const QString & name);     // host, user and note
 QString siteFolder(const QString & name);        // "a/b/c" -> "a/b"
 QString siteBaseName(const QString & name);      // "a/b/c" -> "c"
