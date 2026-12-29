@@ -463,6 +463,26 @@ bool localCalculateSize(const std::string & path, SizeResult & result,
 void disconnectSftp();   // closes + removes the active session (tab)
 
 //--- session tabs (multiple concurrent connections) ---
+//--- logging (WinSCP's Preferences > Logging) ---
+struct LogSettings
+{
+  bool enabled = false;
+  int level = 0;                   // -1 reduced, 0 normal, 1 debug 1, 2 debug 2
+  std::string file;                // with WinSCP's patterns (!S !Y !M !D !T !P !@ !!), "~/" and %VARIABLE%; relative: in logDirectory()
+  bool append = true;              // false: a session begins with an empty file
+  bool sensitive = false;          // passwords, passphrases, key files
+  std::int64_t maxSize = 0;        // bytes, then the file becomes <name>.1 and so on (0 = no limit)
+  int maxCount = 0;                // how many of these are kept (0 = all)
+  bool xml = false;                // what is changed on the servers (not by transfers in the queue, as in WinSCP)
+  std::string xmlFile;
+};
+std::string logDirectory();
+std::string defaultLogFile(bool xml);
+// Also for the sessions that are open. False: the engine is busy, nothing has been done; try again.
+bool setLogging(const LogSettings & settings);
+// A log cannot be written: the engine has turned it off and goes on. Called on any thread.
+void setLoggingFailedCallback(const std::function<void(const std::string & message)> & cb);
+
 //--- endurance (WinSCP's Preferences > Endurance) and session upkeep ---
 struct Endurance
 {

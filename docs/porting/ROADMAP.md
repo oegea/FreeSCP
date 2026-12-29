@@ -82,7 +82,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ⬜ **Advanced Site Settings**: recycle bin, encryption, SFTP, shell, key exchange, bugs; IPv4 / IPv6; time zone; "Remember last used
   directory", synchronized browsing per site, directory cache and symbolic link options; keyboard-interactive options, certificate, agent
   forwarding, GSSAPI; proxy: Telnet / local command, localhost, DNS at the proxy; local tunnel port.
-- ⬜ **Preferences**: search box; interface, window, languages, file colors, internal editor, drag & drop, network, logging, integration,
+- 🟡 **Preferences**: search box and logging are there (2026-12-29). Not there: interface, window, languages, file colors, internal editor, drag & drop, network, integration,
   storage; more confirmations, "beep when work finishes", double-click operation, panel font, size format, queue options.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
   directories. Not there: *Generate Code...*, the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.

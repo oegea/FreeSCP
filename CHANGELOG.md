@@ -22,7 +22,11 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   ready (the status bar says so).
 - While transfers run, the Dock icon (macOS) or the launcher (Linux desktops that support it) shows their progress and how many are left.
 - A notification when the transfer queue is empty and another application is in front (Preferences > Environment turns it off).
-
+- **A search box in Preferences** and in Advanced Site Settings, as in WinSCP: it lists where the text is, leaves only those pages in the tree
+  and marks it there (Ctrl+F).
+- **Session log** (Preferences > Logging): to a file of your choice with WinSCP's patterns (`!S`, `!Y`, `!T`...), in four levels, append or
+  overwrite, with a maximal size and number of files; and an XML log of what is changed on the servers. Only you can read the files, and
+  passwords are not in them unless you ask for it. If a log cannot be written, FreeSCP says so and the session goes on.
 ### Changed
 - The transfer settings you had are now the *Default* preset; files are transferred as before.
 - *Transfer settings...* in those dialogs is for that one transfer. To keep it: *Set as Default* or *Save as Preset...* in its list.

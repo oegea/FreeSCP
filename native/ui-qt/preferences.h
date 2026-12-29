@@ -24,6 +24,8 @@ void saveEditors(const std::vector<exteditor::Editor> & list);
 // WinSCP's Add / Edit Editor dialog: which editor, and for which files.
 bool editEditorDialog(QWidget * parent, exteditor::Editor & e, bool adding);
 
+inline engine::LogSettings gLogging;        // Preferences > Logging
+
 inline bool gConfirmDelete = true;     // confirm before deleting
 inline bool gConfirmOverwrite = true;  // confirm before overwriting (stored; enforcement TBD)
 inline int  gParallelMax = 2;          // max concurrent connections for queue parallelism (1-4)
@@ -35,6 +37,8 @@ inline bool gCompareBySize = false;
 namespace preferences {
 
 void load();                              // the settings above, when the application starts
+
+void applyLogging();                      // gLogging -> the engine, as soon as it is free
 
 enum class Page { First, Commands, Transfer };
 // What the dialog shows of the main window, and what of it the window has to do afterwards.

@@ -2955,6 +2955,18 @@ int main(int argc, char ** argv)
     left->refresh(); right->refresh();
   };
 
+  // A log that cannot be written is no reason to stop; the engine has turned it off. Many sessions can find out at the same time.
+  engine::setLoggingFailedCallback([&](const std::string & why) {
+    QMetaObject::invokeMethod(&window, [&, why] {
+      static bool told = false;
+      if (told) return;
+      told = true;
+      log(u8(why));
+      afterEngine(&window, [&, why] { appMessage(&window, "Logging", u8(why) + "\n\nThe session goes on without it. The log is set up in Preferences > Logging."); told = false; });
+    }, Qt::QueuedConnection);
+  });
+  preferences::applyLogging();
+
   setLoginTools({ [](QWidget * w) { updates::check(w, true); }, showPreferences, showAbout });
   customizeCommands = [&]{ prefsPage = preferences::Page::Commands; showPreferences(); prefsPage = preferences::Page::First; };
   presets::onConfigure([&](QWidget * parent) { prefsPage = preferences::Page::Transfer; prefsParent = parent; showPreferences(); prefsPage = preferences::Page::First; prefsParent = nullptr; });

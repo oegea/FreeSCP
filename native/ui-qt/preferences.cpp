@@ -23,6 +23,7 @@
 
 #include "filepanel.h"
 #include "navpages.h"
+#include "prefpages.h"
 #include "secrets.h"
 #include "transferdialog.h"
 #include "uicommon.h"
@@ -151,6 +152,7 @@ void load()
   gEndurance.reopenTimeout = gReopenTimeoutMs;
   engine::setEndurance(gEndurance);
   gEditors = loadEditors();
+  loadLogging(s);
 }
 
 bool show(Context & context)
@@ -375,14 +377,23 @@ bool show(Context & context)
   auto * bgLabel = new QLabel("&Maximal number of transfers at the same time:"); bgLabel->setBuddy(spinPar);
   spinPar->setFixedWidth(70); bgRow->addWidget(bgLabel); bgRow->addStretch(1); bgRow->addWidget(spinPar); bgLay->addWidget(bgBox); bgLay->addStretch(1);
   tabs->addPage(bgTab, "Background");
-  tabs->arrange({ "Environment", "Panels", "Editors", "Transfer", "Transfer/Background", "Transfer/Endurance", "Security", "Commands", "Updates" });
+  // the pages of prefpages.cpp
+  QList<PrefPage> pages { loggingPage(&d) };
+  for (const PrefPage & p : pages) tabs->addPage(p.widget, p.name);
+  tabs->arrange({ "Environment", "Panels", "Editors", "Transfer", "Transfer/Background", "Transfer/Endurance", "Security", "Logging", "Commands", "Updates" });
   tabs->setCurrentIndex(context.page == Page::Commands ? commandsPage : context.page == Page::Transfer ? transferPage : 0);
   { bool okIdx = false; const int forced = qEnvironmentVariable("WINSCP_PREFS_TAB").toInt(&okIdx);   // dev: render a given page
     if (okIdx && forced >= 0 && forced < tabs->count()) tabs->setCurrentIndex(forced); }
 
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
   outer->addWidget(bb);
-  QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+  bb->button(QDialogButtonBox::Ok)->setObjectName("dialogOk");
+  QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
+    for (int i = 0; i < pages.size(); ++i)
+      if (const QString problem = pages[i].check ? pages[i].check() : QString(); !problem.isEmpty())
+      { tabs->setCurrentIndex(tabs->count() - (int)pages.size() + i); appMessage(&d, "Preferences", problem); return; }
+    d.accept();
+  });
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   if (execDialog(d, "preferences") != QDialog::Accepted) return false;
   gShowHidden = cbHidden->isChecked(); gConfirmDelete = cbDel->isChecked();
@@ -412,6 +423,7 @@ bool show(Context & context)
   xferStore->standard.resumeThresholdKB = resumeAbove->value();
   context.presetsChanged = !presets::same(*xferStore, presets::store());
   if (context.presetsChanged) presets::setStore(*xferStore);
+  for (const PrefPage & p : pages) p.apply(s);
   return true;
 }
 

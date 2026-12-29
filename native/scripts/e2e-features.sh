@@ -3007,6 +3007,83 @@ if want prefs; then
   chk "... Enter in the search box does not press OK, Escape ends the search and not the dialog" "ghas 'enter: open escape: open text=<>'"
   gui WINSCP_DIALOG_SET="advanced.search=proxy" WINSCP_DIALOG_SHOTS="$PD/shots" WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_UITEST="login"
   chk "Advanced Site Settings has it, too" "ghas '<proxy> pages=<[^>]*Proxy'"
+
+  echo "== prefs: logging - no secret in a log unless it is asked for (real logins, Debug 2)"
+  LD="$PD/logs"; mkdir -p "$LD"; LS="python3 $(dirname "$0")/e2e/logsecrets.py"
+  # logcase <name> <secrets, comma separated> <login options...> [-- commands]: the same login, without and with "Log passwords"
+  logcase() {
+    local name="$1" secrets="${2//,/ }" f="$LD/$1.log" n; shift 2
+    local o=(); while [ $# -gt 0 ] && [ "$1" != -- ]; do o+=("$1"); shift; done; [ "${1:-}" = -- ] && shift; [ $# -gt 0 ] || set -- ls
+    for n in 0 1; do rm -f "$f"
+      run "${o[@]}" log="$f" loglevel=2 logsensitive=$n -- "$@"; local rc=$RC
+      # (the engine is given a converted key with a passphrase of its own, never the user's)
+      [ $name$n = key1 ] && { chk "key: ... and with the box ticked only the passphrase of the converted copy" "grep -Eq 'Passphrase: [0-9a-f]{64}' $f && $LS $f $secrets"; continue; }
+      if [ $n = 0 ]; then
+        cp "$FREESCP_LOG_DIR/freescp.log" "$LD/diag.txt" 2>/dev/null
+        chk "$name: logged in, nothing secret in the log ($(sz "$f") bytes)" "[ $rc -eq 0 ] && [ $(sz "$f") -gt 800 ] && [ $(perm "$f") = 600 ] && $LS $f $secrets && $LS $LD/diag.txt $secrets"
+      else chk "$name: ... and with the box ticked it is there (so the check above looks in the right place)" "[ $rc -eq 0 ] && ! $LS $f $secrets >/dev/null"; fi
+    done
+  }
+  logcase sftp winscp123 $SSH
+  logcase scp winscp123 $SSH proto=scp utf8=on
+  logcase prompt winscp123 port=2223 user=winscp answers=winscp123
+  logcase key keypass port=2223 user=winscp key="$K/k_enc" pass=keypass
+  logcase ftp winscp123 $FTP
+  logcase ftps winscp123 port=2121 user=winscp pass=winscp123 proto=ftp tls=1 answers=x
+  logcase webdav winscp123 $DAV
+  logcase s3 minioadmin123 $S3 -- "ls|/testbucket"
+  logcase tunnel winscp123,jump456 host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 tunnel=127.0.0.1:2224:jumper:jump456
+  logcase tunnelkey winscp123,keypass host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 tunnel=127.0.0.1:2224:jumper:keypass tunnelkey="$K/k_enc"
+  if [ -n "$IP" ]; then
+    logcase socks winscp123,ppass host=$IP port=2223 user=winscp pass=winscp123 proxy=socks5:127.0.0.1:11081:puser:ppass
+    logcase httpproxy winscp123,ppass host=$IP port=2223 user=winscp pass=winscp123 proxy=http:127.0.0.1:13129:puser:ppass
+  else skip "logging through a proxy: no non-localhost address"; fi
+  [ "${E2E_HAVE_KBDINT:-0}" = 1 ] && logcase twofa pw-secret,246810 port=2231 user=twofa pass=pw-secret "answers=pw-secret|246810"
+  run $SSH pass=not-the-one log="$LD/wrong.log" loglevel=2 -- ls
+  chk "a password that is refused is not in it either" "[ $RC -eq 1 ] && [ -s $LD/wrong.log ] && $LS $LD/wrong.log not-the-one"
+
+  echo "== prefs: logging - files, levels, sizes"
+  for l in -1 0 1 2; do run $SSH log="$LD/lev$l.log" loglevel=$l -- ls; done
+  chk "Reduced, Normal, Debug 1, Debug 2: each says more" "[ $(sz $LD/lev-1.log) -gt 0 ] && [ $(sz $LD/lev-1.log) -lt $(sz $LD/lev0.log) ] && [ $(sz $LD/lev0.log) -lt $(sz $LD/lev1.log) ] && [ $(sz $LD/lev1.log) -lt $(sz $LD/lev2.log) ]"
+  mkdir -p "$LD/pat"; ( umask 000; run $SSH log="$LD/pat/!S_!@_!Y!M!D-!T_!P_!!.log" logxml="$LD/pat/!S.xml" -- "mkdir|e2e-xml" ls "rm|e2e-xml" )
+  chk "WinSCP's patterns in the name" "ls $LD/pat | grep -Eq '^winscp@127.0.0.1_127.0.0.1_$(date +%Y%m%d)-[0-9]{6}_[0-9]+_!\.log$'"
+  chk "both logs are the user's alone, whatever the umask" "[ \"\$(for f in $LD/pat/*; do perm \$f; done | sort -u)\" = 600 ]"
+  chk "the XML log is XML, with what was done" "python3 -c 'import sys,xml.dom.minidom as m; d=m.parse(sys.argv[1]); assert d.getElementsByTagName(\"mkdir\") and d.getElementsByTagName(\"rm\")' $LD/pat/winscp@127.0.0.1.xml"
+  chk "times with milliseconds, in both" "grep -Eq '^\. [0-9-]{10} [0-9:]{8}\.[0-9]{3} ' $LD/pat/*.log && grep -Eq 'start=.[0-9-]{10}T[0-9:]{8}\.[0-9]{3}Z' $LD/pat/*.xml"
+  echo old > "$LD/ap.log"; chmod 644 "$LD/ap.log"; cp "$LD/ap.log" "$LD/ov.log"
+  run $SSH log="$LD/ap.log" -- ls; run $SSH log="$LD/ov.log" logappend=0 -- ls parallel
+  chk "Append keeps what the file had, Overwrite does not; a file others could read is closed to them" "head -1 $LD/ap.log | grep -q '^old' && ! grep -q '^old' $LD/ov.log && [ $(perm $LD/ap.log) = 600 ]"
+  chk "Overwrite: a second connection of the session does not empty the log of the first" "[ $(grep -c 'Session name:' $LD/ov.log) = 2 ]"
+  run $SSH log="$LD/rot.log" loglevel=2 logmax=20000 logkeep=3 -- ls ls ls ls ls ls
+  chk "rotated: no file larger than asked for, not more of them than asked for" "[ -f $LD/rot.log.1 ] && [ -f $LD/rot.log.3 ] && [ ! -e $LD/rot.log.4 ] && [ \"\$(for f in $LD/rot.log*; do [ \$(sz \$f) -le 20000 ] && [ \$(perm \$f) = 600 ] || echo bad; done)\" = '' ]"
+  mkdir -p "$LD/ro"; chmod 555 "$LD/ro"; echo precious > "$LD/target"; ln -s "$LD/target" "$LD/link.log"; mkfifo "$LD/pipe.log"
+  [ "$(id -u)" = 0 ] && rmdir "$LD/ro"           # (root can write everywhere)
+  for f in "$LD/ro/x.log" "$LD/none/x.log" "$LD/link.log" "$LD/pipe.log" "$LD"; do
+    printf data > "$W/lf.txt"; run $SSH log="$f" loglevel=1 -- "put|$W/lf.txt|/config" ls "rm|lf.txt"
+    chk "a log that cannot be written (${f#$PD/}): said once, and everything works" "[ $RC -eq 0 ] && [ $(grep -c '^LOGFAILED' $OUT) = 1 ] && has \"LOGFAILED .*turned off\""
+  done
+  chk "... and the file behind a link is not touched" "[ \"\$(cat $LD/target)\" = precious ]"
+  run $SSH logxml="$LD/none/x.xml" -- ls; chk "the same for the XML log" "[ $RC -eq 0 ] && has LOGFAILED"
+
+  echo "== prefs: logging - the page"
+  AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"; sclean
+  setprefs "logEnabled=1;logLevel=Debug 1;logFile=$LD/gui/!S.log;logXml=1;logXmlFile=$LD/gui/!S.xml" ""
+  mkdir -p "$LD/gui"; GL="$LD/gui/winscp@127.0.0.1"
+  gui $AC WINSCP_UITEST="nav|right|/config"
+  chk "set in Preferences, used after a restart" "[ $RC -eq 0 ] && grep -q 'Log level: Debug 1' $GL.log && [ -s $GL.xml ] && $LS $LD/gui winscp123"
+  gui WINSCP_DIALOG_SET="preferences.logEnabled=0;preferences.logSensitive=1;preferences.logFile=/x" WINSCP_UITEST="prefs"; rm -f "$GL.log"
+  gui $AC WINSCP_UITEST="nav|right|/config"; chk "Cancel changes nothing" "[ -s $GL.log ] && $LS $GL.log winscp123"
+  rm -f "$GL.log"; gui $AC WINSCP_DIALOG_SET="preferences.logEnabled=0" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="nav|right|/config;prefs;nav|right|/"
+  chk "turned off: an open session stops at once" "[ -s $GL.log ] && grep -q 'config' $GL.log && ! tail -5 $GL.log | grep -q 'Opening directory \"/\"'"
+  rm -f "$GL.log"; gui $AC WINSCP_DIALOG_SET="preferences.logEnabled=1" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs;nav|right|/config"
+  chk "... turned on: it begins at once" "[ -s $GL.log ]"
+  setprefs "logRotate=1;logMaxSize=lots" ""; chk "a size that is none is refused" "ghas \"'lots' is not a valid size\""
+  gui $AC WINSCP_DIALOG_SET="preferences.logFile=$LD/none/x.log" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="nav|right|/config;prefs;nav|right|/;wait|300;mainstatus"
+  chk "a log that cannot be written: the window says so, the session stays" "ghas 'dialog. Logging: .*turned off' && ghas \"protocol='SFTP\""
+  sclean; setprefs "logEnabled=1;logLevel=Debug 2;logFile=$LD/m/!S.log" ""; mkdir -p "$LD/m"
+  gui WINSCP_UITEST="savesite|e2e-log/x y|127.0.0.1:2223:winscp:winscp123|proxy-s3cret|tunnel-s3cret;master|set|M4ster-s3cret;connectsite|e2e-log/x y;mainstatus"
+  chk "a saved site with a master password: neither is in a log" "ghas \"protocol='SFTP\" && $LS $LD/m winscp123 M4ster-s3cret proxy-s3cret tunnel-s3cret && $LS $FREESCP_LOG_DIR/freescp.log winscp123 M4ster-s3cret"
+  chk "!S is the site's name" "[ -s \"$LD/m/e2e-log-x-y.log\" ]"
   sclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
