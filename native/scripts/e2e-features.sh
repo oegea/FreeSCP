@@ -101,7 +101,25 @@ ok()   { echo "  ok    $1"; PASSED=$((PASSED+1)); }
 bad()  { echo "  FAIL  $1"; FAILED=$((FAILED+1)); [ -f "$OUT" ] && tail -8 "$OUT" | sed 's/^/        | /'; }
 skip() { echo "  skip  $1"; SKIPPED=$((SKIPPED+1)); }
 chk()  { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
-want() { case " $SECTIONS " in *" $1 "*) return 0;; *) return 1;; esac; }
+# A section has directories of its own on the servers, the same ones in every run: two runs at once (another checkout, another
+# agent) must take turns, or each finds the other's files. The lock names the process, so one left by a killed run does not count.
+TURN=""
+turn() {   # turn [section] : give back the last one, take this one
+  [ -n "$TURN" ] && [ "$(cat "$TURN" 2>/dev/null)" = $$ ] && rm -f "$TURN"; TURN=""
+  [ -n "${1:-}" ] || return 0
+  local lock="$DATA/run/turn-$1" said=0 owner
+  until ( set -C; echo $$ > "$lock" ) 2>/dev/null; do
+    owner="$(cat "$lock" 2>/dev/null)"
+    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -f "$lock"; continue; fi
+    [ $said = 1 ] || { echo "(waiting for another run of $1)"; said=1; }
+    sleep 2
+  done
+  TURN="$lock"
+}
+want() {
+  case " $SECTIONS " in *" $1 "*) ;; *) return 1;; esac
+  case "$1" in review) turn panels;; dragout) turn dragout;; *) turn "$1";; esac       # panels and review share theirs
+}
 # tmo <seconds> cmd... : hard timeout (exit 142), nothing left running behind it
 tmo()  { local s="$1"; shift; perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$s" "$@"; }
 run()  { tmo "${TMO:-90}" "$C" "$@" > "$OUT" 2>&1; RC=$?; }
@@ -2959,7 +2977,7 @@ if want presets; then
   chk "damaged presets in a good list: each is named and left out, the others work" "ghas 'BadMode. cannot be read' && ghas 'BadRule. cannot be read' && ghas 'good. cannot be read' && ghas '#5. cannot be read' && ghas 'menu=\*Default , Good , Configure rules= '"
   if [ "$(uname)" != Darwin ]; then
     mkdir -p "$(dirname "$CONF")"; printf '[transfer]\nmode=1\n\001\002 no line of a settings file\n[transferPresets\ncount=2\n' > "$CONF"; gui WINSCP_UITEST="presets"
-    chk "a settings file that is no settings file" "ghas 'is damaged' && ghas 'settings=<Transfer type: Binary>'"
+    chk "a settings file that is no settings file: said, no half of it is used, and it is kept" "ghas 'is damaged' && ghas 'settings=<Transfer type: Binary>' && grep -q 'no line of a settings file' '$CONF.damaged' && [ \$(stat -c %a '$CONF.damaged') = 600 ]"; rm -f "$CONF.damaged"
   fi
   sclean; prclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
@@ -2992,6 +3010,7 @@ if want prefs; then
   sclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
+turn
 echo
 echo "passed $PASSED, failed $FAILED, skipped $SKIPPED"
 [ $FAILED -eq 0 ] && echo "ALL OK" || echo "SOME CHECKS FAILED"

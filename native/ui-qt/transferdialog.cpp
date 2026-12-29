@@ -9,6 +9,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QFile>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -335,13 +336,25 @@ Settings settingsOf(const Store & s, const QString & name)     // TGUIConfigurat
   return x;
 }
 
+bool gFileDamaged = false;
+void noteSettingsFile()
+{
+  const QSettings s;
+  gFileDamaged = s.status() == QSettings::FormatError;
+  if (!gFileDamaged) return;
+  // Qt will write the file again with what it could read: the rest - saved sites, too - would be gone
+  const QString copy = s.fileName() + ".damaged";
+  QFile::remove(copy);
+  if (QFile::copy(s.fileName(), copy)) QFile::setPermissions(copy, QFile::ReadOwner | QFile::WriteOwner);
+}
+
 Store load(QStringList * problems)
 {
   Store x;
   QSettings s;
-  if (s.status() == QSettings::FormatError)
+  if (gFileDamaged || s.status() == QSettings::FormatError)
   {
-    problems->append(QString("The settings file \"%1\" is damaged. The default transfer settings and the predefined presets are used.").arg(s.fileName()));
+    problems->append(QString("The settings file \"%1\" is damaged. Saved sites and other settings may be missing. The default transfer settings and the predefined presets are used.\nThe damaged file is kept as \"%1.damaged\".").arg(s.fileName()));
     gDefaultsUnreadable = gPresetsUnreadable = true;
     return x;                        // half a set would transfer files in a way nobody has chosen
   }
