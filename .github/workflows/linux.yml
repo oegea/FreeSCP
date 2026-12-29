@@ -1,7 +1,7 @@
 # Builds, tests and packages FreeSCP for Linux (x86-64 and ARM64) as AppImages.
 #
 #  - every pull request, every push to a `ci-*` branch and every manual run: build + tests, AppImages
-#    kept as artifacts. The feature tests run in three parallel jobs on the binaries of the build.
+#    kept as artifacts. The feature tests run in parallel jobs on the binaries of the build.
 #  - a `v*` tag (or a manual run with `release_tag`): additionally attaches the AppImages to that
 #    GitHub release (the release must already exist; a draft is fine). This waits for the build only: a
 #    flaky container does not block the files, but the run is red until it is looked at.
@@ -131,14 +131,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: connections and transfers, sections: "conn auth agent tunnel proxy ftps xfer resume queue endurance" }
-          - { name: interface, sections: "find sync gui ops panels editor security keychain terminal editors" }
-          - { name: sites and sessions, sections: "sites review selection custom hostkey" }
+          # balanced by how long the sections take (about 2 1/2 minutes each); a new section of
+          # e2e-features.sh has to be added here (checked by the step "Every section is in a group")
+          - { name: endurance,  sections: "endurance auth ftps proxy" }
+          - { name: review,     sections: "review find" }
+          - { name: sync,       sections: "sync ops" }
+          - { name: queue,      sections: "queue custom security selection" }
+          - { name: panels,     sections: "panels editor editors terminal keychain" }
+          - { name: sites,      sections: "sites" }
+          - { name: transfers,  sections: "xfer gui agent" }
+          - { name: sessions,   sections: "conn tunnel resume hostkey" }
     env:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
     steps:
       - uses: actions/checkout@v4
+      - name: Every section is in a group
+        run: |
+          have=$(grep -oE '^if want [a-z]+' native/scripts/e2e-features.sh | awk '{print $3}' | sort -u)
+          here=$(grep -oE 'sections: "[^"]+"' .github/workflows/linux.yml | cut -d'"' -f2 | tr ' ' '\n' | sort -u)
+          diff <(echo "$have") <(echo "$here")
       - run: native/scripts/deps-linux.sh xxd time python3-venv
       - uses: actions/download-artifact@v4
         with: { name: test-binaries }

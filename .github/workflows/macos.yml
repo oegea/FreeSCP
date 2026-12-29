@@ -26,10 +26,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Qt and OpenSSL as deps-macos.sh prepares them, and the compiler's results
+      - uses: actions/cache@v4
+        with:
+          path: |
+            native/build-deps/qt
+            native/build-deps/openssl
+          key: deps-macos-${{ hashFiles('native/scripts/deps-macos.sh') }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/ccache
+          key: ccache-macos-${{ github.run_id }}
+          restore-keys: ccache-macos-
+
       - name: Build
+        env:
+          CCACHE_DIR: /Users/runner/ccache
+          CCACHE_MAXSIZE: 600M
+          # a release is compiled from scratch
+          CMAKE_C_COMPILER_LAUNCHER: ${{ startsWith(github.ref, 'refs/tags/') && '' || 'ccache' }}
+          CMAKE_CXX_COMPILER_LAUNCHER: ${{ startsWith(github.ref, 'refs/tags/') && '' || 'ccache' }}
         run: |
-          brew install ninja
+          brew install ninja ccache
           native/scripts/build-macos-universal.sh
+          ccache -s | head -12
 
       - name: Unit tests (arm64, and x86_64 under Rosetta)
         run: |
