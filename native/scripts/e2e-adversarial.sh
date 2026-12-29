@@ -13,12 +13,12 @@
 #   - GUI: several sessions in tabs, sites saved by 0.2, a Copy target that does not exist,
 #     quitting while a transfer runs
 #
-# Usage: native/scripts/e2e-adversarial.sh <build-dir> <data-dir> [content|outage|gui ...]
+# Usage: native/scripts/e2e-adversarial.sh <build-dir> <data-dir> [content|patience|outage|gui ...]
 #        (everything: about 12 minutes; the groups can run on different machines)
 # It restarts / pauses the test containers while it runs.
 set -uo pipefail
 BUILD="$(cd "${1:?build dir}" && pwd)"; D="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-content outage gui}"
+SECTIONS="${*:-content patience outage gui}"
 want() { case " $SECTIONS " in *" $1 "*) return 0;; *) return 1;; esac; }
 . "$D/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
@@ -129,7 +129,7 @@ run $SSH -- "get|/config/adv/blk.dat|$W/ro"; chmod 755 $W/ro
 chk "readable error, rc=$RC: $(grep -a FAIL $OUT | cut -c1-100)" "[ $RC -eq 2 ]"
 
 fi
-if want outage; then
+if want patience; then
 R=/home/winscp/adv2; H=$D/ftphome/adv2
 rm -rf $H; mkdir -p $H; chmod 777 $H
 head -c 6000000 /dev/urandom > $W/c.bin; head -c 30000000 /dev/urandom > $W/long.bin
@@ -152,6 +152,11 @@ rm -f "$LOG"
 WINSCP_SESSIONLOG=1 TMO=150 run $FTP -- "ls|$R" "sleep|75" "ls|$R" "put|$W/c.bin|$R"
 chk "ls after idling, then upload (keep-alive commands sent: $(grep -ac '^> .* \(NOOP\|PWD\|REST 0\|TYPE [AI]\)$' "$LOG"))" "[ $RC -eq 0 ]"
 grep -a "^> " "$LOG" | sed -n '/LIST/,$p' | awk '{print $4,$5}' | tr '\n' ';' | cut -c1-300; echo
+fi
+if want outage; then
+R=/home/winscp/adv2; H=$D/ftphome/adv2
+rm -rf $H; mkdir -p $H; chmod 777 $H
+head -c 6000000 /dev/urandom > $W/c.bin
 echo "== FTP: a server that stops answering -> timeout error, not an endless wait (reconnecting for 20 s)"
 ( sleep 3; docker pause freescp-e2e-ftp >/dev/null 2>&1 ) &
 T0=$(date +%s); TMO=120 run $FTP reopen=20000 -- "ls|$R" "sleep|6" "ls|$R"; T1=$(date +%s); wait; docker unpause freescp-e2e-ftp >/dev/null 2>&1

@@ -167,7 +167,8 @@ jobs:
           - { name: transfers,  suite: features,    sections: "xfer gui agent" }
           - { name: sessions,   suite: features,    sections: "conn tunnel resume hostkey" }
           - { name: content,    suite: adversarial, sections: "content" }
-          - { name: outage,     suite: adversarial, sections: "outage gui" }
+          - { name: outage,     suite: adversarial, sections: "outage" }
+          - { name: patience,   suite: adversarial, sections: "patience gui" }
     env:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
