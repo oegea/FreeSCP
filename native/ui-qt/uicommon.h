@@ -21,6 +21,7 @@
 #include <QComboBox>
 #include <QSpinBox>
 #include <QAbstractButton>
+#include <QListWidget>
 #include <QPlainTextEdit>
 #include <QPushButton>
 
@@ -201,6 +202,8 @@ inline void applyDialogPresets(QDialog & d, const QString & name)
     const QString obj = key.section('.', 1);
     if (auto * e = d.findChild<QLineEdit *>(obj)) { e->setText(value); continue; }
     if (auto * c = d.findChild<QCheckBox *>(obj)) { c->setChecked(value != "0"); continue; }
+    if (auto * b = d.findChild<QPushButton *>(obj)) { for (int i = 0; i < qMax(1, value.toInt()); ++i) b->click(); continue; }
+    if (auto * l = d.findChild<QListWidget *>(obj)) { l->setCurrentRow(value.toInt()); continue; }
     if (auto * r = d.findChild<QRadioButton *>(obj)) { if (value != "0") r->setChecked(true); continue; }
     if (auto * c = d.findChild<QComboBox *>(obj))
     {

@@ -302,3 +302,8 @@ All `#ifndef _WIN32`; upstream behaves the same as we did.
 - **source/core/SessionData.cpp**, `CreateTunnelData()`: the tunnel's session takes `AddressFamily` and `SendBuf` from the session, as the proxy and
   the ciphers already. **source/core/SecureShell.cpp**, `StoreToConfig()`: the session that goes through the tunnel connects to 127.0.0.1 whatever the
   version is (with "IPv6" it could not).
+
+## Timestamps before 1970 (SFTP)
+
+- **source/core/SftpFileSystem.cpp**, `TSFTPPacket::GetFile()` (`#ifndef _WIN32`): the signed 32-bit time of SFTP version 3 is read through `long`, which
+  has 64 bits here: 1960 became 2096.

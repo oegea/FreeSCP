@@ -25,6 +25,8 @@
 #include <cstdio>
 #include <ctime>
 #include <csignal>
+#include <cstring>
+#include <strings.h>
 #include <execinfo.h>
 #include <filesystem>
 #include <fstream>
@@ -588,6 +590,31 @@ void ConfigureSiteOptions(TSessionData * d, const engine::ConnectOptions & o)
   d->ProxyLocalCommand = FromU8(o.proxyLocalCommand);
   d->ProxyLocalhost = o.proxyLocalhost;
   d->ProxyDNS = AutoSwitch(o.proxyDns);
+  d->Compression = o.compression;
+  if (!o.cipherList.empty()) d->CipherList = FromU8(o.cipherList);     // (what a later version of the engine adds is put in)
+  if (!o.kexList.empty()) d->KexList = FromU8(o.kexList);
+  d->RekeyTime = std::max(0, std::min(1440, o.rekeyMinutes));
+  d->RekeyData = FromU8(o.rekeyData.empty() ? "0" : o.rekeyData);
+  if (o.protocol == engine::Protocol::Sftp)
+  {
+    d->SftpServer = FromU8(o.sftpServer);
+    if (o.scpFallback && o.sftpServer.empty()) d->FSProtocol = fsSFTP;
+  }
+  d->SFTPMaxVersion = (o.sftpMaxVersion < 0) ? SFTPMaxVersionAuto : std::min(6, o.sftpMaxVersion);
+  d->UsePosixRename = o.posixRename;
+  d->SFTPRealPath = AutoSwitch(o.sftpRealPath);
+  d->SFTPBug[sbSymlink] = AutoSwitch(o.sftpBugSymlink);
+  d->SFTPBug[sbSignedTS] = AutoSwitch(o.sftpBugSignedTs);
+  // also for the shell session that SFTP opens for custom commands (TTerminal::OpenCommandSession)
+  d->Shell = FromU8(o.shell);
+  d->ReturnVar = FromU8(o.returnVar);
+  if (!o.listingCommand.empty()) d->ListingCommand = FromU8(o.listingCommand);
+  d->ClearAliases = o.clearAliases;
+  d->UnsetNationalVars = o.clearNationalVars;
+  d->IgnoreLsWarnings = o.ignoreLsWarnings;
+  d->SCPLsFullTime = o.lsFullTime ? asAuto : asOff;
+  d->Scp1Compatibility = o.scp1;
+  d->LookupUserGroups = AutoSwitch(o.lookupGroups);
   d->UpdateDirectories = o.rememberDir; d->SynchronizeBrowsing = o.syncBrowsing;     // (the interface's business)
   // The cache is only ever used for going to another directory (listRemoteDir): a panel refreshed after an
   // upload showed the directory without the file.
@@ -1687,6 +1714,15 @@ bool remoteMakeDir(const std::string & nameUtf8, std::string * error)
   catch (...) { if (error) *error = g_lastTransferError.empty() ? "unknown error" : g_lastTransferError; return false; }
 }
 
+std::string fullAlgorithmList(bool kex, const std::string & list)
+{
+  ENGINE_LOCK;
+  EnsureEngineInited();
+  std::unique_ptr<TSessionData> d(new TSessionData(L""));
+  if (!list.empty()) { if (kex) d->KexList = FromU8(list); else d->CipherList = FromU8(list); }
+  return ToU8(kex ? d->KexList : d->CipherList);
+}
+
 std::string localProxyCommand(const ConnectOptions & o, bool hidePassword)
 {
   // as PuTTY's format_connection_setup_command
@@ -1718,6 +1754,10 @@ std::vector<std::string> siteCommands(const ConnectOptions & o)
   std::vector<std::string> r;
   if (o.proxyMethod == 5 && !o.proxyLocalCommand.empty()) r.push_back("On this computer (local proxy command): " + localProxyCommand(o, true));
   if (o.proxyMethod == 4 && o.proxyTelnetCommand != defaults.proxyTelnetCommand) r.push_back("Sent to the proxy (Telnet command): " + o.proxyTelnetCommand);
+  if (!o.sftpServer.empty()) r.push_back("On the server (SFTP server): " + o.sftpServer);
+  if (!o.shell.empty()) r.push_back("On the server (shell): " + o.shell);
+  if (!o.returnVar.empty() && o.returnVar != "?" && o.returnVar != "status") r.push_back("On the server (return code variable): " + o.returnVar);
+  if (o.listingCommand != defaults.listingCommand && o.listingCommand != "ls -gla") r.push_back("On the server (listing command): " + o.listingCommand);
   std::string line;
   for (char ch : o.ftpPostLogin + "\n")
     if (ch != '\n' && ch != '\r') line += ch;
@@ -3330,6 +3370,20 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
   o.ftpForcePasvIp = FromAutoSwitch(d->FtpForcePasvIp); o.ftpHost = FromAutoSwitch(d->FtpHost);
   o.ipVersion = (d->AddressFamily == afIPv4) ? 1 : (d->AddressFamily == afIPv6) ? 2 : 0;
   o.bufferOpt = (d->SendBuf > 0) && d->SshSimple;
+  o.compression = d->Compression;
+  {
+    std::unique_ptr<TSessionData> Defaults(new TSessionData(L""));
+    if (d->CipherList != Defaults->CipherList) o.cipherList = ToU8(d->CipherList);
+    if (d->KexList != Defaults->KexList) o.kexList = ToU8(d->KexList);
+  }
+  o.rekeyMinutes = d->RekeyTime; o.rekeyData = ToU8(d->RekeyData);
+  o.sftpServer = ToU8(d->SftpServer); o.sftpMaxVersion = d->SFTPMaxVersion; o.posixRename = d->UsePosixRename;
+  o.scpFallback = (d->FSProtocol == fsSFTP);
+  o.sftpRealPath = FromAutoSwitch(d->SFTPRealPath);
+  o.sftpBugSymlink = FromAutoSwitch(d->SFTPBug[sbSymlink]); o.sftpBugSignedTs = FromAutoSwitch(d->SFTPBug[sbSignedTS]);
+  o.shell = ToU8(d->Shell); o.returnVar = ToU8(d->ReturnVar); o.listingCommand = ToU8(d->ListingCommand);
+  o.clearAliases = d->ClearAliases; o.clearNationalVars = d->UnsetNationalVars; o.ignoreLsWarnings = d->IgnoreLsWarnings;
+  o.lsFullTime = (d->SCPLsFullTime != asOff); o.scp1 = d->Scp1Compatibility; o.lookupGroups = FromAutoSwitch(d->LookupUserGroups);
   o.proxyLocalhost = d->ProxyLocalhost; o.proxyDns = FromAutoSwitch(d->ProxyDNS);
   o.rememberDir = d->UpdateDirectories; o.syncBrowsing = d->SynchronizeBrowsing;
   o.cacheDirs = d->CacheDirectories; o.cacheDirChanges = d->CacheDirectoryChanges; o.cachePermanent = d->PreserveDirectoryChanges;
@@ -3379,6 +3433,7 @@ std::vector<ImportedSite> PuttySites(const std::string & dir)
       o.proxyLocalhost = num("ProxyLocalhost", 0) != 0;
       o.proxyMethod = proxy; o.proxyHost = v["ProxyHost"]; o.proxyPort = num("ProxyPort", 80); o.proxyUser = v["ProxyUsername"]; o.proxyPassword = v["ProxyPassword"]; }
     else if (proxy != 0) s.warning += std::string(s.warning.empty() ? "" : "\n") + "Its proxy type is not supported: the proxy was not imported.";
+    o.compression = num("Compression", 0) != 0;
     if (const int family = num("AddressFamily", 0); family == 1 || family == 2) o.ipVersion = family;
     if (const int secs = num("PingIntervalSecs", 0) + 60 * num("PingInterval", 0); secs > 0) { o.pingType = 1; o.pingInterval = std::min(3600, secs); }
     r.push_back(s);

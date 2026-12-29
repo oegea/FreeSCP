@@ -2923,6 +2923,79 @@ PY
   advset n3 f0 "advanced.ftpAccount=acc;advanced.ftpPostLogin=SITE A\nSITE B;advanced.ftpMlsd=2;advanced.ftpListAll=1;advanced.ftpForcePasvIp=1;advanced.ftpHost=1;advanced.ipv4=1"
   chk "FTP: stored" "ghas 'n3 ok=1 ftpAccount=acc ftpForcePasvIp=1 ftpHost=1 ftpListAll=1 ftpMlsd=2 ftpPostLogin=SITE A.nSITE B ipVersion=1\$'"
   kill $ADVPIDS 2>/dev/null; ADVPIDS=""; trap - EXIT
+  echo "== advanced: SSH - compression, ciphers, key exchange"
+  export WINSCP_SESSIONLOG=1
+  slog() { : > "$LOG"; run "$@"; }
+  CI=chacha20,aes,aesgcm,3des,WARN,des,blowfish,arcfour
+  KX=ecdh,ntru-curve25519,mlkem-curve25519,mlkem-nist,dh-gex-sha1,dh-group18-sha512,dh-group17-sha512,dh-group16-sha512,dh-group15-sha512,dh-group14-sha1,rsa,WARN,dh-group1-sha1
+  slog $SSH -- info; chk "by default no compression, and AES" "! has 'Compression = zlib' && has 'Encryption algorithm = AES' && ! grep -aq 'Doing ECDH key exchange' $LOG"
+  slog $SSH x.compression=1 x.cipherList=$CI x.kexList=$KX -- info "put|$L/big.bin|/config/e2e-adv/off" "get|/config/e2e-adv/off/big.bin|$L/empty"
+  chk "compression, the preferred cipher and the preferred key exchange are what the connection uses" "[ $RC -eq 0 ] && has 'Compression = zlib' && has 'Encryption algorithm = ChaCha20' && grep -aq 'Doing ECDH key exchange' $LOG && cmp -s $L/big.bin $L/empty/big.bin"
+  slog host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 "tunnel=127.0.0.1:2224:jumper:jump456" x.compression=1 x.cipherList=$CI x.kexList=$KX -- ls
+  chk "the tunnel's connection too" "[ $RC -eq 0 ] && [ \$(grepn 'Doing ECDH key exchange' $LOG) = 2 ] && [ \$(grepn 'Initialised ChaCha20 .* outbound' $LOG) = 2 ]"
+  W1="WARN,${CI/WARN,/}"
+  run $SSH x.cipherList=$W1 -- ls;                             chk "a cipher below the \"warn\" line is asked about" "[ $RC -eq 0 ] && has 'CONFIRM Security Alert'"
+  WINSCP_QUERY_ANSWER=No run $SSH x.cipherList=$W1 -- ls;      chk "and not used if the answer is no" "[ $RC -eq 1 ]"
+  head -c 5000000 /dev/urandom > "$L/five.bin"
+  slog $SSH x.rekeyData=1M -- "put|$L/five.bin|/config/e2e-adv/off" "get|/config/e2e-adv/off/five.bin|$L/empty"; N1=$(grepn 'Initiating key re-exchange' "$LOG")
+  chk "keys are exchanged again after 1 MB ($N1 times), the transfers are intact" "[ $RC -eq 0 ] && [ $N1 -ge 4 ] && cmp -s $L/five.bin $L/empty/five.bin"
+  rm -f "$L/empty"/*.bin
+
+  echo "== advanced: SFTP"
+  SV=/usr/lib/ssh/sftp-server
+  run $SSH "x.sftpServer=touch /config/e2e-adv/off/server-ran; exec $SV" -- "ls|/config" parallel; sleep 1;   chk "SFTP server: that command serves the session" "[ $RC -eq 0 ] && has 'PARALLEL supported=1' && [ -e $A/off/server-ran ]"
+  run $SSH x.sftpServer=/no/such/sftp-server -- ls;            chk "one that does not exist: no session" "[ $RC -eq 1 ]"
+  slog $SSH x.sftpMaxVersion=2 -- ls;                          chk "protocol version: the server is asked for 2" "grep -aq 'Got higher version than asked for' $LOG"
+  slog $SSH -- "ls|/config/e2e-adv/ln"; N1=$(grepn SSH_FXP_REALPATH "$LOG"); slog $SSH x.sftpRealPath=2 -- "ls|/config/e2e-adv/ln" "ls|/config/e2e-adv/ln/../ln"; N2=$(grepn SSH_FXP_REALPATH "$LOG")
+  chk "paths canonicalized on the server ($N1 requests), or not ($N2)" "[ $RC -eq 0 ] && [ $N1 -ge 1 ] && [ $N2 = 0 ]"
+  mkdir -p "$A/sv"; echo r > "$A/sv/r1.txt"; echo r > "$A/sv/r2.txt"; echo t > "$A/sv/old.txt"; TZ=UTC touch -t 196001021200 "$A/sv/old.txt"; sleep 1
+  slog $SSH -- "ls|/config/e2e-adv/sv" "rename|r1.txt|r3.txt"; N1=$(grepn 'SSH_FXP_RENAME' "$LOG"); slog $SSH x.posixRename=1 -- "ls|/config/e2e-adv/sv" "rename|r2.txt|r4.txt"; N2=$(grepn 'SSH_FXP_RENAME' "$LOG"); sleep 1
+  chk "POSIX rename: the server's extension instead of the protocol's rename" "[ $N1 = 1 ] && [ $N2 = 0 ] && [ -e $A/sv/r3.txt ] && [ -e $A/sv/r4.txt ] && [ ! -e $A/sv/r2.txt ]"
+  run $SSH -- "ls|/config/e2e-adv/sv" "ln|good|r3.txt"; run $SSH x.sftpBugSymlink=2 -- "ls|/config/e2e-adv/sv" "ln|bad|/config/e2e-adv/sv/turned"; sleep 1
+  chk "order of the link command's arguments: detected; as the protocol says it, OpenSSH makes the link the other way round" "[ \"\$(readlink $A/sv/good)\" = r3.txt ] && [ ! -L $A/sv/bad ] && [ -L $A/sv/turned ]"
+  run $SSH -- "ls|/config/e2e-adv/sv"; T1="$(sed -n 's/.* old.txt  .\(.*\)\] .*/\1/p' "$OUT")"; run $SSH x.sftpBugSignedTs=2 -- "ls|/config/e2e-adv/sv"; T2="$(sed -n 's/.* old.txt  .\(.*\)\] .*/\1/p' "$OUT")"
+  chk "timestamps before 1970: $T1, taken as the protocol says it: $T2" "echo '$T1' | grep -q 1960 && ! echo '$T2' | grep -q 1960"
+  if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
+    : > "$L/ns.log"; "$DATA/venv/bin/python" "$E2E/nosftp_sshd.py" 2198 "$L" freescp-e2e-sshd > "$L/ns.log" 2>&1 & ADVPIDS="$!"; trap 'kill $ADVPIDS 2>/dev/null' EXIT; ready "$L/ns.log"
+    NS="port=2198 user=shell pass=only-shell timeout=8"
+    run $NS -- ls;                                             chk "a server without SFTP: no session" "[ $RC -eq 1 ]"
+    run $NS x.scpFallback=1 -- "ls|/config/e2e-adv/sv" info;   chk "with \"Allow SCP fallback\": SCP" "[ $RC -eq 0 ] && has ' r3.txt ' && has \"protocol='SCP\""
+    kill $ADVPIDS 2>/dev/null; ADVPIDS=""; trap - EXIT
+  else skip "SCP fallback: asyncssh not available"; fi
+
+  echo "== advanced: SCP / Shell"
+  SC="$SSH proto=scp"
+  for p in scp sftp; do
+    run $SSH proto=$p -- "cc|echo shell=\$0";                    B="$(sed -n 's/^OUT shell=//p' "$OUT")"
+    run $SSH proto=$p x.shell=/bin/sh -- "cc|echo shell=\$0";    chk "$p: shell (else $B); with SFTP that of the custom commands" "[ '$B' != /bin/sh ] && has '^OUT shell=/bin/sh'"
+  done
+  slog $SC -- "ls|/config/e2e-adv/sv" "put|$L/a.txt|/config/e2e-adv/sv"; cp "$LOG" "$L/scp0.log"
+  slog $SC x.clearAliases=0 x.clearNationalVars=0 x.lookupGroups=2 x.returnVar=? x.lsFullTime=0 -- "ls|/config/e2e-adv/sv" "put|$L/w.txt|/config/e2e-adv/sv"; sleep 1
+  chk "by default: aliases and national variables cleared, groups looked up, return code variable detected, full timestamps" \
+      "grep -aq '^> .*unalias' $L/scp0.log && grep -aq '^> .*unset \"LANG' $L/scp0.log && grep -aq '^> .*groups' $L/scp0.log && grep -aq '^> .*echo \"\$status\"' $L/scp0.log && grep -aq 'ls -la --full-time' $L/scp0.log && ! grep -aq '; scp .* -1 ' $L/scp0.log"
+  chk "each of them off; the file arrives" \
+      "[ $RC -eq 0 ] && ! grep -aq '^> .*unalias' $LOG && ! grep -aq '^> .*unset \"LANG' $LOG && ! grep -aq '^> .*groups' $LOG && ! grep -aq '^> .*echo \"\$status\"' $LOG && ! grep -aq 'full-time' $LOG && cmp -s $L/w.txt $A/sv/w.txt"
+  TMO=20 slog $SC x.scp1=1 timeout=5 -- "put|$L/w.txt|/config/e2e-adv/off"
+  chk "scp1 compatibility: scp gets -1 (which today's OpenSSH refuses)" "[ $RC -ne 0 ] && grep -aq '; scp .* -1 ' $LOG"
+  run $SC "x.listingCommand=f() { echo e2e-nope >&2; ls \"\$@\"; return 1; }; f -la" -- "ls|/config/e2e-adv/sv";                       chk "a listing with warnings is shown" "[ $RC -eq 0 ] && has ' r3.txt '"
+  run $SC "x.listingCommand=f() { echo e2e-nope >&2; ls \"\$@\"; return 1; }; f -la" x.ignoreLsWarnings=0 -- "ls|/config/e2e-adv/sv";  chk "or is an error, without \"Ignore LS warnings\"" "[ $RC -ne 0 ] && has 'e2e-nope'"
+  # a server whose ls writes its own time without a zone: that of Tokyo, 9 hours ahead of UTC
+  mkdir -p "$A/tokyo" "$L/tokyo"; echo t > "$L/tokyo/t.txt"; TZ=UTC touch -t "${DAY}0130.00" "$L/tokyo/t.txt"; cp -p "$L/tokyo/t.txt" "$A/tokyo/"; sleep 1
+  tk() { TZ=Etc/GMT-5 run $SC "x.listingCommand=TZ=Asia/Tokyo ls -la" "$@" -- "ls|/config/e2e-adv/tokyo" "sync|$L/tokyo|/config/e2e-adv/tokyo|both|dry"; sed -n 's/.* t.txt  .\(.*\)\] .*/\1/p' "$OUT"; }
+  T0="$(tk)"; T1="$(tk x.lsFullTime=0)"; S1="$(grep -a '^SYNC' "$OUT")"; T2="$(tk x.lsFullTime=0 x.timeOffset=-240)"; tk x.lsFullTime=0 x.timeOffset=-240 >/dev/null; S2="$(grep -a '^SYNC' "$OUT")"; T3="$(tk x.timeOffset=-240)"
+  tk x.lsFullTime=0 >/dev/null; S1="$(grep -a '^SYNC' "$OUT")"
+  chk "SCP time zone offset: exact with the full timestamp ($T0, with an offset too: $T3); without it the server's time ($T1), corrected by the offset ($T2)" "echo '$T0' | grep -q ' 6:30' && [ '$T0' = '$T3' ] && echo '$T1' | grep -q ' 10:30' && echo '$T2' | grep -q ' 6:30'"
+  chk "and Synchronize goes by it ($S1; $S2)" "[ '$S1' = 'SYNC 1 change(s)' ] && [ '$S2' = 'SYNC 0 change(s)' ]"
+  unset WINSCP_SESSIONLOG
+  run $SSH x.commandsUnseen=1 "x.sftpServer=touch /config/e2e-adv/off/unseen; exec $SV" -- ls; sleep 1; chk "the server, shell and listing command of an imported site are asked about as well" "[ $RC -eq 1 ] && has 'SFTP server): touch' && [ ! -e $A/off/unseen ]"
+
+  echo "== advanced: the dialog (SSH, SFTP, SCP/Shell)"
+  advset s1 v0 "advanced.compression=1;advanced.cipherList=1;advanced.cipherListUp=1;advanced.kexList=0;advanced.kexListDown=2;advanced.rekeyMinutes=30;advanced.rekeyData=512M;advanced.sftpServer=$SV;advanced.sftpMaxVersion=4;advanced.posixRename=1;advanced.sftpRealPath=2;advanced.sftpBugSymlink=1;advanced.shell=/bin/sh"
+  chk "SFTP: stored" "ghas 's1 ok=1 cipherList=chacha20,aes,aesgcm,3des,WARN,des,blowfish,arcfour compression=true kexList=mlkem-curve25519,mlkem-nist,ntru-curve25519,ecdh,.* posixRename=true rekeyData=512M rekeyMinutes=30 sftpBugSymlink=1 sftpMaxVersion=3 sftpRealPath=2 sftpServer=$SV shell=/bin/sh\$'"
+  advset s2 c0 "advanced.listingCommand=ls -gla;advanced.ignoreLsWarnings=0;advanced.lsFullTime=0;advanced.clearAliases=0;advanced.clearNationalVars=0;advanced.scp1=1;advanced.returnVar=status;advanced.lookupGroups=0"
+  chk "SCP: stored" "ghas 's2 ok=1 clearAliases=false clearNationalVars=false ignoreLsWarnings=false listingCommand=ls -gla lookupGroups=2 lsFullTime=false returnVar=status scp1=true\$'"
+  advset s3 v0 "advanced.rekeyData=lots"; chk "nonsense for the data before rekey is refused" "ghas 'data before rekey' && ghas '^\[siteopts\] s3 ok=1 \$'"
+  gui WINSCP_UITEST="connectsite|s1;sessioninfo"; chk "and the site connects with them" "ghas 'ChaCha20' && ghas 'zlib'"
   #ADVANCED-END
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi

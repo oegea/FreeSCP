@@ -4,7 +4,7 @@
 //                         AES-256 scheme, as WinSCP)
 //   else, the keychain    (the default where there is one: the macOS Keychain, the desktop's keyring on
 //                         Linux - keychain.h) one item per password - service "FreeSCP" /
-//                         "FreeSCP proxy" / "FreeSCP tunnel", account = the site's name, shown as
+//                         "FreeSCP proxy" / "FreeSCP tunnel" / "FreeSCP session token", account = the site's name, shown as
 //                         "FreeSCP: <site> (user@host)" in Keychain Access / Passwords and Keys
 //   else                  as typed, in the settings (a 0600 file on Linux)
 //

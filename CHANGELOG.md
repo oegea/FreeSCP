@@ -21,10 +21,13 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - Proxies of type Telnet and **Local** (a command, as OpenSSH's ProxyCommand) for SFTP, SCP and the SSH tunnel; proxies for connections to this
   computer; where host names are resolved.
 - FTP: account, post login commands, listing of hidden files, the address for passive mode, the HOST command.
-- Import Sites takes all of these over. Commands that come with an imported site (a local proxy command, post login commands) are shown, and only
+- SSH: compression, the order of ciphers and key exchange methods, when keys are exchanged again. SFTP: server command, protocol version, SCP
+  fallback, POSIX rename, known bugs. SCP/Shell: shell, return code variable, listing command, aliases, `ls` warnings and timestamps.
+- Import Sites takes all of these over. Commands that come with an imported site (a local proxy command, post login commands, shell...) are shown, and only
   run after you have confirmed them.
 
 ### Fixed
+- SFTP: files from before 1970 were shown with dates after 2038.
 - A site whose second password the Keychain refused was not saved, but its first password had been changed already.
 
 ## 0.8.1 - 2026-12-29

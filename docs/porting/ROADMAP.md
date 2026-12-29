@@ -66,9 +66,9 @@ brought in line (see ../history/status-log-2026.md).
   keyring on a Linux desktop that has none; tested with GNOME Keyring and KeePassXC, not with KWallet.
 
 ## Compared with WinSCP's screenshots (2026-12-29): settings and buttons still missing
-- ⬜ **Advanced Site Settings**: recycle bin, encryption, SFTP, shell, key exchange, bugs; IPv4 / IPv6; time zone; "Remember last used
-  directory", synchronized browsing per site, directory cache and symbolic link options; keyboard-interactive options, certificate, agent
-  forwarding, GSSAPI; proxy: Telnet / local command, localhost, DNS at the proxy; local tunnel port.
+- 🟡 **Advanced Site Settings**: still missing are the pages Encryption, TLS/SSL, WebDAV and Bugs (SSH); keyboard-interactive options,
+  certificate, "Bypass authentication"; single-DES; local tunnel port; VMS options; FTP proxy types. Left out on purpose: GSSAPI (not in the
+  port), PuTTY terminal settings.
 - ⬜ **Preferences**: search box; interface, window, languages, file colors, internal editor, drag & drop, network, logging, integration,
   storage; more confirmations, notifications, double-click operation, panel font, size format, queue options.
 - ⬜ **Transfer settings**: presets, BOM / EOF marks, ignore permission errors, calculate total size, empty directories.

@@ -23,6 +23,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QRegularExpression>
 #include <QSpinBox>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -100,6 +101,48 @@ struct Page
     return { b, g, this };
   }
 };
+// WinSCP's lists of ciphers and key exchange methods: in order of preference, Up and Down, or dragged. What is
+// below the "warn" line is asked about before it is used.
+struct Algorithm { const char * name; const char * text; };
+const Algorithm kCiphers[] = {            // WinSCP's texts (CIPHER_NAME_..., KEX_NAME_...)
+  { "aes", "AES" }, { "chacha20", "ChaCha20" }, { "aesgcm", "AES-GCM" }, { "3des", "3DES" }, { "WARN", "-- warn below here --" },
+  { "des", "DES" }, { "blowfish", "Blowfish" }, { "arcfour", "Arcfour" } };
+const Algorithm kKex[] = {
+  { "ntru-curve25519", "NTRU Prime / Curve25519 hybrid kex" }, { "mlkem-curve25519", "ML-KEM / Curve25519 hybrid kex" },
+  { "mlkem-nist", "ML-KEM / NIST ECDH hybrid kex" }, { "ecdh", "ECDH key exchange" }, { "dh-gex-sha1", "Diffie-Hellman group exchange" },
+  { "dh-group18-sha512", "Diffie-Hellman group 18 (8192-bit)" }, { "dh-group17-sha512", "Diffie-Hellman group 17 (6144-bit)" },
+  { "dh-group16-sha512", "Diffie-Hellman group 16 (4096-bit)" }, { "dh-group15-sha512", "Diffie-Hellman group 15 (3072-bit)" },
+  { "dh-group14-sha1", "Diffie-Hellman group 14 (2048-bit)" }, { "rsa", "RSA-based key exchange" }, { "WARN", "-- warn below here --" },
+  { "dh-group1-sha1", "Diffie-Hellman group 1 (1024-bit)" } };
+template <size_t N> void algorithmList(Page::Group g, const QString & label, const char * name, const Algorithm (&all)[N], std::string & value)
+{
+  auto * list = new QListWidget; list->setDragDropMode(QAbstractItemView::InternalMove);
+  const bool kex = (qstrcmp(name, "kexList") == 0);
+  const std::string own = engine::fullAlgorithmList(kex, "");
+  for (const QString & n : u8(engine::fullAlgorithmList(kex, value)).split(',', Qt::SkipEmptyParts))
+  {
+    Algorithm x = { nullptr, nullptr };
+    for (const Algorithm & a : all) if (n == a.name) x = a;
+    auto * i = new QListWidgetItem(x.text ? QString(x.text) : n, list); i->setData(Qt::UserRole, n);
+  }
+  g.field(label, name, list, true);
+  auto * up = new QPushButton("&Up"), * down = new QPushButton("&Down");
+  up->setObjectName(QString(name) + "Up"); down->setObjectName(QString(name) + "Down");
+  auto * col = new QVBoxLayout; col->addWidget(up); col->addWidget(down); col->addStretch(1);
+  auto * w = new QWidget; w->setLayout(col); col->setContentsMargins(0, 0, 0, 0);
+  const int row = g.grid->rowCount() - 1;
+  g.grid->removeWidget(list); g.grid->addWidget(list, row, 0); g.grid->addWidget(w, row, 1);
+  auto sync = [=] { up->setEnabled(list->currentRow() > 0); down->setEnabled(list->currentRow() >= 0 && list->currentRow() < list->count() - 1); };
+  auto move = [=](int by) { const int from = list->currentRow(); QListWidgetItem * i = list->takeItem(from); list->insertItem(from + by, i); list->setCurrentRow(from + by); };
+  QObject::connect(up, &QPushButton::clicked, list, [=] { move(-1); }); QObject::connect(down, &QPushButton::clicked, list, [=] { move(1); });
+  QObject::connect(list, &QListWidget::currentRowChanged, list, sync);
+  QObject::connect(list->model(), &QAbstractItemModel::rowsMoved, list, sync); sync();
+  for (QPushButton * b : { up, down }) b->setAutoDefault(false);
+  g.page->onSave->append([list, own, &value] {
+    QStringList now; for (int i = 0; i < list->count(); ++i) now << list->item(i)->data(Qt::UserRole).toString();
+    value = s8(now.join(',')); if (value == own) value.clear();
+  });
+}
 // (a label is found by the name of its field)
 void enable(QWidget * f, bool on)
 {
@@ -399,10 +442,12 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   if (uiScripted() && !qEnvironmentVariableIsEmpty("WINSCP_ADVANCED_COLOR")) color = qEnvironmentVariable("WINSCP_ADVANCED_COLOR").toInt(nullptr, 16);
 
   tabs->addPage(envTab, "Environment");
-  auto * sshTab = new QWidget; auto * sshLay = new QVBoxLayout(sshTab);
-  auto * sshHint = new QLabel("Private key file, SSH agent: see Authentication."); sshHint->setStyleSheet("color: gray;");
-  sshLay->addWidget(sshHint); sshLay->addStretch(1);
-  tabs->addPage(sshTab, "SSH");
+  //--- SSH: also the tunnel's connection, of any protocol ---
+  Page sh(&onSave);
+  sh.group("Protocol options").check("&Enable compression", "compression", o.compression);
+  algorithmList(sh.group("Encryption options"), "Encryption cipher selection &policy:", "cipherList", kCiphers, o.cipherList);
+  sh.lay->addStretch(1);
+  tabs->addPage(sh.w, "SSH");
 
   //--- Recycle bin ---
   Page rb(&onSave);
@@ -437,6 +482,64 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   fp.lay->addStretch(1);
   tabs->addPage(fp.w, "FTP");
 
+  //--- SFTP ---
+  auto textCombo = [](const QStringList & items, const std::string & v) {       // the first item stands for "nothing entered"
+    auto * c = new QComboBox; c->setEditable(true); c->addItems(items); c->setCurrentText(v.empty() ? items[0] : u8(v)); c->setMinimumWidth(230); return c; };
+  auto textOf = [](QComboBox * c) { const QString t = c->currentText().trimmed(); return t == c->itemText(0) ? std::string() : s8(t); };
+  Page sp(&onSave);
+  auto spG = sp.group("Protocol options");
+  auto * spServer = spG.field("SFTP ser&ver:", "sftpServer", textCombo({ "Default", "/bin/sftp-server", "sudo su -c /bin/sftp-server" }, o.sftpServer));
+  onSave << [&o, spServer, textOf] { o.sftpServer = textOf(spServer); };
+  auto * spFallback = spG.check("Allow SCP &fallback", "scpFallback", o.scpFallback);
+  auto * spVersion = spG.field("&Preferred SFTP protocol version:", "sftpMaxVersion", new QComboBox);
+  spVersion->addItems({ "Auto", "0", "1", "2", "3", "4", "5", "6" }); spVersion->setCurrentIndex(qBound(0, o.sftpMaxVersion + 1, 7));
+  onSave << [&o, spVersion] { o.sftpMaxVersion = spVersion->currentIndex() - 1; };
+  spG.autoSwitch("Ca&nonicalize paths on the server", "sftpRealPath", o.sftpRealPath);
+  spG.check("&Use POSIX rename", "posixRename", o.posixRename);
+  auto spB = sp.group("Detection of known bugs in SFTP servers");
+  spB.autoSwitch("&Reverses order of link command arguments:", "sftpBugSymlink", o.sftpBugSymlink);
+  spB.autoSwitch("&Misinterprets file timestamps prior to 1970:", "sftpBugSignedTs", o.sftpBugSignedTs);
+  sp.lay->addStretch(1);
+  auto syncServer = [=] { spFallback->setEnabled(textOf(spServer).empty()); };
+  QObject::connect(spServer, &QComboBox::currentTextChanged, &d, syncServer); syncServer();
+  tabs->addPage(sp.w, "SFTP");
+
+  //--- SCP/Shell: with SFTP only the shell, for the session that runs custom commands ---
+  Page sc(&onSave);
+  auto scG = sc.group("Shell");
+  auto * scShell = scG.field("S&hell:", "shell", textCombo({ "Default", "/bin/bash", "/bin/ksh", "/bin/sh", "sudo su -" }, o.shell));
+  auto * scVar = scG.field("&Return code variable:", "returnVar", textCombo({ "Autodetect", "?", "status" }, o.returnVar));
+  onSave << [&o, scShell, scVar, textOf] { o.shell = textOf(scShell); o.returnVar = textOf(scVar); };
+  auto scL = sc.group("Directory listing");
+  auto * scList = scL.field("Listing &command:", "listingCommand", new QComboBox); scList->setMinimumWidth(230);
+  scList->setEditable(true); scList->addItems({ "ls -la", "ls -gla" }); scList->setCurrentText(u8(o.listingCommand));
+  onSave << [&o, scList] { const std::string t = s8(scList->currentText().trimmed()); o.listingCommand = t.empty() ? "ls -la" : t; };
+  scL.check("Ignore LS &warnings", "ignoreLsWarnings", o.ignoreLsWarnings);
+  scL.check("Try to get &full timestamp", "lsFullTime", o.lsFullTime);
+  auto scO = sc.group("Other options");
+  auto * scGroups = new QCheckBox("Lookup &user groups"); scGroups->setObjectName("lookupGroups"); scGroups->setTristate(true);      // partly = automatic
+  scGroups->setCheckState(o.lookupGroups == 1 ? Qt::Checked : o.lookupGroups == 2 ? Qt::Unchecked : Qt::PartiallyChecked);
+  scO.grid->addWidget(scGroups, 0, 0, 1, 2);
+  onSave << [&o, scGroups] { o.lookupGroups = scGroups->checkState() == Qt::Checked ? 1 : scGroups->checkState() == Qt::Unchecked ? 2 : 0; };
+  scO.check("Clear a&liases", "clearAliases", o.clearAliases);
+  scO.check("Clear &national variables", "clearNationalVars", o.clearNationalVars);
+  scO.check("Use scp&2 with scp1 compatibility", "scp1", o.scp1)->setToolTip("Calls scp with -1. Current OpenSSH servers refuse it.");
+  sc.lay->addStretch(1);
+  scL.box->setVisible(scp); scO.box->setVisible(scp);
+  const QString shellPage = scp ? "SCP/Shell" : "Shell";
+  tabs->addPage(sc.w, shellPage);
+
+  //--- SSH > Key exchange ---
+  Page kx(&onSave);
+  algorithmList(kx.group("Key exchange algorithm options"), "Algorithm selection &policy:", "kexList", kKex, o.kexList);
+  auto kxR = kx.group("Options controlling key re-exchange");
+  auto * kxMinutes = new QSpinBox; kxMinutes->setRange(0, 1440); kxMinutes->setValue(o.rekeyMinutes);
+  kxR.field("Max &minutes before rekey (0 for no limit):", "rekeyMinutes", kxMinutes);
+  onSave << [&o, kxMinutes] { o.rekeyMinutes = kxMinutes->value(); };
+  auto * kxData = kxR.edit("Ma&x data before rekey (0 for no limit):", "rekeyData", o.rekeyData, false);
+  kx.lay->addStretch(1);
+  tabs->addPage(kx.w, "Key exchange");
+
   auto syncTime = [=] {
     const bool ftpTimes = ftp && fpMlsd->currentIndex() == 2;
     tzAuto->setEnabled(ftpTimes);
@@ -446,6 +549,8 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
 
   // in WinSCP's order; pages of another protocol are not there
   QStringList order = { "Environment", "Environment/Directories", "Environment/Recycle bin" };
+  if (sftp) order << "Environment/SFTP";
+  if (sftp || scp) order << "Environment/" + shellPage;
   if (ftp) order << "Environment/FTP";
   order << "Connection" << "Connection/Proxy" << "Connection/Tunnel" << "SSH" << "SSH/Authentication" << "Note";
   tabs->arrange(order);
@@ -473,6 +578,8 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
     { tabs->setCurrentIndex(2); appMessage(&d, "Tunnel", "Please enter the host name of the SSH server to tunnel through."); return; }
     if (rbPath->isEnabled() && !rbPath->text().trimmed().startsWith('/'))
     { tabs->setCurrentIndex(8); appMessage(&d, "Recycle bin", "Please enter the full path of the remote recycle bin."); return; }
+    if (!QRegularExpression("^[0-9]{1,9}[KMG]?$", QRegularExpression::CaseInsensitiveOption).match(kxData->text().trimmed()).hasMatch())
+    { tabs->setCurrentIndex(12); appMessage(&d, "Key exchange", "Please enter the data before rekey as a number, with K, M or G (0 for no limit)."); return; }
     d.accept();
   });
 

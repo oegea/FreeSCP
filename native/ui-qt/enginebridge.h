@@ -111,6 +111,22 @@ struct SiteOptions
   std::string proxyTelnetCommand = "connect %host %port\\n", proxyLocalCommand;
   bool proxyLocalhost = false;
   int proxyDns = 0;               // automatic switch
+  // SSH, SSH > Key exchange. The lists are the engine's names in order of preference ("aes,chacha20,...,WARN,...");
+  // empty = the engine's own order, also of later versions.
+  bool compression = false;
+  std::string cipherList, kexList;
+  int rekeyMinutes = 60; std::string rekeyData = "1G";
+  // Environment > SFTP
+  std::string sftpServer;         // empty = the server's sftp subsystem
+  bool scpFallback = false;       // (WinSCP: on)
+  int sftpMaxVersion = -1;        // -1 = auto
+  bool posixRename = false;
+  int sftpRealPath = 0, sftpBugSymlink = 0, sftpBugSignedTs = 0;             // automatic switches
+  // Environment > SCP/Shell
+  std::string shell, returnVar;   // empty = the user's, detected
+  std::string listingCommand = "ls -la";
+  bool clearAliases = true, clearNationalVars = true, ignoreLsWarnings = true, lsFullTime = true, scp1 = false;
+  int lookupGroups = 0;           // automatic switch
   // The site was imported (or is part of something imported) and has commands - siteCommands() - that the user has
   // not confirmed: connect() asks before anything of it runs.
   bool commandsUnseen = false;
@@ -143,10 +159,34 @@ template <class O, class F> void eachSiteOption(O & o, F f)
   f("proxyLocalCommand", o.proxyLocalCommand);
   f("proxyLocalhost", o.proxyLocalhost);
   f("proxyDns", o.proxyDns, 0, 2);
+  f("compression", o.compression);
+  f("cipherList", o.cipherList);
+  f("kexList", o.kexList);
+  f("rekeyMinutes", o.rekeyMinutes, 0, 1440);
+  f("rekeyData", o.rekeyData);
+  f("sftpServer", o.sftpServer);
+  f("scpFallback", o.scpFallback);
+  f("sftpMaxVersion", o.sftpMaxVersion, -1, 6);
+  f("posixRename", o.posixRename);
+  f("sftpRealPath", o.sftpRealPath, 0, 2);
+  f("sftpBugSymlink", o.sftpBugSymlink, 0, 2);
+  f("sftpBugSignedTs", o.sftpBugSignedTs, 0, 2);
+  f("shell", o.shell);
+  f("returnVar", o.returnVar);
+  f("listingCommand", o.listingCommand);
+  f("clearAliases", o.clearAliases);
+  f("clearNationalVars", o.clearNationalVars);
+  f("ignoreLsWarnings", o.ignoreLsWarnings);
+  f("lsFullTime", o.lsFullTime);
+  f("scp1", o.scp1);
+  f("lookupGroups", o.lookupGroups, 0, 2);
   f("commandsUnseen", o.commandsUnseen);
 }
 // Sets the member `key` from a text (test tools). False: there is no such member.
 bool setSiteOption(SiteOptions & o, const std::string & key, const std::string & value);
+// SiteOptions::cipherList / kexList as the engine takes it: every algorithm it has, those the list does not name where
+// their importance puts them. Empty = the engine's own order.
+std::string fullAlgorithmList(bool kex, const std::string & list);
 extern const char * const kDefaultRecyclePath;   // "/tmp"
 
 // Everything the Login dialog can configure for one connection.

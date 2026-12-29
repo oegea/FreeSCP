@@ -687,14 +687,20 @@ public:
     {
       if (Flags & SSH_FILEXFER_ATTR_ACMODTIME)
       {
+#ifndef _WIN32
+        // long has 64 bits here: a time before 1970 was shown as one after 2038 (UPSTREAM-PATCHES.md)
+        typedef int TSignedTime;
+#else
+        typedef signed long TSignedTime;
+#endif
         File->LastAccess = UnixToDateTime(
           SignedTS ?
-            static_cast<__int64>(static_cast<signed long>(GetCardinal())) :
+            static_cast<__int64>(static_cast<TSignedTime>(GetCardinal())) :
             static_cast<__int64>(GetCardinal()),
           DSTMode);
         File->Modification = UnixToDateTime(
           SignedTS ?
-            static_cast<__int64>(static_cast<signed long>(GetCardinal())) :
+            static_cast<__int64>(static_cast<TSignedTime>(GetCardinal())) :
             static_cast<__int64>(GetCardinal()),
           DSTMode);
       }
