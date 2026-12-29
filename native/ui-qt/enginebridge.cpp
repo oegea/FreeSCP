@@ -43,7 +43,6 @@
 #include <unistd.h>
 #include <sys/random.h>     // getentropy
 #include <sys/stat.h>
-#include <random>
 #include <fcntl.h>
 extern "C" {
 // native/putty/src/uxagent.c
@@ -2206,7 +2205,7 @@ bool remoteEditLink(const std::string & nameUtf8, const std::string & targetUtf8
   if (rf->LinkTo == FromU8(targetUtf8)) return true;
   if (!g_terminal->IsCapable[fcSymbolicLink]) return fail("The server does not support symbolic links.");
   const UnicodeString name = FromU8(nameUtf8);
-  char tag[32]; snprintf(tag, sizeof(tag), "%08x", (unsigned)std::random_device()());
+  char tag[32]; unsigned number = 0; (void)getentropy(&number, sizeof(number)); snprintf(tag, sizeof(tag), "%08x", number);
   const UnicodeString fresh = UnicodeString(L".") + name + FromU8(std::string(".new-") + tag), former = UnicodeString(L".") + name + FromU8(std::string(".old-") + tag);
   // FREESCP_EDITLINK_BREAK=<step>: the connection is gone at that step (tests)
   const char * breakAt = getenv("FREESCP_EDITLINK_BREAK");

@@ -16,6 +16,7 @@
 #include <QPixmap>
 #include <QTimer>
 #include <QTreeWidget>
+#include <QListWidget>
 #include <QAction>
 #include <QLineEdit>
 #include <QCheckBox>
@@ -216,7 +217,13 @@ inline void applyDialogPresets(QDialog & d, const QString & name)
     if (auto * sp = d.findChild<QSpinBox *>(obj)) { sp->setValue(value.toInt()); continue; }
     if (auto * b = d.findChild<QAbstractButton *>(obj)) { b->click(); continue; }           // may open another dialog
     if (auto * a = d.findChild<QAction *>(obj)) { a->trigger(); continue; }                 // an entry of a button's menu
-    if (auto * t = d.findChild<QTreeWidget *>(obj)) { t->setCurrentItem(t->topLevelItem(value.toInt())); continue; }
+    if (auto * t = d.findChild<QTreeWidget *>(obj))        // "2", or "0.1" for the second entry in the first one
+    {
+      auto * it = t->topLevelItem(value.section('.', 0, 0).toInt());
+      if (it != nullptr && value.contains('.')) it = it->child(value.section('.', 1).toInt());
+      t->setCurrentItem(it); continue;
+    }
+    if (auto * l = d.findChild<QListWidget *>(obj)) { l->setCurrentRow(value.toInt()); continue; }
     fprintf(stderr, "[dialog] %s: no field named %s\n", name.toUtf8().constData(), obj.toUtf8().constData());
   }
 }

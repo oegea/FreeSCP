@@ -22,6 +22,21 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   ready (the status bar says so).
 - While transfers run, the Dock icon (macOS) or the launcher (Linux desktops that support it) shows their progress and how many are left.
 - A notification when the transfer queue is empty and another application is in front (Preferences > Environment turns it off).
+- **When a file exists already** WinSCP's question comes for that file, with the sizes and dates of both: *Yes*, *No*, *Newer only*, *Append*,
+  *Resume*, *New name*, *Yes / No to All*, *Cancel*, *Never ask me again* - also for transfers in the queue, which waits as *Query*. An
+  append that is cut off by a lost connection is not begun again; the queue says so.
+- **Columns** can be shown, hidden, dragged to another place, sized automatically and reset, with *Ext* and *Link target* (and permissions of
+  local files); each side remembers its own, and its sort order. A menu on the column headers and on the empty part of a list.
+- **Search by typing** as in WinSCP: the status line shows it, Tab goes to the next one.
+- Mark > *Restore Selection* and *Select / Unselect Files with Same Extension*; Go To > *Explore Directory* and *Path from Other Panel*; *Clear Caches*.
+- **Copy to Clipboard and Paste** for files: between the panels, with Finder and other applications (remote files to other applications: macOS
+  only). A pasted URL opens the Login dialog with it, a pasted path goes there.
+- **Edit With**: one of the configured editors, the internal one, or another one for this time. **Edit Link**: where a symbolic link points to.
+- **File mask editor**: *Edit...* next to the mask in Select, Filter, Find and the transfer settings.
+- **Generate Session URL / Code** and **Generate File URL**. A password is only in them when you tick it.
+- **Queue**: the files of an item (*File List*), *Once Empty* (disconnect, sleep, shut down - with a minute to cancel it), *Show / Hide when
+  Empty / Hide*.
+- **Bookmarks of a site** besides the shared ones, and **location profiles**: a local and a remote directory that are opened together.
 
 ### Changed
 - The transfer settings you had are now the *Default* preset; files are transferred as before.
@@ -31,6 +46,10 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - Transfer settings that cannot be read (damaged, or saved by a newer version) are no longer replaced by the defaults without a word.
 - Dragging a large remote file to the other panel no longer waits until it has been downloaded once for nothing.
 - Local folders can be dragged to other applications, not only files.
+- *Copy Path to Clipboard* in the Files menu is now File Names > *Copy to Clipboard* (Ctrl+Shift+C: names) and *... (Include Paths)*
+  (Ctrl+Alt+C); for the URL there is *Generate File URL*.
+- Sorting by size or date begins with the largest and the newest, as in WinSCP.
+- With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
 
 ### Fixed
 - **Moving files with a file mask (or "New and updated files only") in a session with one-time codes deleted also the files that had been
@@ -39,6 +58,10 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   completed.
 - SCP: "Exclude hidden files" had no effect on downloads.
 - A site whose second password the Keychain refused was not saved, but its first password had been changed already.
+- **FTP: "New and updated files only" overwrote a local file that was newer**: the time of the local file was not read.
+- FTP: a local file whose name is not ASCII was overwritten without being asked about; `:` in local names and directories became `_`.
+- Pasting or dropping a local file into the directory it is in, or a directory into itself, is refused.
+- Messages of the engine with a date (a server's certificate, for example) showed "Tuesday tt" instead of it.
 
 ## 0.8.1 - 2026-12-29
 

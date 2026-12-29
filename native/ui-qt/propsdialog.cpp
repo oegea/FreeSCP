@@ -336,66 +336,6 @@ bool showFilterDialog(QWidget * parent, QString & mask)
 }
 
 //===========================================================================
-// Open Directory + bookmarks
-//===========================================================================
-QStringList bookmarkList() { return QSettings().value("bookmarks").toStringList(); }
-void setBookmarkList(const QStringList & list) { QSettings s; s.setValue("bookmarks", list); s.sync(); }
-
-bool showOpenDirectoryDialog(QWidget * parent, const QString & current, const QStringList & recent, QString & chosen)
-{
-  QDialog d(parent); d.setWindowTitle("Open directory"); d.resize(480, 380);
-  auto * lay = new QVBoxLayout(&d);
-  auto * label = new QLabel("&Open directory:");
-  auto * edit = new QLineEdit(current); edit->setObjectName("path"); label->setBuddy(edit);
-  lay->addWidget(label); lay->addWidget(edit);
-  auto * tabs = new QTabWidget; lay->addWidget(tabs, 1);
-
-  auto * bmPage = new QWidget; auto * bmLay = new QHBoxLayout(bmPage);
-  auto * list = new QListWidget; list->setObjectName("bookmarks");
-  list->addItems(bookmarkList());
-  bmLay->addWidget(list, 1);
-  auto * btns = new QVBoxLayout;
-  auto * bAdd = new QPushButton("&Add"); bAdd->setToolTip("Bookmark the path typed above");
-  auto * bRemove = new QPushButton("&Remove");
-  auto * bUp = new QPushButton("&Up"); auto * bDown = new QPushButton("&Down");
-  btns->addWidget(bAdd); btns->addWidget(bRemove); btns->addWidget(bUp); btns->addWidget(bDown); btns->addStretch(1);
-  bmLay->addLayout(btns);
-  tabs->addTab(bmPage, "Bookmarks");
-
-  auto * recentList = new QListWidget; recentList->addItems(recent);
-  tabs->addTab(recentList, "Recent directories");
-
-  auto save = [&] { QStringList b; for (int i = 0; i < list->count(); ++i) b << list->item(i)->text(); setBookmarkList(b); };
-  QObject::connect(bAdd, &QPushButton::clicked, &d, [&] {
-    const QString p = edit->text().trimmed();
-    if (p.isEmpty()) return;
-    if (list->findItems(p, Qt::MatchExactly).isEmpty()) { list->addItem(p); save(); }
-    list->setCurrentRow(list->count() - 1);
-  });
-  QObject::connect(bRemove, &QPushButton::clicked, &d, [&] { delete list->takeItem(list->currentRow()); save(); });
-  auto moveRow = [&](int delta) {
-    const int r = list->currentRow(), to = r + delta;
-    if (r < 0 || to < 0 || to >= list->count()) return;
-    list->insertItem(to, list->takeItem(r)); list->setCurrentRow(to); save();
-  };
-  QObject::connect(bUp, &QPushButton::clicked, &d, [&] { moveRow(-1); });
-  QObject::connect(bDown, &QPushButton::clicked, &d, [&] { moveRow(1); });
-  for (QListWidget * l : { list, recentList })
-  {
-    QObject::connect(l, &QListWidget::currentTextChanged, &d, [edit](const QString & t) { if (!t.isEmpty()) edit->setText(t); });
-    QObject::connect(l, &QListWidget::itemDoubleClicked, &d, [&d, edit](QListWidgetItem * it) { edit->setText(it->text()); d.accept(); });
-  }
-
-  auto * bb = okCancel(d, "Open");
-  lay->addWidget(bb);
-  QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] { if (!edit->text().trimmed().isEmpty()) d.accept(); });
-  edit->setFocus(); edit->selectAll();
-  if (execDialog(d, "opendir") != QDialog::Accepted) return false;
-  chosen = edit->text().trimmed();
-  return !chosen.isEmpty();
-}
-
-//===========================================================================
 // Server and Protocol Information
 //===========================================================================
 QString sessionInfoText(const engine::SessionInformation & info)

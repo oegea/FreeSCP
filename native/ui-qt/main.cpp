@@ -129,6 +129,7 @@
 #include <cstring>
 #include "externaleditor.h"
 #include "editwith.h"
+#include "locations.h"
 #include "power.h"
 #include "generateurl.h"
 #include "overwrite.h"
@@ -2361,10 +2362,19 @@ int main(int argc, char ** argv)
     else window.statusBar()->showMessage(mask.isEmpty() ? "Filter removed" : "Filter: " + mask);
   };
 
-  // Open Directory (Ctrl+O): type a path or pick a bookmark / recent directory.
-  auto doOpenDir = [&] {
-    QString chosen;
-    if (showOpenDirectoryDialog(&window, active->path(), active->recentDirs(), chosen)) active->navigate(chosen);
+  // Open Directory (Ctrl+O): type a path or pick a bookmark / recent directory, or a location profile, which opens both panels.
+  auto siteKey = [&]() -> QString { return right->isRemote() && curTab >= 0 ? QString("%1@%2:%3").arg(connUser, connHost).arg(connPort) : QString(); };
+  auto openPlaces = [&](const locations::Choice & c) {
+    if (!c.local.isEmpty() && c.local != left->path()) left->navigate(resolveTarget(left, c.local));
+    if (!c.remote.isEmpty() && right->isRemote() && c.remote != right->path()) right->navigate(resolveTarget(right, c.remote));
+  };
+  auto doOpenDir = [&, siteKey, openPlaces] {
+    locations::Choice now, chosen;
+    const bool other = active == right && !right->isRemote();          // the second of two local panels
+    now.local = other ? right->path() : left->path(); if (right->isRemote()) now.remote = right->path();
+    if (!locations::open(&window, siteKey(), !active->isRemote(), now, active->recentDirs(), chosen)) return;
+    if (other) { if (!chosen.local.isEmpty()) right->navigate(resolveTarget(right, chosen.local)); }
+    else openPlaces(chosen);
   };
 
   // Create a new empty file (Shift+F4) — WinSCP's "New > File".
@@ -3789,10 +3799,24 @@ int main(int argc, char ** argv)
   customizeCommands = [&]{ prefsPage = 1; showPreferences(); prefsPage = 0; };
   presets::onConfigure([&](QWidget * parent) { prefsPage = 2; prefsParent = parent; showPreferences(); prefsPage = 0; prefsParent = nullptr; });
 
-  auto addBookmark = [&]{
-    QStringList bm = bookmarkList();
+  // Ctrl+B. With a session WinSCP asks for which list
+  auto addBookmark = [&, siteKey]{
     const QString p = active->path();
-    if (!bm.contains(p)) { bm << p; setBookmarkList(bm); }
+    QString site = siteKey();
+    if (!site.isEmpty())
+    {
+      QDialog d(&window); d.setWindowTitle("Confirm"); d.setMinimumWidth(360); auto * lay = new QVBoxLayout(&d);
+      auto * l = new QLabel(QString("Add directory '%1' to bookmarks?").arg(p)); l->setTextFormat(Qt::PlainText); l->setWordWrap(true);
+      auto * shared = new QCheckBox("Add to &shared bookmarks"); shared->setObjectName("shared"); shared->setChecked(locations::sharedFirst());
+      auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+      QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept); QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+      lay->addWidget(l); lay->addWidget(shared); lay->addWidget(bb);
+      if (execDialog(d, "addbookmark") != QDialog::Accepted) return;
+      locations::setSharedFirst(shared->isChecked());
+      if (shared->isChecked()) site.clear();
+    }
+    QStringList bm = locations::bookmarks(site);
+    if (!bm.contains(p)) { bm << p; locations::setBookmarks(site, bm); }
     window.statusBar()->showMessage("Bookmarked " + p);
   };
   auto showXferCaption = [xferList] {
@@ -3888,14 +3912,32 @@ int main(int argc, char ** argv)
       auto * bm = m->addMenu("Boo&kmarks");
       QObject::connect(bm, &QMenu::aboutToShow, [&, bm, pn]{
         bm->clear();
-        const QStringList list = bookmarkList();
-        for (const QString & p : list) bm->addAction(appIcon("bookmark"), p, [&, pn, p]{ pn->onActivated(); pn->navigate(p); });
-        if (list.isEmpty()) bm->addAction("(no bookmarks)")->setEnabled(false);
-        else
+        const QString site = siteKey();
+        if (!site.isEmpty() && locations::useProfiles())
         {
-          bm->addSeparator();
-          bm->addAction("&Remove current directory", [&, pn]{ QStringList b = bookmarkList(); b.removeAll(pn->path()); setBookmarkList(b); });
+          for (const QString & of : { site, QString() })
+          {
+            QHash<QString, QMenu *> folders;
+            for (const locations::Profile & p : locations::profiles(of))
+            {
+              if (!p.folder.isEmpty() && !folders.contains(p.folder)) folders.insert(p.folder, bm->addMenu(appIcon("folder"), QString(p.folder).replace("&", "&&")));
+              QAction * a = (p.folder.isEmpty() ? bm : folders.value(p.folder))->addAction(appIcon("bookmark"), QString(p.name).replace("&", "&&"), [&, p] { locations::Choice c; c.local = p.local; c.remote = p.remote; openPlaces(c); });
+              a->setToolTip(QString("Local: %1\nRemote: %2").arg(p.local, p.remote));
+            }
+            if (!of.isEmpty()) bm->addSeparator();
+          }
+          if (bm->actions().size() < 2) bm->addAction("(no location profiles)")->setEnabled(false);
+          return;
         }
+        const QStringList own = site.isEmpty() ? QStringList() : locations::bookmarks(site), shared = locations::bookmarks();
+        for (const QString & p : own) bm->addAction(appIcon("bookmark"), QString(p).replace("&", "&&"), [&, pn, p]{ pn->onActivated(); pn->navigate(p); });
+        if (!own.isEmpty() && !shared.isEmpty()) bm->addSeparator();
+        for (const QString & p : shared) bm->addAction(appIcon("bookmark"), QString(p).replace("&", "&&"), [&, pn, p]{ pn->onActivated(); pn->navigate(p); });
+        if (own.isEmpty() && shared.isEmpty()) { bm->addAction("(no bookmarks)")->setEnabled(false); return; }
+        bm->addSeparator();
+        bm->addAction("&Remove current directory", [&, pn, site]{
+          for (const QString & of : { site, QString() }) { QStringList b = locations::bookmarks(of); if (b.removeAll(pn->path()) > 0) locations::setBookmarks(of, b); } })
+          ->setEnabled(own.contains(pn->path()) || shared.contains(pn->path()));
       });
       m->addSeparator();
       auto * sort = m->addMenu("&Sort");
@@ -4590,6 +4632,9 @@ int main(int argc, char ** argv)
     QStringList out; for (int i = 0; i < queueFiles->topLevelItemCount(); ++i) out << queueFiles->topLevelItem(i)->text(0);
     fprintf(stdout, "[queuefiles] visible=%d <%s>\n", queueFiles->isHidden() ? 0 : 1, out.join(" , ").toUtf8().constData()); fflush(stdout); };
   uiCmd["queueshown"] = [&](const QStringList &) { fprintf(stdout, "[queueshown] %d\n", queueDock->isHidden() ? 0 : 1); fflush(stdout); };
+  uiCmd["profiles"] = [&](const QStringList & a) {    // profiles[|site] : folder/name=local,remote
+    QStringList out; for (const locations::Profile & p : locations::profiles(a.value(0) == "site" ? siteKey() : QString())) out << p.folder + "/" + p.name + "=" + p.local + "," + p.remote;
+    fprintf(stdout, "[profiles] %s\n", out.join(" ; ").toUtf8().constData()); fflush(stdout); };
   uiCmd["setting"] = [&](const QStringList & a) { QSettings().setValue(a.value(0), a.value(1) == "true" ? QVariant(true) : a.value(1) == "false" ? QVariant(false) : QVariant(a.value(1))); };
   uiCmd["showquery"] = [&](const QStringList & a) { for (const engine::QueueItem & q : QHash<int, engine::QueueItem>(queueState)) if (u8(q.source).section('/', -1) == a.value(0) && showQuery) showQuery(q.id); };   // showquery|<file name>
   uiCmd["say"] = [&](const QStringList &) { fprintf(stdout, "[say] %s\n", window.statusBar()->currentMessage().toUtf8().constData()); fflush(stdout); };
@@ -4606,7 +4651,7 @@ int main(int argc, char ** argv)
   uiCmd["forward"] = [&](const QStringList & a) { side(a.value(0))->goForward(); };
   uiCmd["opendir"] = [&](const QStringList & a) { side(a.value(0))->onActivated(); doOpenDir(); };
   uiCmd["bookmark"] = [&](const QStringList & a) { side(a.value(0))->onActivated(); addBookmark(); };
-  uiCmd["bookmarks"] = [&](const QStringList &) { fprintf(stdout, "[bookmarks] %s\n", bookmarkList().join(" , ").toUtf8().constData()); fflush(stdout); };
+  uiCmd["bookmarks"] = [&](const QStringList & a) { fprintf(stdout, "[bookmarks] %s\n", locations::bookmarks(a.value(0) == "site" ? siteKey() : QString()).join(" , ").toUtf8().constData()); fflush(stdout); };
   // --- operations ---
   uiCmd["props"] = [&](const QStringList & a) { side(a.value(0))->onActivated(); doProps(); };          // the Properties dialog
   uiCmd["newlink"] = [&](const QStringList & a) { side(a.value(0))->onActivated(); doNewLink(); };      // the Add Link dialog
