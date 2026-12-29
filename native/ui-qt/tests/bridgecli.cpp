@@ -221,7 +221,14 @@ int main(int argc, char ** argv)
         else if (k == "textmask") x.textMask = v;
         else if (k == "time") x.preserveTime = (v != "0");
         else if (k == "rights") { x.setRights = !v.empty(); x.rightsOctal = v; }
-        else if (k == "case") x.fileNameCase = (v == "upper") ? 1 : (v == "lower") ? 2 : 0;
+        else if (k == "case") x.fileNameCase = (v == "upper") ? 1 : (v == "lower") ? 2 : (v == "lower83") ? 3 : 0;
+        else if (k == "addx") x.addXToDirs = (v != "0");
+        else if (k == "timedirs") x.preserveTimeDirs = (v != "0");
+        else if (k == "ignoreperm") x.ignorePermErrors = (v != "0");
+        else if (k == "readonly") x.preserveReadOnly = (v != "0");
+        else if (k == "size") x.calculateSize = (v != "0");
+        else if (k == "bom") x.removeBomEof = (v != "0");
+        else if (k == "emptydirs") x.excludeEmptyDirs = (v == "exclude");
         else if (k == "resume") x.resume = (v == "on") ? 0 : (v == "off") ? 2 : 1;
         else if (k == "threshold") x.resumeThresholdKB = std::atoll(v.c_str());
         else if (k == "speed") x.speedLimitKB = std::atoi(v.c_str());

@@ -33,6 +33,7 @@
 #include "enginebridge.h"
 #include "keeplogic.h"
 #include "uicommon.h"
+#include "transferdialog.h"
 
 namespace {
 
@@ -89,6 +90,10 @@ public:
     FInitial->setChecked(s.value("keepuptodate/initial", false).toBool());
     ol->addWidget(FDelete); ol->addWidget(FSubdirs); ol->addWidget(FInitial);
     lay->addWidget(opts);
+    // TSynchronizeDialog::ActualCopyParamAttrs
+    const int limits = engine::transferLimits(engine::TransferSide::Upload) | engine::tlNoTime | engine::tlNoNewerOnly;
+    FTransfer = new TransferChoice(this, false, [limits] { return limits; });
+    lay->addWidget(FTransfer->box());
 
     FLog = new QListWidget; FLog->setObjectName("log");
     FLog->setAlternatingRowColors(true);
@@ -100,7 +105,7 @@ public:
     FStart = new QPushButton("&Start"); FStart->setDefault(true);
     FStop = new QPushButton("S&top"); FStop->setEnabled(false);
     FClose = new QPushButton("&Close");
-    btns->addStretch(1); btns->addWidget(FStart); btns->addWidget(FStop); btns->addWidget(FClose);
+    btns->addWidget(FTransfer->button()); btns->addStretch(1); btns->addWidget(FStart); btns->addWidget(FStop); btns->addWidget(FClose);
     lay->addLayout(btns);
 
     FTimer = new QTimer(this);
@@ -134,7 +139,7 @@ public:
     s.setValue("keepuptodate/delete", FDelete->isChecked()); s.setValue("keepuptodate/subdirs", FSubdirs->isChecked());
     s.setValue("keepuptodate/initial", FInitial->isChecked());
     FWatching = true; FStopping = false;
-    for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FSubdirs, FInitial, FStart }) w->setEnabled(false);
+    for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FSubdirs, FInitial, FStart, FTransfer->box(), FTransfer->button() }) w->setEnabled(false);
     FStop->setEnabled(true);
     int n = 0;
     FSnapshot = takeSnapshot(FRoot, FSubdirs->isChecked(), &n);
@@ -150,7 +155,7 @@ public:
     FTimer->stop();
     if (FBusy) { FStopping = true; FStatus->setText("Stopping after the current synchronization\xE2\x80\xA6"); FStop->setEnabled(false); return; }
     FWatching = false; FStopping = false;
-    for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FSubdirs, FInitial, FStart }) w->setEnabled(true);
+    for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FSubdirs, FInitial, FStart, FTransfer->box(), FTransfer->button() }) w->setEnabled(true);
     FStop->setEnabled(false);
     line("Stopped.");
     setStatus();
@@ -236,9 +241,11 @@ private:
     FStatus->setText("Synchronizing\xE2\x80\xA6");
     const std::string local = s8(FRoot), remote = s8(FRemoteRoot);
     const bool del = FDelete->isChecked(), subdirs = FSubdirs->isChecked();
+    // TSynchronizeDialog::GetCopyParams: files that do not keep their time would look changed for ever
+    engine::TransferSettings xfer = FTransfer->settings(); xfer.preserveTime = true; xfer.newerOnly = false;
     struct Result { QStringList lines; int done = 0, errors = 0; std::vector<std::string> failed; };
     auto result = std::make_shared<Result>();
-    std::thread([this, roots, local, remote, del, subdirs, result] {
+    std::thread([this, roots, local, remote, del, subdirs, xfer, result] {
       for (const std::string & rel : roots)
       {
         const std::string l = rel.empty() ? local : local + "/" + rel;
@@ -266,12 +273,12 @@ private:
               child = anc; anc = keeplogic::parentOf(anc);
             }
             std::string upErr;
-            if (found && engine::uploadToRemote(local + "/" + child, ancRemote, &upErr)) { result->lines << "Upload  " + u8(child) + "/"; ++result->done; }
+            if (found && engine::uploadToRemote(local + "/" + child, ancRemote, &upErr, false, &xfer)) { result->lines << "Upload  " + u8(child) + "/"; ++result->done; }
             else { result->lines << "Error in " + where + ": " + u8(found ? upErr : probe).section('\n', 0, 0); ++result->errors; result->failed.push_back(rel); }
             continue;
           }
         }
-        const std::vector<engine::SyncItem> items = engine::synchronizeCollect(l, r, 0, del, &err, subdirs);
+        const std::vector<engine::SyncItem> items = engine::synchronizeCollect(l, r, 0, del, &err, subdirs, &xfer);
         if (!err.empty()) { result->lines << "Error in " + (where.isEmpty() ? QString("the directory") : where) + ": " + u8(err).section('\n', 0, 0); ++result->errors; result->failed.push_back(rel); engine::synchronizeRelease(); continue; }
         if (!items.empty())
         {
@@ -297,6 +304,7 @@ private:
   }
 
   KeepUpToDateContext FCtx;
+  TransferChoice * FTransfer;
   QLineEdit * FLocal, * FRemote;
   QCheckBox * FDelete, * FSubdirs, * FInitial;
   QListWidget * FLog;

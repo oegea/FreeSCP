@@ -160,6 +160,7 @@ public:
 
   std::function<void()> onActivated;
   std::function<void()> onStatusChanged;
+  std::function<void()> onDirectoryLoaded;    // navigate() has shown a directory
   std::function<void()> onHome;
   std::function<void()> onFileOpen;   // file (not dir) activated
   std::function<void(const QString &)> onEnterDir;  // user entered a subdir (for sync browsing)
@@ -560,6 +561,7 @@ public:
     updateNavButtons();
     updateStatus();
     if (onStatusChanged) onStatusChanged();
+    if (onDirectoryLoaded) onDirectoryLoaded();
   }
 
   //--- filter (file mask) ---

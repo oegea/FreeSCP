@@ -50,6 +50,7 @@
 #include <QProcess>
 #include <QStandardPaths>
 #include <QComboBox>
+#include <QWheelEvent>
 #include <QTabWidget>
 #include <QString>
 #include <QDialog>
@@ -307,7 +308,8 @@ int main(int argc, char ** argv)
     gEndurance.reopenTimeout = gReopenTimeoutMs;
     engine::setEndurance(gEndurance);
     gEditors = loadEditors(); }
-  engine::setTransferSettings(loadTransferSettings());   // text/binary, timestamps, masks, resume, speed limit
+  QStringList presetProblems;            // said when the window is there
+  presets::setStore(presets::load(&presetProblems), false);
 
   QMainWindow window;
   // Scripted-UI commands (WINSCP_UITEST); each feature registers the ones that exercise it.
@@ -346,8 +348,17 @@ int main(int argc, char ** argv)
   auto * tbQueue  = tb->addAction(appIcon("queue"), "Queue"); tbQueue->setCheckable(true); tbQueue->setToolTip("Transfer queue (Ctrl+Q)");
   withText(tbQueue);
   tb->addSeparator();
-  auto * tbXfer   = tb->addAction(appIcon("transfer"), "Transfer Settings"); tbXfer->setToolTip("How files are transferred: text/binary, timestamps, masks, speed limit");
-  withText(tbXfer);
+  // the presets, as WinSCP's drop-down list: the one in use, and what it does under the list
+  auto * xferLabel = new QLabel(" Transfer Settings "); tb->addWidget(xferLabel);
+  struct PresetList : QComboBox
+  {
+    QMenu * menu = nullptr;
+    void showPopup() override { menu->popup(mapToGlobal(QPoint(0, height()))); }
+    void wheelEvent(QWheelEvent * ev) override { ev->ignore(); }
+  };
+  auto * xferList = new PresetList; xferList->setObjectName("transferList"); xferList->setFixedWidth(170); xferList->setFocusPolicy(Qt::NoFocus);
+  auto * xferMenu = new QMenu(xferList); xferList->menu = xferMenu; tb->addWidget(xferList);
+  QObject::connect(xferMenu, &QMenu::aboutToShow, xferMenu, [xferMenu] { presets::fillToolbarMenu(xferMenu); });
   auto * tbLog    = new QAction(appIcon("log"), "Log", &window); tbLog->setCheckable(true);
   auto * actTree = new QAction(appIcon("tree"), "Directory &tree", &window); actTree->setCheckable(true);
   // Keep every command reachable: size the window so the toolbar never collapses into Qt's
@@ -864,8 +875,9 @@ int main(int argc, char ** argv)
   auto showsStill = [&](FilePanel * p, const QString & dir, bool remote, int session) {
     return p != nullptr && p->path() == dir && p->isRemote() == remote && (!remote || engine::shownSessionId() == session);
   };
-  std::function<bool(FilePanel *, FilePanel *, const QStringList &, const std::vector<std::string> &, const QString &, bool, bool, const QString &)> queueTransfer;
-  queueTransfer = [&](FilePanel * from, FilePanel * to, const QStringList & names, const std::vector<std::string> & sources, const QString & fromDir, bool upload, bool move, const QString & toDir) -> bool {
+  std::function<bool(FilePanel *, FilePanel *, const QStringList &, const std::vector<std::string> &, const QString &, bool, bool, const QString &, const engine::TransferSettings &)> queueTransfer;
+  queueTransfer = [&](FilePanel * from, FilePanel * to, const QStringList & names, const std::vector<std::string> & sources, const QString & fromDir, bool upload, bool move, const QString & toDir,
+                      const engine::TransferSettings & xfer) -> bool {
     const std::vector<size_t> conflicts = engine::queueConflicts(upload, sources, s8(toDir));
     if (!conflicts.empty())
     {
@@ -875,10 +887,10 @@ int main(int argc, char ** argv)
         else { freeNames << names[(int)i]; freeSources.push_back(sources[i]); }
       appMessage(&window, "Transfer", QString("Not added to the queue, because an unfinished transfer is using the same file or folder:\n\n%1\n\nTry again when it has finished.")
                  .arg(busyNames.mid(0, 10).join("\n") + (busyNames.size() > 10 ? "\n\xE2\x80\xA6" : "")));
-      return freeNames.isEmpty() ? false : queueTransfer(from, to, freeNames, freeSources, fromDir, upload, move, toDir);
+      return freeNames.isEmpty() ? false : queueTransfer(from, to, freeNames, freeSources, fromDir, upload, move, toDir, xfer);
     }
     std::string err;
-    const std::vector<int> ids = engine::queueAdd(upload, sources, s8(toDir), move, &err);
+    const std::vector<int> ids = engine::queueAdd(upload, sources, s8(toDir), move, &err, &xfer);
     if (ids.empty()) { appMessage(&window, "Transfer", "The transfer could not be started.\n\n" + u8(err)); return false; }
     auto b = std::make_shared<TransferBatch>();
     b->from = from; b->to = to; b->fromDir = fromDir; b->toDir = toDir; b->upload = upload; b->move = move;
@@ -966,7 +978,10 @@ int main(int argc, char ** argv)
   QObject::connect(queueTimer, &QTimer::timeout, &window, pollQueue);
   queueTimer->start(200);
 
-  auto startTransfer = [&](FilePanel * from, FilePanel * to, QStringList files, bool isMove, const QString & dir = QString()) {
+  // `own`: the transfer settings chosen for this transfer. Whichever they are, they are fixed here: a preset chosen
+  // later, by the user or by a rule, is for what is started later.
+  auto startTransfer = [&](FilePanel * from, FilePanel * to, QStringList files, bool isMove, const QString & dir = QString(), const engine::TransferSettings * own = nullptr) {
+    const engine::TransferSettings xfer = own != nullptr ? *own : engine::transferSettings();
     const QString toDir = dir.isEmpty() ? to->path() : dir;
     if (files.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
     if (from->isRemote() && to->isRemote())
@@ -980,7 +995,7 @@ int main(int argc, char ** argv)
     {
       std::vector<std::string> sources;
       for (const QString & f : files) sources.push_back(srcRemote ? s8(f) : engine::joinPath(srcDir, s8(f)));
-      queueTransfer(from, to, files, sources, from->path(), dstRemote, isMove, toDir);
+      queueTransfer(from, to, files, sources, from->path(), dstRemote, isMove, toDir, xfer);
       return;
     }
     // A copy on this computer, or a session whose login cannot be repeated for a second connection
@@ -1013,7 +1028,7 @@ int main(int argc, char ** argv)
     auto okCount = std::make_shared<std::atomic<int>>(0);
 
     // On a worker thread, then the completion is marshaled to the UI thread.
-    std::thread([&, rows, names, srcDir, dstDir, srcRemote, dstRemote, isMove, from, to, cancel, nextIdx, okCount, markActive, markDone, progressFor]{
+    std::thread([&, rows, names, srcDir, dstDir, srcRemote, dstRemote, isMove, from, to, xfer, cancel, nextIdx, okCount, markActive, markDone, progressFor]{
       {
         auto curRow = std::make_shared<std::atomic<int>>(-1);
         engine::setProgressSink([&, curRow](const engine::TransferProgress & tp){ return progressFor(curRow->load(), tp); });
@@ -1027,7 +1042,7 @@ int main(int argc, char ** argv)
           std::string src = engine::joinPath(srcDir, names[i]);
           std::string err; bool r;
           if (!srcRemote && !dstRemote) r = engine::copyFile(src, engine::joinPath(dstDir, names[i]));
-          else r = srcRemote ? engine::downloadFromRemote(src, dstDir, &err) : engine::uploadToRemote(src, dstDir, &err);
+          else r = srcRemote ? engine::downloadFromRemote(src, dstDir, &err, false, &xfer) : engine::uploadToRemote(src, dstDir, &err, false, &xfer);
           if (r && isMove) r = srcRemote ? engine::remoteDelete(names[i], &err) : engine::localDelete(srcDir, names[i], &err);
           bool cancelled = cancel->load();
           if (r && !cancelled)      // done: no longer selected; what failed or was cancelled stays selected
@@ -1070,6 +1085,7 @@ int main(int argc, char ** argv)
     const bool toRemote = dest->isRemote();
     const QString toDir = folderPath(dest, folder);
     const std::string destDir = s8(toDir);
+    const engine::TransferSettings xfer = engine::transferSettings();
     // overwrite confirmation by basename
     QStringList baseNames; for (const QString & p : absPathsIn) baseNames << QFileInfo(p).fileName();
     QStringList keepNames = confirmOverwrite(dest, baseNames, toDir);
@@ -1079,7 +1095,7 @@ int main(int argc, char ** argv)
     {
       QStringList names; std::vector<std::string> sources;
       for (const QString & p : absPaths) { names << QFileInfo(p).fileName(); sources.push_back(s8(p)); }
-      queueTransfer(nullptr, dest, names, sources, QString(), true, false, toDir);
+      queueTransfer(nullptr, dest, names, sources, QString(), true, false, toDir, xfer);
       return;
     }
     queueDock->show();
@@ -1099,13 +1115,13 @@ int main(int argc, char ** argv)
       QMetaObject::invokeMethod(&window, [&, rowVal, pct, cps, eta]{ queuePercent(rowVal, pct); queueCell(rowVal, 5, fmtSpeed(cps)); queueCell(rowVal, 4, fmtEta(eta)); }, Qt::QueuedConnection);
       return cancel->load();
     });
-    std::thread([&, rows, srcs, nm, destDir, toRemote, dest, cancel, curRow]{
+    std::thread([&, rows, srcs, nm, destDir, toRemote, dest, xfer, cancel, curRow]{
       int ok = 0;
       for (size_t i = 0; i < srcs.size(); ++i) {
         if (cancel->load()) { QMetaObject::invokeMethod(&window, [&, r = rows[i]]{ queueStatus(r, "cancelled"); }, Qt::QueuedConnection); continue; }
         int rowVal = rows[i]; curRow->store(rowVal);
         QMetaObject::invokeMethod(&window, [&, rowVal]{ queueStatus(rowVal, "active"); }, Qt::QueuedConnection);
-        std::string err; bool r = toRemote ? engine::uploadToRemote(srcs[i], destDir, &err)
+        std::string err; bool r = toRemote ? engine::uploadToRemote(srcs[i], destDir, &err, false, &xfer)
                                             : engine::copyFile(srcs[i], engine::joinPath(destDir, nm[i]));
         QString status = r ? "done" : ("failed" + (err.empty() ? QString() : (": " + u8(err))));
         QMetaObject::invokeMethod(&window, [&, rowVal, status, r]{ queueStatus(rowVal, status); if (r) queuePercent(rowVal, 100); }, Qt::QueuedConnection);
@@ -1254,6 +1270,35 @@ int main(int argc, char ** argv)
     connSsh = (connOpts.protocol == engine::Protocol::Sftp || connOpts.protocol == engine::Protocol::Scp);
     remoteHome = homes.value(engine::shownSessionId(), "/");
   };
+  // The transfer settings preset whose rule is for what the panels show (WinSCP's TransferPresetAutoSelect): after
+  // every change of directory, and of the session - then once, when both panels show the new one's.
+  static int presetHold = 0;
+  static QString presetNote;
+  auto autoSelectPreset = [&] {
+    if (presetHold > 0 || curTab < 0 || !right->isRemote()) return;
+    engine::TransferRule here; here.hostName = s8(connHost); here.userName = s8(connUser); here.remoteDir = s8(right->path()); here.localDir = s8(left->path());
+    presets::Announcement a;
+    if (!presets::autoSelect(here, &a)) return;
+    log(a.title);
+    if (!presets::store().announce) { window.statusBar()->showMessage(a.title); return; }
+    const bool waiting = !presetNote.isEmpty();
+    presetNote = a.title + "\n\n" + a.details;
+    if (!waiting) QTimer::singleShot(0, &window, [&] { afterEngine(&window, [&] {
+      const QString text = presetNote; presetNote.clear();
+      if (uiScripted()) { appMessage(&window, "Information", text); return; }
+      QMessageBox box(&window); ownMessageBox(box); box.setWindowTitle("Information"); box.setIcon(QMessageBox::Information); box.setTextFormat(Qt::PlainText);
+      box.setText(text.section("\n\n", 0, 0)); box.setInformativeText(text.section("\n\n", 1));
+      auto * never = new QCheckBox("Never show this message a&gain"); box.setCheckBox(never);
+      box.addButton(QMessageBox::Ok); auto * conf = box.addButton("&Configure\xE2\x80\xA6", QMessageBox::ActionRole);
+      box.exec();
+      if (never->isChecked()) { presets::Store s = presets::store(); s.announce = false; presets::setStore(s); }
+      if (box.clickedButton() == conf) presets::configure(&window);
+    }); });
+  };
+  left->onDirectoryLoaded = [&, autoSelectPreset] { autoSelectPreset(); };
+  right->onDirectoryLoaded = [&, autoSelectPreset] { autoSelectPreset(); };
+  // while the panels are changed to another session
+  struct PresetHold { std::function<void()> then; explicit PresetHold(const std::function<void()> & f) : then(f) { ++presetHold; } ~PresetHold() { if (--presetHold == 0) then(); } };
   openDormant = [&] {
     static bool opening = false;
     if (opening) return;
@@ -1286,6 +1331,7 @@ int main(int argc, char ** argv)
   };
   // Switch panels to reflect tab i (assumes engine session i is/should be active).
   auto activateTab = [&](int i) {
+    PresetHold hold(autoSelectPreset);
     engine::switchSession(i);
     curTab = i; curId = tabId(i);
     const TabInfo st = tabInfo.value(curId);
@@ -1385,6 +1431,7 @@ int main(int argc, char ** argv)
   //--- operations ---------------------------------------------------------
   // After a successful connect (interactive or scripted): show the session in the remote panel.
   auto sessionOpened = [&](const engine::ConnectOptions & o, const engine::ConnectResult & r) {
+    PresetHold hold(autoSelectPreset);
     right->setRemote(QString("%1@%2").arg(u8(o.user), u8(o.host)));
     homes[engine::shownSessionId()] = u8(r.currentDir);
     takeSession();
@@ -1656,24 +1703,14 @@ int main(int argc, char ** argv)
     window.statusBar()->showMessage("Opened terminal: " + sshCmd);
   };
 
-  // Transfer settings (WinSCP's Transfer Settings dialog): they apply to every transfer and
-  // synchronization from now on and are remembered.
-  auto applyTransferSettings = [&](const engine::TransferSettings & x) {
-    engine::setTransferSettings(x);
-    saveTransferSettings(x);
-    window.statusBar()->showMessage("Transfer settings: " + transferSummary(x));
-  };
-  auto editTransferSettings = [&](QWidget * parent) -> bool {
-    engine::TransferSettings x = engine::transferSettings();
-    if (!showTransferSettingsDialog(parent, x)) return false;
-    applyTransferSettings(x);
-    return true;
-  };
+  // the default transfer settings (scripted runs; users have Preferences > Transfer)
+  auto setDefaultTransferSettings = [&](const engine::TransferSettings & x) { presets::Store s = presets::store(); s.standard = x; presets::setStore(s); };
 
   // WinSCP-style Copy/Move dialog: shows the count + an editable target directory. Returns the target
   // (empty = cancelled). If the user changes the target, the dest panel is navigated there first so
-  // the transfer + the post-transfer refresh both target it.
-  auto showCopyDialog = [&](bool move, const QStringList & files, FilePanel * from, FilePanel * to) -> QString {
+  // the transfer + the post-transfer refresh both target it. `xfer`: the transfer settings, of this transfer only.
+  auto showCopyDialog = [&](bool move, const QStringList & files, FilePanel * from, FilePanel * to, engine::TransferSettings & xfer) -> QString {
+    xfer = engine::transferSettings();
     if (!QSettings().value("prefs/confirmTransfer", true).toBool()) return to->path();
     const QString op = to->isRemote() ? "Upload" : from->isRemote() ? "Download" : move ? "Move" : "Copy";
     const bool deletes = move && (to->isRemote() || from->isRemote());
@@ -1684,22 +1721,20 @@ int main(int argc, char ** argv)
     auto * edit = new QLineEdit(to->path()); edit->selectAll();
     lay->addWidget(label); lay->addWidget(edit);
     // How the files will be transferred, and a way to change it right here (as in WinSCP).
-    auto * box = new QGroupBox("Transfer settings"); auto * boxLay = new QVBoxLayout(box);
-    auto * xferLabel = new QLabel(transferSummary(engine::transferSettings())); xferLabel->setWordWrap(true); xferLabel->setTextFormat(Qt::PlainText);
-    boxLay->addWidget(xferLabel); lay->addWidget(box);
+    const bool remote = to->isRemote() || from->isRemote();
+    const int limits = !remote ? 0 : engine::transferLimits(to->isRemote() ? engine::TransferSide::Upload : engine::TransferSide::Download);
+    auto * choice = remote ? new TransferChoice(&d, true, [limits] { return limits; }) : nullptr;
     auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    auto * xferBtn = bb->addButton("Transfer settin&gs\xE2\x80\xA6", QDialogButtonBox::ResetRole); xferBtn->setAutoDefault(false);
+    if (choice != nullptr) { lay->addWidget(choice->box()); bb->addButton(choice->button(), QDialogButtonBox::ResetRole); }
     lay->addWidget(bb);
     auto * never = new QCheckBox("Do not &show this dialog box again"); never->setToolTip("Preferences > Environment > Confirmations shows it again");
     lay->addWidget(never);
-    QObject::connect(xferBtn, &QPushButton::clicked, &d, [&] {
-      if (editTransferSettings(&d)) xferLabel->setText(transferSummary(engine::transferSettings()));
-    });
     QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
     QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
     edit->setFocus();
     if (!qEnvironmentVariableIsEmpty("WINSCP_COPY_TARGET")) edit->setText(qEnvironmentVariable("WINSCP_COPY_TARGET"));   // scripted runs
     if (execDialog(d, "copy") != QDialog::Accepted) return QString();
+    if (choice != nullptr) { xfer = choice->settings(); choice->accepted(); }
     if (never->isChecked()) QSettings().setValue("prefs/confirmTransfer", false);
     return edit->text();
   };
@@ -1718,7 +1753,8 @@ int main(int argc, char ** argv)
     if (active->isRemote() && dst->isRemote())
     { appMessage(&window, "Copy", "Remote-to-remote copy is not supported yet."); return; }
     if (busy()) return;
-    QString target = showCopyDialog(false, files, active, dst);
+    engine::TransferSettings xfer;
+    QString target = showCopyDialog(false, files, active, dst, xfer);
     if (target.isEmpty()) return;
     target = resolveTarget(dst, target);
     if (target != dst->path())
@@ -1728,7 +1764,7 @@ int main(int argc, char ** argv)
       // whatever directory the panel fell back to - local or remote
       if (dst->path() != target) { window.statusBar()->showMessage("Copy cancelled: cannot open " + target); return; }
     }
-    startTransfer(active, dst, files, false);
+    startTransfer(active, dst, files, false, QString(), &xfer);
   };
   auto doMove = [&] {
     FilePanel * dst = (active == left) ? right : left;
@@ -1737,7 +1773,8 @@ int main(int argc, char ** argv)
     if (active->isRemote() && dst->isRemote())
     { appMessage(&window, "Move", "Remote-to-remote move is not supported yet."); return; }
     if (busy()) return;
-    QString target = showCopyDialog(true, files, active, dst);
+    engine::TransferSettings xfer;
+    QString target = showCopyDialog(true, files, active, dst, xfer);
     if (target.isEmpty()) return;
     target = resolveTarget(dst, target);
     if (target != dst->path())
@@ -1747,7 +1784,7 @@ int main(int argc, char ** argv)
       // whatever directory the panel fell back to - local or remote
       if (dst->path() != target) { window.statusBar()->showMessage("Move cancelled: cannot open " + target); return; }
     }
-    startTransfer(active, dst, files, true);
+    startTransfer(active, dst, files, true, QString(), &xfer);
   };
   auto doMkdir = [&] {
     if (busy()) return;
@@ -2187,8 +2224,7 @@ int main(int argc, char ** argv)
     SyncRequest rq; rq.local = lp->path(); rq.remote = rp->path();
     loadSyncOptions(rq);
     rq.options.direction = active->isRemote() ? 1 : 0;       // WinSCP: from the panel in use to the other one
-    if (!showSynchronizeDialog(&window, rq, engine::remoteCapable(engine::Capability::TimestampChanging), engine::remoteCapable(engine::Capability::Checksum),
-                               [&](QWidget * w) { editTransferSettings(w); }, [] { return transferSummary(engine::transferSettings()); })) return;
+    if (!showSynchronizeDialog(&window, rq, engine::remoteCapable(engine::Capability::TimestampChanging), engine::remoteCapable(engine::Capability::Checksum))) return;
 
     // On a worker thread, with a window that says where it is and can stop it (the engine asks nothing here).
     auto work = [&](const QString & title, const std::function<void(const std::function<bool(const QString &)> & step)> & job) -> bool {
@@ -2213,7 +2249,7 @@ int main(int argc, char ** argv)
     };
     std::string err; std::vector<engine::SyncItem> items;
     const bool compared = work("Comparing", [&](const std::function<bool(const QString &)> & step) {
-      items = engine::synchronizeCompare(s8(rq.local), s8(rq.remote), rq.options, [&](const std::string & dir) { return step(u8(dir)); }, &err); });
+      items = engine::synchronizeCompare(s8(rq.local), s8(rq.remote), rq.options, [&](const std::string & dir) { return step(u8(dir)); }, &err, &rq.transfer); });
     struct Release { ~Release() { engine::synchronizeRelease(); } } release;
     auto shown = [&] { lp->refresh(); rp->refresh(); };      // (the comparison may have moved the session to another directory)
     if (!compared) { shown(); window.statusBar()->showMessage("Synchronize cancelled"); return; }
@@ -2734,9 +2770,10 @@ int main(int argc, char ** argv)
   QObject::connect(actHidden, &QAction::toggled, [&](bool on){ gShowHidden = on; left->refresh(); right->refresh();
     QSettings().setValue("prefs/showHidden", on); });
 
-  static bool prefsOnCommands = false;   // Custom Commands > Customize...
+  static int prefsPage = 0;              // 1: Custom Commands > Customize..., 2: the presets' Configure...
+  static QWidget * prefsParent = nullptr;
   auto showPreferences = [&]{
-    QDialog d(&window); d.setWindowTitle("Preferences"); d.resize(760, 520);
+    QDialog d(prefsParent != nullptr ? prefsParent : &window); d.setWindowTitle("Preferences"); d.resize(760, 520);
     auto * outer = new QVBoxLayout(&d);
     auto * tabs = new NavPages; outer->addWidget(tabs, 1);
 
@@ -2759,19 +2796,24 @@ int main(int argc, char ** argv)
     tabs->addPage(envTab, "Environment");
 
     // --- Transfer ---
-    auto * trTab = new QWidget; auto * trOuter = new QVBoxLayout(trTab);
-    auto * trBox = new QGroupBox("Transfer settings"); auto * trForm = new QVBoxLayout(trBox); trOuter->addWidget(trBox); trOuter->addStretch(1);
     auto * spinPar = new QSpinBox; spinPar->setRange(1, 9); spinPar->setValue(gParallelMax);
-    auto * xferSummary = new QLabel(transferSummary(engine::transferSettings())); xferSummary->setWordWrap(true);
-    auto * xferEdit = new QPushButton("Transfer settings\xE2\x80\xA6");
-    trForm->addWidget(xferSummary); trForm->addWidget(xferEdit, 0, Qt::AlignLeft);
-    QObject::connect(xferEdit, &QPushButton::clicked, &d, [&, xferSummary] {
-      if (editTransferSettings(&d)) xferSummary->setText(transferSummary(engine::transferSettings()));
-    });
-    tabs->addPage(trTab, "Transfer");
+    auto xferStore = std::make_shared<presets::Store>(presets::store());
+    engine::TransferRule here; here.hostName = s8(connHost); here.userName = s8(connUser); here.remoteDir = s8(right->path()); here.localDir = s8(left->path());
+    tabs->addPage(presets::preferencesPage(&d, xferStore, (curTab >= 0 && right->isRemote()) ? &here : nullptr), "Transfer");
+    const int transferPage = tabs->count() - 1;
 
     // --- Endurance: WinSCP's "Automatic reconnect" ---
     auto * enTab = new QWidget; auto * enLay = new QVBoxLayout(enTab);
+    // how transfers are resumed: one setting for all presets
+    auto * resumeBox = new QGroupBox("Enable transfer resume/transfer to temporary filename for"); auto * resumeLay = new QHBoxLayout(resumeBox);
+    auto * resumeOn = new QRadioButton("A&ll files"); auto * resumeSmart = new QRadioButton("Files abo&ve:"); auto * resumeOff = new QRadioButton("Di&sable");
+    resumeOn->setObjectName("resumeOn"); resumeSmart->setObjectName("resumeSmart"); resumeOff->setObjectName("resumeOff");
+    auto * resumeAbove = new QSpinBox; resumeAbove->setObjectName("resumeThreshold"); resumeAbove->setRange(0, 100000000); resumeAbove->setSuffix(" KB");
+    resumeAbove->setValue((int)xferStore->standard.resumeThresholdKB);
+    (xferStore->standard.resume == 0 ? resumeOn : xferStore->standard.resume == 2 ? resumeOff : resumeSmart)->setChecked(true);
+    resumeAbove->setEnabled(resumeSmart->isChecked()); QObject::connect(resumeSmart, &QRadioButton::toggled, resumeAbove, &QWidget::setEnabled);
+    resumeLay->addWidget(resumeOn); resumeLay->addWidget(resumeSmart); resumeLay->addWidget(resumeAbove); resumeLay->addWidget(resumeOff); resumeLay->addStretch(1);
+    enLay->addWidget(resumeBox);
     auto * enBox = new QGroupBox("Automatic reconnect");
     auto * enGrid = new QGridLayout(enBox);
     auto secs = [](const char * name, int ms, int fallback) {
@@ -2932,7 +2974,7 @@ int main(int argc, char ** argv)
     spinPar->setFixedWidth(70); bgRow->addWidget(bgLabel); bgRow->addStretch(1); bgRow->addWidget(spinPar); bgLay->addWidget(bgBox); bgLay->addStretch(1);
     tabs->addPage(bgTab, "Background");
     tabs->arrange({ "Environment", "Panels", "Editors", "Transfer", "Transfer/Background", "Transfer/Endurance", "Security", "Commands", "Updates" });
-    tabs->setCurrentIndex(prefsOnCommands ? commandsPage : 0);
+    tabs->setCurrentIndex(prefsPage == 1 ? commandsPage : prefsPage == 2 ? transferPage : 0);
     { bool okIdx = false; const int forced = qEnvironmentVariable("WINSCP_PREFS_TAB").toInt(&okIdx);   // dev: render a given page
       if (okIdx && forced >= 0 && forced < tabs->count()) tabs->setCurrentIndex(forced); }
 
@@ -2964,12 +3006,16 @@ int main(int argc, char ** argv)
     engine::setEndurance(gEndurance);
     s.setValue("endurance/reopenAuto", gEndurance.reopenAuto); s.setValue("endurance/reopenAutoStall", gEndurance.reopenAutoStall);
     s.setValue("endurance/reopenAutoIdle", gReopenAutoIdleMs); s.setValue("endurance/reopenTimeout", gReopenTimeoutMs);
+    xferStore->standard.resume = resumeOn->isChecked() ? 0 : resumeOff->isChecked() ? 2 : 1;
+    xferStore->standard.resumeThresholdKB = resumeAbove->value();
+    if (!presets::same(*xferStore, presets::store())) { presets::setStore(*xferStore); autoSelectPreset(); }
     left->view()->setAlternatingRowColors(gAltColors); right->view()->setAlternatingRowColors(gAltColors);
     left->refresh(); right->refresh();
   };
 
   setLoginTools({ [](QWidget * w) { updates::check(w, true); }, showPreferences, showAbout });
-  customizeCommands = [&]{ prefsOnCommands = true; showPreferences(); prefsOnCommands = false; };
+  customizeCommands = [&]{ prefsPage = 1; showPreferences(); prefsPage = 0; };
+  presets::onConfigure([&](QWidget * parent) { prefsPage = 2; prefsParent = parent; showPreferences(); prefsPage = 0; prefsParent = nullptr; });
 
   auto addBookmark = [&]{
     QStringList bm = bookmarkList();
@@ -2977,13 +3023,12 @@ int main(int argc, char ** argv)
     if (!bm.contains(p)) { bm << p; setBookmarkList(bm); }
     window.statusBar()->showMessage("Bookmarked " + p);
   };
-  // The session-independent part of the toolbar's Transfer Settings caption.
-  auto showXferCaption = [&] {
-    const bool def = transferSummary(engine::transferSettings()) == transferSummary(engine::TransferSettings());
-    tbXfer->setText(def ? "Transfer Settings: Default" : "Transfer Settings: Custom");
-    tbXfer->setToolTip("Transfer settings: " + transferSummary(engine::transferSettings()));
+  auto showXferCaption = [xferList] {
+    const QString name = presets::plainName(presets::current());
+    xferList->clear(); xferList->addItem(name);
+    xferList->setToolTip("Select transfer settings preset\n" + name + ":\n" + transferSummary(engine::transferSettings()));
   };
-  showXferCaption();
+  showXferCaption(); presets::onChanged(showXferCaption);
 
   // the saved sites with their folders as submenus
   std::function<void(QMenu *, const QString &)> fillSitesMenu = [&](QMenu * m, const QString & folder) {
@@ -3172,7 +3217,8 @@ int main(int argc, char ** argv)
 #endif
     });
     mOptions->addSeparator();
-    mOptions->addAction(appIcon("transfer"), "&Transfer Settings\xE2\x80\xA6", [&]{ editTransferSettings(&window); showXferCaption(); });
+    auto * mXfer = mOptions->addMenu(appIcon("transfer"), "&Transfer Settings");
+    QObject::connect(mXfer, &QMenu::aboutToShow, mXfer, [mXfer] { presets::fillToolbarMenu(mXfer); });
     actPrefs = mOptions->addAction(appIcon("settings"), "&Preferences\xE2\x80\xA6", showPreferences);
 
     sideMenu("&Remote", right);
@@ -3227,7 +3273,6 @@ int main(int argc, char ** argv)
   QObject::connect(tbSyncDirs, &QAction::triggered, doSync);
   QObject::connect(tbCompare, &QAction::triggered, doCompareDirs);
   QObject::connect(tbTerminal, &QAction::triggered, doOpenTerminal);
-  QObject::connect(tbXfer, &QAction::triggered, [&]{ editTransferSettings(&window); showXferCaption(); });
   QObject::connect(tbPrefs, &QAction::triggered, showPreferences);
   QObject::connect(tbQueue, &QAction::toggled, [&](bool v){ queueDock->setVisible(v); });
   QObject::connect(tbLog,   &QAction::toggled, [&](bool v){ logDock->setVisible(v); });
@@ -3363,6 +3408,11 @@ int main(int argc, char ** argv)
   window.statusBar()->showMessage("Ready");
   window.show();
   secrets::startup(&window);   // passwords saved as typed -> into the keychain (macOS)
+  if (!presetProblems.isEmpty())
+  {
+    for (const QString & p : presetProblems) log(p);
+    appMessage(&window, "Transfer settings", presetProblems.join("\n\n") + "\n\nCheck Preferences > Transfer before you transfer files.");
+  }
 
   // Dev affordances (scripted runs).
   auto optionsFromEnv = [&](engine::ConnectOptions & o) {
@@ -3492,12 +3542,31 @@ int main(int argc, char ** argv)
   };
   uiCmd["checkupdate"] = [&](const QStringList &) { updates::check(&window, true); };   // Help > Check for Updates
   uiCmd["prefs"] = [&](const QStringList &) { if (actPrefs) actPrefs->trigger(); };
-  uiCmd["xfersettings"] = [&](const QStringList &) { editTransferSettings(&window); };   // the dialog (render / accept)
+  // the dialog, on the default settings (render / accept)
+  uiCmd["xfersettings"] = [&](const QStringList &) { engine::TransferSettings x = presets::store().standard; if (showTransferSettingsDialog(&window, x)) setDefaultTransferSettings(x); };
+  // preset|<name> : chosen in the toolbar's list ("Default", names without '&')
+  uiCmd["preset"] = [&](const QStringList & a) {
+    presets::fillToolbarMenu(xferMenu);
+    if (auto * x = xferMenu->findChild<QAction *>("preset:" + a.value(0))) x->trigger();
+    else { fprintf(stdout, "[preset] no preset %s\n", a.value(0).toUtf8().constData()); fflush(stdout); }
+  };
+  // presets : the one in use, what the list offers ("*" = marked), the rules, how things are transferred now
+  uiCmd["presets"] = [&](const QStringList &) {
+    presets::fillToolbarMenu(xferMenu);
+    QStringList menu, rules;
+    for (QAction * x : xferMenu->actions()) if (!x->text().isEmpty()) menu << (x->isChecked() ? "*" : "") + QString(x->text()).remove('&').remove(QChar(0x2026));
+    for (const engine::TransferPreset & p : presets::store().list) if (p.hasRule) rules << presets::plainName(u8(p.name)) + "(" + u8(engine::transferRuleInfo(p.rule, "; ")) + ")";
+    fprintf(stdout, "[presets] current=<%s> shown=<%s> menu=%s rules=%s settings=<%s>\n", presets::plainName(presets::current()).toUtf8().constData(), xferList->currentText().toUtf8().constData(),
+            menu.join(" , ").toUtf8().constData(), rules.join(" , ").toUtf8().constData(), transferSummary(engine::transferSettings()).toUtf8().constData());
+    fflush(stdout);
+  };
+  uiCmd["presetshot"] = [&](const QStringList & a) { xferList->showPopup(); QApplication::processEvents(); xferMenu->grab().save(a.value(0)); xferMenu->close(); };
+  uiCmd["configurepresets"] = [&](const QStringList &) { presets::configure(&window); };
   uiCmd["printxfer"] = [&](const QStringList &) {
     fprintf(stdout, "[xfer] %s\n", transferSummary(engine::transferSettings()).toUtf8().constData()); fflush(stdout);
   };
   uiCmd["setxfer"] = [&](const QStringList & a) {   // setxfer|mode=text|speed=300|... (persisted, like the dialog)
-    engine::TransferSettings x = engine::transferSettings();
+    engine::TransferSettings x = presets::store().standard;
     for (const QString & kv : a) {
       const QString k = kv.section('=', 0, 0), v = kv.section('=', 1);
       if (k == "mode") x.mode = v == "text" ? 1 : v == "auto" ? 2 : 0;
@@ -3515,7 +3584,7 @@ int main(int argc, char ** argv)
     }
     QString err;
     if (!validateTransferSettings(x, &err)) { fprintf(stderr, "[uitest] invalid transfer settings: %s\n", err.toUtf8().constData()); return; }
-    applyTransferSettings(x);
+    setDefaultTransferSettings(x);
   };
   // xfer|right|left : transfer the source panel's selection to the other panel (no dialog)
   uiCmd["xfer"] = [&](const QStringList & a) {

@@ -14,6 +14,7 @@
 #include "Queue.h"
 #include <StrUtils.hpp>
 #include "CopyParam.h"
+#include "GUIConfiguration.h" // TCopyParamRule, TCopyParamList (see CMakeLists.txt)
 #include "Interface.h"
 #include "RemoteFiles.h"
 #include "Exceptions.h"
@@ -34,6 +35,7 @@
 #include <chrono>
 #include <cmath>
 #include <thread>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <unistd.h>
@@ -650,10 +652,15 @@ void UnixFileNames(TCopyParamType & cp)
   cp.InvalidCharsReplacement = NoReplacement;
 }
 
-void FillCopyParam(TCopyParamType & cp)
+engine::TransferSettings SettingsInUse(const engine::TransferSettings * own)
 {
-  engine::TransferSettings x;
-  { std::lock_guard<std::mutex> lk(g_xferMtx); x = g_xfer; }
+  if (own != nullptr) return *own;
+  std::lock_guard<std::mutex> lk(g_xferMtx);
+  return g_xfer;
+}
+
+void FillCopyParam(TCopyParamType & cp, const engine::TransferSettings & x)
+{
   cp.Default();
   UnixFileNames(cp);
   cp.TransferMode = (x.mode == 1) ? tmAscii : (x.mode == 2) ? tmAutomatic : tmBinary;
@@ -664,7 +671,15 @@ void FillCopyParam(TCopyParamType & cp)
   {
     try { cp.Rights.Octal = FromU8(x.rightsOctal); } catch (...) { cp.PreserveRights = false; }
   }
-  cp.FileNameCase = (x.fileNameCase == 1) ? ncUpperCase : (x.fileNameCase == 2) ? ncLowerCase : ncNoChange;
+  cp.AddXToDirectories = x.addXToDirs;
+  cp.PreserveTimeDirs = x.preserveTimeDirs;
+  cp.IgnorePermErrors = x.ignorePermErrors;
+  cp.PreserveReadOnly = x.preserveReadOnly;
+  cp.CalculateSize = x.calculateSize;
+  cp.RemoveBOM = x.removeBomEof;
+  cp.RemoveCtrlZ = x.removeBomEof;
+  cp.ExcludeEmptyDirectories = x.excludeEmptyDirs;
+  cp.FileNameCase = (x.fileNameCase == 1) ? ncUpperCase : (x.fileNameCase == 2) ? ncLowerCase : (x.fileNameCase == 3) ? ncLowerCaseShort : ncNoChange;
   cp.ResumeSupport = (x.resume == 0) ? rsOn : (x.resume == 2) ? rsOff : rsSmart;
   cp.ResumeThreshold = (x.resumeThresholdKB > 0 ? x.resumeThresholdKB : 0) * 1024;
   cp.CPSLimit = (x.speedLimitKB > 0) ? static_cast<unsigned long>(x.speedLimitKB) * 1024UL : 0;
@@ -674,6 +689,15 @@ void FillCopyParam(TCopyParamType & cp)
   }
   cp.NewerOnly = x.newerOnly;
   cp.ExcludeHiddenFiles = x.excludeHidden;
+}
+void FillCopyParam(TCopyParamType & cp) { FillCopyParam(cp, SettingsInUse(nullptr)); }
+
+TCopyParamRuleData RuleData(const engine::TransferRule & r)
+{
+  TCopyParamRuleData d;
+  d.HostName = FromU8(r.hostName); d.UserName = FromU8(r.userName);
+  d.RemoteDirectory = FromU8(r.remoteDir); d.LocalDirectory = FromU8(r.localDir);
+  return d;
 }
 
 // Is this prompt asked by the session's SSH tunnel (TTunnelUI prefixes its instructions)?
@@ -1118,6 +1142,69 @@ ConnectResult connectSftp(const std::string & host, int port,
 void setPromptCallback(const std::function<bool(const PromptRequest &, std::vector<std::string> &)> & cb) { g_promptCb = cb; }
 void setTransferSettings(const TransferSettings & settings) { std::lock_guard<std::mutex> lk(g_xferMtx); g_xfer = settings; }
 TransferSettings transferSettings() { std::lock_guard<std::mutex> lk(g_xferMtx); return g_xfer; }
+
+bool TransferSettings::operator==(const TransferSettings & o) const
+{
+  auto all = [](const TransferSettings & x) {
+    return std::tie(x.mode, x.textMask, x.preserveTime, x.setRights, x.rightsOctal, x.fileNameCase, x.resume, x.resumeThresholdKB,
+                    x.speedLimitKB, x.fileMask, x.newerOnly, x.excludeHidden, x.addXToDirs, x.preserveTimeDirs, x.ignorePermErrors,
+                    x.preserveReadOnly, x.calculateSize, x.removeBomEof, x.excludeEmptyDirs);
+  };
+  return all(*this) == all(o);
+}
+
+static_assert(tlMaskOnly == cpaIncludeMaskOnly && tlNoMode == cpaNoTransferMode && tlNoMask == cpaNoIncludeMask && tlNoTime == cpaNoPreserveTime &&
+              tlNoRights == cpaNoRights && tlNoReadOnly == cpaNoPreserveReadOnly && tlNoIgnorePermErrors == cpaNoIgnorePermErrors &&
+              tlNoNewerOnly == cpaNoNewerOnly && tlNoEof == cpaNoRemoveCtrlZ && tlNoBom == cpaNoRemoveBOM && tlNoTimeDirs == cpaNoPreserveTimeDirs &&
+              tlNoSize == cpaNoCalculateSize, "WinSCP's cpa* flags have changed");
+int transferLimits(TransferSide side)
+{
+  if (!engineFree()) return 0;             // a transfer on the session itself holds it for long
+  ENGINE_LOCK;
+  if (!remoteConnected()) return 0;
+  const TUsableCopyParamAttrs a = g_terminal->UsableCopyParamAttrs(0);
+  return side == TransferSide::Upload ? a.Upload : side == TransferSide::Download ? a.Download : a.General;
+}
+namespace {
+// for saying it: without what is the same for every transfer here (UnixFileNames)
+void FillShownCopyParam(TCopyParamType & cp, const TransferSettings & x)
+{ FillCopyParam(cp, x); cp.InvalidCharsReplacement = TCopyParamType().InvalidCharsReplacement; }
+}
+std::string transferInfo(const TransferSettings & settings, const std::string & separator, int limits)
+{ TCopyParamType cp; FillShownCopyParam(cp, settings); return ToU8(cp.GetInfoStr(FromU8(separator), limits)); }
+bool transferUsable(const TransferSettings & settings, int limits)
+{ TCopyParamType cp; FillShownCopyParam(cp, settings); return cp.AnyUsableCopyParam(limits); }
+
+// TGUIConfiguration::DefaultLocalized
+std::vector<TransferPreset> defaultTransferPresets()
+{
+  std::vector<TransferPreset> r(4);
+  r[0].name = "&Text"; r[0].settings.mode = 1;
+  r[1].name = "&Binary";
+  r[2].name = "&New and updated files only"; r[2].settings.newerOnly = true;
+  r[3].name = "Exclude &directories"; r[3].settings.fileMask = "| */";
+  return r;
+}
+bool validatePresetName(const std::string & name, std::string * error)
+{
+  try { TCopyParamList::ValidateName(FromU8(name)); return true; }
+  catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
+}
+int matchTransferRule(const std::vector<TransferPreset> & presets, const TransferRule & where)
+{
+  const TCopyParamRuleData here = RuleData(where);
+  for (size_t i = 0; i < presets.size(); i++)
+    if (presets[i].hasRule)
+    {
+      const TCopyParamRule rule(RuleData(presets[i].rule));
+      // (a mask that cannot be read is refused when it is typed and when it is loaded)
+      try { if (!rule.IsEmpty && rule.Matches(here)) return (int)i; } catch (...) {}
+    }
+  return -1;
+}
+std::string transferRuleInfo(const TransferRule & rule, const std::string & separator)
+{ return ToU8(TCopyParamRule(RuleData(rule)).GetInfoStr(FromU8(separator))); }
+
 std::string defaultTextMask()
 {
   TCopyParamType cp; cp.Default();
@@ -1530,7 +1617,7 @@ void FillPlainCopyParam(TCopyParamType & cp)
 }
 
 bool uploadToRemote(const std::string & localPathUtf8, const std::string & remoteDirUtf8,
-                    std::string * error, bool plain)
+                    std::string * error, bool plain, const TransferSettings * settings)
 {
   LogLine("uploadToRemote('" + localPathUtf8 + "' -> '" + remoteDirUtf8 + "') ...");
   ENGINE_LOCK;
@@ -1540,7 +1627,7 @@ bool uploadToRemote(const std::string & localPathUtf8, const std::string & remot
   {
     std::unique_ptr<TStrings> files(new TStringList());
     files->Add(FromU8(localPathUtf8));
-    TCopyParamType cp; if (plain) FillPlainCopyParam(cp); else FillCopyParam(cp);
+    TCopyParamType cp; if (plain) FillPlainCopyParam(cp); else FillCopyParam(cp, SettingsInUse(settings));
     UnicodeString target = UnixIncludeTrailingBackslash(FromU8(remoteDirUtf8));
     LogLine("  upload: CopyToRemote ...");
     bool res = g_terminal->CopyToRemote(files.get(), target, &cp, cpNoConfirmation, nullptr);
@@ -1554,7 +1641,7 @@ bool uploadToRemote(const std::string & localPathUtf8, const std::string & remot
 }
 
 bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & localDirUtf8,
-                        std::string * error, bool plain)
+                        std::string * error, bool plain, const TransferSettings * settings)
 {
   LogLine("downloadFromRemote('" + remotePathUtf8 + "' -> '" + localDirUtf8 + "') ...");
   ENGINE_LOCK;
@@ -1571,7 +1658,7 @@ bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & 
     // A directory's FullFileName ends in '/'; the transfer code derives the local name with
     // UnixExtractFileName(), which is then empty - the folder's contents landed directly in the target.
     files->AddObject(UnixExcludeTrailingBackslash(rf->FullFileName), rf);
-    TCopyParamType cp; if (plain) FillPlainCopyParam(cp); else FillCopyParam(cp);
+    TCopyParamType cp; if (plain) FillPlainCopyParam(cp); else FillCopyParam(cp, SettingsInUse(settings));
     UnicodeString target = IncludeTrailingBackslash(FromU8(localDirUtf8));
     g_lastTransferError.clear();
     LogLine("  download: CopyToLocal ...");
@@ -2301,6 +2388,7 @@ namespace {
 TSynchronizeChecklist * g_checklist = nullptr;
 int g_syncParams = 0;                       // what it was collected with: applying needs the same
 std::string g_syncLocal, g_syncRemote;
+TransferSettings g_syncSettings;            // and these
 
 SyncItem SyncItemOf(int index)
 {
@@ -2345,7 +2433,8 @@ SyncItem SyncItemOf(int index)
 } // namespace
 
 std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std::string & remoteDir, const SyncOptions & o,
-                                         const std::function<bool(const std::string & dir)> & progress, std::string * error)
+                                         const std::function<bool(const std::string & dir)> & progress, std::string * error,
+                                         const TransferSettings * settings)
 {
   ENGINE_LOCK;
   std::vector<SyncItem> out;
@@ -2373,7 +2462,11 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
     if (o.byChecksum && !both && !times) params |= TTerminal::spByChecksum;
     if (o.caseSensitive) params |= TTerminal::spCaseSensitive;
     g_lastTransferError.clear();
-    TCopyParamType cp; FillCopyParam(cp);
+    g_syncSettings = SettingsInUse(settings);
+    // TFullSynchronizeDialog::GetCopyParams: comparing by time makes no sense for files that do not keep it
+    if (!(params & TTerminal::spNotByTime)) g_syncSettings.preserveTime = true;
+    g_syncSettings.newerOnly = false;
+    TCopyParamType cp; FillCopyParam(cp, g_syncSettings);
     g_syncParams = params; g_syncLocal = localDir; g_syncRemote = remoteDir;
     TSynchronizeDirectory step;
     if (progress)
@@ -2391,14 +2484,14 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
 }
 
 std::vector<SyncItem> synchronizeCollect(const std::string & localDir, const std::string & remoteDir,
-                                         int mode, bool del, std::string * error, bool subdirs)
+                                         int mode, bool del, std::string * error, bool subdirs, const TransferSettings * settings)
 {
   SyncOptions o; o.direction = (mode == 1) ? 1 : (mode == 2) ? 2 : 0; o.del = del; o.subdirs = subdirs;
   std::vector<SyncItem> out;
   // The checklist also carries what the engine noticed but will NOT do with these options (e.g. files that
   // exist only on the target when "delete" is off): unchecked items. SynchronizeApply skips them, so they are
   // not changes to show.
-  for (const SyncItem & i : synchronizeCompare(localDir, remoteDir, o, nullptr, error)) if (i.checked) out.push_back(i);
+  for (const SyncItem & i : synchronizeCompare(localDir, remoteDir, o, nullptr, error, settings)) if (i.checked) out.push_back(i);
   return out;
 }
 
@@ -2424,7 +2517,7 @@ bool synchronizeApply(std::string * error, SyncStatistics * statistics)
   };
   try
   {
-    TCopyParamType cp; FillCopyParam(cp);
+    TCopyParamType cp; FillCopyParam(cp, g_syncSettings);
     g_lastTransferError.clear();
     g_terminal->SynchronizeApply(g_checklist, &cp, g_syncParams, nullptr, nullptr, nullptr, nullptr, &st);
     report();
@@ -2833,7 +2926,8 @@ bool CloseQueues(int timeoutMs)
 
 bool queueSupported() { ENGINE_LOCK; return remoteConnected() && g_lastParams.valid && !g_lastParams.interactive; }
 
-std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, bool move, std::string * error)
+std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, bool move, std::string * error,
+                          const TransferSettings * settings)
 {
   ENGINE_LOCK;
   std::vector<int> ids;
@@ -2855,7 +2949,7 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
       q = fresh.get();
       g_queues.push_back(std::move(fresh));
     }
-    TCopyParamType cp; FillCopyParam(cp);
+    TCopyParamType cp; FillCopyParam(cp, SettingsInUse(settings));      // (the items keep a copy of it)
     const int params = cpNoConfirmation | FLAGMASK(move, cpDelete);
     std::unordered_map<std::string, TRemoteFile *> listing;
     if (!upload && g_terminal->Files != nullptr)
