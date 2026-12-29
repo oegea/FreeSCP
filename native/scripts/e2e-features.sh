@@ -4195,7 +4195,7 @@ if want encrypt; then
   gui $ES WINSCP_DIALOG_SHOTS=$L/gen WINSCP_DIALOG_ACCEPT=copy FREESCP_ASK="No" WINSCP_UITEST="nav|left|$L/ov;nav|right|$ER/g;select|left|ed.txt;copy|left;waitidle;queueprint"; esettle
   chk "a file that exists: asked, and \"No\" keeps it" "ghas '^\[ask\]' && [ \"\$(EX cat $EK \"\$(raw g/ed.txt)\")\" = \"\$(printf 'line\nmore')\" ]"
   gui $ES WINSCP_DIALOG_SHOTS=$L/gen WINSCP_DIALOG_ACCEPT=copy FREESCP_ASK="Append" WINSCP_UITEST="nav|left|$L/ov;nav|right|$ER/g;select|left|ed.txt;copy|left;waitidle;queueprint"; esettle
-  EC="$(EX cat $EK "$(raw g/ed.txt)" 2>/dev/null)"; chk "Append is not possible with an encrypted file: it is whole, the former or the new one [$(echo "$EC" | tr '\n' '/')]" "[ \"\$EC\" = \"\$(printf 'line\nmore')\" ] || [ \"\$EC\" = \"\$(cat $L/ov/ed.txt)\" ]"
+  chk "Append is not offered for an encrypted file (it cannot be done), and the file stays as it was" "ghas '^\\[ask\\].*Yes|.*No to All|New name|Cancel\\] -> Append' && [ \"\$(EX cat $EK \"\$(raw g/ed.txt)\")\" = \"\$(printf 'line\nmore')\" ]"
   gui $ES WINSCP_DIALOG_SHOTS=$L/gen WINSCP_DIALOG_ACCEPT=copy FREESCP_ASK="New name=other ñ.txt" WINSCP_UITEST="nav|left|$L/ov;nav|right|$ER/g;select|left|plain.txt;copy|left;waitidle;queueprint"
   chk "New name: a new, encrypted file; the readable one stays" "same $L/ov/plain.txt 'g/other ñ.txt' && [ \"\$(cat $EH/g/plain.txt)\" = readable ]"
   printf 'line\nmore' > "$L/ed.txt"; for f in "g/other ñ.txt" g/ed.txt; do f="$(raw "$f")"; rm -f "$f"; done; EX put $EK "$L/ed.txt" "$EH/g" ed.txt > /dev/null; esettle
