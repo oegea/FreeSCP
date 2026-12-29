@@ -2920,7 +2920,9 @@ if want presets; then
       # (only the newer file of the same name is in the way of "newer"; the others would be overwritten)
       [ $c = newer ] || rm -f "$T/old.txt" "$T/d/old.txt"
       chmod -R 777 "$h/mv"
-      [ $dir = up ] || sleep 2               # what is made on this side of the mount is seen by the server a moment later
+      # What is made or deleted on this side of the mount is seen by the server a moment later (Docker on macOS): a target file
+      # deleted just now is still "there" for it, and cannot be replaced ("Error deleting file").
+      [ "$(uname)" != Darwin ] || sleep 2
       case $c in newer) set='newer=1';; hidden) set='hidden=exclude';; empty) set='emptydirs=exclude';; esac
       gui WINSCP_AUTOCONNECT=$ac "WINSCP_PROMPT_ANSWERS=pw-secret|246810" WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="setxfer|$set;nav|left|$LS;nav|right|$r/mv;selectall|$from;move|$from;waitidle;queueprint;refresh|$from;print|$from;setxfer|defaults=1"
       case $c in newer) one=old.txt;; hidden) one=.hid;; empty) one=emp;; esac
