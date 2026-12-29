@@ -575,10 +575,10 @@ int main(int argc, char ** argv)
     const qint64 size = first->data(QSizeRole).toLongLong();
     // WinSCP's words
     const QString text = st == "queued" ? "Waiting\xE2\x80\xA6" : st == "connecting" ? "Connecting\xE2\x80\xA6" : st == "suspended" ? "Suspended" : st == "done" ? "Completed"
-                       : st.startsWith("failed") ? "Error" + st.mid(6) : st == "cancelled" ? "Cancelled" : QString("%1%").arg(pct);
+                       : st.startsWith("failed") ? "Error" + st.mid(6) : st == "cancelled" ? "Cancelled" : st.startsWith("skipped") ? "Skipped" + st.mid(7) : QString("%1%").arg(pct);
     auto put = [&](int c, const QString & t) { if (QStandardItem * it = queueModel->item(row, c); it->text() != t) it->setText(t); };
-    put(6, text); queueModel->item(row, 6)->setToolTip(st.startsWith("failed") ? text : QString());
-    if (st == "done" || st.startsWith("failed") || st == "cancelled") { put(4, QString()); put(5, QString()); }
+    put(6, text); queueModel->item(row, 6)->setToolTip(st.startsWith("failed") || st.startsWith("skipped") ? text : QString());
+    if (st == "done" || st.startsWith("failed") || st == "cancelled" || st.startsWith("skipped")) { put(4, QString()); put(5, QString()); }
     if (size > 0) put(3, u8(engine::formatPanelSize(st == "done" ? size : size * pct / 100)));
     // (no value for "the normal color": an empty brush is black, unreadable in dark mode)
     const QVariant dim = st == "done" ? QVariant(QBrush(QApplication::palette().color(QPalette::Disabled, QPalette::Text))) : QVariant();
@@ -588,7 +588,7 @@ int main(int argc, char ** argv)
   auto queueCaption = [&] {                   // "Queue (2)": what is not finished
     int n = 0;
     for (int r = 0; r < queueModel->rowCount(); ++r)
-      if (const QString st = queueModel->item(r, 0)->data(QStatusRole).toString(); st != "done" && st != "cancelled" && !st.startsWith("failed")) ++n;
+      if (const QString st = queueModel->item(r, 0)->data(QStatusRole).toString(); st != "done" && st != "cancelled" && !st.startsWith("failed") && !st.startsWith("skipped")) ++n;
     const QString t = n > 0 ? QString("Queue (%1)").arg(n) : QString("Queue");
     if (queueDock->windowTitle() != t) queueDock->setWindowTitle(t);
   };
@@ -678,7 +678,7 @@ int main(int argc, char ** argv)
   QObject::connect(btnClear, &QToolButton::clicked, [&]{
     for (int r = queueModel->rowCount() - 1; r >= 0; --r) {
       const QString st = queueModel->item(r, 0)->data(QStatusRole).toString();
-      if (st != "done" && !st.startsWith("failed") && !st.startsWith("cancelled")) continue;
+      if (st != "done" && !st.startsWith("failed") && !st.startsWith("cancelled") && !st.startsWith("skipped")) continue;
       const int id = queueModel->item(r, 0)->data(Qt::UserRole).toInt();
       if (id > 0) engine::queueRemove(id);
       queueState.remove(id); queueRows.remove(id); queueModel->removeRow(r);
@@ -864,7 +864,7 @@ int main(int argc, char ** argv)
   {
     FilePanel * from = nullptr, * to = nullptr;      // `from` is null for files dropped from outside
     QString fromDir, toDir;
-    int session = 0, total = 0, ok = 0, ended = 0;
+    int session = 0, total = 0, ok = 0, ended = 0, skipped = 0;
     bool upload = false, move = false, changed = false;
     qint64 refreshed = 0;
     QString error;
@@ -907,7 +907,10 @@ int main(int argc, char ** argv)
     window.statusBar()->showMessage(QString("%1 item(s) added to the transfer queue").arg(ids.size()));
     return true;
   };
-  auto pollQueue = [&] {
+  // what the transfer settings left out: no error, but it was not transferred (or not moved) and stays selected
+  auto leftOutText = [](bool folder) { return QString("skipped: ") + (folder ? "all or some of it is left out by the transfer settings" : "left out by the transfer settings"); };
+  auto leftOutNote = [](int n) { return n > 0 ? QString(", %1 left out by the transfer settings").arg(n) : QString(); };
+  auto pollQueue = [&, leftOutText, leftOutNote] {
     typedef engine::QueueItem Q;
     if (batches.isEmpty() && !engine::queueBusy()) return;
     const std::vector<Q> items = engine::queueItems();
@@ -920,15 +923,15 @@ int main(int argc, char ** argv)
       const Q was = queueState.value(q.id);
       queueState.insert(q.id, q);
       if (known && was.state == q.state && was.percent == q.percent && was.cps == q.cps && was.secondsLeft == q.secondsLeft && was.error == q.error) continue;
-      static const char * const names[] = { "queued", "connecting", "active", "suspended", "done", "failed", "cancelled" };
-      queueStatus(q.id, (q.state == Q::Failed && !q.error.empty()) ? "failed: " + u8(q.error).section('\n', 0, 0) : QString(names[q.state]));
+      static const char * const names[] = { "queued", "connecting", "active", "suspended", "done", "failed", "cancelled", "skipped" };
+      queueStatus(q.id, (q.state == Q::Failed && !q.error.empty()) ? "failed: " + u8(q.error).section('\n', 0, 0) : q.state == Q::Skipped ? leftOutText(q.folder) : QString(names[q.state]));
       queuePercent(q.id, q.percent); queueCell(q.id, 5, fmtSpeed(q.cps)); queueCell(q.id, 4, fmtEta(q.secondsLeft));
       if (q.state < Q::Done || (known && was.state >= Q::Done)) continue;
       const std::shared_ptr<TransferBatch> b = batchOf.take(q.id);       // it has just ended
       if (!b) continue;
       ++b->ended;
       b->changed = true;        // also a failed or cancelled one: part of a directory may have been transferred
-      if (q.state != Q::Done) { if (q.state == Q::Failed) b->error = u8(q.error); continue; }
+      if (q.state != Q::Done) { if (q.state == Q::Failed) b->error = u8(q.error); if (q.state == Q::Skipped) ++b->skipped; continue; }
       ++b->ok;
       // done: no longer selected; what failed or was cancelled stays selected
       if (b->from != nullptr && (b->upload || engine::shownSessionId() == b->session) && b->from->isRemote() != b->upload)
@@ -967,11 +970,11 @@ int main(int argc, char ** argv)
       }
       if (!over) continue;
       batches.removeAll(b);
-      window.statusBar()->showMessage(QString("Transferred %1/%2 item(s)").arg(b->ok).arg(b->total));
-      log(QString("Transferred %1/%2 item(s) to %3").arg(b->ok).arg(b->total).arg(b->toDir));
+      window.statusBar()->showMessage(QString("Transferred %1/%2 item(s)").arg(b->ok).arg(b->total) + leftOutNote(b->skipped));
+      log(QString("Transferred %1/%2 item(s) to %3").arg(b->ok).arg(b->total).arg(b->toDir) + leftOutNote(b->skipped));
       if (!b->error.isEmpty())
         QTimer::singleShot(0, &window, [&, b] { appMessage(&window, "Transfer",
-          QString("%1 of %2 item(s) failed. See the Transfer queue for the error.").arg(b->total - b->ok).arg(b->total)); });
+          QString("%1 of %2 item(s) failed. See the Transfer queue for the error.").arg(b->total - b->ok - b->skipped).arg(b->total)); });
     }
   };
   auto * queueTimer = new QTimer(&window);
@@ -1025,10 +1028,10 @@ int main(int argc, char ** argv)
     };
 
     auto nextIdx = std::make_shared<std::atomic<size_t>>(0);
-    auto okCount = std::make_shared<std::atomic<int>>(0);
+    auto okCount = std::make_shared<std::atomic<int>>(0), leftCount = std::make_shared<std::atomic<int>>(0);
 
     // On a worker thread, then the completion is marshaled to the UI thread.
-    std::thread([&, rows, names, srcDir, dstDir, srcRemote, dstRemote, isMove, from, to, xfer, cancel, nextIdx, okCount, markActive, markDone, progressFor]{
+    std::thread([&, rows, names, srcDir, dstDir, srcRemote, dstRemote, isMove, from, to, xfer, cancel, nextIdx, okCount, leftCount, leftOutText, leftOutNote, markActive, markDone, progressFor]{
       {
         auto curRow = std::make_shared<std::atomic<int>>(-1);
         engine::setProgressSink([&, curRow](const engine::TransferProgress & tp){ return progressFor(curRow->load(), tp); });
@@ -1040,12 +1043,13 @@ int main(int argc, char ** argv)
           if (cancel->load()) { markDone(rowVal, "cancelled", false); continue; }
           curRow->store(rowVal); markActive(rowVal);
           std::string src = engine::joinPath(srcDir, names[i]);
-          std::string err; bool r;
+          std::string err; bool r; engine::LeftOut left;
           if (!srcRemote && !dstRemote) r = engine::copyFile(src, engine::joinPath(dstDir, names[i]));
-          else r = srcRemote ? engine::downloadFromRemote(src, dstDir, &err, false, &xfer, isMove) : engine::uploadToRemote(src, dstDir, &err, false, &xfer, isMove);
+          else r = srcRemote ? engine::downloadFromRemote(src, dstDir, &err, false, &xfer, isMove, &left) : engine::uploadToRemote(src, dstDir, &err, false, &xfer, isMove, &left);
           // (the engine deletes what it has moved: a file the settings leave out counts as done, and must stay)
           if (r && isMove && !srcRemote && !dstRemote) r = engine::localDelete(srcDir, names[i], &err);
           bool cancelled = cancel->load();
+          if (r && !cancelled && left.any) { markDone(rowVal, leftOutText(left.folder), false); leftCount->fetch_add(1); continue; }
           if (r && !cancelled)      // done: no longer selected; what failed or was cancelled stays selected
             QMetaObject::invokeMethod(&window, [from, srcDir, name = names[i]]{ from->operationDone(u8(srcDir), u8(name)); }, Qt::QueuedConnection);
           markDone(rowVal, cancelled ? "cancelled" : (r ? "done" : ("failed" + (err.empty() ? QString() : (": " + u8(err))))), r && !cancelled);
@@ -1053,16 +1057,16 @@ int main(int argc, char ** argv)
         }
       }
 
-      int ok = okCount->load(), total = (int)names.size();
-      QMetaObject::invokeMethod(&window, [&, ok, total, isMove, from, to]{ afterEngine(&window, [&, ok, total, isMove, from, to]{
+      int ok = okCount->load(), left = leftCount->load(), total = (int)names.size();
+      QMetaObject::invokeMethod(&window, [&, ok, left, leftOutNote, total, isMove, from, to]{ afterEngine(&window, [&, ok, left, leftOutNote, total, isMove, from, to]{
         engine::setProgressSink(nullptr);
         gTransferRunning = false;
         btnCancel->setEnabled(false);
         to->refresh(); if (isMove) from->refresh();
-        window.statusBar()->showMessage(QString("Transferred %1/%2 item(s)").arg(ok).arg(total));
-        if (ok < total && engine::sessionLost()) offerReconnect(QString());     // the reason they failed
-        else if (ok < total) appMessage(&window, "Transfer",
-          QString("%1 of %2 item(s) failed. See the Transfer queue for the error.").arg(total - ok).arg(total));
+        window.statusBar()->showMessage(QString("Transferred %1/%2 item(s)").arg(ok).arg(total) + leftOutNote(left));
+        if (ok + left < total && engine::sessionLost()) offerReconnect(QString());     // the reason they failed
+        else if (ok + left < total) appMessage(&window, "Transfer",
+          QString("%1 of %2 item(s) failed. See the Transfer queue for the error.").arg(total - ok - left).arg(total));
       }); }, Qt::QueuedConnection);
     }).detach();
   };
@@ -1116,25 +1120,26 @@ int main(int argc, char ** argv)
       QMetaObject::invokeMethod(&window, [&, rowVal, pct, cps, eta]{ queuePercent(rowVal, pct); queueCell(rowVal, 5, fmtSpeed(cps)); queueCell(rowVal, 4, fmtEta(eta)); }, Qt::QueuedConnection);
       return cancel->load();
     });
-    std::thread([&, rows, srcs, nm, destDir, toRemote, dest, xfer, cancel, curRow]{
-      int ok = 0;
+    std::thread([&, rows, srcs, nm, destDir, toRemote, dest, xfer, cancel, curRow, leftOutText, leftOutNote]{
+      int ok = 0, leftOut = 0;
       for (size_t i = 0; i < srcs.size(); ++i) {
         if (cancel->load()) { QMetaObject::invokeMethod(&window, [&, r = rows[i]]{ queueStatus(r, "cancelled"); }, Qt::QueuedConnection); continue; }
         int rowVal = rows[i]; curRow->store(rowVal);
         QMetaObject::invokeMethod(&window, [&, rowVal]{ queueStatus(rowVal, "active"); }, Qt::QueuedConnection);
-        std::string err; bool r = toRemote ? engine::uploadToRemote(srcs[i], destDir, &err, false, &xfer)
+        engine::LeftOut left;
+        std::string err; bool r = toRemote ? engine::uploadToRemote(srcs[i], destDir, &err, false, &xfer, false, &left)
                                             : engine::copyFile(srcs[i], engine::joinPath(destDir, nm[i]));
-        QString status = r ? "done" : ("failed" + (err.empty() ? QString() : (": " + u8(err))));
-        QMetaObject::invokeMethod(&window, [&, rowVal, status, r]{ queueStatus(rowVal, status); if (r) queuePercent(rowVal, 100); }, Qt::QueuedConnection);
-        if (r) ++ok;
+        QString status = r && left.any ? leftOutText(left.folder) : r ? "done" : ("failed" + (err.empty() ? QString() : (": " + u8(err))));
+        QMetaObject::invokeMethod(&window, [&, rowVal, status, r]{ queueStatus(rowVal, status); if (status == "done") queuePercent(rowVal, 100); }, Qt::QueuedConnection);
+        if (r && left.any) ++leftOut; else if (r) ++ok;
       }
       int total = (int)srcs.size();
-      QMetaObject::invokeMethod(&window, [&, ok, total, dest]{ afterEngine(&window, [&, ok, total, dest]{
+      QMetaObject::invokeMethod(&window, [&, ok, leftOut, leftOutNote, total, dest]{ afterEngine(&window, [&, ok, leftOut, leftOutNote, total, dest]{
         engine::setProgressSink(nullptr); gTransferRunning = false; btnCancel->setEnabled(false);
-        dest->refresh(); window.statusBar()->showMessage(QString("Imported %1/%2 item(s)").arg(ok).arg(total));
-        if (ok < total && engine::sessionLost()) offerReconnect(QString());
-        else if (ok < total) appMessage(&window, "Import",
-          QString("%1 of %2 item(s) failed. See the Transfer queue for the error.").arg(total - ok).arg(total));
+        dest->refresh(); window.statusBar()->showMessage(QString("Imported %1/%2 item(s)").arg(ok).arg(total) + leftOutNote(leftOut));
+        if (ok + leftOut < total && engine::sessionLost()) offerReconnect(QString());
+        else if (ok + leftOut < total) appMessage(&window, "Import",
+          QString("%1 of %2 item(s) failed. See the Transfer queue for the error.").arg(total - ok - leftOut).arg(total));
       }); }, Qt::QueuedConnection);
     }).detach();
   };
@@ -1726,7 +1731,7 @@ int main(int argc, char ** argv)
     const int limits = !remote ? 0 : engine::transferLimits(to->isRemote() ? engine::TransferSide::Upload : engine::TransferSide::Download);
     auto * choice = remote ? new TransferChoice(&d, true, [limits] { return limits; }) : nullptr;
     auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    if (choice != nullptr) { lay->addWidget(choice->box()); bb->addButton(choice->button(), QDialogButtonBox::ResetRole); }
+    if (choice != nullptr) { lay->addWidget(choice->box()); for (QPushButton * b : choice->buttons()) bb->addButton(b, QDialogButtonBox::ResetRole); }
     lay->addWidget(bb);
     auto * never = new QCheckBox("Do not &show this dialog box again"); never->setToolTip("Preferences > Environment > Confirmations shows it again");
     lay->addWidget(never);
@@ -3581,6 +3586,7 @@ int main(int argc, char ** argv)
       else if (k == "mask") x.fileMask = s8(QString(v).replace('^', '|'));
       else if (k == "newer") x.newerOnly = v != "0";
       else if (k == "hidden") x.excludeHidden = v == "exclude";
+      else if (k == "emptydirs") x.excludeEmptyDirs = v == "exclude";
       else if (k == "defaults") x = engine::TransferSettings();
     }
     QString err;

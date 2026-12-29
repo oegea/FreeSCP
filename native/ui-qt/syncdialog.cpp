@@ -97,7 +97,7 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
 
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
   bb->button(QDialogButtonBox::Ok)->setObjectName("dialogOk");
-  bb->addButton(transfer->button(), QDialogButtonBox::ResetRole);
+  for (QPushButton * b : transfer->buttons()) bb->addButton(b, QDialogButtonBox::ResetRole);
   lay->addWidget(bb);
 
   // TFullSynchronizeDialog::UpdateControls

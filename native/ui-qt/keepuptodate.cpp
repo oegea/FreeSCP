@@ -105,7 +105,8 @@ public:
     FStart = new QPushButton("&Start"); FStart->setDefault(true);
     FStop = new QPushButton("S&top"); FStop->setEnabled(false);
     FClose = new QPushButton("&Close");
-    btns->addWidget(FTransfer->button()); btns->addStretch(1); btns->addWidget(FStart); btns->addWidget(FStop); btns->addWidget(FClose);
+    for (QPushButton * b : FTransfer->buttons()) btns->addWidget(b);
+    btns->addStretch(1); btns->addWidget(FStart); btns->addWidget(FStop); btns->addWidget(FClose);
     lay->addLayout(btns);
 
     FTimer = new QTimer(this);
@@ -139,7 +140,7 @@ public:
     s.setValue("keepuptodate/delete", FDelete->isChecked()); s.setValue("keepuptodate/subdirs", FSubdirs->isChecked());
     s.setValue("keepuptodate/initial", FInitial->isChecked());
     FWatching = true; FStopping = false;
-    for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FSubdirs, FInitial, FStart, FTransfer->box(), FTransfer->button() }) w->setEnabled(false);
+    for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FSubdirs, FInitial, FStart, FTransfer->box(), FTransfer->buttons()[0], FTransfer->buttons()[1] }) w->setEnabled(false);
     FStop->setEnabled(true);
     int n = 0;
     FSnapshot = takeSnapshot(FRoot, FSubdirs->isChecked(), &n);
@@ -155,7 +156,7 @@ public:
     FTimer->stop();
     if (FBusy) { FStopping = true; FStatus->setText("Stopping after the current synchronization\xE2\x80\xA6"); FStop->setEnabled(false); return; }
     FWatching = false; FStopping = false;
-    for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FSubdirs, FInitial, FStart, FTransfer->box(), FTransfer->button() }) w->setEnabled(true);
+    for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FSubdirs, FInitial, FStart, FTransfer->box(), FTransfer->buttons()[0], FTransfer->buttons()[1] }) w->setEnabled(true);
     FStop->setEnabled(false);
     line("Stopped.");
     setStatus();

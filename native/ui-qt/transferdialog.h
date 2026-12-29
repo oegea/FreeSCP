@@ -10,7 +10,8 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
-#include <QToolButton>
+#include <QList>
+#include <QPushButton>
 #include <functional>
 #include <memory>
 #include "enginebridge.h"
@@ -78,7 +79,8 @@ class TransferChoice : public QObject
 public:
   TransferChoice(QDialog * dialog, bool canSetDefault, const std::function<int()> & limits);
   QGroupBox * box() const { return FBox; }
-  QToolButton * button() const { return FButton; }
+  // "Transfer settings...", and the small one next to it with the list (macOS has no such button in one piece)
+  QList<QPushButton *> buttons() const { return { FButton, FList }; }
   const engine::TransferSettings & settings() const { return FSettings; }
   void refresh();                    // the limits have changed
   void accepted();                   // the dialog was confirmed: keeps them as the default if that was wanted
@@ -87,7 +89,7 @@ private:
   void custom();
   QDialog * FDialog; bool FCanSetDefault, FSetDefault = false; std::function<int()> FLimits;
   engine::TransferSettings FSettings; QString FPreset;
-  QGroupBox * FBox; QLabel * FText; QToolButton * FButton; QMenu * FMenu;
+  QGroupBox * FBox; QLabel * FText; QPushButton * FButton, * FList; QMenu * FMenu;
 };
 
 #endif

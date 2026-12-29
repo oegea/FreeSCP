@@ -22,6 +22,9 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 ### Fixed
 - **Moving files with a file mask (or "New and updated files only") in a session with one-time codes deleted also the files that had been
   left out**, without transferring them.
+- What the transfer settings leave out of a transfer or a move is shown in the queue as *Skipped* and stays selected; it was shown as
+  completed.
+- SCP: "Exclude hidden files" had no effect on downloads.
 
 ## 0.8.1 - 2026-12-29
 

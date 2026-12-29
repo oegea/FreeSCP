@@ -691,6 +691,17 @@ void FillCopyParam(TCopyParamType & cp, const engine::TransferSettings & x)
   cp.ExcludeHiddenFiles = x.excludeHidden;
 }
 void FillCopyParam(TCopyParamType & cp) { FillCopyParam(cp, SettingsInUse(nullptr)); }
+// For downloads. SCP: the engine looks for the dot of a hidden file at the start of its whole path (TSCPFileSystem::SCPSink),
+// so that "Exclude hidden files" left nothing out: as a file mask it does.
+void FillDownloadCopyParam(TCopyParamType & cp, const engine::TransferSettings & x, TTerminal * term)
+{
+  FillCopyParam(cp, x);
+  if (!x.excludeHidden || term->SessionData->FSProtocol != fsSCPonly) return;
+  const std::string mask = x.fileMask, hidden = ".*; .*/";
+  const size_t bar = mask.find('|');
+  const bool more = bar != std::string::npos && mask.find_first_not_of(" ;", bar + 1) != std::string::npos;
+  cp.IncludeFileMask.Masks = FromU8(bar == std::string::npos ? mask + " | " + hidden : more ? mask + "; " + hidden : mask.substr(0, bar) + "| " + hidden);
+}
 
 TCopyParamRuleData RuleData(const engine::TransferRule & r)
 {
@@ -1163,7 +1174,9 @@ int transferLimits(TransferSide side)
   ENGINE_LOCK;
   if (!remoteConnected()) return 0;
   const TUsableCopyParamAttrs a = g_terminal->UsableCopyParamAttrs(0);
-  return side == TransferSide::Upload ? a.Upload : side == TransferSide::Download ? a.Download : a.General;
+  // (TCustomScpExplorerForm::CopyParamDialog)
+  const int noNewer = g_terminal->IsCapable[fcNewerOnlyUpload] ? 0 : cpaNoNewerOnly;
+  return side == TransferSide::Upload ? a.Upload | noNewer : side == TransferSide::Download ? a.Download : a.General;
 }
 namespace {
 // for saying it: without what is the same for every transfer here (UnixFileNames)
@@ -1608,6 +1621,42 @@ bool shutdown(int timeoutMs)
 }
 
 namespace {
+// Notes what the engine reports as not transferred without calling it an error: TTerminal leaves it out and says
+// Success = false, for which WinSCP keeps the file selected.
+struct WatchSkipped
+{
+  TTerminal * term; TFileOperationFinished was;
+  WatchSkipped(TTerminal * t, std::atomic<bool> * skipped) : term(t), was(t->OnFinished)
+  {
+    t->OnFinished = [skipped, before = was](TFileOperation Operation, TOperationSide Side, bool Temp, const UnicodeString & FileName,
+                                            bool Success, bool NotCancelled, TOnceDoneOperation & Once)
+    {
+      if ((Operation == foCopy || Operation == foMove) && !Success) *skipped = true;
+      if (before) before(Operation, Side, Temp, FileName, Success, NotCancelled, Once);
+    };
+  }
+  ~WatchSkipped() { term->OnFinished = was; }
+};
+bool StillThere(const std::string & path) { std::error_code ec; return std::filesystem::symlink_status(path, ec).type() != std::filesystem::file_type::not_found; }
+bool IsLocalFolder(const std::string & path) { std::error_code ec; return std::filesystem::is_directory(path, ec); }
+
+// A queue item that says so, too
+template<class T> struct WatchedItem : T
+{
+  using T::T;
+  std::shared_ptr<std::atomic<bool>> skipped = std::make_shared<std::atomic<bool>>(false);
+  std::string movedFrom;                 // a move of this local file or directory
+protected:
+  void __fastcall DoTransferExecute(TTerminal * Terminal, TParallelOperation *) override
+  {
+    WatchSkipped watch(Terminal, skipped.get());
+    // Not as a parallel operation (which is one item over several connections; ours never are): for a copy the engine
+    // then drops what is left out from its list without a word, and the item looked as if it had been transferred.
+    T::DoTransferExecute(Terminal, nullptr);
+    if (!movedFrom.empty() && StillThere(movedFrom)) *skipped = true;
+  }
+};
+
 void FillPlainCopyParam(TCopyParamType & cp)
 {
   cp.Default();
@@ -1617,7 +1666,7 @@ void FillPlainCopyParam(TCopyParamType & cp)
 }
 
 bool uploadToRemote(const std::string & localPathUtf8, const std::string & remoteDirUtf8,
-                    std::string * error, bool plain, const TransferSettings * settings, bool move)
+                    std::string * error, bool plain, const TransferSettings * settings, bool move, LeftOut * left)
 {
   LogLine("uploadToRemote('" + localPathUtf8 + "' -> '" + remoteDirUtf8 + "') ...");
   ENGINE_LOCK;
@@ -1630,7 +1679,10 @@ bool uploadToRemote(const std::string & localPathUtf8, const std::string & remot
     TCopyParamType cp; if (plain) FillPlainCopyParam(cp); else FillCopyParam(cp, SettingsInUse(settings));
     UnicodeString target = UnixIncludeTrailingBackslash(FromU8(remoteDirUtf8));
     LogLine("  upload: CopyToRemote ...");
-    bool res = g_terminal->CopyToRemote(files.get(), target, &cp, cpNoConfirmation | FLAGMASK(move, cpDelete), nullptr);
+    std::atomic<bool> skipped{ false };
+    bool res;
+    { WatchSkipped watch(g_terminal.get(), &skipped); res = g_terminal->CopyToRemote(files.get(), target, &cp, cpNoConfirmation | FLAGMASK(move, cpDelete), nullptr); }
+    if (left != nullptr) { left->folder = IsLocalFolder(localPathUtf8); left->any = skipped || (move && StillThere(localPathUtf8)); }
     LogLine("  upload: CopyToRemote returned res=" + std::string(res ? "1" : "0"));
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; LogLine("  upload: failed: " + g_lastTransferError); return false; }  // skipped-on-error
     LogLine("  upload: OK");
@@ -1641,7 +1693,7 @@ bool uploadToRemote(const std::string & localPathUtf8, const std::string & remot
 }
 
 bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & localDirUtf8,
-                        std::string * error, bool plain, const TransferSettings * settings, bool move)
+                        std::string * error, bool plain, const TransferSettings * settings, bool move, LeftOut * left)
 {
   LogLine("downloadFromRemote('" + remotePathUtf8 + "' -> '" + localDirUtf8 + "') ...");
   ENGINE_LOCK;
@@ -1658,11 +1710,15 @@ bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & 
     // A directory's FullFileName ends in '/'; the transfer code derives the local name with
     // UnixExtractFileName(), which is then empty - the folder's contents landed directly in the target.
     files->AddObject(UnixExcludeTrailingBackslash(rf->FullFileName), rf);
-    TCopyParamType cp; if (plain) FillPlainCopyParam(cp); else FillCopyParam(cp, SettingsInUse(settings));
+    TCopyParamType cp; if (plain) FillPlainCopyParam(cp); else FillDownloadCopyParam(cp, SettingsInUse(settings), g_terminal.get());
     UnicodeString target = IncludeTrailingBackslash(FromU8(localDirUtf8));
     g_lastTransferError.clear();
     LogLine("  download: CopyToLocal ...");
-    bool res = g_terminal->CopyToLocal(files.get(), target, &cp, cpNoConfirmation | FLAGMASK(move, cpDelete), nullptr);
+    std::atomic<bool> skipped{ false };
+    if (left != nullptr) left->folder = rf->IsDirectory;       // (rf is gone once a move has deleted it)
+    bool res;
+    { WatchSkipped watch(g_terminal.get(), &skipped); res = g_terminal->CopyToLocal(files.get(), target, &cp, cpNoConfirmation | FLAGMASK(move, cpDelete), nullptr); }
+    if (left != nullptr) left->any = skipped;
     LogLine("  download: CopyToLocal returned res=" + std::string(res ? "1" : "0"));
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; LogLine("  download: failed: " + g_lastTransferError); return false; }
     LogLine("  download: OK");
@@ -2715,6 +2771,7 @@ struct QueueEntry
   engine::QueueItem item;
   bool ended = false;           // Done / Failed / Cancelled is final
   bool cancelWanted = false;    // not possible at that moment (it was just starting or ending): tried again
+  std::shared_ptr<std::atomic<bool>> skipped;
   int prompts = 0;
   RecoverState recover;
   // a timed question being waited out (AnswerTimed)
@@ -2847,7 +2904,7 @@ void RefreshQueue(SessionQueue * q, const std::vector<int> & added = std::vector
       case TQueueItem::qsPending: x.state = QueueItem::Waiting; break;
       case TQueueItem::qsConnecting: x.state = QueueItem::Connecting; break;
       case TQueueItem::qsPaused: x.state = QueueItem::Suspended; break;
-      case TQueueItem::qsDone: x.state = x.error.empty() ? QueueItem::Done : QueueItem::Failed; e->ended = true; break;
+      case TQueueItem::qsDone: x.state = !x.error.empty() ? QueueItem::Failed : (e->skipped && *e->skipped) ? QueueItem::Skipped : QueueItem::Done; e->ended = true; break;
       default: x.state = QueueItem::Active; break;
     }
     if (TFileOperationProgressType * d = p->ProgressData)
@@ -2949,7 +3006,8 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
       q = fresh.get();
       g_queues.push_back(std::move(fresh));
     }
-    TCopyParamType cp; FillCopyParam(cp, SettingsInUse(settings));      // (the items keep a copy of it)
+    TCopyParamType cp;                                    // (the items keep a copy of it)
+    if (upload) FillCopyParam(cp, SettingsInUse(settings)); else FillDownloadCopyParam(cp, SettingsInUse(settings), g_terminal.get());
     const int params = cpNoConfirmation | FLAGMASK(move, cpDelete);
     std::unordered_map<std::string, TRemoteFile *> listing;
     if (!upload && g_terminal->Files != nullptr)
@@ -2965,7 +3023,10 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
       {
         e->item.source = source;
         files->Add(FromU8(source));
-        items.push_back(new TUploadQueueItem(g_terminal.get(), files.get(), UnixIncludeTrailingBackslash(FromU8(targetDir)), &cp, params, false));
+        e->item.folder = IsLocalFolder(source);
+        auto * item = new WatchedItem<TUploadQueueItem>(g_terminal.get(), files.get(), UnixIncludeTrailingBackslash(FromU8(targetDir)), &cp, params, false);
+        if (move) item->movedFrom = source;
+        e->skipped = item->skipped; items.push_back(item);
       }
       else
       {
@@ -2973,7 +3034,9 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
         const UnicodeString full = UnixExcludeTrailingBackslash(rf->second->FullFileName);
         e->item.source = ToU8(full);
         files->AddObject(full, rf->second);
-        items.push_back(new TDownloadQueueItem(g_terminal.get(), files.get(), IncludeTrailingBackslash(FromU8(targetDir)), &cp, params, false));
+        e->item.folder = rf->second->IsDirectory;
+        auto * item = new WatchedItem<TDownloadQueueItem>(g_terminal.get(), files.get(), IncludeTrailingBackslash(FromU8(targetDir)), &cp, params, false);
+        e->skipped = item->skipped; items.push_back(item);
       }
       LogLine("queue: " + std::string(upload ? "upload " : "download ") + e->item.source + " -> " + targetDir + (move ? " (move)" : ""));
       entries.push_back(std::move(e));

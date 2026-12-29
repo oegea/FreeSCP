@@ -135,7 +135,9 @@ portable INI mode.
   command is `lpr`. Results of a remote command open in a plain window, not in a console.
 - Updates: installed when the user asks for it, never by themselves (WinSCP can, for donors).
 - File names are transferred verbatim: no `%XX` replacement of the characters Windows forbids.
-- A file excluded by the mask shows "done" in the queue.
+- What the transfer settings leave out is shown as "Skipped" in the queue and stays selected; WinSCP's queue does not say it. Of a copied
+  (not moved) folder it is not known.
+- SCP, as in WinSCP: uploading cannot tell newer files, and downloading cannot tell empty directories: both are transferred.
 - Sync browsing mirror is relative + no-ops if the subdir doesn't exist (WinSCP is similar).
 - Every selected file is a queue item of its own, and all transfers go to the queue. WinSCP makes one item of
   the selection, and transfers in the foreground unless told otherwise.

@@ -2498,6 +2498,7 @@ if want presets; then
   GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
   ghas() { grep -aq -- "$1" "$GO"; }
+  marked() { awk -v side="$1" '$0 ~ "panel " side {p=1; next} /^\[panel/{p=0} p && /^  \*/{print $2}' "$GO" | tr '\n' ','; }
   used() { sed -n 's/.*presets\] current=<\([^>]*\)>.*/\1/p' "$GO" | tr '\n' ' '; }     # the presets in use, one for each "presets"
   CONF="$HOME/.config/${ORG:?}/WinSCP.conf"        # the settings of this test run only
   sclean() { if [ "$(uname)" = Darwin ]; then defaults delete "${DOM:?}" >/dev/null 2>&1; else rm -f "${CONF:?}"; fi; true; }
@@ -2592,6 +2593,41 @@ if want presets; then
     chk "...and back" "[ \"\$(tree $KR/there)\" = './dir/k.tmp ./k.tmp ' ] && [ \"\$(tree $X/mv2)\" = './dir/g.txt ./g.txt ' ]"
     rm -rf "${KR:?}"
   else skip "one-time code (asyncssh)"; fi
+
+  echo "== presets: moving - what the settings leave out is never deleted"
+  # both sides are looked at after each one: source and target hold files of the same name with different contents
+  sfile prefs/confirmOverwrite=false
+  contents() { (cd "$1" && find . -mindepth 1 | sort | while read -r f; do if [ -d "$f" ]; then printf '%s/ ' "$f"; else printf '%s=%s ' "$f" "$(cat "$f")"; fi; done); }
+  # everything that was at the source is still there, or has arrived
+  nothinglost() { local f; for f in old.txt new.txt .hid d/old.txt d/new.txt d/.hid; do grep -qs "^src-$f\$" "$1/$f" "$2/$f" || { echo "        | lost: $f"; return 1; }; done
+                  for f in emp d/emp; do [ -d "$1/$f" ] || [ -d "$2/$f" ] || { echo "        | lost: $f/"; return 1; }; done; }
+  KR="${DATA:?}/kbroot/e2e-pr"
+  for e in "sftp|127.0.0.1:2223:winscp:winscp123:sftp|/config/e2e-pr|$H" "scp|127.0.0.1:2223:winscp:winscp123:scp|/config/e2e-pr|$H" "no queue|127.0.0.1:2231:twofa:pw-secret:sftp|/e2e-pr|$KR"; do
+    IFS='|' read -r name ac r h <<< "$e"
+    [ "$name" != "no queue" ] || [ "${E2E_HAVE_KBDINT:-0}" = 1 ] || { skip "without a queue (asyncssh)"; continue; }
+    for dir in up down; do for c in newer hidden empty; do
+      LS="$X/left"; rm -rf "${LS:?}" "${h:?}/mv"; mkdir -p "$LS" "$h/mv"
+      if [ $dir = up ]; then S="$LS"; T="$h/mv"; from=left; else S="$h/mv"; T="$LS"; from=right; fi
+      mkdir -p "$S/d/emp" "$S/emp" "$T/d"
+      for f in old.txt new.txt .hid d/old.txt d/new.txt d/.hid; do echo "src-$f" > "$S/$f"; done
+      for f in old.txt d/old.txt; do echo target > "$T/$f"; touch -t 202001010101 "$S/$f"; done
+      # (only the newer file of the same name is in the way of "newer"; the others would be overwritten)
+      [ $c = newer ] || rm -f "$T/old.txt" "$T/d/old.txt"
+      chmod -R 777 "$h/mv"
+      [ $dir = up ] || sleep 2               # what is made on this side of the mount is seen by the server a moment later
+      case $c in newer) set='newer=1';; hidden) set='hidden=exclude';; empty) set='emptydirs=exclude';; esac
+      gui WINSCP_AUTOCONNECT=$ac "WINSCP_PROMPT_ANSWERS=pw-secret|246810" WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="setxfer|$set;nav|left|$LS;nav|right|$r/mv;selectall|$from;move|$from;waitidle;queueprint;refresh|$from;print|$from;setxfer|defaults=1"
+      case $c in newer) one=old.txt;; hidden) one=.hid;; empty) one=emp;; esac
+      case "$name$dir$c" in scpupnewer|scpdownempty)   # SCP cannot tell: as in WinSCP, all is transferred
+        chk "$name, $dir, $c: nothing is lost" "nothinglost $S $T"; continue;; esac
+      chk "$name, $dir, $c: what is left out stays where it is, also in a folder; nothing is lost [$(contents "$S")| $(contents "$T")]" \
+          "nothinglost $S $T && [ -e $S/$one ] && [ ! -e $S/new.txt ] && { [ $c = newer ] || [ ! -e $T/$one ]; } && { [ $c != newer ] || { [ \"\$(cat $T/old.txt)\" = target ] && [ \"\$(cat $T/d/old.txt)\" = target ]; }; } && [ -e $S/d/$one ]"
+      chk "$name, $dir, $c: ...and is shown as skipped, and still selected" "grep -aEq 'queuelist\].* $one=skipped: ' $GO && grep -aEq '(^| )d=skipped: all or some' $GO && grep -aq 'queuelist\] .*new.txt=done' $GO && marked $from | tr ',' '\n' | sed 's,/\$,,' | grep -qx -- '$one'"
+    done; done
+  done
+  gui $AC WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="setxfer|mask=*.nothing;$U;select|left|lf.txt;copy|left;waitidle;queueprint;mainstatus;print|left;setxfer|defaults=1"
+  chk "a copy that leaves the file out: also shown as skipped" "ghas 'lf.txt=skipped: left out by the transfer settings' && ghas '^  \* lf.txt'"
+  rm -rf "${KR:?}"
 
   echo "== presets: Preferences"
   sclean; AD="preferences.presetAdd=1;transferpreset.description"; PT="WINSCP_DIALOG_ACCEPT=preferences,transferpreset"; PU="configurepresets;presets"

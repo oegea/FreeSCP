@@ -310,6 +310,11 @@ bool validateFileMask(const std::string & mask, std::string * error = nullptr);
 bool matchFileMask(const std::string & mask, const std::vector<DirEntry> & entries, std::vector<bool> & matches,
                    std::string * error = nullptr);
 
+// What the transfer settings left out (file mask, newer files only, hidden files, empty directories) of a file or
+// directory: the file itself, or something in it as far as that is known - of a moved directory always, as it then stays.
+// That is no error, but it has not been transferred, or not moved, and the user has to see it.
+struct LeftOut { bool any = false, folder = false; };
+
 // Transfer a single file over the live SFTP session (TTerminal CopyToRemote/CopyToLocal).
 // localPath/remotePath are full paths; the target is a directory. Returns true on success;
 // on failure `error` (if non-null) gets a human-readable message.
@@ -318,9 +323,9 @@ bool matchFileMask(const std::string & mask, const std::vector<DirEntry> & entri
 // are for the transfers they start, and e.g. a mask of "*.jpg" must not stop F4 from opening a .txt.
 // `settings`: of this transfer (null = the ones in use). `move`: the source is deleted, as far as it was transferred.
 bool uploadToRemote(const std::string & localPathUtf8, const std::string & remoteDirUtf8,
-                    std::string * error = nullptr, bool plain = false, const TransferSettings * settings = nullptr, bool move = false);
+                    std::string * error = nullptr, bool plain = false, const TransferSettings * settings = nullptr, bool move = false, LeftOut * left = nullptr);
 bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & localDirUtf8,
-                        std::string * error = nullptr, bool plain = false, const TransferSettings * settings = nullptr, bool move = false);
+                        std::string * error = nullptr, bool plain = false, const TransferSettings * settings = nullptr, bool move = false, LeftOut * left = nullptr);
 
 // Remote file operations on the live SFTP session (TTerminal). `name` is the entry name in the
 // current remote directory (rename/delete look it up in the live listing). Return true on success.
@@ -502,7 +507,7 @@ ConnectOptions sessionOptions(int i = -1);   // what tab i was opened with, a pa
 // waits for a transfer, and it may be called while the engine is busy (insideEngine).
 struct QueueItem
 {
-  enum State { Waiting, Connecting, Active, Suspended, Done, Failed, Cancelled };
+  enum State { Waiting, Connecting, Active, Suspended, Done, Failed, Cancelled, Skipped };   // Skipped: see LeftOut
   int id = 0;
   int session = 0;              // activeSessionId() of the session it belongs to
   bool upload = false, move = false;
@@ -512,6 +517,7 @@ struct QueueItem
   int percent = 0;
   std::int64_t transferred = 0, cps = 0, secondsLeft = 0;
   std::string error;
+  bool folder = false;          // the source is a directory
 };
 // False for a login that cannot be repeated without the user (one-time codes): transfers then use
 // the session itself (uploadToRemote / downloadFromRemote).

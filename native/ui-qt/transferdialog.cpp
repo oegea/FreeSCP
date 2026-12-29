@@ -23,7 +23,6 @@
 #include <QSettings>
 #include <QShortcut>
 #include <QSpinBox>
-#include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QWidgetAction>
@@ -594,11 +593,12 @@ TransferChoice::TransferChoice(QDialog * dialog, bool canSetDefault, const std::
 {
   FBox = new QGroupBox("Transfer settings"); auto * lay = new QVBoxLayout(FBox);
   FText = new QLabel; FText->setObjectName("transferInfo"); FText->setWordWrap(true); FText->setTextFormat(Qt::PlainText); lay->addWidget(FText);
-  FButton = new QToolButton; FButton->setText("Transfer settin&gs\xE2\x80\xA6"); FButton->setObjectName("transferSettings");
-  FButton->setPopupMode(QToolButton::MenuButtonPopup); FButton->setToolButtonStyle(Qt::ToolButtonTextOnly); FButton->setFocusPolicy(Qt::StrongFocus);
-  FButton->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-  FMenu = new QMenu(FButton); FButton->setMenu(FMenu);
-  connect(FButton, &QToolButton::clicked, this, [this] { custom(); });
+  FButton = new QPushButton("Transfer settin&gs\xE2\x80\xA6"); FButton->setObjectName("transferSettings"); FButton->setAutoDefault(false);
+  FList = new QPushButton(QString(QChar(0x25BE))); FList->setObjectName("transferList"); FList->setAutoDefault(false); FList->setFixedWidth(34);
+  FList->setToolTip("Select transfer settings preset"); FList->setAccessibleName(FList->toolTip());
+  FMenu = new QMenu(FList);
+  connect(FList, &QPushButton::clicked, this, [this] { if (!uiScripted()) FMenu->popup(FList->mapToGlobal(QPoint(0, FList->height()))); });
+  connect(FButton, &QPushButton::clicked, this, [this] { custom(); });
   connect(FMenu, &QMenu::aboutToShow, this, [this] { fillMenu(); });
   if (uiScripted()) fillMenu();                // WINSCP_DIALOG_SET finds its entries by name
   refresh();
