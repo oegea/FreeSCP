@@ -16,6 +16,7 @@
 #include "../terminallogic.h"
 #include "../sitelogic.h"
 #include "../dragfiles.h"
+#include "../queuerun.h"
 #include <fstream>
 #include <sstream>
 
@@ -602,6 +603,22 @@ int main()
     assert(place(st + "/y", base + "/missing", "y", e).empty() && !e.empty() && read(st + "/y") == "y");
     discard(st); assert(!present(st)); discard(""); assert(stagingIn(base + "/missing", e).empty());
     fs::remove_all(base);
+  }
+  // queuerun: the Dock icon and the notification
+  {
+    QueueRun r;
+    assert(r.percent() == 0 && r.unfinished() == 0 && r.summary().empty());
+    r.add(1, true); r.add(2, true); r.add(-1, false);
+    r.progress(1, 50); r.progress(2, 400); r.progress(9, 10); r.state(9, QueueRun::Done);
+    assert(r.unfinished() == 3 && r.percent() == 50);
+    r.state(1, QueueRun::Done); r.state(-1, QueueRun::Failed); r.state(2, QueueRun::Cancelled);
+    assert(r.unfinished() == 0 && r.percent() == 100 && r.summary() == "1 item transferred.");       // what an editor saves is not counted
+    r.state(2, QueueRun::Failed);
+    assert(r.summary() == "1 item transferred, 1 failed.");
+    r.state(1, QueueRun::Failed);
+    assert(r.summary() == "0 items transferred, 2 failed.");
+    r.state(1, QueueRun::Cancelled); r.state(2, QueueRun::Cancelled);
+    assert(r.summary().empty());
   }
 
   std::printf("ui logic: all assertions passed\n");

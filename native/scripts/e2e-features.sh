@@ -49,7 +49,8 @@
 #            file names a shell would take for something else, Preferences > Commands
 #   queue    the transfer queue: suspend, resume, order, cancel, execute now, moves with all protocols;
 #            browsing and queueing more meanwhile; tunnels, keys, a cut connection, closing with transfers left
-#   dragout  remote files and directories dragged to other applications (what the drop writes, without a mouse)
+#   dragout  remote files and directories dragged to other applications (what the drop writes, without a mouse),
+#            the Dock icon / launcher entry and the notification when the queue is empty (none is really shown)
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -2289,6 +2290,25 @@ if want dragout; then
   gui $AC WINSCP_UITEST="nav|right|/config/e2e-drag;select|right|partly;dragurls;dragurls;waitidle"
   chk "a directory that is not complete is never offered" "[ \$(grep -ac '^\\[dragurls\\] <>' $GO) = 2 ] && ghas 'dialog\\] Transfer'"
 
+  echo "== dragout: Dock icon or launcher, and the notification"
+  dfresh; gui $AC WINSCP_UITEST="appactive|0;setxfer|speed=1000;nav|right|/config/e2e-drag;select|right|one.txt;dragto|$DD;select|right|big.bin;dragto|$DD;wait|2300;desktop;waitidle;wait|1500;desktop;setxfer|defaults=1;select|right|broken;dragto|$DD;select|right|one.txt;dragto|$DD;waitidle;wait|1500"
+  chk "progress and number while they run, nothing afterwards" "ghas '^\\[desktop\\] 1 at [1-9][0-9]*%' && [ \"\$(grep -a '^\\[desktop\\]' $GO | tail -1)\" = '[desktop] nothing' ]"
+  chk "one notification for each time the queue is empty, with what failed" "[ \$(grep -ac '^\\[notification\\]' $GO) = 2 ] && ghas 'Transfer queue is empty. | 2 items transferred\\.' && ghas '| 1 item transferred, 1 failed\\.'"
+  dfresh; gui $AC WINSCP_UITEST="appactive|1;nav|right|/config/e2e-drag;select|right|one.txt;dragto|$DD;waitidle;wait|1500;appactive|0;setxfer|speed=500;select|right|big.bin;dragto|$DD;wait|1500;queue|cancel|big.bin;waitidle;wait|1500;setxfer|defaults=1"
+  chk "none while the user is looking, none for what was cancelled" "! ghas '^\\[notification\\]'"
+  dfresh; gui $AC WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="preferences.notifications=0" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs;appactive|0;nav|right|/config/e2e-drag;select|right|one.txt;dragto|$DD;waitidle;wait|1500"
+  gui $AC WINSCP_UITEST="appactive|0;nav|right|/config/e2e-drag;select|right|one.txt;dragto|$DD;waitidle;wait|1500"
+  chk "turned off in Preferences: none, also after a restart" "! ghas '^\\[notification\\]' && [ -f '$DD/one 2.txt' ]"
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
+  if [ "$(uname)" = Linux ]; then
+    # a bus of our own, with somebody who only writes down what is said
+    SOCK="$W/bus"; dbus-daemon --session --nofork --address="unix:path=$SOCK" > "$W/bus.log" 2>&1 & BUS=$!; sleep 1
+    dbus-monitor --address "unix:path=$SOCK" > "$W/bus.mon" 2>&1 & MON=$!; sleep 1
+    dfresh; gui $AC FREESCP_TEST_DBUS="unix:path=$SOCK" WINSCP_UITEST="appactive|0;setxfer|speed=1000;nav|right|/config/e2e-drag;select|right|big.bin;dragto|$DD;waitidle;wait|1500;setxfer|defaults=1"
+    sleep 0.5; { kill $MON $BUS; wait $MON $BUS; } 2>/dev/null
+    chk "D-Bus: launcher entry updated and cleared, the notification sent; no notification server is no problem" \
+        "[ $RC -eq 0 ] && grep -q 'com.canonical.Unity.LauncherEntry' $W/bus.mon && grep -q 'application://FreeSCP.desktop' $W/bus.mon && grep -q 'member=Notify' $W/bus.mon && grep -q '1 item transferred' $W/bus.mon"
+  fi
   chk "no engine call from inside a dialog the engine is waiting on" "! grep -q REENTRANT $FREESCP_LOG_DIR/freescp.log 2>/dev/null"
   for R in "$DATA/sshhome/e2e-drag" "$DATA/ftphome/e2e-drag"; do chmod -R u+rwx "$R" 2>/dev/null; rm -rf "$R"; done
   dfresh; rm -rf "$DD" "$W/want"; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN

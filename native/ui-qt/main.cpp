@@ -115,6 +115,8 @@
 #include "filepanel.h"
 #include "dragout.h"
 #include "dragfiles.h"
+#include "desktopstatus.h"
+#include "queuerun.h"
 #include "icons.h"
 #include "propsdialog.h"
 #include "localops.h"
@@ -252,6 +254,7 @@ static void afterEngine(QObject * context, std::function<void()> fn)
 static bool gConfirmDelete = true;     // confirm before deleting
 static bool gConfirmOverwrite = true;  // confirm before overwriting (stored; enforcement TBD)
 static int  gParallelMax = 2;          // max concurrent connections for queue parallelism (1-4)
+static bool gNotifications = true;     // tell when the queue is empty while another application is in front
 static bool gAltColors = false;        // alternating row colors in panels
 static bool gCompareByTime = true;     // Compare Directories criteria (WinSCP defaults: time on, size off)
 static bool gCompareBySize = false;
@@ -299,6 +302,7 @@ int main(int argc, char ** argv)
     gConfirmOverwrite = s.value("prefs/confirmOverwrite", true).toBool();
     gParallelMax = s.value("prefs/parallelMax", 2).toInt();
     gAltColors = s.value("prefs/altColors", false).toBool();
+    gNotifications = s.value("prefs/notifications", true).toBool();
     gCompareByTime = s.value("prefs/compareByTime", true).toBool();
     gCompareBySize = s.value("prefs/compareBySize", false).toBool();
     engine::setAgentSocket(s8(s.value("ssh/agentSocket").toString()));     // "" = $SSH_AUTH_SOCK
@@ -558,6 +562,7 @@ int main(int argc, char ** argv)
   // ones what else shows here (local copies, uploads of the editor, size calculations).
   static QHash<int, QStandardItem *> queueRows;
   static int nextOtherRow = -1;
+  static QueueRun queueRun;                              // for the Dock icon and the notification
   // What the row stands for is kept beside the texts: its id, status, size, percent (first item), file name.
   enum { QIdRole = Qt::UserRole, QStatusRole, QSizeRole, QPercentRole, QNameRole };
   auto showProgress = [&](QStandardItem * first) {
@@ -594,6 +599,8 @@ int main(int argc, char ** argv)
     row[0]->setData(id, QIdRole); row[0]->setData("queued", QStatusRole); row[0]->setData(size, QSizeRole); row[0]->setData(0, QPercentRole);
     row[0]->setData(source.section('/', -1), QNameRole);
     queueRows.insert(id, row[0]);
+    // (what an editor saves is not a transfer to be told of)
+    queueRun.add(id, op == "Upload" || op == "Download" || op == "Move" || op == "Copy");
     queueModel->appendRow(row);
     showProgress(row[0]); queueCaption();
     return id;
@@ -602,8 +609,47 @@ int main(int argc, char ** argv)
     QStandardItem * first = queueRows.value(id);
     if (QStandardItem * it = first ? queueModel->item(first->row(), c) : nullptr; it != nullptr && it->text() != v) it->setText(v);
   };
-  auto queuePercent = [&](int id, int percent) { if (QStandardItem * f = queueRows.value(id)) { f->setData(percent, QPercentRole); showProgress(f); } };
-  auto queueStatus = [&](int id, const QString & s) { if (QStandardItem * f = queueRows.value(id)) { f->setData(s, QStatusRole); if (s == "done") f->setData(100, QPercentRole); showProgress(f); queueCaption(); } };
+  auto queuePercent = [&](int id, int percent) { queueRun.progress(id, percent); if (QStandardItem * f = queueRows.value(id)) { f->setData(percent, QPercentRole); showProgress(f); } };
+  auto queueStatus = [&](int id, const QString & s) {
+    queueRun.state(id, s == "done" ? QueueRun::Done : s.startsWith("failed") ? QueueRun::Failed : s == "cancelled" ? QueueRun::Cancelled : QueueRun::Unfinished);
+    if (QStandardItem * f = queueRows.value(id)) { f->setData(s, QStatusRole); if (s == "done") f->setData(100, QPercentRole); showProgress(f); queueCaption(); } };
+
+  // The Dock icon or launcher entry while transfers run, and WinSCP's "Transfer queue is empty." when they have
+  // ended - unless the user is looking.
+  static int testActive = -1;                            // scripted runs: is FreeSCP the active application?
+  static QString desktopShown = "nothing";
+  if (!uiScripted() || !qEnvironmentVariableIsEmpty("FREESCP_TEST_DBUS"))
+    desktopstatus::install([&] {
+      if (window.isMinimized()) window.showNormal();
+      window.raise(); window.activateWindow();
+      queueDock->show();
+      if (uiScripted()) { fprintf(stdout, "[notification] clicked\n"); fflush(stdout); }
+    });
+  QObject::connect(&app, &QGuiApplication::applicationStateChanged, &window, [](Qt::ApplicationState st) { if (st == Qt::ApplicationActive && !uiScripted()) desktopstatus::withdraw(); });
+  auto updateDesktop = [&] {
+    static QElapsedTimer running, empty;                 // since when
+    auto show = [](int n, int percent) {
+      desktopShown = n > 0 ? QString("%1 at %2%").arg(n).arg(percent) : QString("nothing");
+      if (!uiScripted() || !qEnvironmentVariableIsEmpty("FREESCP_TEST_DBUS")) desktopstatus::progress(n, percent);
+    };
+    if (queueRun.items.empty()) { running.invalidate(); return; }
+    if (!running.isValid()) running.start();
+    if (const int n = queueRun.unfinished(); n > 0)
+    {
+      empty.invalidate();
+      if (running.elapsed() > 1000) show(n, queueRun.percent());    // not for a moment
+      return;
+    }
+    show(0, 100);
+    if (!empty.isValid()) empty.start();
+    if (empty.elapsed() < 1000) return;                  // files dropped one after the other
+    const QString text = u8(queueRun.summary());
+    queueRun.items.clear(); running.invalidate(); empty.invalidate();
+    const bool looking = testActive >= 0 ? testActive == 1 : uiScripted() || QGuiApplication::applicationState() == Qt::ApplicationActive;
+    if (text.isEmpty() || looking || !gNotifications) return;
+    if (uiScripted()) { fprintf(stdout, "[notification] Transfer queue is empty. | %s\n", text.toUtf8().constData()); fflush(stdout); }
+    if (!uiScripted() || !qEnvironmentVariableIsEmpty("FREESCP_TEST_DBUS")) desktopstatus::notify("Transfer queue is empty.", text);
+  };
 
   // Single-file upload that shows in the transfer queue (used by editor save + edit-and-watch).
   // Runs on a worker so the UI stays responsive; refreshes the remote panel on success.
@@ -1210,7 +1256,7 @@ int main(int argc, char ** argv)
   };
 
   auto * queueTimer = new QTimer(&window);
-  QObject::connect(queueTimer, &QTimer::timeout, &window, [&, pollQueue, pumpExports] { pollQueue(); pumpExports(); });
+  QObject::connect(queueTimer, &QTimer::timeout, &window, [&, pollQueue, pumpExports, updateDesktop] { pollQueue(); pumpExports(); updateDesktop(); });
   queueTimer->start(200);
 
   auto startTransfer = [&](FilePanel * from, FilePanel * to, QStringList files, bool isMove, const QString & dir = QString()) {
@@ -3001,6 +3047,9 @@ int main(int argc, char ** argv)
     cbWork->setChecked(QSettings().value("workspace/auto", false).toBool());
     auto * confBox = new QGroupBox("Confirmations"); auto * confLay = new QVBoxLayout(confBox);
     confLay->addWidget(cbTrf); confLay->addWidget(cbOvr); confLay->addWidget(cbDel); envLay->addWidget(confBox);
+    auto * noteBox = new QGroupBox("Notifications"); auto * noteLay = new QVBoxLayout(noteBox);
+    auto * cbNote = new QCheckBox("Show &notifications when background transfers finish"); cbNote->setObjectName("notifications"); cbNote->setChecked(gNotifications);
+    noteLay->addWidget(cbNote); envLay->addWidget(noteBox);
     auto * workBox = new QGroupBox("Workspace"); auto * workLay = new QVBoxLayout(workBox); workLay->addWidget(cbWork); envLay->addWidget(workBox);
     envLay->addStretch(1);
     tabs->addPage(envTab, "Environment");
@@ -3199,6 +3248,7 @@ int main(int argc, char ** argv)
     s.setValue("prefs/confirmTransfer", cbTrf->isChecked());
     s.setValue("prefs/showHidden", gShowHidden); s.setValue("prefs/confirmDelete", gConfirmDelete);
     s.setValue("prefs/confirmOverwrite", gConfirmOverwrite); s.setValue("prefs/parallelMax", gParallelMax);
+    gNotifications = cbNote->isChecked(); s.setValue("prefs/notifications", gNotifications);
     s.setValue("prefs/altColors", gAltColors); s.setValue("workspace/auto", cbWork->isChecked());
     s.setValue("prefs/compareByTime", gCompareByTime); s.setValue("prefs/compareBySize", gCompareBySize);
     gEditors = *edItems; saveEditors(gEditors);
@@ -4016,6 +4066,10 @@ int main(int argc, char ** argv)
     app.styleHints()->setColorScheme(Qt::ColorScheme::Dark);
 #endif
   };
+  // appactive|0 / 1 : another application is in front / FreeSCP is   desktop : what the Dock icon shows   dockshot|<file>
+  uiCmd["appactive"] = [&](const QStringList & a) { testActive = a.value(0).toInt(); };
+  uiCmd["desktop"] = [&](const QStringList &) { fprintf(stdout, "[desktop] %s\n", desktopShown.toUtf8().constData()); fflush(stdout); };
+  uiCmd["dockshot"] = [&](const QStringList & a) { desktopstatus::picture(a.value(1, "40").toInt(), 256).save(a.value(0)); };
   // --- dragging out ---   what is selected in the remote panel is dropped on a local directory, without a mouse
   // draghold : the drag begins; the next dragto drops that one, whatever the panel shows by then
   // dragto|<dir> : what the drop does   promise|<dir> : the same through the system's promises (macOS)

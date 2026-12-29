@@ -11,6 +11,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   replaced; the new one is called "name 2".
 - On Linux, folders can be dragged to a file manager, too. What takes longer than a moment to download is dragged a second time, when it is
   ready (the status bar says so).
+- While transfers run, the Dock icon (macOS) or the launcher (Linux desktops that support it) shows their progress and how many are left.
+- A notification when the transfer queue is empty and another application is in front (Preferences > Environment turns it off).
 
 ### Changed
 - Dragging a large remote file to the other panel no longer waits until it has been downloaded once for nothing.
