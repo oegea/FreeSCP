@@ -421,6 +421,7 @@ public:
     for (const auto & e : FEntries) if (e.name == n) return e.isDir ? FDirSizes.value(name, 0) : (qint64)e.size;
     return 0;
   }
+  const std::vector<engine::DirEntry> & allEntries() const { return FAll; }      // also those hidden or filtered out
   // The current listing (for Compare Directories).
   const std::vector<engine::DirEntry> & entries() const { return FEntries; }
   // A calculated directory size ("Calculate Directory Sizes"): shown in the Size column until the
@@ -485,7 +486,7 @@ public:
   // Does the current listing already contain this name (for overwrite confirmation)?
   bool contains(const QString & name) const {
     std::string n = s8(name);
-    for (const auto & e : FEntries) if (!e.isParent && e.name == n) return true;
+    for (const auto & e : FAll) if (!e.isParent && e.name == n) return true;      // (also a hidden one)
     return false;
   }
   void setLocal()

@@ -129,6 +129,9 @@
 #include <cstring>
 #include "externaleditor.h"
 #include "editwith.h"
+#include "power.h"
+#include "generateurl.h"
+#include "overwrite.h"
 #include "fileclipboard.h"
 #include "editor.h"
 #include "secrets.h"
@@ -255,7 +258,7 @@ static void afterEngine(QObject * context, std::function<void()> fn)
   QTimer::singleShot(50, context, [context, fn] { afterEngine(context, fn); });
 }
 static bool gConfirmDelete = true;     // confirm before deleting
-static bool gConfirmOverwrite = true;  // confirm before overwriting (stored; enforcement TBD)
+static bool gConfirmOverwrite = true;  // confirm before overwriting
 static int  gParallelMax = 2;          // max concurrent connections for queue parallelism (1-4)
 static bool gNotifications = true;     // tell when the queue is empty while another application is in front
 static bool gAltColors = false;        // alternating row colors in panels
@@ -304,6 +307,7 @@ int main(int argc, char ** argv)
     gShowHidden = s.value("prefs/showHidden", true).toBool();
     gConfirmDelete = s.value("prefs/confirmDelete", true).toBool();
     gConfirmOverwrite = s.value("prefs/confirmOverwrite", true).toBool();
+    engine::setConfirmations(gConfirmOverwrite, s.value("prefs/confirmResume", true).toBool());
     gParallelMax = s.value("prefs/parallelMax", 2).toInt();
     gAltColors = s.value("prefs/altColors", false).toBool();
     gNotifications = s.value("prefs/notifications", true).toBool();
@@ -562,10 +566,18 @@ int main(int argc, char ** argv)
   queueView->setEditTriggers(QAbstractItemView::NoEditTriggers);
   queueView->horizontalHeader()->setStretchLastSection(true);
   { const int w[] = { 80, 250, 250, 90, 80, 80 }; for (int i = 0; i < 6; ++i) queueView->setColumnWidth(i, w[i]); }
-  queueLay->addLayout(queueBtns); queueLay->addWidget(queueView);
+  // WinSCP's File List: the files of the item in focus
+  auto * queueFiles = new QTreeWidget; queueFiles->setHeaderHidden(true); queueFiles->setRootIsDecorated(false); queueFiles->setUniformRowHeights(true); queueFiles->setFont(denseFont(queueFiles->font()));
+  auto * queueSplit = new QSplitter(Qt::Vertical); queueSplit->addWidget(queueView); queueSplit->addWidget(queueFiles); queueSplit->setSizes({ 160, 90 });
+  queueFiles->setVisible(QSettings().value("queue/fileList", false).toBool());
+  queueLay->addLayout(queueBtns); queueLay->addWidget(queueSplit);
   queueDock->setWidget(queueWidget);
   window.addDockWidget(Qt::BottomDockWidgetArea, queueDock);
-  queueDock->hide();
+  // WinSCP's Queue > Show / Hide when Empty / Hide
+  enum { QueueShown = 0, QueueHiddenWhenEmpty = 1, QueueHidden = 2 };
+  static int queueMode; queueMode = qBound(0, QSettings().value("queue/show", (int)QueueHiddenWhenEmpty).toInt(), 2);
+  queueDock->setVisible(queueMode == QueueShown);
+  auto popQueue = [queueDock] { if (queueMode != QueueHidden) queueDock->show(); };       // a transfer has been added
 
   auto fmtSpeed = [](qint64 cps) -> QString { return cps > 0 ? u8(engine::formatSize(cps)) + "/s" : QString(); };
   auto fmtEta = [](qint64 secs) -> QString {
@@ -584,7 +596,7 @@ int main(int argc, char ** argv)
     const QString st = first->data(QStatusRole).toString();
     const qint64 size = first->data(QSizeRole).toLongLong();
     // WinSCP's words
-    const QString text = st == "queued" ? "Waiting\xE2\x80\xA6" : st == "connecting" ? "Connecting\xE2\x80\xA6" : st == "suspended" ? "Suspended" : st == "done" ? "Completed"
+    const QString text = st == "queued" ? "Waiting\xE2\x80\xA6" : st == "connecting" ? "Connecting\xE2\x80\xA6" : st == "suspended" ? "Suspended" : st == "question" ? "Query" : st == "done" ? "Completed"
                        : st.startsWith("failed") ? "Error" + st.mid(6) : st == "cancelled" ? "Cancelled" : st.startsWith("skipped") ? "Skipped" + st.mid(7) : QString("%1%").arg(pct);
     auto put = [&](int c, const QString & t) { if (QStandardItem * it = queueModel->item(row, c); it->text() != t) it->setText(t); };
     put(6, text); queueModel->item(row, 6)->setToolTip(st.startsWith("failed") || st.startsWith("skipped") ? text : QString());
@@ -668,7 +680,7 @@ int main(int argc, char ** argv)
   // Single-file upload that shows in the transfer queue (used by editor save + edit-and-watch).
   // Runs on a worker so the UI stays responsive; refreshes the remote panel on success.
   auto enqueueUpload = [&](const QString & localPath, const QString & remoteDir, const QString & opName) {
-    queueDock->show();
+    popQueue();
     int row = queueAdd(opName, localPath, remoteDir, QFileInfo(localPath).size());
     queueStatus(row, "active");
     std::string lp = s8(localPath), rd = s8(remoteDir);
@@ -701,7 +713,7 @@ int main(int argc, char ** argv)
     btnUp->setEnabled(anySelected({ Q::Waiting })); btnDown->setEnabled(btnUp->isEnabled());
     btnSuspend->setEnabled(anySelected({ Q::Active })); btnResume->setEnabled(anySelected({ Q::Suspended }));
     // nothing selected: Cancel is for everything that runs or waits, as it was before the queue had single items
-    btnCancel->setEnabled(gTransferRunning.load() || (queueSelection().isEmpty() ? engine::queueBusy() : anySelected({ Q::Waiting, Q::Connecting, Q::Active, Q::Suspended })));
+    btnCancel->setEnabled(gTransferRunning.load() || (queueSelection().isEmpty() ? engine::queueBusy() : anySelected({ Q::Waiting, Q::Connecting, Q::Active, Q::Suspended, Q::Question })));
   };
   QObject::connect(queueView->selectionModel(), &QItemSelectionModel::selectionChanged, &window, syncQueueButtons);
   auto cancelTransfers = [&, currentCancel] {
@@ -734,15 +746,19 @@ int main(int argc, char ** argv)
       if (id > 0) engine::queueRemove(id);
       queueState.remove(id); queueRows.remove(id); queueModel->removeRow(r);
     }
-    if (queueModel->rowCount() == 0) queueDock->hide();     // WinSCP: hidden when empty
+    if (queueModel->rowCount() == 0 && queueMode != QueueShown) queueDock->hide();     // WinSCP: Hide when Empty
   });
+  static std::function<void(QMenu *)> fillQueueMenu;     // Once Empty and Options (set below)
+  static std::function<void(int)> showQuery;             // the question an item waits for (set below)
   queueView->setContextMenuPolicy(Qt::CustomContextMenu);
-  QObject::connect(queueView, &QWidget::customContextMenuRequested, &window, [&](const QPoint & pos) {
+  QObject::connect(queueView, &QWidget::customContextMenuRequested, &window, [&, cancelTransfers](const QPoint & pos) {
     typedef engine::QueueItem Q;
     QMenu menu;
     auto add = [&](const char * text, QToolButton * b) { menu.addAction(text, [b] { b->click(); })->setEnabled(b->isEnabled()); };
+    for (int id : queueSelection()) if (queueState.value(id).state == Q::Question)
+    { menu.addAction("&Show Query", [id] { if (showQuery) showQuery(id); }); menu.addSeparator(); break; }
     add("&Execute Now", btnExecute); add("&Suspend", btnSuspend); add("&Resume", btnResume);
-    menu.addAction("&Cancel", cancelTransfers)->setEnabled(anySelected({ Q::Waiting, Q::Connecting, Q::Active, Q::Suspended }));
+    menu.addAction("&Cancel", cancelTransfers)->setEnabled(anySelected({ Q::Waiting, Q::Connecting, Q::Active, Q::Suspended, Q::Question }));
     menu.addSeparator(); add("Move &Up", btnUp); add("Move &Down", btnDown); menu.addSeparator();
     auto * process = menu.addAction("&Process Queue"); process->setCheckable(true); process->setChecked(cbProcess->isChecked());
     QObject::connect(process, &QAction::toggled, cbProcess, &QToolButton::setChecked);
@@ -750,6 +766,7 @@ int main(int argc, char ** argv)
     menu.addAction("Suspend &All", [&] { each(Q::Active, engine::queueSuspend); });
     menu.addAction("Resume A&ll", [&] { each(Q::Suspended, engine::queueResume); });
     menu.addAction("Delete All C&ompleted", [&] { btnClear->click(); });
+    menu.addSeparator(); if (fillQueueMenu) fillQueueMenu(&menu);
     menu.exec(queueView->viewport()->mapToGlobal(pos));
   });
 
@@ -978,7 +995,7 @@ int main(int argc, char ** argv)
     b->from = from; b->to = to; b->fromDir = fromDir; b->toDir = toDir; b->upload = upload; b->move = move;
     b->session = session; b->total = (int)ids.size();
     batches << b;
-    queueDock->show();
+    popQueue();
     for (size_t i = 0; i < ids.size(); ++i)
     {
       const qint64 size = from != nullptr && from->path() == fromDir ? from->sizeOf(names[(int)i]) : (QFileInfo(u8(sources[i])).isDir() ? 0 : QFileInfo(u8(sources[i])).size());
@@ -989,7 +1006,9 @@ int main(int argc, char ** argv)
     window.statusBar()->showMessage(QString("%1 item(s) added to the transfer queue").arg(ids.size()));
   };
   std::function<bool(FilePanel *, FilePanel *, const QStringList &, const std::vector<std::string> &, const QString &, bool, bool, const QString &, const engine::TransferSettings &)> queueTransfer;
-  queueTransfer = [&, showQueued](FilePanel * from, FilePanel * to, const QStringList & names, const std::vector<std::string> & sources, const QString & fromDir, bool upload, bool move, const QString & toDir,
+  // (uploads over SCP have been asked about before)
+  auto confirmHere = [](bool upload) { return gConfirmOverwrite && !(upload && connOpts.protocol == engine::Protocol::Scp); };
+  queueTransfer = [&, showQueued, confirmHere](FilePanel * from, FilePanel * to, const QStringList & names, const std::vector<std::string> & sources, const QString & fromDir, bool upload, bool move, const QString & toDir,
                       const engine::TransferSettings & xfer) -> bool {
     const std::vector<size_t> conflicts = engine::queueConflicts(upload, sources, s8(toDir));
     if (!conflicts.empty())
@@ -1003,7 +1022,7 @@ int main(int argc, char ** argv)
       return freeNames.isEmpty() ? false : queueTransfer(from, to, freeNames, freeSources, fromDir, upload, move, toDir, xfer);
     }
     std::string err;
-    const std::vector<int> ids = engine::queueAdd(upload, sources, s8(toDir), move, &err, &xfer);
+    const std::vector<int> ids = engine::queueAdd(upload, sources, s8(toDir), move, &err, &xfer, 0, confirmHere(upload));
     if (ids.empty()) { appMessage(&window, "Transfer", "The transfer could not be started.\n\n" + u8(err)); return false; }
     showQueued(ids, from, to, names, sources, fromDir, upload, move, toDir, engine::shownSessionId());
     return true;
@@ -1012,13 +1031,13 @@ int main(int argc, char ** argv)
   auto queueHeld = [&, showQueued](const fileclipboard::Remote & r, const QStringList & names, FilePanel * to, const QString & toDir, const engine::TransferSettings & xfer) -> bool {
     std::vector<std::string> sources; for (const QString & n : names) sources.push_back(s8(n));
     std::string err;
-    const std::vector<int> ids = engine::queueAdd(false, sources, s8(toDir), false, &err, &xfer, *r.held);
+    const std::vector<int> ids = engine::queueAdd(false, sources, s8(toDir), false, &err, &xfer, *r.held, gConfirmOverwrite);
     if (ids.empty()) { appMessage(&window, "Transfer", "The transfer could not be started.\n\n" + u8(err)); return false; }
     showQueued(ids, right, to, names, sources, r.dir, false, false, toDir, r.session);
     return true;
   };
   // what the transfer settings left out: no error, but it was not transferred (or not moved) and stays selected
-  auto leftOutText = [](bool folder) { return QString("skipped: ") + (folder ? "all or some of it is left out by the transfer settings" : "left out by the transfer settings"); };
+  auto leftOutText = [](bool folder, bool kept = false) { return QString("skipped: ") + (kept ? (folder ? "some of the existing files were kept" : "the existing file was kept") : folder ? "all or some of it is left out by the transfer settings" : "left out by the transfer settings"); };
   auto leftOutNote = [](int n) { return n > 0 ? QString(", %1 left out by the transfer settings").arg(n) : QString(); };
   auto pollQueue = [&, leftOutText, leftOutNote] {
     typedef engine::QueueItem Q;
@@ -1034,14 +1053,14 @@ int main(int argc, char ** argv)
       if (known && was.state >= Q::Done) continue;       // final (a file dragged out may have failed after its download)
       queueState.insert(q.id, q);
       if (known && was.state == q.state && was.percent == q.percent && was.cps == q.cps && was.secondsLeft == q.secondsLeft && was.error == q.error) continue;
-      static const char * const names[] = { "queued", "connecting", "active", "suspended", "done", "failed", "cancelled", "skipped" };
+      static const char * const names[] = { "queued", "connecting", "active", "suspended", "question", "done", "failed", "cancelled", "skipped" };
       if (q.state >= Q::Done)
         if (const std::shared_ptr<DragExport> x = exports.take(q.id))
         {
           const QString e = endExport(*x, q.state == Q::Done || q.state == Q::Skipped, q.state == Q::Cancelled, u8(q.error).section('\n', 0, 0));
           if (!e.isEmpty()) { q.state = Q::Failed; q.error = s8(e); queueState.insert(q.id, q); }
         }
-      queueStatus(q.id, (q.state == Q::Failed && !q.error.empty()) ? "failed: " + u8(q.error).section('\n', 0, 0) : q.state == Q::Skipped ? leftOutText(q.folder) : QString(names[q.state]));
+      queueStatus(q.id, (q.state == Q::Failed && !q.error.empty()) ? "failed: " + u8(q.error).section('\n', 0, 0) : q.state == Q::Skipped ? leftOutText(q.folder, q.kept) : QString(names[q.state]));
       queuePercent(q.id, q.percent); queueCell(q.id, 5, fmtSpeed(q.cps)); queueCell(q.id, 4, fmtEta(q.secondsLeft));
       if (q.state < Q::Done) continue;
       const std::shared_ptr<TransferBatch> b = batchOf.take(q.id);       // it has just ended
@@ -1094,6 +1113,92 @@ int main(int argc, char ** argv)
           QString("%1 of %2 item(s) failed. See the Transfer queue for the error.").arg(b->total - b->ok - b->skipped).arg(b->total)); });
     }
   };
+  //--- "Overwrite remote file 'x'?" ---
+  // Does the directory (local, or of the session shown) have an entry of this name? Without the engine what the panel shows has to do.
+  auto nameTaken = [&](const QString & dir, bool remote, const QString & name) -> bool {
+    if (!remote) { const QFileInfo f(dir + "/" + name); return f.exists() || f.isSymLink(); }
+    // (what cannot be looked up counts as taken: the engine overwrites without asking again)
+    if (!engine::engineFree() || gTransferRunning.load() || !engine::remoteConnected()) return right->path() != dir || right->contains(name);
+    std::string err, back; bool taken = false;
+    for (const engine::DirEntry & e : engine::listRemoteDir(s8(dir), &err)) taken = taken || u8(e.name) == name;
+    engine::listRemoteDir(s8(right->path()), &back);             // the session's directory stays the panel's
+    return taken || !err.empty();
+  };
+  auto rememberNever = [&](const engine::TransferQuestion & q, const engine::TransferAnswer & a) {
+    if (!q.neverAsk || !a.neverAgain || a.answer != engine::TransferAnswer::Yes) return;
+    if (q.overwrite) gConfirmOverwrite = false;
+    QSettings().setValue(q.overwrite ? "prefs/confirmOverwrite" : "prefs/confirmResume", false);
+  };
+  // The question of a transfer in the queue
+  static int askingFor = 0;
+  auto askQueued = [&, nameTaken, rememberNever](int id) {
+    engine::TransferQuestion q;
+    if (askingFor != 0 || !engine::queueQuestion(id, q)) return;
+    askingFor = id;
+    const QString dir = u8(queueState.value(id).target); const bool upload = queueState.value(id).upload;
+    const engine::TransferAnswer a = askTransferQuestion(&window, q, [&](const QString & n) { return (upload && queueState.value(id).session != engine::shownSessionId()) || nameTaken(dir, upload, n); });
+    rememberNever(q, a);
+    engine::queueAnswer(id, a);
+    askingFor = 0;
+  };
+  showQuery = askQueued;
+  // Questions come up by themselves (WinSCP's QueueAutoPopup), or with Show Query
+  auto popQuestions = [&, askQueued] {
+    if (askingFor != 0 || engine::insideEngine() || QApplication::activeModalWidget() != nullptr || QApplication::activePopupWidget() != nullptr || !QSettings().value("queue/autoPopup", true).toBool()) return;
+    for (const engine::QueueItem & q : queueState)
+      if (q.state == engine::QueueItem::Question)
+      {
+        engine::TransferQuestion t;
+        if (!engine::queueQuestion(q.id, t)) continue;           // answered a moment ago
+        QTimer::singleShot(0, &window, [&, askQueued, id = q.id] { afterEngine(&window, [askQueued, id] { if (QApplication::activeModalWidget() == nullptr) askQueued(id); }); });
+        return;
+      }
+  };
+  // The questions of transfers on the session itself: they come from their thread, which waits
+  auto directQuestions = [&, rememberNever](std::shared_ptr<std::atomic<bool>> cancel, const QString & toDir, bool upload) {
+    if (!gConfirmOverwrite) { engine::setTransferQuestions(nullptr); return; }
+    engine::setTransferQuestions([&, rememberNever, cancel, toDir, upload](const engine::TransferQuestion & q) {
+      engine::TransferAnswer a;
+      QMetaObject::invokeMethod(&window, [&] {
+        a = askTransferQuestion(&window, q, [&](const QString & n) {
+          return upload ? right->path() != toDir || right->contains(n) : QFileInfo(toDir + "/" + n).exists() || QFileInfo(toDir + "/" + n).isSymLink(); });       // (not known counts as taken)
+        rememberNever(q, a);
+      }, Qt::BlockingQueuedConnection);
+      if (a.answer == engine::TransferAnswer::Cancel) cancel->store(true);
+      return a;
+    });
+  };
+  // Before the start, for what the engine cannot check: copies on this computer, uploads over SCP. Returns what is to be copied.
+  auto askUpfront = [&, rememberNever](FilePanel * dest, const QString & toDir, const QStringList & names, const std::function<ExistingFile(const QString &)> & source) -> QStringList {
+    if (!gConfirmOverwrite) return names;
+    std::string err, back;
+    const bool remote = dest->isRemote(), shown = toDir == dest->path();
+    const std::vector<engine::DirEntry> list = shown ? dest->allEntries() : remote ? engine::listRemoteDir(s8(toDir), &err) : engine::listLocalDir(s8(toDir));
+    if (remote && !shown) engine::listRemoteDir(s8(dest->path()), &back);
+    if (!err.empty()) { appMessage(&window, "Transfer", "The folder cannot be read, nothing was transferred.\n\n" + u8(err)); return QStringList(); }
+    QHash<QString, const engine::DirEntry *> there; for (const engine::DirEntry & e : list) if (!e.isParent) there.insert(u8(e.name), &e);
+    QStringList go; unsigned all = 0;
+    typedef engine::TransferAnswer A;
+    for (const QString & n : names)
+    {
+      const engine::DirEntry * e = there.value(n);
+      if (e == nullptr) { go << n; continue; }
+      ExistingFile f = source(n);
+      f.name = n; f.oldSize = e->size; f.oldTime = e->mtimeSecs; f.oldSeconds = e->mtimeHasSeconds;
+      unsigned answer = all;
+      if (answer == 0)
+      {
+        const engine::TransferQuestion q = overwriteQuestion(f, remote);
+        const engine::TransferAnswer a = askTransferQuestion(&window, q, nullptr);
+        rememberNever(q, a); answer = a.answer;
+        if (answer == A::Cancel) return QStringList();
+        if (answer == A::YesToAll || answer == A::NoToAll || answer == A::Newer) all = answer;
+        if (a.neverAgain) all = A::YesToAll;
+      }
+      if (answer == A::Yes || answer == A::YesToAll || (answer == A::Newer && (f.folder || isNewer(f)))) go << n;
+    }
+    return go;
+  };
   // Many files can fail for one reason at the same moment: one message
   static QList<std::pair<QString, QString>> exportFailures;
   auto exportFailed = [&](const QString & name, const QString & why) {
@@ -1113,7 +1218,7 @@ int main(int argc, char ** argv)
     if (exportsWaiting.isEmpty() || gTransferRunning.load() || engine::insideEngine() || reconnecting) return;
     const std::shared_ptr<DragExport> x = exportsWaiting.takeFirst();
     const int row = queueAdd("Download", x->remoteDir + (x->remoteDir.endsWith('/') ? "" : "/") + x->name, x->dir, right->path() == x->remoteDir ? right->sizeOf(x->name) : 0);
-    queueDock->show();
+    popQueue();
     if (engine::shownSessionId() != x->session || right->path() != x->remoteDir)
     {
       const QString e = endExport(*x, false, false, "The panel does not show this directory anymore.");
@@ -1172,7 +1277,7 @@ int main(int argc, char ** argv)
     }
     ++b->total;
     batchOf.insert(id, b);
-    queueDock->show();
+    popQueue();
     queueAdd("Download", x->remoteDir + (x->remoteDir.endsWith('/') ? "" : "/") + x->name, x->dir,
              engine::shownSessionId() == x->session && right->path() == x->remoteDir ? right->sizeOf(x->name) : 0, id);
     return id;
@@ -1288,8 +1393,9 @@ int main(int argc, char ** argv)
     }
   };
 
+  static std::function<void()> queuePolled;      // the file list, Once Empty (set below)
   auto * queueTimer = new QTimer(&window);
-  QObject::connect(queueTimer, &QTimer::timeout, &window, [&, pollQueue, pumpExports, updateDesktop] { pollQueue(); pumpExports(); updateDesktop(); });
+  QObject::connect(queueTimer, &QTimer::timeout, &window, [&, pollQueue, pumpExports, updateDesktop, popQuestions] { pollQueue(); popQuestions(); pumpExports(); updateDesktop(); if (queuePolled) queuePolled(); });
   queueTimer->start(200);
 
   // `own`: the transfer settings chosen for this transfer. Whichever they are, they are fixed here: a preset chosen
@@ -1302,9 +1408,11 @@ int main(int argc, char ** argv)
     if (from->isRemote() && to->isRemote())
     { appMessage(&window, "Transfer", "Remote-to-remote is not supported yet."); return; }
     if (busy()) return;
-    files = confirmOverwrite(to, files, toDir);
-    if (files.isEmpty()) { window.statusBar()->showMessage("Transfer cancelled"); return; }
     const bool srcRemote = from->isRemote(), dstRemote = to->isRemote();
+    if ((!srcRemote && !dstRemote) || (dstRemote && connOpts.protocol == engine::Protocol::Scp))
+      files = askUpfront(to, toDir, files, [from](const QString & n) {
+        ExistingFile f; if (const engine::DirEntry * e = from->entryNamed(n)) { f.folder = e->isDir; f.newSize = e->size; f.newTime = e->mtimeSecs; f.newSeconds = e->mtimeHasSeconds; } return f; });
+    if (files.isEmpty()) { window.statusBar()->showMessage("Transfer cancelled"); return; }
     const std::string srcDir = s8(from->path()), dstDir = s8(toDir);
     if (srcRemote != dstRemote && engine::queueSupported())
     {
@@ -1316,13 +1424,14 @@ int main(int argc, char ** argv)
     // A copy on this computer, or a session whose login cannot be repeated for a second connection
     // (one-time codes): one after the other, on the session itself.
     const QString op = srcRemote ? "Download" : (dstRemote ? "Upload" : "Copy");
-    queueDock->show();
+    popQueue();
     std::vector<int> rows; std::vector<std::string> names;
     for (const QString & f : files) { rows.push_back(queueAdd(isMove ? "Move" : op, u8(engine::joinPath(s8(from->path()), s8(f))), toDir, from->sizeOf(f))); names.push_back(s8(f)); }
     gTransferRunning = true;
     btnCancel->setEnabled(true);
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     *currentCancel = cancel;
+    if (srcRemote != dstRemote && !(dstRemote && connOpts.protocol == engine::Protocol::Scp)) directQuestions(cancel, toDir, dstRemote);
 
     auto markActive = [&, rows](int rowVal) { QMetaObject::invokeMethod(&window, [&, rowVal]{ queueStatus(rowVal, "active"); }, Qt::QueuedConnection); };
     auto markDone = [&](int rowVal, const QString & status, bool okRow) {
@@ -1361,7 +1470,7 @@ int main(int argc, char ** argv)
           // (the engine deletes what it has moved: a file the settings leave out counts as done, and must stay)
           if (r && isMove && !srcRemote && !dstRemote) r = engine::localDelete(srcDir, names[i], &err);
           bool cancelled = cancel->load();
-          if (r && !cancelled && left.any) { markDone(rowVal, leftOutText(left.folder), false); leftCount->fetch_add(1); continue; }
+          if (r && !cancelled && left.any) { markDone(rowVal, leftOutText(left.folder, left.kept), false); leftCount->fetch_add(1); continue; }
           if (r && !cancelled)      // done: no longer selected; what failed or was cancelled stays selected
             QMetaObject::invokeMethod(&window, [from, srcDir, name = names[i]]{ from->operationDone(u8(srcDir), u8(name)); }, Qt::QueuedConnection);
           markDone(rowVal, cancelled ? "cancelled" : (r ? "done" : ("failed" + (err.empty() ? QString() : (": " + u8(err))))), r && !cancelled);
@@ -1371,7 +1480,7 @@ int main(int argc, char ** argv)
 
       int ok = okCount->load(), left = leftCount->load(), total = (int)names.size();
       QMetaObject::invokeMethod(&window, [&, ok, left, leftOutNote, total, isMove, from, to]{ afterEngine(&window, [&, ok, left, leftOutNote, total, isMove, from, to]{
-        engine::setProgressSink(nullptr);
+        engine::setProgressSink(nullptr); engine::setTransferQuestions(nullptr);
         gTransferRunning = false;
         btnCancel->setEnabled(false);
         to->refresh(); if (isMove) from->refresh();
@@ -1415,7 +1524,13 @@ int main(int argc, char ** argv)
     if (absPathsFrom.isEmpty()) { if (!absPathsIn.isEmpty()) appMessage(&window, "Copy", "The source and the target are the same."); return; }
     // overwrite confirmation by basename
     QStringList baseNames; for (const QString & p : absPathsFrom) baseNames << QFileInfo(p).fileName();
-    QStringList keepNames = confirmOverwrite(dest, baseNames, toDir);
+    QStringList keepNames = baseNames;
+    if (!toRemote || connOpts.protocol == engine::Protocol::Scp)
+      keepNames = askUpfront(dest, toDir, baseNames, [&](const QString & n) {
+        ExistingFile f;
+        for (const QString & p : absPathsFrom) if (QFileInfo(p).fileName() == n)
+          for (const engine::DirEntry & e : engine::listLocalDir(s8(QFileInfo(p).absolutePath()))) if (u8(e.name) == n) { f.folder = e.isDir; f.newSize = e.size; f.newTime = e.mtimeSecs; f.newSeconds = e.mtimeHasSeconds; }
+        return f; });
     if (keepNames.isEmpty()) { window.statusBar()->showMessage("Import cancelled"); return; }
     QStringList absPaths; for (const QString & p : absPathsFrom) if (keepNames.contains(QFileInfo(p).fileName())) absPaths << p;
     if (toRemote && engine::queueSupported() && !absPaths.isEmpty())
@@ -1425,7 +1540,7 @@ int main(int argc, char ** argv)
       queueTransfer(nullptr, dest, names, sources, QString(), true, false, toDir, xfer);
       return;
     }
-    queueDock->show();
+    popQueue();
     std::vector<int> rows; std::vector<std::string> srcs, nm;
     for (const QString & p : absPaths) {
       QFileInfo fi(p);                                    // files AND folders (engine recurses dirs)
@@ -1435,6 +1550,7 @@ int main(int argc, char ** argv)
     if (rows.empty()) return;
     gTransferRunning = true; btnCancel->setEnabled(true);
     auto cancel = std::make_shared<std::atomic<bool>>(false); *currentCancel = cancel;
+    if (toRemote && connOpts.protocol != engine::Protocol::Scp) directQuestions(cancel, toDir, true);
     auto curRow = std::make_shared<std::atomic<int>>(rows[0]);
     engine::setProgressSink([&, cancel, curRow](const engine::TransferProgress & tp) -> bool {
       int rowVal = curRow->load(), pct = tp.total > 0 ? (int)(tp.transferred * 100 / tp.total) : 0;
@@ -1451,13 +1567,13 @@ int main(int argc, char ** argv)
         engine::LeftOut left;
         std::string err; bool r = toRemote ? engine::uploadToRemote(srcs[i], destDir, &err, false, &xfer, false, &left)
                                             : engine::copyFile(srcs[i], engine::joinPath(destDir, nm[i]));
-        QString status = r && left.any ? leftOutText(left.folder) : r ? "done" : ("failed" + (err.empty() ? QString() : (": " + u8(err))));
+        QString status = r && left.any ? leftOutText(left.folder, left.kept) : r ? "done" : ("failed" + (err.empty() ? QString() : (": " + u8(err))));
         QMetaObject::invokeMethod(&window, [&, rowVal, status, r]{ queueStatus(rowVal, status); if (status == "done") queuePercent(rowVal, 100); }, Qt::QueuedConnection);
         if (r && left.any) ++leftOut; else if (r) ++ok;
       }
       int total = (int)srcs.size();
       QMetaObject::invokeMethod(&window, [&, ok, leftOut, leftOutNote, total, dest]{ afterEngine(&window, [&, ok, leftOut, leftOutNote, total, dest]{
-        engine::setProgressSink(nullptr); gTransferRunning = false; btnCancel->setEnabled(false);
+        engine::setProgressSink(nullptr); engine::setTransferQuestions(nullptr); gTransferRunning = false; btnCancel->setEnabled(false);
         dest->refresh(); window.statusBar()->showMessage(QString("Imported %1/%2 item(s)").arg(ok).arg(total) + leftOutNote(leftOut));
         if (ok + leftOut < total && engine::sessionLost()) offerReconnect(QString());
         else if (ok + leftOut < total) appMessage(&window, "Import",
@@ -1879,6 +1995,98 @@ int main(int argc, char ** argv)
     window.statusBar()->showMessage("Workspace saved: " + n);
   };
 
+  //--- the file list below the queue ---
+  auto showQueueFiles = [&, queueFiles] {
+    static int shownId = 0; static size_t shownCount = 0; static bool shownRunning = false; static std::string shownLast;
+    if (queueFiles->isHidden()) return;
+    const QModelIndex ix = queueView->currentIndex();
+    const int id = ix.isValid() ? queueModel->item(ix.row(), 0)->data(QIdRole).toInt() : queueModel->rowCount() > 0 ? queueModel->item(0, 0)->data(QIdRole).toInt() : 0;
+    const std::vector<std::string> files = id > 0 ? engine::queueFiles(id) : std::vector<std::string>();
+    const bool running = queueState.contains(id) && queueState.value(id).state < engine::QueueItem::Done;
+    const std::string last = files.empty() ? std::string() : files.back();
+    if (id == shownId && files.size() == shownCount && running == shownRunning && last == shownLast) return;
+    if (id != shownId || files.size() < shownCount) { queueFiles->clear(); shownCount = 0; }
+    // the last one shown turned out to be a directory: the files in it take its place
+    if (shownCount > 0 && files[shownCount - 1] != shownLast) delete queueFiles->takeTopLevelItem((int)--shownCount);
+    QString base = u8(queueState.value(id).source); base = base.left(base.lastIndexOf('/') + 1);
+    const QBrush dim = QApplication::palette().brush(QPalette::Disabled, QPalette::Text), normal = QApplication::palette().brush(QPalette::Active, QPalette::Text);
+    if (queueFiles->topLevelItemCount() > 0) queueFiles->topLevelItem(queueFiles->topLevelItemCount() - 1)->setForeground(0, dim);
+    QList<QTreeWidgetItem *> more;
+    for (size_t i = shownCount; i < files.size(); ++i)
+    { const QString n = u8(files[i]); auto * it = new QTreeWidgetItem({ n.startsWith(base) ? n.mid(base.size()) : n }); it->setForeground(0, dim); more << it; }
+    queueFiles->addTopLevelItems(more);
+    // the one being transferred is at the end
+    if (running && queueFiles->topLevelItemCount() > 0) { auto * last = queueFiles->topLevelItem(queueFiles->topLevelItemCount() - 1); last->setForeground(0, normal); queueFiles->scrollToItem(last); }
+    shownId = id; shownCount = files.size(); shownRunning = running; shownLast = last;
+  };
+  QObject::connect(queueView->selectionModel(), &QItemSelectionModel::currentChanged, &window, showQueueFiles);
+  auto setQueueFiles = [&, queueFiles, showQueueFiles](bool on) { queueFiles->setVisible(on); QSettings().setValue("queue/fileList", on); showQueueFiles(); };
+
+  //--- Once Empty: what happens when the last transfer has ended (for this time only, as in WinSCP) ---
+  enum { OnceIdle = 0, OnceDisconnect, OnceSleep, OnceShutDown };
+  static int onceEmpty = OnceIdle;
+  static const char * const onceNames[] = { "&Stay Idle", "&Disconnect Session", "Slee&p Computer", "&Shut Down Computer" };
+  auto anythingQueued = [] { return engine::queueBusy() || gTransferRunning.load() || !exportsWaiting.isEmpty() || !batches.isEmpty(); };
+  std::function<void()> disconnectNow;           // set below
+  auto checkOnceEmpty = [&, anythingQueued] {
+    static bool deciding = false;
+    if (onceEmpty == OnceIdle || deciding || anythingQueued() || engine::insideEngine() || QApplication::activeModalWidget() != nullptr) return;
+    deciding = true;
+    const int what = onceEmpty; onceEmpty = OnceIdle;
+    QTimer::singleShot(0, &window, [&, what, anythingQueued] { afterEngine(&window, [&, what, anythingQueued] {
+      struct Done { ~Done() { deciding = false; } } done;
+      if (what == OnceSleep || what == OnceShutDown)
+      {
+        QueryView q; q.title = "Confirm";
+        q.mainInstruction = what == OnceSleep ? "The computer is going to sleep." : "The computer is going to be shut down.";
+        q.message = "All background transfers were finished.";
+        q.buttons = QStringList{ what == OnceSleep ? "Sleep" : "Shut Down", "Cancel" }; q.cancelIndex = 1;
+        q.timeoutMs = uiScripted() && !qEnvironmentVariableIsEmpty("FREESCP_COUNTDOWN_MS") ? qEnvironmentVariableIntValue("FREESCP_COUNTDOWN_MS") : 60000; q.timeoutIndex = 0;
+        q.poll = anythingQueued; q.pollMs = 500;             // something was dragged out or saved in an editor meanwhile
+        const int answer = askQuery(&window, q);
+        if (answer == -2) { onceEmpty = what; return; }      // ...then once that has ended
+        if (answer != 0 && answer != -3) { window.statusBar()->showMessage("Cancelled"); return; }
+      }
+      if (disconnectNow) disconnectNow();
+      log("All background transfers were finished. Connection was closed.");
+      window.statusBar()->showMessage("All background transfers were finished. Connection was closed.");
+      QString error;
+      if (what == OnceSleep && !power::sleep(&error)) appMessage(&window, "Sleep Computer", "The computer could not be put to sleep.\n\n" + error);
+      if (what == OnceShutDown)
+      {
+        if (uiScripted()) { power::shutDown(&error); return; }
+        if (!window.close()) return;                          // an editor with changes, for example
+        if (!power::shutDown(&error)) appMessage(nullptr, "Shut Down Computer", "The computer could not be shut down.\n\n" + error);
+      }
+    }); });
+  };
+  auto fillOnceEmpty = [anythingQueued](QMenu * m) {
+    m->clear();
+    for (int i = OnceIdle; i <= OnceShutDown; ++i)
+    { QAction * a = m->addAction(onceNames[i], [i] { onceEmpty = i; }); a->setCheckable(true); a->setChecked(onceEmpty == i); a->setEnabled(anythingQueued()); }
+  };
+  auto fillQueueOptions = [&, queueFiles, setQueueFiles, fillOnceEmpty](QMenu * m, bool once) {
+    m->clear();
+    static const char * const modes[] = { "&Show", "Hide when &Empty", "&Hide" };
+    for (int i = 0; i < 3; ++i)
+    {
+      QAction * a = m->addAction(modes[i], [&, i] {
+        queueMode = i; QSettings().setValue("queue/show", i);
+        queueDock->setVisible(i == QueueShown || (i == QueueHiddenWhenEmpty && queueModel->rowCount() > 0)); });
+      a->setCheckable(true); a->setChecked(queueMode == i);
+    }
+    m->addSeparator();
+    QAction * f = m->addAction("&File List", [setQueueFiles, queueFiles] { setQueueFiles(queueFiles->isHidden()); }); f->setCheckable(true); f->setChecked(!queueFiles->isHidden());
+    if (!once) return;
+    m->addSeparator();
+    QMenu * o = m->addMenu("Once &Empty"); fillOnceEmpty(o); o->setEnabled(o->actions().value(0)->isEnabled());
+  };
+  queuePolled = [showQueueFiles, checkOnceEmpty] { showQueueFiles(); checkOnceEmpty(); };
+  fillQueueMenu = [&, fillOnceEmpty, fillQueueOptions](QMenu * m) {
+    QMenu * o = m->addMenu("Once &Empty"); fillOnceEmpty(o); o->setEnabled(o->actions().value(0)->isEnabled());
+    fillQueueOptions(m->addMenu("&Options"), false);
+  };
+
   //--- what can be done with the current tab (WinSCP's tab menu) ----------------
   auto doRenameTab = [&](const QString & typed) {
     if (curTab < 0) return;
@@ -1917,6 +2125,7 @@ int main(int argc, char ** argv)
     readSessionStatus(); refreshPanelRoles(); updateTabs();
     window.statusBar()->showMessage("Disconnected"); log("Disconnected.");
   };
+  disconnectNow = [&, doDisconnectSession] { if (engine::remoteConnected()) doDisconnectSession(); };
   auto doReconnectSession = [&] {
     if (busy() || curTab < 0) return;
     if (engine::sessionLost()) { keepPaths(); engine::disconnectSession(); lostTabs.remove(curId); }
@@ -2191,6 +2400,12 @@ int main(int argc, char ** argv)
     QApplication::clipboard()->setText(out.join("\n"));
     window.statusBar()->showMessage(QString("Copied %1 name(s) to clipboard").arg(out.size()));
   };
+  auto doFileUrl = [&] {
+    if (!active->isRemote() || busy()) return;
+    QStringList paths; for (const QString & n : active->operandItems()) paths << active->path() + (active->path().endsWith('/') ? "" : "/") + n;
+    if (!paths.isEmpty()) showGenerateUrlDialog(&window, paths);
+  };
+  auto doSessionUrl = [&] { if (engine::remoteConnected() && !busy()) showGenerateUrlDialog(&window, QStringList()); };
   //--- files on the clipboard (fileclipboard.h) ---
   auto doCopyFiles = [&, draggedFiles] {
     const QStringList names = active->operandItems();
@@ -2244,8 +2459,7 @@ int main(int argc, char ** argv)
         panel->navigate(target);
         if (panel->path() != target) { window.statusBar()->showMessage("Copy cancelled: cannot open " + target); return; }
       }
-      const QStringList names = confirmOverwrite(panel, r.names);
-      if (names.isEmpty()) { window.statusBar()->showMessage("Transfer cancelled"); return; }
+      const QStringList names = r.names;
       // a login that cannot be repeated has no queue: on the session itself, which has to show them
       if (r.session == engine::shownSessionId() && !engine::queueSupported())
       {
@@ -3182,6 +3396,7 @@ int main(int argc, char ** argv)
   auto fillFileNames = [&, doCopyNames](QMenu * m) {
     m->addAction("Copy to &Clipboard\tCtrl+Shift+C", [doCopyNames]{ doCopyNames(false); });
     m->addAction("Copy to Clipboard (Include &Paths)\tCtrl+Alt+C", [doCopyNames]{ doCopyNames(true); });
+    m->addAction("Generate File &URL\xE2\x80\xA6", doFileUrl)->setEnabled(active->isRemote());
   };
   std::function<void(QMenu *, FilePanel *)> fillPlaceMenu;       // the empty part of a list
   auto installContextMenu = [&](FilePanel * panel) {
@@ -3315,7 +3530,7 @@ int main(int argc, char ** argv)
     auto * envTab = new QWidget; auto * envLay = new QVBoxLayout(envTab);
     auto * cbHidden = new QCheckBox("Show hidden files"); cbHidden->setChecked(gShowHidden);
     auto * cbTrf = new QCheckBox("&Transferring of files"); cbTrf->setObjectName("confirmTransfer"); cbTrf->setChecked(QSettings().value("prefs/confirmTransfer", true).toBool());
-    auto * cbOvr = new QCheckBox("&Overwriting of files"); cbOvr->setChecked(gConfirmOverwrite);
+    auto * cbOvr = new QCheckBox("&Overwriting of files"); cbOvr->setObjectName("confirmOverwrite"); cbOvr->setChecked(gConfirmOverwrite);
     auto * cbDel = new QCheckBox("&Deleting of files (recommended)"); cbDel->setChecked(gConfirmDelete);
     auto * cbUpd = new QCheckBox("Check for new &versions at startup"); cbUpd->setChecked(updates::enabled());
     auto * updHint = new QLabel("Asks GitHub for the latest version number, at most once a day. Nothing about you "
@@ -3539,7 +3754,7 @@ int main(int argc, char ** argv)
     QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
     if (execDialog(d, "preferences") != QDialog::Accepted) return;
     gShowHidden = cbHidden->isChecked(); gConfirmDelete = cbDel->isChecked();
-    gConfirmOverwrite = cbOvr->isChecked(); gParallelMax = spinPar->value(); engine::setQueueLimit(gParallelMax); gAltColors = cbAlt->isChecked();
+    gConfirmOverwrite = cbOvr->isChecked(); engine::setConfirmations(gConfirmOverwrite, QSettings().value("prefs/confirmResume", true).toBool()); gParallelMax = spinPar->value(); engine::setQueueLimit(gParallelMax); gAltColors = cbAlt->isChecked();
     gCompareByTime = cbCmpTime->isChecked(); gCompareBySize = cbCmpSize->isChecked();
     updates::setEnabled(cbUpd->isChecked());
     actHidden->setChecked(gShowHidden);
@@ -3619,6 +3834,7 @@ int main(int argc, char ** argv)
     add("", "&Save Session as Site\xE2\x80\xA6", doSaveAsSite, any);
     m->addSeparator();
     add("info", "Server/Protocol &Information\tCtrl+I", doSessionInfo, any);
+    add("", "Generate Session &URL/Code\xE2\x80\xA6", doSessionUrl, any && !dormant && !engine::sessionLost());
   };
   tabBar->setContextMenuPolicy(Qt::CustomContextMenu);
   QObject::connect(tabBar, &QWidget::customContextMenuRequested, &window, [&](const QPoint & at) {
@@ -3749,7 +3965,7 @@ int main(int argc, char ** argv)
     mFiles->addSeparator();
     auto * mCustom = mFiles->addMenu("File &Custom Commands");
     QObject::connect(mCustom, &QMenu::aboutToShow, [&, mCustom]{ fillCommandMenu(mCustom, true); });
-    auto * mNames = mFiles->addMenu("&File Names"); fillFileNames(mNames);
+    auto * mNames = mFiles->addMenu("&File Names"); fillFileNames(mNames); QObject::connect(mNames, &QMenu::aboutToShow, [mNames, fillFileNames]{ mNames->clear(); fillFileNames(mNames); });
     mFiles->addAction(appIcon("compare"), "Compare F&iles\tCtrl+Shift+D", [&]{ doCompareFiles(); });
     mFiles->addSeparator();
     mFiles->addAction(appIcon("properties"), "&Properties\tF9", doProps);
@@ -3818,7 +4034,12 @@ int main(int argc, char ** argv)
     mOptions->addAction(actTree);
     mOptions->addAction(actHotKeys);
     mOptions->addSeparator();
-    mOptions->addAction(appIcon("queue"), "Transfer &Queue\tCtrl+Q", [&]{ queueDock->setVisible(!queueDock->isVisible()); });
+    auto * mQueue = mOptions->addMenu(appIcon("queue"), "&Queue");
+    auto fillQueue = [&, mQueue, fillQueueOptions] {
+      fillQueueOptions(mQueue, true); mQueue->addSeparator();
+      mQueue->addAction("&Go To\tCtrl+Q", [&]{ queueDock->setVisible(!queueDock->isVisible()); if (queueDock->isVisible()) queueView->setFocus(); });
+    };
+    fillQueue(); QObject::connect(mQueue, &QMenu::aboutToShow, fillQueue);
     mOptions->addAction(appIcon("log"), "Session &Log\tCtrl+L", [&]{ logDock->setVisible(!logDock->isVisible()); });
     mOptions->addAction("Open &Diagnostics Log File", [&]{
       const QString p = u8(engine::logPath());
@@ -4109,6 +4330,7 @@ int main(int argc, char ** argv)
   // WINSCP_UITEST="cmd;cmd;..." drives the UI without a human, after the optional auto-connect.
   // Commands are registered in uiCmd by the features they exercise; the generic ones are below.
   // Arguments are separated by '|'. Each command runs to completion before the next starts.
+  static bool uiStop = false;              // see "go"
   uiCmd["wait"] = [&](const QStringList & a) { QEventLoop l; QTimer::singleShot(a.value(0).toInt(), &l, &QEventLoop::quit); l.exec(); };
   uiCmd["waitidle"] = [&](const QStringList &) {   // until the background transfer batch has finished
     QEventLoop l; QTimer tm; QObject::connect(&tm, &QTimer::timeout, [&]{ if (!gTransferRunning.load() && !engine::queueBusy() && batches.isEmpty() && exportsWaiting.isEmpty()) l.quit(); });
@@ -4349,6 +4571,27 @@ int main(int argc, char ** argv)
     if (m != nullptr) for (const QUrl & u : m->urls()) out << u.toLocalFile();
     fprintf(stdout, "[clipfiles] <%s> ours=%d\n", out.join(" , ").toUtf8().constData(), fileclipboard::remote() != nullptr ? 1 : 0); fflush(stdout);
   };
+  // go|left|<dir>  go|right|<dir>[|local] : like nav, but the run ends there if the panel does not get to that directory. The right
+  // panel has to be the server's unless "local" is said. Without it, a login that failed left both panels in the user's home
+  // directory, and the copies and moves that followed were made there.
+  uiCmd["go"] = [&](const QStringList & a) {
+    FilePanel * pn = side(a.value(0));
+    const bool remote = a.value(0) == "right" && a.value(2) != "local";
+    if (pn->isRemote() == remote) pn->navigate(a.value(1));
+    if (pn->isRemote() == remote && pn->path() == a.value(1)) return;
+    fprintf(stdout, "[go] FAILED: the %s panel is not in %s\n", a.value(0).toUtf8().constData(), a.value(1).toUtf8().constData()); fflush(stdout);
+    uiStop = true;
+  };
+  // queuemenu : what the queue's own menu offers at its end   queuefiles : the file list as shown   queueshown   onceempty|<n> : as chosen in the menu
+  uiCmd["queuemenu"] = [&](const QStringList &) { QMenu m; fillQueueMenu(&m); fprintf(stdout, "[queuemenu] %s\n", menuText(&m).toUtf8().constData()); fflush(stdout); };
+  uiCmd["queuefiles"] = [&, queueFiles, showQueueFiles](const QStringList & a) {
+    for (int i = 0; i < queueModel->rowCount(); ++i) if (queueModel->item(i, 0)->data(QNameRole).toString() == a.value(0)) queueView->setCurrentIndex(queueModel->index(i, 0));
+    showQueueFiles();
+    QStringList out; for (int i = 0; i < queueFiles->topLevelItemCount(); ++i) out << queueFiles->topLevelItem(i)->text(0);
+    fprintf(stdout, "[queuefiles] visible=%d <%s>\n", queueFiles->isHidden() ? 0 : 1, out.join(" , ").toUtf8().constData()); fflush(stdout); };
+  uiCmd["queueshown"] = [&](const QStringList &) { fprintf(stdout, "[queueshown] %d\n", queueDock->isHidden() ? 0 : 1); fflush(stdout); };
+  uiCmd["setting"] = [&](const QStringList & a) { QSettings().setValue(a.value(0), a.value(1) == "true" ? QVariant(true) : a.value(1) == "false" ? QVariant(false) : QVariant(a.value(1))); };
+  uiCmd["showquery"] = [&](const QStringList & a) { for (const engine::QueueItem & q : QHash<int, engine::QueueItem>(queueState)) if (u8(q.source).section('/', -1) == a.value(0) && showQuery) showQuery(q.id); };   // showquery|<file name>
   uiCmd["say"] = [&](const QStringList &) { fprintf(stdout, "[say] %s\n", window.statusBar()->currentMessage().toUtf8().constData()); fflush(stdout); };
   uiCmd["sameext"] = [&](const QStringList & a) { side(a.value(0))->selectSameExtension(a.value(1) != "0"); };
   uiCmd["sort"] = [&](const QStringList & a) { side(a.value(0))->sortByColumn(a.value(1).toInt()); };   // sort|left|<column index>
@@ -4644,6 +4887,7 @@ int main(int argc, char ** argv)
         fprintf(stderr, "[uitest] %s\n", step.toUtf8().constData());
         it->second(parts);
         QApplication::processEvents();
+        if (uiStop) break;
       }
       leaving = true; app.quit();
     }, Qt::QueuedConnection);
