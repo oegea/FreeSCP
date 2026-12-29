@@ -3089,6 +3089,7 @@ if want prefs; then
   sclean; PL="$PD/files"; mkdir -p "$PL"; head -c 1234567 /dev/zero > "$PL/a.bin"; head -c 999 /dev/zero > "$PL/b.bin"; printf 'x' > "$PL/c.bin"; printf 'one\ttwo\n' > "$PL/t.txt"
   gui WINSCP_UITEST="look"; chk "the default theme is the system's, as before" "ghas '^.look. window=light'"
   setprefs "theme=Dark" "look;nav|left|$PL;print|left"; chk "Dark: at once" "ghas '^.look. window=dark text=light'"
+  chk "... in every part of the window, also those with a style sheet" "ghas 'mixed=<>'"
   gui WINSCP_UITEST="look"; chk "... and after a restart" "ghas '^.look. window=dark text=light'"
   gui WINSCP_DIALOG_SET="preferences.theme=Light" WINSCP_UITEST="prefs;look"; chk "Cancel leaves it" "ghas '^.look. window=dark'"
   setprefs "theme=Light" look; chk "Light: at once" "ghas '^.look. window=light text=dark'"
@@ -3162,6 +3163,42 @@ if want prefs; then
   gui $AC WINSCP_UITEST="$NV;$QX;wait|600;queueview;queueprint"; chk "a failed one stays, and with it the list" "[ \"\$(grep '^.queueview' $GO | tail -1)\" = '[queueview] shown rows=1' ] && ghas 'r.txt=failed'"
   setprefs "queueKeep=15 seconds" ""; echo again > "$R/s.txt"
   gui $AC WINSCP_UITEST="$NV;clearsel|right;select|right|s.txt;xfer|right|left;waitidle;wait|9000;queueview;wait|8000;queueview"; chk "15 seconds: there after 9, gone after 17" "[ \"\$(grep '^.queueview' $GO | tr '\\n' ' ')\" = '[queueview] shown rows=1 [queueview] hidden rows=0 ' ]"
+  $C1 rm -rf /config/e2e-prefs
+
+  echo "== prefs: the synchronization summary, the separate shell session"
+  sclean; mkdir -p "$R" "$PD/sy"; echo one > "$PD/sy/one.txt"
+  SY="nav|left|$PD/sy;nav|right|/config/e2e-prefs;sync|left"; SA="WINSCP_DIALOG_SET=synchronize.remote=1 WINSCP_DIALOG_ACCEPT=synchronize,checklist"
+  gui $AC $SA WINSCP_UITEST="$SY"; chk "synchronizing ends with a summary, as before" "ghas 'dialog. Synchronize: Synchronization was completed' && [ -s $R/one.txt ]"
+  setprefs "syncSummary=0;beep=1;beepAfter=0" ""; echo two > "$PD/sy/two.txt"
+  gui $AC $SA WINSCP_UITEST="$SY"; chk "... or without one; and with a beep" "! ghas 'dialog. Synchronize:' && ghas '^.beep' && [ -s $R/two.txt ]"
+  CU="nav|right|/config/e2e-prefs;customadd|e2ePwd|show|pwd;custom|right|e2ePwd"
+  sclean; gui $AC WINSCP_UITEST="$CU"; chk "a separate shell session is asked about, as before" "ghas 'dialog. Do you want to open a separate shell session' && ghas '/config/e2e-prefs'"
+  sclean; setprefs "confirmShell=0" ""; gui $AC WINSCP_UITEST="$CU"; chk "... or opened without asking" "! ghas 'dialog. Do you want' && ghas 'result. /config/e2e-prefs'"
+
+  echo "== prefs: file colors"
+  sclean; FC="$R/fc"; FL="$PD/fc"
+  for d in "$FC" "$FL"; do mkdir -p "$d/node_modules" "$d/src"; for n in a.php config.php b.jpg .hid.php plain.txt; do echo x > "$d/$n"; done; head -c 2000000 /dev/zero > "$d/big.txt"; done
+  FN="nav|left|$FL;nav|right|/config/e2e-prefs/fc"; col() { sed -n 's/^\[colors\] \(.*\) |.*/\1/p' "$GO" | sed -n "${1}p"; }
+  # addcolor <mask> <color> : as the user does it (before the selected one, which is the first)
+  addcolor() { gui WINSCP_DIALOG_SET="preferences.fileColorAdd=1;filecolor.mask=$1;filecolor.color=$2" WINSCP_DIALOG_ACCEPT=preferences,filecolor WINSCP_DIALOG_SHOTS="$PD/shots" WINSCP_UITEST="prefs"; }
+  gui $AC WINSCP_UITEST="$FN;colors|left;colors|right"; chk "no colors, as before" "[ -z \"$(col 1)$(col 2)\" ] && ghas '^.colors'"
+  addcolor "*.php" "#b00000"; addcolor "*>1M" "#7000a0"; addcolor "config.*" "#006000"; addcolor "node_modules/" "#0040c0"
+  gui $AC WINSCP_UITEST="$FN;colors|left;colors|right"
+  WANT="node_modules=#0040c0 a.php=#b00000 big.txt=#7000a0 config.php=#006000"
+  chk "colors by name, size and directory, the first mask that matches wins, in both panels" "[ \"\$(col 1 | sed 's/ *.hid.php=[^ ]*//')\" = '$WANT' ] && [ \"\$(col 2 | sed 's/ *.hid.php=[^ ]*//')\" = '$WANT' ]"
+  chk "a hidden file has the color, dimmed, and can be read" "[ \"\$(col 1 | grep -o '.hid.php=[^ ]*')\" != '.hid.php=#b00000' ] && col 1 | grep -q '.hid.php=' && awk '/least contrast/ { if (\$NF < 3) exit 1 }' $GO"
+  gui $AC WINSCP_UITEST="dark;$FN;colors|left;shot|$PD/shots/fc-dark.png"; chk "dark: the same files, colors that can be read there" "[ \"\$(col 1 | sed 's/=[^ ]*//g')\" = 'node_modules .hid.php a.php big.txt config.php' ] && awk '/least contrast/ { if (\$NF < 3) exit 1 }' $GO && ! ghas 'a.php=#b00000'"
+  gui WINSCP_UITEST="nav|left|$FL;colors|left;dark;wait|100;colors|left"; chk "... also when the theme changes while they are shown" "[ -n \"\$(col 1)\" ] && [ \"\$(col 1)\" != \"\$(col 2)\" ]"
+  gui WINSCP_DIALOG_SET="preferences.fileColorRemove=1" WINSCP_UITEST="prefs;nav|left|$FL;colors|left"; chk "Cancel removes nothing" "col 1 | grep -q node_modules"
+  gui WINSCP_DIALOG_SET="preferences.fileColorDown=1;preferences.fileColorDown=1;preferences.fileColorDown=1;preferences.fileColorUp=1;preferences.fileColorUp=1;preferences.fileColorRemove=1" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="nav|left|$FL;prefs;colors|left"
+  chk "Up, Down, Remove: at once" "! col 1 | grep -q node_modules && col 1 | grep -q 'config.php=#006000'"
+  sclean; addcolor "/config/e2e-prefs/fc/*.php" "#b00000"; gui $AC WINSCP_UITEST="$FN;colors|left;colors|right"
+  chk "a mask with a path: only there" "[ -z \"\$(col 1)\" ] && col 2 | grep -q 'a.php=#b00000'"
+  sclean; addcolor "* | *.php" "#b00000"; gui WINSCP_UITEST="nav|left|$FL;colors|left"; chk "a mask with an exception" "col 1 | grep -q 'b.jpg=' && ! col 1 | grep -q 'php='"
+  sclean; addcolor "*>12zz" "#b00000"; chk "a mask that is none is refused and not kept" "ghas 'dialog. File color:'"
+  gui WINSCP_UITEST="nav|left|$FL;colors|left"; chk "... and colors nothing" "ghas '^.colors' && [ -z \"\$(col 1)\" ]"
+  mkdir -p "$PD/many"; ( cd "$PD/many" && seq -f 'f%05g.txt' 1 6000 | xargs touch ); sclean; for m in 1 2 3; do addcolor "*x$m*; *.a$m; /none/*.b$m" "#b0000$m"; done
+  T0=$(date +%s); gui WINSCP_UITEST="nav|left|$PD/many;refresh|left;refresh|left"; chk "a directory with 6000 files is not slow because of them" "[ $RC -eq 0 ] && [ $(( $(date +%s) - T0 )) -le 8 ]"
   $C1 rm -rf /config/e2e-prefs
   sclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi

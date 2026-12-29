@@ -6,7 +6,10 @@
 #define WINSCP_UIQT_UIOPTIONS_H
 
 #include <QFont>
+#include <QList>
 #include <QString>
+
+struct FileColor { QString mask; int color; };        // 0xRRGGBB
 
 struct UiOptions
 {
@@ -21,6 +24,7 @@ struct UiOptions
   int doubleClick = DoubleClickEdit;                 // on a file (WinSCP's default is Open)
   bool confirmDoubleClickCopy = true;
   bool showInaccessible = true;                      // remote directories that cannot be entered
+  QList<FileColor> fileColors;                       // the first mask that matches wins
   // Environment: what is asked and told besides gConfirm...
   bool confirmClosing = false;                       // closing the application with sessions open
   bool confirmDrop = false;                          // files dropped on the other panel
@@ -42,6 +46,7 @@ inline UiOptions gUi;
 namespace theme {
 // One of UiOptions::Theme...; at once, in all windows.
 void apply(int theme);
+void renew();             // after the colors have changed
 }
 
 #endif

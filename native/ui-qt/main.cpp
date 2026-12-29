@@ -3411,6 +3411,16 @@ int main(int argc, char ** argv)
     return true;
   };
   window.installEventFilter(closeGuard);
+  // The system changes between light and dark while the application runs, or Preferences do
+  struct ColorGuard : QObject
+  {
+    std::function<void()> changed;
+    bool eventFilter(QObject *, QEvent * ev) override
+    { if (ev->type() == QEvent::ApplicationPaletteChange) QTimer::singleShot(0, this, [this] { changed(); }); return false; }
+  };
+  auto * colorGuard = new ColorGuard; colorGuard->setParent(&window);
+  colorGuard->changed = [&] { theme::renew(); for (int r = 0; r < queueModel->rowCount(); ++r) showProgress(queueModel->item(r, 0)); };
+  window.installEventFilter(colorGuard);
   QObject::connect(&app, &QApplication::aboutToQuit, [] { removePrivateTemp(); });
 
   // Persist window geometry + splitter on quit.
@@ -3781,10 +3791,28 @@ int main(int argc, char ** argv)
     fprintf(stdout, "[dblclick] no %s\n", a.value(1).toUtf8().constData()); fflush(stdout);
   };
   uiCmd["queueview"] = [&](const QStringList &) { fprintf(stdout, "[queueview] %s rows=%d\n", queueDock->isHidden() ? "hidden" : "shown", queueModel->rowCount()); fflush(stdout); };
-  // look : theme, panel font and row height as they are drawn
+  // colors|<side> : the entries with a color of their own, and how well it can be read on what is behind it
+  uiCmd["colors"] = [&](const QStringList & a) {
+    const QTableView * v = side(a.value(0))->view(); QStringList out; double least = 99;
+    const int base = int(v->palette().color(QPalette::Base).rgb() & 0xFFFFFF);
+    for (int r = 0; r < v->model()->rowCount(); ++r)
+      if (const QVariant f = v->model()->index(r, 0).data(Qt::ForegroundRole); f.isValid() && f.value<QBrush>().color().alpha() == 255)
+      {
+        const QColor c = f.value<QBrush>().color(); least = qMin(least, panellogic::contrast(int(c.rgb() & 0xFFFFFF), base));
+        out << v->model()->index(r, 0).data().toString() + "=" + c.name();
+      }
+    fprintf(stdout, "[colors] %s | least contrast %.1f\n", out.join(" ").toUtf8().constData(), out.isEmpty() ? 0.0 : least); fflush(stdout);
+  };
+  // look : theme, panel font and row height as they are drawn; "mixed": widgets whose text cannot be read on their background
   uiCmd["look"] = [&](const QStringList &) {
     QApplication::processEvents();
     const QPalette p = window.palette(); const QTableView * v = right->view();
+    QStringList mixed; const bool dark = p.color(QPalette::Window).lightness() < 128;
+    for (QWidget * w : window.findChildren<QWidget *>())
+      if ((w->palette().color(QPalette::Window).lightness() < 128) != dark || (w->palette().color(QPalette::Base).lightness() < 128) != dark || (w->palette().color(QPalette::WindowText).lightness() < 128) == dark)
+        mixed << QString(w->metaObject()->className()) + ":" + w->objectName();
+    mixed.removeDuplicates();
+    fprintf(stdout, "[look] mixed=<%s>\n", mixed.join(",").toUtf8().constData());
     fprintf(stdout, "[look] window=%s text=%s font=%s %d row=%d\n", p.color(QPalette::Window).lightness() < 128 ? "dark" : "light", p.color(QPalette::WindowText).lightness() < 128 ? "dark" : "light",
             v->font().family().toUtf8().constData(), v->font().pointSize(), v->verticalHeader()->defaultSectionSize()); fflush(stdout);
   };

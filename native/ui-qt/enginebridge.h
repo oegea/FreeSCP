@@ -312,6 +312,9 @@ bool validateFileMask(const std::string & mask, std::string * error = nullptr);
 // Returns false (and everything matching) for an invalid mask.
 bool matchFileMask(const std::string & mask, const std::vector<DirEntry> & entries, std::vector<bool> & matches,
                    std::string * error = nullptr);
+// WinSCP's file colors: for each entry of `dir` the first of these masks that matches it, -1 = none. Masks with a path are for the files
+// of that directory, "name/" for directories. What cannot be understood matches nothing.
+std::vector<int> firstMatchingMasks(const std::vector<std::string> & masks, const std::string & dir, const std::vector<DirEntry> & entries);
 
 // What the transfer settings left out (file mask, newer files only, hidden files, empty directories) of a file or
 // directory: the file itself, or something in it as far as that is known - of a moved directory always, as it then stays.

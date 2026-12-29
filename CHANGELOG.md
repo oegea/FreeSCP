@@ -35,6 +35,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   session and the summary after synchronizing; a beep when something that took long has finished.
 - Transfer queue: always shown, hidden when empty or always hidden; completed transfers can disappear after a while (Preferences > Transfer >
   Background). Failed ones stay.
+- **File colors**: names in the colors you give to file masks, by name, directory, size or age, in both panels; the first mask that matches wins
+  (Preferences > Panels > File colors). They stay readable in the light and the dark theme.
 - Remote directories you have no permission to enter can be left out of the panel (Preferences > Panels > Remote).
 
 ### Changed

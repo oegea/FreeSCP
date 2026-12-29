@@ -529,6 +529,7 @@ public:
       p.setColor(QPalette::Text, text);
     }
     view()->setPalette(p);
+    redraw();                                // the colors of the files are made for the background
   }
   int tint() const { return FTint; }
   void setFindButton(bool on) { FFindBtn->setVisible(on); }     // WinSCP has it on the remote panel only
@@ -653,8 +654,12 @@ public:
       FModel->setHeaderData(i, Qt::Horizontal, h);
       FModel->setHeaderData(i, Qt::Horizontal, QVariant(int((FColumns[i] == ColSize ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter)), Qt::TextAlignmentRole);
     }
-    for (const auto & e : FEntries)
+    std::vector<std::string> masks; for (const FileColor & c : gUi.fileColors) masks.push_back(s8(c.mask));
+    const std::vector<int> colorOf = engine::firstMatchingMasks(masks, s8(FPath), FEntries);
+    const int background = int(FView->palette().color(QPalette::Base).rgb() & 0xFFFFFF);
+    for (size_t index = 0; index < FEntries.size(); ++index)
     {
+      const auto & e = FEntries[index];
       QList<QStandardItem *> row;
       for (Column c : FColumns)
       {
@@ -678,8 +683,15 @@ public:
         }
         row << it;
       }
+      const bool hiddenFile = !e.isParent && !e.name.empty() && e.name[0] == '.';
+      if (colorOf[index] >= 0)
+      {
+        const int own = gUi.fileColors[colorOf[index]].color;
+        const QColor c = QColor(QRgb(hiddenFile ? panellogic::dimmedOn(own, background) : panellogic::readableOn(own, background, 4.5)));
+        for (QStandardItem * it : row) it->setForeground(c);
+      }
       // hidden files are dimmed (WinSCP)
-      if (!e.isParent && !e.name.empty() && e.name[0] == '.')
+      else if (hiddenFile)
       {
         QColor dim = FView->palette().color(QPalette::Text); dim.setAlpha(130);
         for (QStandardItem * it : row) it->setForeground(dim);

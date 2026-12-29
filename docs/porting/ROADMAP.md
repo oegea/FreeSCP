@@ -48,7 +48,7 @@ brought in line (see ../history/status-log-2026.md).
 ## Commands of WinSCP that are missing (compared with NonVisual.dfm, 2026-12-29)
 Of its 300 commands 154 have the same caption here; most of the others are one command repeated for each panel.
 - ⬜ **Security**: file encryption (the engine encrypts files on SFTP servers), Install Public Key into Server, Change Password.
-- ⬜ **Finding and marking**: file colors by mask, Select / Unselect Files with Same Extension, Restore Selection, file mask editor.
+- ⬜ **Finding and marking**: Select / Unselect Files with Same Extension, Restore Selection, file mask editor.
 - ⬜ **Everyday**: Edit With, Generate URL / Code, copy and paste files with the clipboard, Transfer Files in Clipboard, Path from Other Panel, Explore
   Directory (open in Finder), command line below the panels, Edit Link, Clear Caches.
 - ⬜ **Queue**: Once Empty (sleep, shut down), Hide when Empty, file list of an item.
@@ -82,7 +82,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ⬜ **Advanced Site Settings**: recycle bin, encryption, SFTP, shell, key exchange, bugs; IPv4 / IPv6; time zone; "Remember last used
   directory", synchronized browsing per site, directory cache and symbolic link options; keyboard-interactive options, certificate, agent
   forwarding, GSSAPI; proxy: Telnet / local command, localhost, DNS at the proxy; local tunnel port.
-- 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep and queue list are there (2026-12-29). Not there: window, languages, file colors, drag & drop, network, integration,
+- 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Not there: window, languages, drag & drop, network, integration,
   storage. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
   directories. Not there: *Generate Code...*, the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.

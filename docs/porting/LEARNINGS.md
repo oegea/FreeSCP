@@ -736,3 +736,14 @@ trials (macOS 26, one process and two) it never asked the provider to write a fi
 delegate themselves (`dragout::collect`); that Finder does it has to be checked by hand. Two things Qt does for its own drags and
 nobody does for ours: the view must be sent the release of the button (else `QApplication::mouseButtons()` says "pressed" for ever and
 the queue stops refreshing the panels), and the pasteboard needs the type `com.trolltech.qt.MimeTypeName`, or Qt's views do not see the drag.
+
+## 26. Light and dark at run time, log files (2026-12-29)
+
+- **A widget with a style sheet keeps the palette it was first drawn with, and so does everything inside of it.** `QApplication::setPalette()`
+  or `setColorScheme()` left the panel toolbars, the tab row and the queue light in a dark window. `theme::renew()` sets the style sheets again.
+- `setBackgroundRole(QPalette::Base)` changes the foreground role, too: the text of such a `QLabel` is `QPalette::Text`, not `WindowText`.
+- The offscreen platform ignores `setColorScheme()`; so do Qt before 6.8 and some desktops. `theme.cpp` has colors of its own for them.
+- `FormatDateTime` of the runtime writes what it does not know as it is: `zzz` was in every line of the session log.
+- A log that cannot be written is reported by the engine through the same handler as a failed operation (`IsLoggingFailure`).
+- Do not reflect logging settings from `Configuration->OnChange`: it runs under the configuration's lock, and a session that writes to its
+  log takes the two locks in the other order.

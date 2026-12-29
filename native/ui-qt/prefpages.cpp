@@ -8,6 +8,7 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFontComboBox>
 #include <QFontInfo>
@@ -20,9 +21,12 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QSettings>
+#include <QShortcut>
 #include <QSpinBox>
 #include <QTimer>
+#include <QTreeWidget>
 #include <QVBoxLayout>
+#include <memory>
 
 #include "colorbutton.h"
 #include "editor.h"
@@ -66,6 +70,13 @@ void loadInterface(QSettings & s)
   u.doubleClick = qBound(0, s.value("panels/doubleClick", u.doubleClick).toInt(), 2);
   u.confirmDoubleClickCopy = s.value("panels/confirmDoubleClickCopy", u.confirmDoubleClickCopy).toBool();
   u.showInaccessible = s.value("panels/showInaccessible", u.showInaccessible).toBool();
+  const int colors = qBound(0, s.beginReadArray("fileColors"), 1000);
+  for (int i = 0; i < colors; ++i)
+  {
+    s.setArrayIndex(i); FileColor c; c.mask = s.value("mask").toString(); bool ok = false; c.color = s.value("color").toString().toInt(&ok, 16);
+    if (ok && c.color >= 0 && c.color <= 0xFFFFFF && !c.mask.isEmpty()) u.fileColors << c;
+  }
+  s.endArray();
   u.confirmClosing = s.value("prefs/confirmClosing", u.confirmClosing).toBool();
   u.confirmDrop = s.value("prefs/confirmDrop", u.confirmDrop).toBool();
   u.syncSummary = s.value("prefs/syncSummary", u.syncSummary).toBool();
@@ -161,6 +172,88 @@ PrefPage panelsPage(QDialog *)
     engine::setPanelSizeFormat(gUi.sizeFormat);
     gUi.doubleClick = action->currentIndex(); gUi.confirmDoubleClickCopy = ask->isChecked();
     s.setValue("panels/doubleClick", gUi.doubleClick); s.setValue("panels/confirmDoubleClickCopy", gUi.confirmDoubleClickCopy);
+  };
+  return p;
+}
+
+// WinSCP's "File color" dialog: a mask and a color, with an example.
+static bool editFileColor(QWidget * parent, FileColor & c)
+{
+  QDialog d(parent); d.setWindowTitle("File color"); d.setMinimumWidth(430);
+  auto * lay = new QVBoxLayout(&d);
+  auto * mask = new QLineEdit(c.mask); mask->setObjectName("mask"); mask->selectAll();
+  auto * label = new QLabel("File &mask:"); label->setBuddy(mask);
+  auto * hint = new QLabel("*.txt     *.jpg; *.png     *.php | config.php   (all but)     *>1M   (larger)     *<7D   (changed within a week)     node_modules/   (directory)     /var/log/*.log");
+  hint->setWordWrap(true); hint->setForegroundRole(QPalette::PlaceholderText);
+  auto * color = new ColorButton("&Color", c.color, false, &d); color->setObjectName("color");
+  auto * example = new QLabel("index.html          11 KB\nphoto.jpg            270 KB"); example->setMargin(8); example->setAutoFillBackground(true); example->setBackgroundRole(QPalette::Base); example->setForegroundRole(QPalette::Text); example->setObjectName("example");
+  auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel); auto * ok = bb->button(QDialogButtonBox::Ok); ok->setObjectName("dialogOk");
+  auto * row = new QHBoxLayout; row->addWidget(color); row->addWidget(example, 1);
+  lay->addWidget(label); lay->addWidget(mask); lay->addWidget(hint); lay->addLayout(row); lay->addWidget(bb);
+  auto sync = [&] {
+    ok->setEnabled(!mask->text().trimmed().isEmpty());
+    QPalette p = example->palette(); const int base = int(p.color(QPalette::Base).rgb() & 0xFFFFFF);
+    p.setColor(QPalette::Text, QColor(QRgb(panellogic::readableOn(color->color(), base, 4.5)))); example->setPalette(p);
+  };
+  sync(); color->onChange = sync; QObject::connect(mask, &QLineEdit::textChanged, &d, sync);
+  QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+  QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
+    std::string why;
+    if (!engine::validateFileMask(s8(mask->text().trimmed()), &why)) { appMessage(&d, "File color", u8(why)); mask->setFocus(); return; }
+    d.accept();
+  });
+  if (execDialog(d, "filecolor") != QDialog::Accepted) return false;
+  c.mask = mask->text().trimmed(); c.color = color->color();
+  return true;
+}
+
+PrefPage fileColorsPage(QDialog * dialog)
+{
+  auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
+  auto * box = new QGroupBox("File colors"); auto * v = new QVBoxLayout(box);
+  auto items = std::make_shared<QList<FileColor>>(gUi.fileColors);
+  auto * list = new QTreeWidget; list->setObjectName("fileColorList"); list->setHeaderHidden(true); list->setRootIsDecorated(false);
+  auto * hint = new QLabel("The first mask that matches decides."); hint->setForegroundRole(QPalette::PlaceholderText);
+  auto button = [](const char * text, const char * name) { auto * b = new QPushButton(text); b->setObjectName(name); b->setAutoDefault(false); return b; };
+  auto * add = button("&Add\xE2\x80\xA6", "fileColorAdd"); auto * edit = button("&Edit\xE2\x80\xA6", "fileColorEdit"); auto * remove = button("&Remove", "fileColorRemove");
+  auto * up = button("&Up", "fileColorUp"); auto * down = button("&Down", "fileColorDown");
+  auto * g = new QGridLayout; g->addWidget(add, 0, 0); g->addWidget(edit, 0, 1); g->addWidget(up, 0, 3); g->addWidget(remove, 1, 0); g->addWidget(down, 1, 3); g->setColumnStretch(2, 1);
+  v->addWidget(list, 1); v->addWidget(hint); v->addLayout(g); lay->addWidget(box, 1);
+  auto current = [list] { return list->indexOfTopLevelItem(list->currentItem()); };
+  auto sync = [=] {
+    const int i = current(), n = (int)items->size();
+    edit->setEnabled(i >= 0); remove->setEnabled(i >= 0); up->setEnabled(i > 0); down->setEnabled(i >= 0 && i < n - 1);
+  };
+  auto fill = [=](int select) {
+    list->clear();
+    const int base = int(list->palette().color(QPalette::Base).rgb() & 0xFFFFFF);
+    for (const FileColor & c : *items)
+    { auto * it = new QTreeWidgetItem(QStringList(c.mask)); it->setForeground(0, QColor(QRgb(panellogic::readableOn(c.color, base, 4.5)))); list->addTopLevelItem(it); }
+    if (select >= 0 && select < list->topLevelItemCount()) list->setCurrentItem(list->topLevelItem(select));
+    sync();
+  };
+  fill(0);
+  auto doAdd = [=] {
+    FileColor c { "*.*", 0x1060D0 };
+    if (!editFileColor(dialog, c)) return;
+    const int i = current() < 0 ? (int)items->size() : current();        // WinSCP: before the selected one
+    items->insert(i, c); fill(i);
+  };
+  auto doEdit = [=] { const int i = current(); if (i < 0) return; FileColor c = items->at(i); if (editFileColor(dialog, c)) { (*items)[i] = c; fill(i); } };
+  auto doRemove = [=] { const int i = current(); if (i < 0) return; items->removeAt(i); fill(qMin(i, (int)items->size() - 1)); };
+  QObject::connect(list, &QTreeWidget::currentItemChanged, page, sync);
+  QObject::connect(list, &QTreeWidget::itemDoubleClicked, page, doEdit);
+  QObject::connect(add, &QPushButton::clicked, page, doAdd); QObject::connect(edit, &QPushButton::clicked, page, doEdit); QObject::connect(remove, &QPushButton::clicked, page, doRemove);
+  QObject::connect(up, &QPushButton::clicked, page, [=] { const int i = current(); if (i > 0) { items->swapItemsAt(i, i - 1); fill(i - 1); } });
+  QObject::connect(down, &QPushButton::clicked, page, [=] { const int i = current(); if (i >= 0 && i + 1 < items->size()) { items->swapItemsAt(i, i + 1); fill(i + 1); } });
+  for (const auto & k : { std::make_pair(Qt::Key_Delete, 0), std::make_pair(Qt::Key_Insert, 1) })
+  { auto * s = new QShortcut(QKeySequence(k.first), list); s->setContext(Qt::WidgetShortcut); if (k.second == 0) QObject::connect(s, &QShortcut::activated, page, doRemove); else QObject::connect(s, &QShortcut::activated, page, doAdd); }
+  PrefPage p; p.name = "File colors"; p.widget = page;
+  p.apply = [=](QSettings & s) {
+    gUi.fileColors = *items;
+    s.remove("fileColors"); s.beginWriteArray("fileColors", (int)items->size());
+    for (int i = 0; i < items->size(); ++i) { s.setArrayIndex(i); s.setValue("mask", items->at(i).mask); s.setValue("color", QString::number(items->at(i).color, 16).rightJustified(6, '0')); }
+    s.endArray();
   };
   return p;
 }

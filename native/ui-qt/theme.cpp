@@ -5,7 +5,9 @@
 
 #include <QApplication>
 #include <QPalette>
+#include <QPointer>
 #include <QStyleHints>
+#include <QWidget>
 
 namespace {
 
@@ -31,7 +33,7 @@ QPalette own(bool dark)
 
 } // namespace
 
-void theme::apply(int theme)
+static void setColors(int theme)
 {
   static bool ownInUse = false;
   if (ownInUse) { QApplication::setPalette(QPalette()); ownInUse = false; }       // the system's again
@@ -47,4 +49,21 @@ void theme::apply(int theme)
   // Older versions of Qt, and desktops that do not tell applications to change, leave the colors as they are: ours then.
   if ((QApplication::palette().color(QPalette::Window).lightness() < 128) != (theme == UiOptions::ThemeDark))
   { QApplication::setPalette(own(theme == UiOptions::ThemeDark)); ownInUse = true; }
+}
+
+// What a style sheet is about keeps the colors it was first drawn with, and so does everything inside of it: the style sheets
+// are set again. (Also when the system changes: see main.cpp.)
+void theme::renew()
+{
+  const QWidgetList all = QApplication::allWidgets();
+  QList<QPointer<QWidget>> styled;
+  for (QWidget * w : all) if (!w->styleSheet().isEmpty()) styled << w;
+  for (const QPointer<QWidget> & w : styled)
+    if (w) { const QString sheet = w->styleSheet(); w->setStyleSheet(QString()); w->setStyleSheet(sheet); }
+}
+
+void theme::apply(int theme)
+{
+  setColors(theme);
+  renew();
 }
