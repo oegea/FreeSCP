@@ -33,6 +33,7 @@ int main()
     });
   for (std::thread & t : threads) t.join();
   printf("per thread: inet_ntoa %d, gmtime %d, localtime %d, gethostbyname %d wrong\n", wrong[0].load(), wrong[1].load(), wrong[2].load(), wrong[3].load());
+  fflush(stdout);
   for (auto & w : wrong) assert(w == 0);
   assert(gethostbyname("no-such-host.invalid") == nullptr);
   return 0;
