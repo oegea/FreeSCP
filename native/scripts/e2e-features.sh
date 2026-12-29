@@ -66,6 +66,8 @@
 #            incremental search, Explore Directory, Clear Caches, Edit With, Edit Link (broken at each step), copy and paste
 #   answers  the question when a file exists: Yes, No, to all, Newer only, New name, Append, Resume, Cancel; every protocol, both
 #            ways, copying and moving, in directories, with the connection cut off in the middle
+#   kerberos GSSAPI: login with a ticket, and as ever without one (none, expired, another realm, another host, the server's
+#            clock, no library, a KDC that does not answer), delegation, key exchange and the host key, tunnel, queue
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -80,7 +82,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets encrypt authtools commands answers prefs}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets encrypt authtools commands answers prefs kerberos}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -100,6 +102,8 @@ OUT="$W/last.out"; LOG="$FREESCP_LOG_DIR/freescp-session.log"
 # The developer's own ssh-agent must not take part: with its keys every "wrong password" case would
 # first try them (and a key that asks for confirmation would stop the run). Section agent sets its own.
 unset SSH_AUTH_SOCK SSH_AGENT_PID
+# Nor the developer's Kerberos tickets. Section kerberos sets its own.
+export KRB5CCNAME="FILE:$W/no-tickets"
 # the app's settings of this run (WINSCP_SETTINGS_ORG: several runs at the same time)
 ORG="${WINSCP_SETTINGS_ORG:-WinSCP-native-port-test}"; DOM="com.$(echo "$ORG" | tr 'A-Z' 'a-z').WinSCP"
 export WINSCP_INI="$W/engine.ini"    # private host-key / certificate cache for the bridge CLI and the app
@@ -4366,6 +4370,148 @@ if want authtools; then
     { kill $PWPID; wait $PWPID; } 2>/dev/null; trap - EXIT
   else skip "authtools: Change Password (asyncssh not available)"; fi
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+if want kerberos; then
+  KR="$DATA/krb"; X="$W/krb"; mkdir -p "$X"; GO="$W/gui.out"
+  [ -f "$KR/ready" ] || bad "the Kerberos server is not running (servers.sh krb <data-dir>)"
+  export KRB5_CONFIG="$KR/krb5.conf"; KL="$X/session.log"
+  # tk <ticket> : the ticket cache for what comes next, a copy (the library adds the servers' tickets to it)
+  tk() { rm -f "$X/cc"; [ "$1" = none ] || { cp "$KR/$1" "$X/cc"; chmod 600 "$X/cc"; }; export KRB5CCNAME="FILE:$X/cc"; }
+  # krun <port> <options ...> : as alice, with a session log of its own
+  krun() { local port="$1"; shift; rm -f "$KL"; run user=alice port=$port log="$KL" "$@"; }
+  klog() { grep -aq -- "$1" "$KL"; }
+  hk() { export WINSCP_INI="$X/hk-$1.ini"; }
+  hk all; ASK="answers=alicepw"
+
+  echo "== kerberos: login with a ticket"
+  tk good
+  for pr in sftp scp; do
+    krun 2261 $ASK proto=$pr -- ls
+    chk "$pr: with a ticket: no password is asked for" "[ $RC -eq 0 ] && ! has PROMPT && klog 'Trying gssapi-with-mic' && klog 'Access granted'"
+  done
+  head -c 300000 /dev/urandom > "$X/up.bin"; freshdl
+  krun 2261 $ASK -- mkdir\|k$$ "put|$X/up.bin|/home/alice/k$$" "parallel|$X/up.bin|/home/alice" "qput|$X/up.bin|/tmp" "ls|/home/alice/k$$" "qget|up.bin|$W/dl" "qwait|30" qlist drop reconnect "ls|/home/alice/k$$" 'rm|up.bin' "ls|/home/alice" "rm|k$$"
+  chk "transfers, a parallel connection, the queue's and a reconnect log in with it, too" \
+      "[ $RC -eq 0 ] && ! has PROMPT && has 'RECONNECT ok=1' && [ \$(grep -c '^Q .* done' $OUT) = 2 ] && cmp -s $X/up.bin $W/dl/up.bin"
+  krun 2261 pass=wrong $ASK -- ls;            chk "the ticket is used before a stored password" "[ $RC -eq 0 ] && ! has PROMPT && ! klog 'Password authentication failed'"
+  krun 2261 $ASK x.gssapiAuth=0 -- ls;        chk "switched off for the site: the ticket is not used, the password is asked for" "[ $RC -eq 0 ] && has PROMPT && ! klog 'Trying gssapi' && ! klog 'Using GSSAPI'"
+
+  echo "== kerberos: without a usable ticket everything is as ever"
+  # asked <label> <port> <what the log says> [options]
+  asked() { local label="$1" port="$2" says="$3"; shift 3; krun $port $ASK "$@" -- ls; chk "$label: the password is asked for once and is accepted" "[ $RC -eq 0 ] && [ \$(grep -c PROMPT $OUT) = 1 ] && klog '$says'"; }
+  tk none;    asked "no ticket" 2261 "failed to get credentials"
+  chk "  ... no ticket cache has been created" "[ ! -e $X/cc ]"
+  tk expired; asked "an expired ticket" 2261 "GSSAPI authentication .*fail"
+  tk other;   asked "a ticket of another realm" 2261 "GSSAPI authentication initialisation failed"
+  tk good;    asked "the server's clock is an hour ahead" 2262 "GSSAPI authentication failed"
+              asked "the server has the key of another host" 2265 "GSSAPI authentication failed"
+              asked "a server without GSSAPI" 2263 "Server offered these authentication methods: publickey,password"
+  chk "  ... GSSAPI is not even tried there" "! klog 'Trying gssapi'"
+  rm -f "$KL"; run user=bob port=2261 log="$KL" answers=bobpw -- ls
+  chk "the ticket's user may not log in as this one: the password is asked for" "[ $RC -eq 0 ] && [ \$(grep -c PROMPT $OUT) = 1 ] && klog 'Trying gssapi-with-mic'"
+  FREESCP_GSSAPI=off asked "no GSSAPI library on the system" 2261 "Access granted"
+  chk "  ... and not a word about it" "! klog 'Trying gssapi' && ! klog 'Using GSSAPI'"
+  krun 2261 $ASK x.gssapiKex=1 -- ls "sleep|3" drop reconnect ls & BG=$!; sleep 2; rm -f "$X/cc"; wait $BG; RC=$?
+  chk "the ticket is gone when the session reconnects: the password is asked for" "grep -q 'RECONNECT ok=1' $OUT && [ \$(grep -c PROMPT $OUT) = 1 ]"
+
+  echo "== kerberos: a KDC that does not answer (a notebook away from the company's network)"
+  python3 - > "$X/hole" <<'PY' &
+import socket, time
+u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(("127.0.0.1", 0)); p = u.getsockname()[1]
+t = socket.socket(); t.bind(("127.0.0.1", p)); t.listen(50); print(p, flush=True); time.sleep(120)
+PY
+  HOLE=$!; trap 'kill $HOLE 2>/dev/null' EXIT
+  for i in $(seq 1 30); do [ -s "$X/hole" ] && break; sleep 0.2; done
+  sed "s/127.0.0.1:10088/127.0.0.1:$(cat "$X/hole")/" "$KR/krb5.conf" > "$X/krb5.conf"; export KRB5_CONFIG="$X/krb5.conf"
+  tk none; T0=$(date +%s); krun 2261 $ASK x.gssapiKex=1 -- ls; T=$(( $(date +%s) - T0 ))
+  chk "no ticket: nobody waits for it (${T} s)" "[ $RC -eq 0 ] && has PROMPT && [ $T -lt 5 ]"
+  tk good; T0=$(date +%s); krun 2261 pass=alicepw -- ls "parallel|$X/up.bin|/tmp" drop reconnect ls; T=$(( $(date +%s) - T0 ))
+  chk "a ticket: given up once, after 15 s, not for every connection (${T} s); the password logs in" "[ $RC -eq 0 ] && has 'RECONNECT ok=1' && [ $T -ge 14 ] && [ $T -lt 28 ] && klog 'Kerberos server (KDC) does not answer'"
+  { kill $HOLE; wait $HOLE; } 2>/dev/null; trap - EXIT; export KRB5_CONFIG="$KR/krb5.conf"
+
+  echo "== kerberos: delegation"
+  tk good
+  for k in 0 1; do
+    krun 2261 x.gssapiKex=$k -- 'cc|klist 2>&1; echo CACHE=$KRB5CCNAME';                      chk "key exchange $k: off by default, the server gets no ticket" "[ $RC -eq 0 ] && has 'CACHE=\$' && ! has krbtgt"
+    krun 2261 x.gssapiKex=$k x.gssapiDelegate=1 -- 'cc|klist 2>&1; echo CACHE=$KRB5CCNAME';   chk "key exchange $k: allowed, the server has the ticket" "[ $RC -eq 0 ] && has 'CACHE=FILE:' && has 'krbtgt/E2E.TEST' && klog 'Forwarding: Yes'"
+  done
+
+  echo "== kerberos: key exchange, and the server's host key"
+  hk new; rm -f "$WINSCP_INI"
+  krun 2261 $ASK x.gssapiKex=1 -- ls info
+  chk "an unknown server that Kerberos vouches for: no question, no password; its key is known for the session" \
+      "[ $RC -eq 0 ] && ! has PROMPT && ! has CONFIRM && klog 'GSSAPI Key Exchange complete' && klog 'Trying gssapi-keyex' && has 'fingerprint (SHA-256) = ssh-ed25519'"
+  krun 2261 -- ls;                         chk "  ... it is not remembered as if the user had confirmed it" "has 'CONFIRM Continue connecting to an unknown server'"
+  head -c 3000000 /dev/urandom > "$X/big.bin"
+  krun 2261 x.gssapiKex=1 x.rekeyData=1M -- "put|$X/big.bin|/tmp" ls
+  chk "re-exchanged during a transfer, by Kerberos again" "[ $RC -eq 0 ] && [ \$(grep -c 'Initiating key re-exchange (too much data' $KL) -ge 1 ] && [ \$(grep -c 'Doing GSSAPI' $KL) -ge 2 ]"
+  ( sleep 3; rm -f "$X/cc" ) & BG=$!
+  krun 2261 x.gssapiKex=1 x.rekeyData=1M -- ls "sleep|5" "put|$X/big.bin|/tmp" ls; wait $BG
+  chk "  ... and without a ticket any more, with the host key of the beginning" "[ $RC -eq 0 ] && [ \$(grep -c 'Initiating key re-exchange (too much data' $KL) -ge 1 ] && [ \$(grep -c 'Doing GSSAPI' $KL) = 1 ]"
+  hk plain; rm -f "$WINSCP_INI"; tk none
+  WINSCP_QUERY_ANSWER=Cancel krun 2261 $ASK x.gssapiKex=1 -- ls;  chk "no ticket: the unknown host key is asked about as ever" "[ $RC -ne 0 ] && has 'CONFIRM Continue connecting to an unknown server' && ! klog 'Doing GSSAPI'"
+  tk good
+  krun 2266 $ASK x.gssapiKex=1 -- ls;      chk "a server without this key exchange: another one, with the question; the ticket logs in" "[ $RC -eq 0 ] && ! has PROMPT && has CONFIRM && ! klog 'Doing GSSAPI' && klog 'Trying gssapi-with-mic'"
+  for p in 2262 2265; do krun $p $ASK x.gssapiKex=1 -- ls; chk "port $p, the ticket is worth nothing: no connection (WinSCP: the same)" "[ $RC -eq 1 ] && ! has PROMPT && ! klog 'Access granted'"; done
+  if fwdstart; then
+    for k in 0 1; do
+      hk "changed$k"; rm -f "$WINSCP_INI"; fwd 127.0.0.1:2261; krun $FWP -- ls; K0="$(grep "@$FWP:" "$WINSCP_INI")"
+      fwd 127.0.0.1:2264; krun $FWP $ASK x.gssapiKex=$k -- "ls|/tmp"
+      chk "key exchange $k: another host key than the one known: the security breach warning, refused by default" \
+          "[ $RC -ne 0 ] && [ -n \"$K0\" ] && has 'CONFIRM CHANGED' && has '-> Cancel' && ! has CONNECTED && [ \"\$(grep '@$FWP:' $WINSCP_INI)\" = \"$K0\" ]"
+      WINSCP_QUERY_ANSWER="Connect Once" krun $FWP $ASK x.gssapiKex=$k -- ls
+      chk "  ... Connect Once: connected, the known key stays" "[ $RC -eq 0 ] && has 'CONFIRM CHANGED' && [ \"\$(grep '@$FWP:' $WINSCP_INI)\" = \"$K0\" ]"
+      WINSCP_QUERY_ANSWER=Update krun $FWP x.gssapiKex=$k -- ls; krun $FWP x.gssapiKex=$k -- ls
+      chk "  ... Update: accepted from then on" "[ $RC -eq 0 ] && ! has CONFIRM"
+    done
+    hk pin; rm -f "$WINSCP_INI"; fwd 127.0.0.1:2261
+    ( sleep 4; fwd 127.0.0.1:2264 ) & BG=$!
+    krun $FWP x.gssapiKex=1 -- ls "parallel|$X/up.bin|/tmp" "sleep|6" "parallel|$X/up.bin|/tmp" drop reconnect; wait $BG
+    chk "a server not known before: the later connections of the session have to show the same key" \
+        "has 'OK   parallel' && has 'FAIL parallel' && ! has 'RECONNECT ok=1' && has 'does not match'"
+    fwdstop
+  else bad "the test forwarder does not run"; fi
+
+  echo "== kerberos: through a tunnel"
+  hk tunnel; rm -f "$WINSCP_INI"; TN="tunnel=127.0.0.1:2261:alice:"
+  for k in 0 1; do
+    krun 2261 host=freescp-e2e-krb $TN $ASK x.gssapiKex=$k -- ls "parallel|$X/up.bin|/tmp"
+    chk "key exchange $k: the ticket logs in to the jump host and to the server" "[ $RC -eq 0 ] && ! has PROMPT && klog 'Tunnel. Access granted' && has 'OK   parallel'"
+    krun 2265 host=elsewhere $TN $ASK x.gssapiKex=$k -- ls
+    chk "  ... the server has to prove to be the one asked for, not 127.0.0.1" "[ $RC -eq 0 ] && ! has PROMPT && [ $k = 0 -o \$(grep -c 'GSSAPI Key Exchange complete' $KL) = 2 ]"
+  done
+  rm -f "$KL"; run host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 $TN -- ls; chk "a jump host with the ticket, a server with a password" "[ $RC -eq 0 ]"
+  rm -f "$KL"; run host=freescp-e2e-dav port=80 user=winscp pass=winscp123 proto=dav $TN -- ls; chk "  ... and a WebDAV server" "[ $RC -eq 0 ]"
+
+  echo "== kerberos: the application (offscreen)"
+  export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1; hk gui; rm -f "$WINSCP_INI"; SH="$W/shots"
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
+  advset() { gui WINSCP_LOGIN_SELECT_SITE="$2" WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SET="$3" WINSCP_DIALOG_ACCEPT=advanced WINSCP_LOGIN_SAVE_AS="$1" WINSCP_UITEST="login;siteopts|$1"; }
+  gui WINSCP_UITEST="savesite|k0|127.0.0.1:2261:alice:;savesite|kf|127.0.0.1:21:u:p||||||ftp;connectsite|k0;print|right;terminal"
+  chk "a site without a password connects with the ticket, without a question" "ghas '^\[panel right\] /home/alice' && ! ghas authprompt"
+  TS="$(sed -n 's/^\[terminal\] //p' "$GO")"
+  chk "Open Terminal logs in with it, too" "[ -f '$TS' ] && grep -q '^ssh -o GSSAPIAuthentication=yes -p 2261 ' '$TS'"; rm -f "$TS"
+  advset k1 k0 "advanced.gssapiKex=0"
+  chk "Advanced: as WinSCP's defaults: attempted, no delegation, no key exchange" \
+      "ghas 'advanced.gssapiAuth=<1>\$' && ghas 'advanced.gssapiDelegate=<0>\$' && ghas 'advanced.gssapiKex=<0>\$' && ghas '^\[siteopts\] k1 ok=1 \$'"
+  advset k2 k0 "advanced.gssapiDelegate=1;advanced.gssapiKex=1"
+  chk "  ... changed and stored with the site" "ghas '^\[siteopts\] k2 ok=1 gssapiDelegate=true gssapiKex=true\$'"
+  advset k3 k0 "advanced.gssapiAuth=0"
+  chk "  ... without authentication there is nothing to delegate" "ghas 'advanced.gssapiDelegate=<0> disabled\$' && ghas '^\[siteopts\] k3 ok=1 gssapiAuth=false\$'"
+  { printf '[Sessions\\w1]\r\nHostName=h\r\nUserName=u\r\nAuthGSSAPI=0\r\nAuthGSSAPIKEX=1\r\nGSSAPIFwdTGT=1\r\n[Sessions\\w2]\r\nHostName=h\r\nUserName=u\r\n'; } > "$X/WinSCP.ini"
+  gui WINSCP_DIALOG_ACCEPT=importsites WINSCP_DIALOG_SET="importsites.importSource=WinSCP INI file;importsites.importFile=$X/WinSCP.ini" WINSCP_LOGIN_ACTIONS="import" WINSCP_UITEST="login;siteopts|w1;siteopts|w2"
+  chk "imported from WinSCP.ini" "ghas 'w1 ok=1 .*gssapiAuth=false gssapiDelegate=true gssapiKex=true' && ghas '\] w2 ok=1' && ! ghas '\] w2 .*gssapi'"
+  mkdir -p "$X/putty"; printf 'HostName=h\nProtocol=ssh\nPortNumber=22\nAuthGSSAPI=0\nGssapiFwd=1\nAuthGSSAPIKEX=1\n' > "$X/putty/p1"
+  gui WINSCP_DIALOG_ACCEPT=importsites WINSCP_DIALOG_SET="importsites.importSource=PuTTY;importsites.importFile=$X/putty" WINSCP_LOGIN_ACTIONS="import" WINSCP_UITEST="login;siteopts|p1"
+  chk "  ... and from PuTTY" "ghas 'p1 ok=1 gssapiAuth=false gssapiDelegate=true gssapiKex=true'"
+  { defaults read "$DOM"; cat "$HOME/.config/$ORG"/*.conf "$X"/*.ini "$X"/*.log "$FREESCP_LOG_DIR"/*; } > "$X/written" 2>/dev/null
+  chk "no ticket and no password in the settings and the logs" "[ -s $X/written ] && ! grep -aq -e krbtgt -e alicepw $X/written"
+  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN KRB5_CONFIG
+  export KRB5CCNAME="FILE:$W/no-tickets" WINSCP_INI="$W/engine.ini"
 fi
 
 echo

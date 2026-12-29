@@ -3,6 +3,7 @@
 #
 #   servers.sh up   <data-dir>     start everything, write <data-dir>/env.sh
 #   servers.sh down <data-dir>     stop everything (the data directory is kept)
+#   servers.sh krb  <data-dir>     (re)start only the Kerberos server; the others keep running
 #
 # Docker containers (data bind-mounted under <data-dir>, so the Docker VM disk is not used):
 #   freescp-e2e-sshd    OpenSSH, user winscp/winscp123, port 2223 (TCP forwarding OFF)
@@ -16,6 +17,9 @@
 #                       SSL_CERT_FILE names that CA, as a public certificate is by the system
 #   freescp-e2e-dav     Apache mod_dav, winscp/winscp123, port 8087
 #   freescp-e2e-s3      MinIO, minioadmin/minioadmin123, port 9101, bucket "testbucket"
+#   freescp-e2e-krb     Kerberos: a KDC (two realms, ports 10088 and 10089) and OpenSSH with GSSAPI on 2261-2266, see
+#                       kerberos/start.sh; user alice/alicepw. Built here (kerberos/Dockerfile), on 127.0.0.1 only.
+#                       Tickets and the krb5.conf to use them with: <data-dir>/krb
 # All on the Docker network "freescp-e2e": the jump host reaches the others by container name,
 # which is what the SSH tunnel tests use (the targets are then NOT reachable directly by that name).
 #
@@ -27,9 +31,9 @@
 #                     <data-dir>/venv; without network access these tests are skipped).
 set -uo pipefail
 CMD="${1:-}"; D="${2:-}"
-[ -n "$CMD" ] && [ -n "$D" ] || { echo "usage: $0 up|down <data-dir>"; exit 2; }
+[ -n "$CMD" ] && [ -n "$D" ] || { echo "usage: $0 up|down|krb <data-dir>"; exit 2; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
-NAMES="freescp-e2e-sshd freescp-e2e-jump freescp-e2e-ftp freescp-e2e-ftps freescp-e2e-ftpsi freescp-e2e-ftpsca freescp-e2e-dav freescp-e2e-s3"
+NAMES="freescp-e2e-sshd freescp-e2e-jump freescp-e2e-ftp freescp-e2e-ftps freescp-e2e-ftpsi freescp-e2e-ftpsca freescp-e2e-dav freescp-e2e-s3 freescp-e2e-krb"
 
 stop_host_helpers() { pkill -f "$HERE/proxy.py" 2>/dev/null; pkill -f "$HERE/kbdint_sshd.py" 2>/dev/null; true; }
 
@@ -39,7 +43,24 @@ if [ "$CMD" = down ]; then
   docker network rm freescp-e2e >/dev/null 2>&1
   echo "stopped"; exit 0
 fi
-[ "$CMD" = up ] || { echo "usage: $0 up|down <data-dir>"; exit 2; }
+
+krb_build() { docker build -q -t freescp-e2e-krb "$HERE/kerberos" > "$D/run/krb-build.log" 2>&1; }
+krb_start() {     # new realms and new tickets every time
+  local p ports=()
+  docker rm -f freescp-e2e-krb >/dev/null 2>&1
+  rm -rf "$D/krb"; mkdir -p "$D/krb"
+  for p in 2261 2262 2263 2264 2265 2266 10088 10089 10088/udp 10089/udp; do ports+=(-p "127.0.0.1:${p%/udp}:$p"); done
+  # (through the tunnel it is also the host "elsewhere")
+  docker run -d --name freescp-e2e-krb --init --network freescp-e2e --network-alias elsewhere "${ports[@]}" -v "$D/krb:/out" freescp-e2e-krb >/dev/null
+  for i in $(seq 1 40); do [ -f "$D/krb/ready" ] && return 0; sleep 0.5; done
+  echo "the Kerberos server did not start:"; tail -5 "$D/run/krb-build.log"; docker logs --tail 20 freescp-e2e-krb 2>&1; return 1
+}
+if [ "$CMD" = krb ]; then
+  mkdir -p "$D/run"; D="$(cd "$D" && pwd)"; docker network create freescp-e2e >/dev/null 2>&1
+  krb_build || { cat "$D/run/krb-build.log"; exit 1; }
+  krb_start; exit $?
+fi
+[ "$CMD" = up ] || { echo "usage: $0 up|down|krb <data-dir>"; exit 2; }
 
 mkdir -p "$D"; D="$(cd "$D" && pwd)"
 mkdir -p "$D"/{sshhome,jumphome,ftphome,ftpshome,ftpsihome,ftpscahome,tlsca,davdata,s3data/testbucket,tls,keys,kbroot,run}
@@ -70,6 +91,7 @@ for h in sshhome jumphome; do
 done
 
 docker network create freescp-e2e >/dev/null 2>&1
+krb_build & KRB_BUILD=$!           # meanwhile the others start
 for c in $NAMES; do docker rm -f "$c" >/dev/null 2>&1; done
 U="$(id -u)"; G="$(id -g)"
 docker run -d --name freescp-e2e-sshd --network freescp-e2e -e PASSWORD_ACCESS=true -e USER_NAME=winscp -e USER_PASSWORD=winscp123 \
@@ -175,5 +197,6 @@ for i in $(seq 1 30); do
     for f in a b c; do echo $f > $f.txt; done && chown -R winscp:users . && chgrp root b.txt && chmod 755 . && chmod 644 *.txt' 2>/dev/null && break
   sleep 1
 done
+wait $KRB_BUILD; krb_start         # (without it only the section `kerberos` fails)
 docker ps --format '{{.Names}}  {{.Status}}' | grep freescp-e2e
 echo "data: $D   lan ip: ${LAN:-none}   2FA servers: $([ $KBD = 1 ] && echo yes || echo 'no (asyncssh not available)')"

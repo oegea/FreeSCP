@@ -25,6 +25,7 @@ C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
 else APP="$BUILD/ui-qt/winscp-qt"; fi
 W=/tmp/freescp-adv; rm -rf "$W"; mkdir -p "$W/dl" "$W/l"; OUT="$W/out"; GO="$W/gui.out"
+export KRB5CCNAME="FILE:$W/no-tickets"      # not the user's own tickets
 export WINSCP_INI="$W/engine.ini"
 export FREESCP_LOG_DIR="$W/logs"; LOG="$FREESCP_LOG_DIR/freescp-session.log"
 FAILED=0; PASSED=0
