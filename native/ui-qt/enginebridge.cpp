@@ -3427,6 +3427,12 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
   o.recycleDeleted = d->DeleteToRecycleBin; o.recycleOverwritten = d->OverwrittenToRecycleBin;
   o.recyclePath = ToU8(d->RecycleBinPath);
   // WinSCP deletes for good when the box is ticked and the path is empty: importing it as "/tmp" is the safe reading
+  if (!winScp)     // what the other program says nothing about: as a new site here, not as one of WinSCP
+  {
+    const ConnectOptions ours;
+    o.rememberDir = ours.rememberDir; o.cacheDirs = ours.cacheDirs; o.cacheDirChanges = ours.cacheDirChanges; o.cachePermanent = ours.cachePermanent;
+    o.scpFallback = ours.scpFallback; o.s3VirtualHost = ours.s3VirtualHost;
+  }
   const unsigned int c = static_cast<unsigned int>(d->Color) & 0xFFFFFF;     // TColor is 0xBBGGRR
   o.color = static_cast<int>(((c & 0xFF) << 16) | (c & 0xFF00) | (c >> 16));
   o.note = ToU8(d->Note);

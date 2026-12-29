@@ -2913,6 +2913,12 @@ PY
   gui WINSCP_QUERY_ANSWER=Connect WINSCP_UITEST="connectsite|cmdsite;mainstatus;siteopts|cmdsite"; chk "\"Connect\": it runs, and is not asked again" "ghas \"protocol='SFTP-\" && ! ghas 'commandsUnseen' && [ -e $M ]"
   rm -f "$M"; gui WINSCP_UITEST="connectsite|cmdsite;mainstatus"; chk "the next time there is no question" "! ghas 'query' && ghas \"protocol='SFTP-\" && [ -e $M ]"
 
+  mkdir -p "$L/putty"; printf 'HostName=h.example.com\nProtocol=ssh\nPortNumber=22\nAddressFamily=2\nCompression=1\nProxyMethod=5\nProxyTelnetCommand=run-this %%host\n' > "$L/putty/psite"
+  gui WINSCP_DIALOG_ACCEPT=importsites WINSCP_DIALOG_SET="importsites.importSource=PuTTY;importsites.importFile=$L/putty" WINSCP_LOGIN_ACTIONS="import" WINSCP_UITEST="login;siteopts|psite"
+  chk "a PuTTY session: its options, its command to be confirmed, and nothing it does not say" "ghas 'psite ok=1 commandsUnseen=true compression=true ipVersion=2 proxyLocalCommand=run-this %host\$'"
+  printf '<?xml version="1.0"?><FileZilla3><Servers><Server><Host>f.example.com</Host><Port>22</Port><Protocol>1</Protocol><User>u</User><Name>fzsite</Name>fzsite</Server></Servers></FileZilla3>' > "$L/sm.xml"
+  gui WINSCP_DIALOG_ACCEPT=importsites WINSCP_DIALOG_SET="importsites.importSource=FileZilla;importsites.importFile=$L/sm.xml" WINSCP_LOGIN_ACTIONS="import" WINSCP_UITEST="login;siteopts|fzsite"
+  chk "a FileZilla site: as a new site here, without WinSCP's defaults" "ghas '^\[siteopts\] fzsite ok=1 \$'"
   gui WINSCP_UITEST="siteopts|cmdsite|ipVersion=1;connectsite|cmdsite;terminal"; X="$(sed -n 's/^\[terminal\] //p' "$GO")"
   chk "Open Terminal goes through the same command and protocol version" "grep -q \"^ssh -4 -o 'ProxyCommand=touch .*pump.log 127.0.0.1 2223' -p 2223 -- 'winscp@127.0.0.1'\" '$X'"; rm -f "$X"
 
