@@ -46,8 +46,9 @@ Site Settings, Preferences, main toolbar, queue and panels compared with WinSCP'
 brought in line (see ../history/status-log-2026.md).
 
 ## High value, next
-- 🟡 **Drag OUT of folders** — drag-out works for files; remote *directories* aren't exported yet
-  (needs recursive temp download or macOS file promises).
+- 🟡 **Drag OUT** — files and folders. macOS: file promises, downloaded by the queue after the drop. Linux: local copies made when the
+  drag begins; what is not ready within a second has to be dragged again. Not there: a drop that tells its directory on Linux (XDS on X11,
+  Ark's D-Bus interface in KDE), moving instead of copying, the overwrite question (a new name is used).
 - ⬜ **Synchronize two local directories** (new in WinSCP 6.6; engine side merged, needs a native
   replacement for the Windows shell copy/delete + UI).
 - 🟡 **Keep remote directory up to date**: done (delete files, subdirectories, synchronize on start).

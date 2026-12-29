@@ -113,6 +113,8 @@
 #include "diffview.h"
 #include "panelcompare.h"
 #include "filepanel.h"
+#include "dragout.h"
+#include "dragfiles.h"
 #include "icons.h"
 #include "propsdialog.h"
 #include "localops.h"
@@ -853,7 +855,7 @@ int main(int argc, char ** argv)
   {
     FilePanel * from = nullptr, * to = nullptr;      // `from` is null for files dropped from outside
     QString fromDir, toDir;
-    int session = 0, total = 0, ok = 0, ended = 0;
+    int session = 0, total = 0, ok = 0, ended = 0, drag = 0;
     bool upload = false, move = false, changed = false;
     qint64 refreshed = 0;
     QString error;
@@ -861,6 +863,51 @@ int main(int argc, char ** argv)
   static QHash<int, std::shared_ptr<TransferBatch>> batchOf;   // by queue id, until the item has ended
   static QList<std::shared_ptr<TransferBatch>> batches;
   static QElapsedTimer queueClock; queueClock.start();
+  // Remote files dragged to another application. Each is downloaded into a directory of its own (`staging`) and moved to
+  // where it was dropped when it is complete.
+  struct DragExport
+  {
+    std::shared_ptr<int> drag;                       // engine::dragPrepare
+    QString name, remoteDir, dir, as, staging;       // to be `as` in `dir`
+    int session = 0;
+    bool directory = false, handover = false;        // handover: a copy for a drag to come (below)
+    dragout::Done done;
+  };
+  static QHash<int, std::shared_ptr<DragExport>> exports;      // by queue id
+  static QList<std::shared_ptr<DragExport>> exportsWaiting;    // for the session itself (no queue: one-time codes)
+  static QSet<QString> stagings;                               // removed for good when leaving
+  auto dropStaging = [&window](const QString & dir) {
+    dragfiles::discard(s8(dir));
+    // a transfer that was cut off may still write there for a moment
+    QTimer::singleShot(5000, &window, [dir] { dragfiles::discard(s8(dir)); stagings.remove(dir); });
+  };
+  // The download has ended. Returns what went wrong, "" = it is in its place (or was cancelled).
+  auto endExport = [&, dropStaging](const DragExport & x, bool ok, bool cancelled, QString error) -> QString {
+    const std::string got = dragfiles::arrived(s8(x.staging)), dir = s8(x.dir);
+    std::string why;
+    bool placed = false;
+    if (ok && got.empty()) error = "Nothing was transferred: it is a link to a directory, or the transfer settings exclude it.";
+    else if (ok)
+    {
+      const QString as = u8(dragfiles::place(got, dir, s8(x.as), why));
+      if (as.isEmpty()) error = QString("Cannot write to %1: %2").arg(x.dir, u8(why));
+      else
+      {
+        error.clear();
+        placed = as == x.as;                         // something else took the name meanwhile: whoever waits must not read that
+        log(QString("Dragged out: %1/%2").arg(x.dir, as));
+      }
+    }
+    else if (!cancelled && x.directory && dragfiles::holdsFiles(got))
+    {
+      // what there is of a directory is worth keeping, but must not look like all of it
+      const QString as = u8(dragfiles::place(got, dir, s8(x.as) + " (incomplete)", why));
+      if (!as.isEmpty()) error += QString(" What was transferred is in \"%1\".").arg(as);
+    }
+    dropStaging(x.staging);
+    if (x.done) x.done(placed);
+    return cancelled ? QString() : error;
+  };
   auto showsStill = [&](FilePanel * p, const QString & dir, bool remote, int session) {
     return p != nullptr && p->path() == dir && p->isRemote() == remote && (!remote || engine::shownSessionId() == session);
   };
@@ -898,20 +945,27 @@ int main(int argc, char ** argv)
   auto pollQueue = [&] {
     typedef engine::QueueItem Q;
     if (batches.isEmpty() && !engine::queueBusy()) return;
-    const std::vector<Q> items = engine::queueItems();
+    std::vector<Q> items = engine::queueItems();
     QList<int> order;
-    for (const Q & q : items)
+    for (Q & q : items)
     {
       if (!queueRows.contains(q.id)) continue;
       order << q.id;
       const bool known = queueState.contains(q.id);
       const Q was = queueState.value(q.id);
+      if (known && was.state >= Q::Done) continue;       // final (a file dragged out may have failed after its download)
       queueState.insert(q.id, q);
       if (known && was.state == q.state && was.percent == q.percent && was.cps == q.cps && was.secondsLeft == q.secondsLeft && was.error == q.error) continue;
       static const char * const names[] = { "queued", "connecting", "active", "suspended", "done", "failed", "cancelled" };
+      if (q.state >= Q::Done)
+        if (const std::shared_ptr<DragExport> x = exports.take(q.id))
+        {
+          const QString e = endExport(*x, q.state == Q::Done, q.state == Q::Cancelled, u8(q.error).section('\n', 0, 0));
+          if (!e.isEmpty()) { q.state = Q::Failed; q.error = s8(e); queueState.insert(q.id, q); }
+        }
       queueStatus(q.id, (q.state == Q::Failed && !q.error.empty()) ? "failed: " + u8(q.error).section('\n', 0, 0) : QString(names[q.state]));
       queuePercent(q.id, q.percent); queueCell(q.id, 5, fmtSpeed(q.cps)); queueCell(q.id, 4, fmtEta(q.secondsLeft));
-      if (q.state < Q::Done || (known && was.state >= Q::Done)) continue;
+      if (q.state < Q::Done) continue;
       const std::shared_ptr<TransferBatch> b = batchOf.take(q.id);       // it has just ended
       if (!b) continue;
       ++b->ended;
@@ -962,8 +1016,201 @@ int main(int argc, char ** argv)
           QString("%1 of %2 item(s) failed. See the Transfer queue for the error.").arg(b->total - b->ok).arg(b->total)); });
     }
   };
+  // Many files can fail for one reason at the same moment: one message
+  static QList<std::pair<QString, QString>> exportFailures;
+  auto exportFailed = [&](const QString & name, const QString & why) {
+    exportFailures << std::make_pair(name, why);
+    if (exportFailures.size() > 1) return;
+    QTimer::singleShot(100, &window, [&] {
+      const QList<std::pair<QString, QString>> all = exportFailures;
+      exportFailures.clear();
+      QStringList names, reasons;
+      for (const auto & f : all) { if (names.size() < 10) names << f.first; if (!reasons.contains(f.second) && reasons.size() < 3) reasons << f.second; }
+      if (all.size() > names.size()) names << "\xE2\x80\xA6";
+      appMessage(&window, "Transfer", QString("%1 item(s) could not be transferred:\n\n%2\n\n%3").arg(all.size()).arg(names.join("\n"), reasons.join("\n")));
+    });
+  };
+  // On the session itself, one after the other
+  auto pumpExports = [&, endExport, exportFailed] {
+    if (exportsWaiting.isEmpty() || gTransferRunning.load() || engine::insideEngine() || reconnecting) return;
+    const std::shared_ptr<DragExport> x = exportsWaiting.takeFirst();
+    const int row = queueAdd("Download", x->remoteDir + (x->remoteDir.endsWith('/') ? "" : "/") + x->name, x->dir, right->path() == x->remoteDir ? right->sizeOf(x->name) : 0);
+    queueDock->show();
+    if (engine::shownSessionId() != x->session || right->path() != x->remoteDir)
+    {
+      const QString e = endExport(*x, false, false, "The panel does not show this directory anymore.");
+      queueStatus(row, "failed: " + e); exportFailed(x->name, e);
+      return;
+    }
+    queueStatus(row, "active");
+    gTransferRunning = true; btnCancel->setEnabled(true);
+    auto cancel = std::make_shared<std::atomic<bool>>(false); *currentCancel = cancel;
+    std::thread([&, x, row, cancel, endExport, exportFailed] {
+      engine::setProgressSink([&, row, cancel](const engine::TransferProgress & tp) -> bool {
+        const int pct = tp.total > 0 ? (int)(tp.transferred * 100 / tp.total) : 0; const qint64 cps = tp.cps;
+        QMetaObject::invokeMethod(&window, [&, row, pct, cps] { queuePercent(row, pct); queueCell(row, 5, fmtSpeed(cps)); }, Qt::QueuedConnection);
+        return cancel->load();
+      });
+      std::string err;
+      const bool ok = engine::downloadFromRemote(engine::joinPath(s8(x->remoteDir), s8(x->name)), s8(x->staging), &err);
+      QMetaObject::invokeMethod(&window, [&, x, row, cancel, ok, err, endExport, exportFailed] { afterEngine(&window, [&, x, row, cancel, ok, err, endExport, exportFailed] {
+        engine::setProgressSink(nullptr);
+        gTransferRunning = false; btnCancel->setEnabled(false);
+        const bool cancelled = cancel->load();
+        const QString e = endExport(*x, ok && !cancelled, cancelled, u8(err).section('\n', 0, 0));
+        queueStatus(row, cancelled ? "cancelled" : e.isEmpty() ? "done" : "failed: " + e);
+        if (left->path() == x->dir) left->refresh();
+        if (!e.isEmpty()) exportFailed(x->name, e);
+      }); }, Qt::QueuedConnection);
+    }).detach();
+  };
+  // Starts the download of one dragged file or directory; its queue id (0: failed, or not in the queue)
+  auto exportFile = [&, dropStaging, exportFailed](const std::shared_ptr<DragExport> & x) -> int {
+    QString error;
+    if (::access(QFile::encodeName(x->dir).constData(), W_OK | X_OK) != 0) error = QString::fromLocal8Bit(std::strerror(errno));
+    else x->staging = dragout::staging(x->dir, error);
+    auto failed = [&] {
+      exportFailed(x->name, error);
+      if (x->done) x->done(false);
+      return 0;
+    };
+    if (x->staging.isEmpty()) return failed();
+    stagings.insert(x->staging);
+    if (engine::shownSessionId() == x->session && engine::remoteConnected() && !engine::queueSupported()) { exportsWaiting << x; return 0; }
+    std::string err;
+    const int id = engine::dragDownload(*x->drag, s8(x->name), s8(x->staging), &err);
+    if (id == 0) { error = u8(err); dropStaging(x->staging); return failed(); }
+    exports.insert(id, x);
+    // the files of one drag are one batch, as long as it lasts
+    std::shared_ptr<TransferBatch> b;
+    for (const std::shared_ptr<TransferBatch> & k : batches) if (k->drag == *x->drag && k->toDir == x->dir) b = k;
+    if (!b)
+    {
+      b = std::make_shared<TransferBatch>();
+      b->drag = *x->drag; b->from = x->handover ? nullptr : right;     // (what is to be dragged again stays selected)
+      b->to = left; b->fromDir = x->remoteDir; b->toDir = x->dir; b->session = x->session;
+      batches << b;
+    }
+    ++b->total;
+    batchOf.insert(id, b);
+    queueDock->show();
+    queueAdd("Download", x->remoteDir + (x->remoteDir.endsWith('/') ? "" : "/") + x->name, x->dir,
+             engine::shownSessionId() == x->session && right->path() == x->remoteDir ? right->sizeOf(x->name) : 0, id);
+    return id;
+  };
+  // What a drag of these entries of the remote panel would download, "" = nothing can be dragged out now
+  struct Dragged { std::shared_ptr<int> drag; QList<dragout::Item> items; dragout::Write write; };
+  auto draggedFiles = [&, exportFile](const QStringList & names) -> Dragged {
+    Dragged d;
+    if (gTransferRunning.load() || !right->isRemote()) return d;       // the session is in use
+    std::vector<std::string> n; for (const QString & f : names) n.push_back(s8(f));
+    const int id = engine::dragPrepare(n);
+    if (id == 0) return d;
+    d.drag = std::shared_ptr<int>(new int(id), [](int * p) { engine::dragRelease(*p); delete p; });
+    const int nameCase = engine::transferSettings().fileNameCase;
+    QHash<QString, std::pair<QString, bool>> real;                       // the name at the destination -> the remote one, directory?
+    for (const QString & f : names)
+    {
+      const engine::DirEntry * e = right->entryNamed(f);
+      dragout::Item i;
+      i.name = nameCase == 1 ? f.toUpper() : nameCase == 2 ? f.toLower() : f;
+      if (real.contains(i.name)) i.name = f;         // "A" and "a", both to become "a"
+      i.directory = e != nullptr && e->isDir;
+      if (d.items.size() < 20) i.icon = right->iconOf(f).pixmap(32, 32).toImage();
+      real.insert(i.name, { f, i.directory });
+      d.items << i;
+    }
+    d.write = [&, drag = d.drag, real, exportFile, remoteDir = right->path(), session = engine::shownSessionId()]
+              (const QString & name, const QString & path, const dragout::Done & done) {
+      auto x = std::make_shared<DragExport>();
+      x->drag = drag; x->name = real.value(name).first; x->directory = real.value(name).second; x->remoteDir = remoteDir; x->session = session;
+      x->dir = QFileInfo(path).path(); x->as = QFileInfo(path).fileName(); x->done = done;
+      afterEngine(&window, [exportFile, x] { exportFile(x); });
+    };
+    return d;
+  };
+  right->onDragRemote = [&, draggedFiles](const QStringList & names) -> bool {
+#ifdef Q_OS_MACOS
+    const Dragged d = draggedFiles(names);
+    return d.drag && dragout::start(right, d.items, d.write, [] { FilePanel::s_dragSource = nullptr; });
+#else
+    (void)names; return false;
+#endif
+  };
+
+  // Handover: where a drag cannot promise files, there have to be local copies before it begins. They are
+  // downloaded in the background; the drag waits for them a moment, and for more than that they are there when
+  // the files are dragged again.
+  struct Handover
+  {
+    QString key, dir;
+    int total = 0, ended = 0;
+    QStringList files;
+    bool given = false, wanted = false;              // another application has taken them; dropped outside before they were ready
+    QList<int> ids;
+    bool ready() const { return ended == total && files.size() == total; }
+  };
+  static std::shared_ptr<Handover> handover;
+  auto dropHandover = [&] {
+    const std::shared_ptr<Handover> h = handover;
+    handover.reset();
+    if (!h) return;
+    for (int id : h->ids) engine::queueCancel(id);
+    exportsWaiting.erase(std::remove_if(exportsWaiting.begin(), exportsWaiting.end(), [&](const std::shared_ptr<DragExport> & x) { return x->dir == h->dir; }), exportsWaiting.end());
+    if (!h->given) dragfiles::discard(s8(h->dir));   // (else it may still be copying them)
+  };
+  right->onDragUrls = [&, draggedFiles, exportFile, dropHandover, pollQueue, pumpExports](const QStringList & names) -> QList<QUrl> {
+    if (names.isEmpty()) return {};
+    QString key = QString::number(engine::shownSessionId()) + "|" + right->path();
+    qint64 size = 0;
+    for (const QString & f : names)
+      if (const engine::DirEntry * e = right->entryNamed(f)) { key += QString("|%1/%2/%3").arg(f).arg(e->size).arg(e->mtimeSecs); size += e->size; }
+    if (!handover || handover->key != key)
+    {
+      dropHandover();
+      const Dragged d = draggedFiles(names);
+      if (!d.drag) return {};
+      static int number = 0;
+      const std::shared_ptr<Handover> h = handover = std::make_shared<Handover>();
+      h->key = key; h->dir = privateTempDir(QString("dragout/%1").arg(++number)); h->total = (int)names.size();
+      for (const QString & f : names)
+      {
+        auto x = std::make_shared<DragExport>();
+        x->drag = d.drag; x->name = x->as = f; x->remoteDir = right->path(); x->session = engine::shownSessionId(); x->dir = h->dir; x->handover = true;
+        if (const engine::DirEntry * e = right->entryNamed(f)) x->directory = e->isDir;
+        x->done = [&, h, f](bool ok) {
+          ++h->ended; if (ok) h->files << h->dir + "/" + f;
+          if (h->ended < h->total || handover != h) return;
+          if (!h->ready()) { handover.reset(); dragfiles::discard(s8(h->dir)); }        // the error has its own message
+          else if (h->wanted) QTimer::singleShot(0, &window, [&] { window.statusBar()->showMessage("The files are ready: drag them again to drop them."); });
+        };
+        if (const int id = exportFile(x)) h->ids << id;
+      }
+    }
+    QElapsedTimer t; t.start();
+    while (handover && !handover->ready() && size < 50 * 1024 * 1024 && t.elapsed() < 1200)
+    {
+      // (what the mouse does meanwhile is for the drag)
+      QEventLoop l; QTimer::singleShot(40, &l, &QEventLoop::quit); l.exec(QEventLoop::ExcludeUserInputEvents);
+      pollQueue(); pumpExports();
+    }
+    QList<QUrl> urls;
+    if (handover && handover->ready()) for (const QString & f : handover->files) urls << QUrl::fromLocalFile(f);
+    return urls;
+  };
+  right->onDragUrlsEnd = [&, dropHandover](bool outside, bool taken) {
+    if (!handover) return;
+    if (handover->ready()) { if (outside && taken) handover->given = true; }
+    else if (!outside) dropHandover();               // it was for the other panel
+    else
+    {
+      handover->wanted = true;
+      window.statusBar()->showMessage("The files are being downloaded. When that is finished, drag them again to drop them.");
+    }
+  };
+
   auto * queueTimer = new QTimer(&window);
-  QObject::connect(queueTimer, &QTimer::timeout, &window, pollQueue);
+  QObject::connect(queueTimer, &QTimer::timeout, &window, [&, pollQueue, pumpExports] { pollQueue(); pumpExports(); });
   queueTimer->start(200);
 
   auto startTransfer = [&](FilePanel * from, FilePanel * to, QStringList files, bool isMove, const QString & dir = QString()) {
@@ -3430,7 +3677,7 @@ int main(int argc, char ** argv)
   // Arguments are separated by '|'. Each command runs to completion before the next starts.
   uiCmd["wait"] = [&](const QStringList & a) { QEventLoop l; QTimer::singleShot(a.value(0).toInt(), &l, &QEventLoop::quit); l.exec(); };
   uiCmd["waitidle"] = [&](const QStringList &) {   // until the background transfer batch has finished
-    QEventLoop l; QTimer tm; QObject::connect(&tm, &QTimer::timeout, [&]{ if (!gTransferRunning.load() && !engine::queueBusy() && batches.isEmpty()) l.quit(); });
+    QEventLoop l; QTimer tm; QObject::connect(&tm, &QTimer::timeout, [&]{ if (!gTransferRunning.load() && !engine::queueBusy() && batches.isEmpty() && exportsWaiting.isEmpty()) l.quit(); });
     tm.start(50); l.exec();
     QEventLoop l2; QTimer::singleShot(150, &l2, &QEventLoop::quit); l2.exec();   // let the queued completion handlers run
   };
@@ -3769,6 +4016,35 @@ int main(int argc, char ** argv)
     app.styleHints()->setColorScheme(Qt::ColorScheme::Dark);
 #endif
   };
+  // --- dragging out ---   what is selected in the remote panel is dropped on a local directory, without a mouse
+  // draghold : the drag begins; the next dragto drops that one, whatever the panel shows by then
+  // dragto|<dir> : what the drop does   promise|<dir> : the same through the system's promises (macOS)
+  static Dragged held;
+  uiCmd["draghold"] = [&, draggedFiles](const QStringList &) { held = draggedFiles(right->selectedItems()); };
+  uiCmd["dragto"] = [&, draggedFiles](const QStringList & a) {
+    const Dragged d = held.drag ? held : draggedFiles(right->selectedItems());
+    held = Dragged();
+    if (!d.drag) { fprintf(stdout, "[dragto] nothing to drag\n"); fflush(stdout); }
+    for (const dragout::Item & i : d.items)
+      d.write(i.name, a.value(0) + "/" + i.name, [n = i.name](bool ok) { fprintf(stdout, "[dragto] %s %s\n", n.toUtf8().constData(), ok ? "written" : "not written"); fflush(stdout); });
+  };
+  uiCmd["promise"] = [&, draggedFiles](const QStringList & a) {
+    const Dragged d = draggedFiles(right->selectedItems());
+    QEventLoop l; QTimer::singleShot(60000, &l, &QEventLoop::quit);
+    const bool ok = dragout::collect(d.items, d.write, a.value(0), [&](const QStringList & r) {
+      for (const QString & x : r) fprintf(stdout, "[promise] %s\n", x.toUtf8().constData());
+      l.quit(); });
+    if (ok) l.exec(); else fprintf(stdout, "[promise] none\n");
+    fflush(stdout);
+  };
+  uiCmd["dragstaging"] = [&](const QStringList &) { for (const QString & d : stagings) fprintf(stdout, "[dragstaging] %s\n", d.toUtf8().constData()); fflush(stdout); };
+  // dragurls : the local copies a drag would offer now   dragend|inside / outside[|taken] : where it ended
+  uiCmd["dragurls"] = [&](const QStringList &) {
+    QStringList out; for (const QUrl & u : right->onDragUrls(right->selectedItems())) out << u.toLocalFile();
+    fprintf(stdout, "[dragurls] <%s>\n", out.join(" , ").toUtf8().constData()); fflush(stdout);
+  };
+  uiCmd["dragend"] = [&](const QStringList & a) { right->onDragUrlsEnd(a.value(0) == "outside", a.value(1) == "taken");
+    fprintf(stdout, "[dragend] %s\n", window.statusBar()->currentMessage().toUtf8().constData()); fflush(stdout); };
   uiCmd["queuecolors"] = [&](const QStringList &) {     // which rows have a color of their own
     QStringList out; for (int r = 0; r < queueModel->rowCount(); ++r) out << queueModel->item(r, 0)->data(QNameRole).toString() + "=" + (queueModel->item(r, 0)->data(Qt::ForegroundRole).isValid() ? "own" : "normal");
     fprintf(stdout, "[queuecolors] %s\n", out.join(" ").toUtf8().constData()); fflush(stdout); };
@@ -3881,6 +4157,7 @@ int main(int argc, char ** argv)
   // A background job (transfer, size calculation, search) still running holds references to the
   // window: leave without running destructors rather than let it touch freed objects.
   const bool ended = !gTransferRunning.load() && engine::shutdown(3000);
+  for (const QString & d : stagings) dragfiles::discard(s8(d));
   updates::finishInstall();        // after the transfers have been stopped
   if (!ended) { fflush(nullptr); std::_Exit(rc); }
   return rc;

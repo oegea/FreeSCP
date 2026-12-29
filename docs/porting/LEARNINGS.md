@@ -724,3 +724,9 @@ about a keychain they do not know. Read the passwords through the app; `security
 (`gethostbyname` on Linux): two parallel FTP connections read each other's half-written address on macOS, once in some 250 runs.
 The engine's sources get per-thread versions (`winscp/PerThread.h`). When upstream starts to use another one, add it there
 (`nm -u` on the application lists what is imported). Do not rerun a check that fails once in a while: repeat it in a loop, with the session log.
+
+**l. File promises cannot be tried without a real drag.** `NSFilePromiseReceiver` reads the names from any pasteboard, but in our
+trials (macOS 26, one process and two) it never asked the provider to write a file. The tests therefore call the provider's
+delegate themselves (`dragout::collect`); that Finder does it has to be checked by hand. Two things Qt does for its own drags and
+nobody does for ours: the view must be sent the release of the button (else `QApplication::mouseButtons()` says "pressed" for ever and
+the queue stops refreshing the panels), and the pasteboard needs the type `com.trolltech.qt.MimeTypeName`, or Qt's views do not see the drag.

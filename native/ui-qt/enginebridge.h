@@ -492,6 +492,12 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
 // Which of these transfers would write to (or read) what an unfinished one is still writing: two
 // connections writing one file would mix them - the second even "resumes" the first one's partial file.
 std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> & sources, const std::string & targetDir);
+// Files dragged out of the application are downloaded when they are dropped, which may be after the panel
+// has moved on: dragPrepare keeps what the current listing knows about them (0 = it does not), dragDownload
+// adds the download of one of them to the queue of their session (its id, or 0), dragRelease forgets them.
+int dragPrepare(const std::vector<std::string> & names);
+int dragDownload(int drag, const std::string & name, const std::string & targetDir, std::string * error = nullptr);
+void dragRelease(int drag);
 // All items in queue order, finished ones included until queueRemove. To be called regularly: it also
 // answers what a transfer asks (as an unattended one: errors skip the file and are reported here).
 std::vector<QueueItem> queueItems();

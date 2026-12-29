@@ -3,6 +3,19 @@
 What users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/); the
 [releases](https://github.com/oegea/FreeSCP/releases) have the full notes and the downloads.
 
+## Unreleased
+
+### Added
+- **Remote files and folders can be dragged to Finder** (and other macOS applications that accept promised files): nothing is downloaded
+  before they are dropped, they go through the transfer queue, and they appear when they are complete. What is already there is never
+  replaced; the new one is called "name 2".
+- On Linux, folders can be dragged to a file manager, too. What takes longer than a moment to download is dragged a second time, when it is
+  ready (the status bar says so).
+
+### Changed
+- Dragging a large remote file to the other panel no longer waits until it has been downloaded once for nothing.
+- Local folders can be dragged to other applications, not only files.
+
 ## 0.8.1 - 2026-12-29
 
 ### Added

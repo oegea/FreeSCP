@@ -9,6 +9,9 @@ if(NOT Qt6_FOUND)
 endif()
 
 set(CMAKE_AUTOMOC ON)
+if(APPLE)
+  enable_language(OBJCXX)
+endif()
 
 # enginebridge: the ONLY UI code compiled with engine flags (-fshort-wchar -fms-extensions via
 # winscpcore_flags). Exposes a clean std-only header to the Qt code. It now pulls the SSH-side
@@ -31,7 +34,13 @@ set(WINSCP_ICNS ${CMAKE_CURRENT_SOURCE_DIR}/winscp.icns)
 set(CMAKE_AUTORCC ON)
 # Single source of truth for the app version (shown in About + baked into the bundle).
 set(FREESCP_VERSION "0.8.1")
-add_executable(winscp-qt MACOSX_BUNDLE main.cpp updatecheck.cpp updateinstall.cpp logindialog.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp finddialog.cpp diffview.cpp
+if(APPLE)
+  set(DESKTOP_SOURCES dragout_mac.mm)
+  set_source_files_properties(${DESKTOP_SOURCES} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+else()
+  set(DESKTOP_SOURCES dragout.cpp)
+endif()
+add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp updatecheck.cpp updateinstall.cpp logindialog.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp finddialog.cpp diffview.cpp
   icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp keychain.cpp localnetwork.cpp customcommands.cpp resources.qrc ${WINSCP_ICNS})
 target_compile_definitions(winscp-qt PRIVATE FREESCP_VERSION="${FREESCP_VERSION}")
 if(APPLE)
@@ -60,7 +69,8 @@ target_link_libraries(winscp-qt PRIVATE
   OpenSSL::SSL OpenSSL::Crypto)
 if(APPLE)
   target_link_libraries(winscp-qt PRIVATE "-framework Security" "-framework CoreFoundation"   # keychain.cpp
-    "-framework Network")   # localnetwork.cpp
+    "-framework Network"   # localnetwork.cpp
+    "-framework AppKit" "-framework UniformTypeIdentifiers")   # *_mac.mm
 endif()
 
 # Command-line driver for the engine bridge (no Qt): the end-to-end feature tests

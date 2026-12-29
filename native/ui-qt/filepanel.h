@@ -168,6 +168,11 @@ public:
   // Files dropped from a panel (this one: only on a folder of it), or local files dropped from Finder. `folder`:
   // the directory of this panel's listing they were dropped on (".." = the parent), empty = beside them.
   std::function<void(FilePanel *, const QStringList &, const QString & folder)> onDropFiles, onDropExternal;
+  // Remote files are dragged. onDragRemote: true = the drag has been started, nothing left to do. Else onDragUrls gives
+  // local copies of them, if there are any, and onDragUrlsEnd tells whether they were let go outside of the window.
+  std::function<bool(const QStringList &)> onDragRemote;
+  std::function<QList<QUrl>(const QStringList &)> onDragUrls;
+  std::function<void(bool outside, bool taken)> onDragUrlsEnd;
   std::function<void(const QString &)> onListError;   // a remote directory could not be opened/read
   // A panel toolbar button: "transfer", "edit", "delete", "props", "newfile", "newdir", "newlink",
   // "selectmask", "unselectmask", "find", "filter", "opendir". The panel is active when it fires.
@@ -683,6 +688,7 @@ public:
 
   // Selected real files only (excludes dirs + "..").
   QStringList selectedFiles() const { return selected(false); }
+  QIcon iconOf(const QString & name) const { for (const auto & e : FEntries) if (u8(e.name) == name) return iconFor(e); return QIcon(); }
   // Selected items including directories (excludes ".."); used by copy/move/delete which the
   // engine handles recursively for folders.
   QStringList selectedItems() const { return selected(true); }
@@ -880,35 +886,26 @@ protected:
     {
       static const char * kFmt = "application/x-winscp-files";
       if (ev->type() == QEvent::MouseButtonPress)
-      { auto * me = static_cast<QMouseEvent *>(ev); if (me->button() == Qt::LeftButton) FDragStart = me->pos(); }
+      { auto * me = static_cast<QMouseEvent *>(ev); if (me->button() == Qt::LeftButton) { FDragStart = me->pos(); s_dragSource = nullptr; } }
       else if (ev->type() == QEvent::MouseMove)
       {
         auto * me = static_cast<QMouseEvent *>(ev);
-        if ((me->buttons() & Qt::LeftButton) &&
+        if ((me->buttons() & Qt::LeftButton) && s_dragSource == nullptr &&
             (me->pos() - FDragStart).manhattanLength() >= QApplication::startDragDistance() &&
             !selectedItems().isEmpty())
         {
           s_dragSource = this;
+          const QStringList names = selectedItems();
+          if (FRemote && onDragRemote && onDragRemote(names)) return true;   // goes on by itself; clears s_dragSource at its end
           auto * mime = new QMimeData; mime->setData(kFmt, "1");   // inter-panel marker
-          // Also expose the files as URLs so they can be dropped on Finder/Nautilus (drag OUT).
-          // Local: real paths (free). Remote: download the selected files to a temp dir first.
+          // Also as URLs, for Finder and other applications.
           QList<QUrl> urls;
-          QStringList selFiles = selectedFiles();   // files only (dirs not exported this way)
-          if (!FRemote) {
-            for (const QString & f : selFiles) urls << QUrl::fromLocalFile(FPath + "/" + f);
-          } else if (!selFiles.isEmpty() && !gTransferRunning.load()) {
-            QString tmp = privateTempDir("dragout");
-            QGuiApplication::setOverrideCursor(Qt::BusyCursor);
-            for (const QString & f : selFiles) {
-              std::string err;
-              if (engine::downloadFromRemote(engine::joinPath(s8(FPath), s8(f)), s8(tmp), &err, true))
-                urls << QUrl::fromLocalFile(tmp + "/" + f);
-            }
-            QGuiApplication::restoreOverrideCursor();
-          }
+          if (!FRemote) for (const QString & f : names) urls << QUrl::fromLocalFile(FPath + "/" + f);
+          else if (onDragUrls) urls = onDragUrls(names);
           if (!urls.isEmpty()) mime->setUrls(urls);
           auto * drag = new QDrag(this); drag->setMimeData(mime);
-          drag->exec(Qt::CopyAction);
+          const bool taken = drag->exec(Qt::CopyAction) != Qt::IgnoreAction;
+          if (FRemote && onDragUrlsEnd) onDragUrlsEnd(!window()->frameGeometry().contains(QCursor::pos()), taken);
           s_dragSource = nullptr;
           return true;
         }
@@ -916,7 +913,7 @@ protected:
       else if (ev->type() == QEvent::DragEnter || ev->type() == QEvent::DragMove)
       {
         auto * de = static_cast<QDragMoveEvent *>(ev);
-        const bool panels = de->mimeData()->hasFormat(kFmt) && s_dragSource;
+        const bool panels = s_dragSource != nullptr;      // (one drag at a time; a promise has no format of ours)
         const QString folder = dropFolder(de->position().toPoint());
         markDropFolder(folder);
         // within the panel only onto a folder (its own files used to be "imported" over themselves)
@@ -930,7 +927,7 @@ protected:
         auto * de = static_cast<QDropEvent *>(ev);
         const QString folder = dropFolder(de->position().toPoint());
         markDropFolder(QString());
-        if (de->mimeData()->hasFormat(kFmt) && s_dragSource)
+        if (s_dragSource != nullptr)
         {
           FilePanel * src = s_dragSource;
           if (src == this && folder.isEmpty()) { de->ignore(); return true; }
