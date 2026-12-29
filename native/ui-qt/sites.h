@@ -6,8 +6,10 @@
 #define WINSCP_UIQT_SITES_H
 
 #include <QList>
+#include <QMap>
 #include <QString>
 #include <QStringList>
+#include <QVariant>
 #include "enginebridge.h"
 
 class QWidget;
@@ -28,7 +30,8 @@ void deleteSite(const QString & name);
 // Save under `to`, then delete `from` (Login > Manage > Rename). False: nothing was changed.
 bool renameSite(const QString & from, const QString & to);
 
-
+// The engine::SiteOptions of `o` that differ from the defaults, by their keys.
+QMap<QString, QVariant> changedSiteOptions(const engine::ConnectOptions & o);
 int siteColor(const QString & name);             // without reading (and asking for) its passwords
 QString siteSearchText(const QString & name);     // host, user and note
 QString siteFolder(const QString & name);        // "a/b/c" -> "a/b"

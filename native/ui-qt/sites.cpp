@@ -7,7 +7,9 @@
 #include "uicommon.h"
 
 #include <QApplication>
+#include <QMap>
 #include <QSettings>
+#include <QVariant>
 
 namespace {
 
@@ -63,6 +65,21 @@ QStringList savedSiteNames()
 }
 
 namespace {
+// engine::SiteOptions <-> the settings
+struct OptionReader
+{
+  QSettings & s;
+  void operator()(const char * key, bool & v) const { v = s.value(key, v).toBool(); }
+  void operator()(const char * key, std::string & v) const { v = s8(s.value(key, u8(v)).toString()); }
+  void operator()(const char * key, int & v, int min, int max) const { v = qBound(min, s.value(key, v).toInt(), max); }
+};
+struct OptionValues
+{
+  QMap<QString, QVariant> & m;
+  void operator()(const char * key, const bool & v) const { m[key] = v; }
+  void operator()(const char * key, const std::string & v) const { m[key] = u8(v); }
+  void operator()(const char * key, const int & v, int, int) const { m[key] = v; }
+};
 // Everything of a site but its passwords, in the group `s` is in.
 void readFields(QSettings & s, engine::ConnectOptions & o)
 {
@@ -99,8 +116,19 @@ void readFields(QSettings & s, engine::ConnectOptions & o)
   o.ftpPingInterval = qBound(1, s.value("ftpPingInterval", 30).toInt(), 3600);
   o.color = s.value("color", 0).toInt() & 0xFFFFFF;
   o.note = s8(s.value("note").toString());
+  engine::eachSiteOption(o, OptionReader{ s });
 }
 } // namespace
+
+QMap<QString, QVariant> changedSiteOptions(const engine::ConnectOptions & o)
+{
+  QMap<QString, QVariant> all, defaults, changed;
+  engine::eachSiteOption(o, OptionValues{ all });
+  const engine::ConnectOptions untouched;
+  engine::eachSiteOption(untouched, OptionValues{ defaults });
+  for (auto i = all.constBegin(); i != all.constEnd(); ++i) if (i.value() != defaults.value(i.key())) changed[i.key()] = i.value();
+  return changed;
+}
 
 bool loadSite(const QString & name, engine::ConnectOptions & o)
 {
@@ -157,6 +185,8 @@ void writeFields(QSettings & s, const engine::ConnectOptions & o)
   if (o.ftpPingInterval != defaults.ftpPingInterval) s.setValue("ftpPingInterval", o.ftpPingInterval);
   if (o.color != 0) s.setValue("color", o.color);
   if (!o.note.empty()) s.setValue("note", u8(o.note));
+  const QMap<QString, QVariant> options = changedSiteOptions(o);
+  for (auto i = options.constBegin(); i != options.constEnd(); ++i) s.setValue(i.key(), i.value());
 }
 } // namespace
 

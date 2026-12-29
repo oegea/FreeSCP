@@ -282,3 +282,15 @@ All `#ifndef _WIN32`; upstream behaves the same as we did.
 - **source/core/Terminal.cpp**, `#ifndef _WIN32`: `OpenTunnel()` reserves the local port it chooses (`ReserveTunnelPort`) until
   `CloseTunnel()`. Upstream checks that it is free, but binds it only after the tunnel has authenticated; parallel transfers could choose the
   same one. `IsListenerFree()` sets `SO_REUSEADDR`: on Unix a port is refused for up to a minute after its last connection.
+
+## Remote recycle bin
+
+All `#ifndef _WIN32`; upstream behaves the same as we did.
+
+- **source/core/Terminal.cpp**, `RecycleFile()`: files of one name recycled within a second (the `index.html` of several directories,
+  deleted by Synchronize) got the same name in the bin and replaced each other: the later ones get `-2`, `-3`. And when an overwritten file
+  could not be moved to the bin and the error was skipped, the transfer overwrote it after all: now that transfer ends.
+- **source/core/SftpFileSystem.cpp**, `SFTPOpenRemote()`: with "Preserve overwritten remote files", the `.filepart` of an upload to be resumed
+  was itself moved to the bin and the rest written into a new file: the result lacked its beginning.
+- **source/core/Terminal.cpp**, `DeleteContentsIfDirectory()`: with "Follow symbolic links to directories", deleting a link to a directory
+  deleted what is in that directory. Links are now only followed by transfers.

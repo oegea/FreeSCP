@@ -50,6 +50,7 @@
 #            file names a shell would take for something else, Preferences > Commands
 #   queue    the transfer queue: suspend, resume, order, cancel, execute now, moves with all protocols;
 #            browsing and queueing more meanwhile; tunnels, keys, a cut connection, closing with transfers left
+#   advanced the options of Advanced Site Settings, each by its effect: recycle bin, times (DST, zone offset), ...
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
 #            transfer, saving a site without the master password, keep-up-to-date after an error
@@ -64,7 +65,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue sites update}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue sites advanced update}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -2638,6 +2639,111 @@ PY
   fi
   offer; chmod 555 "$U/apps"; up; chk "a folder that cannot be written: the download page instead" "ghas '\[update\] open https://freescp.com' && [ \"\$(marker)\" = old ]"; chmod 755 "$U/apps"
   rm -rf "$U"; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+if want advanced; then
+  # Every option is checked by what it does, not only by being stored: a line of the bridge can override it unseen.
+  # Files are never removed from this side and made again under the same name: Docker's shared directory is
+  # a second behind, and the server then sees the former one.
+  A="$DATA/sshhome/e2e-adv"; AF="$DATA/ftphome/e2e-adv"; AD="$DATA/davdata/data/e2e-adv"; L="$W/adv"
+  rm -rf "$A" "$AF" "$AD" "$L"; mkdir -p "$A" "$AF" "$AD" "$L"; chmod 777 "$A" "$AF" "$AD"
+  C1() { cat "$1" 2>/dev/null; }                             # content of the only file a pattern matches
+  SH="$W/shots"; GO="$W/gui.out"
+  export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
+  # advset <new site> <from site> <field=value;...> : through the real dialog
+  advset() { gui WINSCP_LOGIN_SELECT_SITE="$2" WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_DIALOG_SET="$3" WINSCP_DIALOG_ACCEPT=advanced WINSCP_LOGIN_SAVE_AS="$1" WINSCP_UITEST="login;siteopts|$1"; }
+
+  echo "== advanced: recycle bin - deleted files"
+  for e in "sftp|$SSH|/config/e2e-adv|$A" "scp|$SSH proto=scp|/config/e2e-adv|$A" "ftp|$FTP|/home/winscp/e2e-adv|$AF" "dav|$DAV|/e2e-adv|$AD"; do
+    IFS='|' read -r n opts R H <<< "$e"
+    mkdir -p "$H/$n/src/sub" "$H/$n/bin"; echo A > "$H/$n/src/a.txt"; echo B > "$H/$n/src/noext"; echo D > "$H/$n/src/sub/d.txt"; echo K > "$H/$n/src/keep.txt"; chmod -R a+rwX "$H/$n"; sleep 1
+    run $opts x.recycleDeleted=1 "x.recyclePath=$R/$n/bin" -- "ls|$R/$n/src" "rm|a.txt" "rm|noext" "rm|sub" "ls|$R/$n/src"; sleep 1
+    chk "$n: a file, one without extension and a directory with its content are in the bin, with date and time" \
+        "[ $RC -eq 0 ] && [ ! -e $H/$n/src/a.txt ] && [ ! -e $H/$n/src/sub ] && [ \"\$(C1 $H/$n/bin/a-20*-*.txt)\" = A ] && [ \"\$(C1 $H/$n/bin/noext-20*)\" = B ] && [ \"\$(C1 $H/$n/bin/sub-20*/d.txt)\" = D ]"
+    run $opts x.recycleDeleted=1 "x.recyclePath=$R/$n/no-such-bin" -- "ls|$R/$n/src" "rm|keep.txt" "ls|$R/$n/src"
+    chk "$n: the bin does not exist: an error, and nothing is deleted" "[ $RC -eq 2 ] && has 'FAIL rm|keep.txt : .*no-such-bin' && has ' keep.txt ' && [ \"\$(C1 $H/$n/src/keep.txt)\" = K ]"
+    run $opts x.recycleDeleted=1 "x.recyclePath=$R/$n/bin" -- "ls|$R/$n/src" "rmalt|keep.txt" "ls|$R/$n/bin"; sleep 1
+    chk "$n: the alternative (Shift+Delete) deletes for good" "[ $RC -eq 0 ] && has 'RECYCLES 1/0' && [ ! -e $H/$n/src/keep.txt ] && ! has ' keep-20'"
+    X="$(sed -n 's/^  - .* \(a-20[^ ]*\) .*/\1/p' "$OUT")"
+    run $opts x.recycleDeleted=1 "x.recyclePath=$R/$n/bin" -- "ls|$R/$n/bin" "rm|$X" "ls|$R/$n/bin"
+    chk "$n: deleting in the bin really deletes" "[ -n '$X' ] && [ $RC -eq 0 ] && [ \$(grep -ac \" $X \" $OUT) = 1 ]"
+  done
+  run $SSH x.recycleDeleted=1 -- "ls|/config/e2e-adv" "mkdir|plain" "ls|/config/e2e-adv/sftp" "rm|bin" "ls|/config/e2e-adv/sftp"
+  chk "sftp: the default path /tmp on another file system: the server cannot move it there, it is not deleted" "[ $RC -eq 2 ] && has \"FAIL rm|bin : .*to '/tmp/bin-\" && has ' bin '"
+  mkdir -p "$DATA/s3data/x" 2>/dev/null
+  echo S > "$L/s3a.txt"
+  run $S3 x.recycleDeleted=1 x.recyclePath=/testbucket/e2e-bin -- "put|$L/s3a.txt|/testbucket" "ls|/testbucket" "rm|s3a.txt" "ls|/testbucket" "ls|/testbucket/e2e-bin"
+  chk "s3: moved to a directory of the bucket" "[ $RC -eq 0 ] && has ' s3a-20' && [ \$(grep -ac ' s3a.txt ' $OUT) = 1 ]"
+  run $S3 x.recycleDeleted=1 x.recyclePath=/no-such-bucket-e2e/bin -- "put|$L/s3a.txt|/testbucket" "ls|/testbucket" "rm|s3a.txt" "ls|/testbucket"
+  chk "s3: a bucket that does not exist: an error, and nothing is deleted" "[ $RC -eq 2 ] && [ \$(grep -ac ' s3a.txt ' $OUT) = 2 ]"
+
+  mkdir -p "$A/same/"{1,2,3,bin}; for i in 1 2 3; do echo "n$i" > "$A/same/$i/index.html"; done; mkdir -p "$L/empty"; sleep 1
+  run $SSH x.recycleDeleted=1 x.recyclePath=/config/e2e-adv/same/bin -- "sync|$L/empty|/config/e2e-adv/same/1|up|delete" "sync|$L/empty|/config/e2e-adv/same/2|up|delete" "sync|$L/empty|/config/e2e-adv/same/3|up|delete"; sleep 1
+  chk "Synchronize with delete uses the bin; three files of one name within a second do not replace each other" "[ $RC -eq 0 ] && [ \"\$(cat $A/same/bin/index*.html | sort | tr -d '\n')\" = n1n2n3 ] && [ ! -e $A/same/1/index.html ]"
+  mkdir -p "$A/nobin"; echo x > "$A/nobin/extra.txt"; sleep 1
+  run $SSH x.recycleDeleted=1 x.recyclePath=/config/e2e-adv/none -- "sync|$L/empty|/config/e2e-adv/nobin|up|delete"
+  chk "Synchronize with delete, the bin cannot be used: an error, nothing deleted" "[ $RC -eq 2 ] && [ -f $A/nobin/extra.txt ]"
+  mkdir -p "$A/off"; echo x > "$A/off/f.txt"; sleep 1
+  run $SSH x.recyclePath=/config/e2e-adv/same/bin -- "ls|/config/e2e-adv/off" "rm|f.txt" "ls|/config/e2e-adv/same/bin"
+  chk "without the option a file is deleted, as always" "[ $RC -eq 0 ] && ! has ' f-20'"
+
+  echo "== advanced: recycle bin - overwritten files (SFTP)"
+  echo NEW > "$L/a.txt"; head -c 400000 /dev/urandom > "$L/big.bin"
+  over() { mkdir -p "$A/$1/bin"; echo OLD > "$A/$1/a.txt"; echo OLDBIG > "$A/$1/big.bin"; sleep 1; }       # (the big one goes through a .filepart)
+  for how in put parallel qput; do
+    over "o-$how"
+    run $SSH x.recycleOverwritten=1 x.recyclePath=/config/e2e-adv/o-$how/bin -- "$how|$L/a.txt|/config/e2e-adv/o-$how" "$how|$L/big.bin|/config/e2e-adv/o-$how" qwait qlist; sleep 1
+    chk "$how: the new files are there, the former ones in the bin" \
+        "[ $RC -eq 0 ] && ! has ' failed ' && cmp -s $L/a.txt $A/o-$how/a.txt && cmp -s $L/big.bin $A/o-$how/big.bin && [ \"\$(C1 $A/o-$how/bin/a-20*.txt)\" = OLD ] && [ \"\$(C1 $A/o-$how/bin/big-20*.bin)\" = OLDBIG ]"
+    over "x-$how"
+    run $SSH x.recycleOverwritten=1 x.recyclePath=/config/e2e-adv/none -- "$how|$L/a.txt|/config/e2e-adv/x-$how" "$how|$L/big.bin|/config/e2e-adv/x-$how" qwait qlist; sleep 1
+    chk "$how: the bin cannot be used: an error for each, and the former files are untouched" \
+        "[ \$(grep -ac 'Error moving file' $OUT) = 2 ] && [ \"\$(C1 $A/x-$how/a.txt)\" = OLD ] && [ \"\$(C1 $A/x-$how/big.bin)\" = OLDBIG ]"
+  done
+  run $SSH x.recycleOverwritten=1 x.recyclePath=/config/e2e-adv/o-put/bin -- "put|$L/big.bin|/config/e2e-adv/x-put"; sleep 1
+  chk "the partial file left there is resumed, not taken for an overwritten one (the result lacked its beginning)" "[ $RC -eq 0 ] && cmp -s $L/big.bin $A/x-put/big.bin"
+
+  echo "== advanced: daylight saving time and time zone offset"
+  echo s > "$L/s.txt"; echo w > "$L/w.txt"; TZ=UTC touch -t 202607151234.56 "$L/s.txt"; TZ=UTC touch -t 202601151234.56 "$L/w.txt"
+  mkdir -p "$L/tz"; cp -p "$L/s.txt" "$L/w.txt" "$L/tz/"
+  tzof() { python3 -c "import os,sys; print(int(os.stat(sys.argv[1]).st_mtime))" "$1"; }
+  for p in sftp scp; do for m in 0 1; do
+    mkdir -p "$A/dst-$p$m" "$L/dl-$p$m"; sleep 1; R="/config/e2e-adv/dst-$p$m"
+    TZ=Europe/Madrid run $SSH proto=$p x.dstWin=$m -- "put|$L/s.txt|$R" "put|$L/w.txt|$R" "ls|$R" "sync|$L/tz|$R|both|dry" "get|$R/s.txt|$L/dl-$p$m" "get|$R/w.txt|$L/dl-$p$m"; sleep 1
+    chk "$p, dstWin=$m: listing, Synchronize and the time after a round trip agree; the server's time in summer differs by $m h" \
+        "[ $RC -eq 0 ] && has 's.txt  .Jul 15 14:34:56' && has 'w.txt  .Jan 15 13:34:56' && has 'SYNC 0 ' && [ \$(tzof $L/dl-$p$m/s.txt) = \$(tzof $L/s.txt) ] && [ \$(tzof $L/dl-$p$m/w.txt) = \$(tzof $L/w.txt) ] && [ \$((\$(tzof $A/dst-$p$m/s.txt) - \$(tzof $L/s.txt))) = $((m*3600)) ] && [ \$(tzof $A/dst-$p$m/w.txt) = \$(tzof $L/w.txt) ]"
+  done; done
+  mkdir -p "$AF/tz"; chmod 777 "$AF/tz"; echo t > "$AF/tz/t.txt"
+  DAY="$(python3 -c 'import time; print(time.strftime("%Y%m%d", time.gmtime(time.time() - 9 * 86400)))')"; TZ=UTC touch -t "${DAY}0130.00" "$AF/tz/t.txt"; sleep 1
+  ftpt() { TZ=Etc/GMT-5 run $FTP "$@" -- "ls|/home/winscp/e2e-adv/tz"; sed -n 's/.* t.txt  .\(.*\)\] .*/\1/p' "$OUT"; }
+  T1="$(ftpt)"; T2="$(ftpt x.ftpMlsd=2 x.timeOffsetAuto=0)"; T3="$(ftpt x.ftpMlsd=2 x.timeOffsetAuto=0 x.timeOffset=300)"; T4="$(ftpt x.ftpMlsd=2 x.timeOffsetAuto=0 x.timeOffset=-90)"
+  chk "FTP: detected ($T1), the server's own time ($T2), with an offset of 5 h ($T3) and of -1:30 ($T4)" "[ \"\${T1##* }\" = 6:30 ] && [ \"\${T2##* }\" = 1:30 ] && [ \"\${T3##* }\" = 6:30 ] && [ \"\${T4##* }\" = 0:00 ]"
+  mkdir -p "$L/ftz"; cp "$AF/tz/t.txt" "$L/ftz/"; TZ=UTC touch -t "${DAY}0130.00" "$L/ftz/t.txt"
+  TZ=Etc/GMT-5 run $FTP x.ftpMlsd=2 x.timeOffsetAuto=0 x.timeOffset=300 -- "sync|$L/ftz|/home/winscp/e2e-adv/tz|both|dry"; O1="$(grep -a '^SYNC' "$OUT")"
+  TZ=Etc/GMT-5 run $FTP x.ftpMlsd=2 x.timeOffsetAuto=0 -- "sync|$L/ftz|/home/winscp/e2e-adv/tz|both|dry"; O2="$(grep -a '^SYNC' "$OUT")"
+  chk "FTP: Synchronize goes by the same times (right offset: $O1; none: $O2)" "[ '$O1' = 'SYNC 0 change(s)' ] && [ '$O2' = 'SYNC 1 change(s)' ]"
+
+  echo "== advanced: the dialog (Environment, Recycle bin)"
+  gui WINSCP_UITEST="savesite|v0|127.0.0.1:2223:winscp:winscp123;savesite|f0|127.0.0.1:21:winscp:winscp123||||||ftp;savesite|c0|127.0.0.1:2223:winscp:winscp123||||||scp;siteopts|v0"
+  chk "a site without any of these options has none stored" "ghas '^\[siteopts\] v0 ok=1 \$'"
+  advset v1 v0 "advanced.eol=0"; chk "opening the dialog and pressing OK changes none of them" "ghas '^\[siteopts\] v1 ok=1 \$'"
+  advset v2 v0 "advanced.recycleDeleted=1;advanced.recycleOverwritten=1;advanced.recyclePath=/config/e2e-adv/gbin;advanced.dstWin=1"
+  chk "recycle bin and daylight saving time are stored" "ghas 'v2 ok=1 dstWin=true recycleDeleted=true recycleOverwritten=true recyclePath=/config/e2e-adv/gbin\$'"
+  advset v3 v0 "advanced.recycleDeleted=1;advanced.recyclePath=bin"; chk "a bin that is not a full path is refused" "ghas 'full path of the remote recycle bin' && ghas '^\[siteopts\] v3 ok=1 \$'"
+  advset c1 c0 "advanced.timeOffsetHours=-3;advanced.timeOffsetMinutes=-30"; chk "SCP: a time zone offset is stored in minutes" "ghas 'c1 ok=1 timeOffset=-210\$'"
+  advset f1 f0 "advanced.ftpMlsd=2;advanced.timeOffsetAuto=0;advanced.timeOffsetHours=2"; chk "FTP: MLSD off, no detection, an offset" "ghas 'f1 ok=1 ftpMlsd=2 timeOffset=120 timeOffsetAuto=false\$'"
+  mkdir -p "$A/g" "$A/gbin"; echo G > "$A/g/g.txt"; echo G2 > "$A/g/h.txt"; echo G3 > "$A/g/i.txt"; sleep 1
+  gui WINSCP_UITEST="connectsite|v2;nav|right|/config/e2e-adv/g;select|right|g.txt;delete|right|ask;delete|right|ask|alt;delete|right;select|right|h.txt;delete|right|alt;nav|right|/config/e2e-adv/gbin;select|right|g-*.txt;delete|right|ask"; sleep 1
+  chk "the question says what happens: to the recycle bin, or deleted (Shift+Delete, and in the bin itself)" "ghas \"move file 'g.txt' to recycle bin\" && ghas \"delete file 'g.txt'\" && ghas \"delete file 'g-20\""
+  chk "and that is what happens" "[ \"\$(C1 $A/gbin/g-20*.txt)\" = G ] && [ ! -e $A/g/g.txt ] && [ ! -e $A/g/h.txt ] && ! ls $A/gbin/h-* >/dev/null 2>&1"
+  gui WINSCP_UITEST="siteopts|v2|recyclePath=/nope;connectsite|v2;nav|right|/config/e2e-adv/g;select|right|i.txt;delete|right"
+  chk "a bin that does not work: said so, and the file is still there" "ghas 'they were not deleted' && [ -f $A/g/i.txt ]"
+  #ADVANCED-END
+  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
 echo

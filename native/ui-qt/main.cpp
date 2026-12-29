@@ -1842,24 +1842,31 @@ int main(int argc, char ** argv)
     active->refresh();
     window.statusBar()->showMessage(ok ? "Renamed to " + nn : "Rename failed — " + u8(err));
   };
-  auto doDelete = [&] {
+  // `alternative` (Shift+Delete, WinSCP): past the remote recycle bin when the site uses it
+  auto deleteFiles = [&](bool alternative) {
     if (busy()) return;
     QStringList sel = active->operandItems();
     if (sel.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
-    if (gConfirmDelete && appMessage(&window, "Delete", sel.size() == 1 ? QString("Are you sure you want to delete file '%1'?").arg(sel.first())
-                                                                   : QString("Are you sure you want to delete %1 selected files?").arg(sel.size()),
+    alternative = alternative && active->isRemote();
+    const bool recycle = active->isRemote() && engine::deleteRecycles(alternative);
+    const QString question = sel.size() == 1
+      ? QString(recycle ? "Are you sure you want to move file '%1' to recycle bin?" : "Are you sure you want to delete file '%1'?").arg(sel.first())
+      : QString(recycle ? "Are you sure you want to move %1 selected files to recycle bin?" : "Are you sure you want to delete %1 selected files?").arg(sel.size());
+    if (gConfirmDelete && appMessage(&window, "Delete", question,
                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
     engine::logLine("[ui] doDelete: " + std::to_string(sel.size()) + " item(s) remote=" + (active->isRemote() ? "1" : "0") + " in '" + s8(active->path()) + "'");
     int ok = 0; std::string err, lastErr;
     for (const QString & f : sel) {
-      bool r = active->isRemote() ? engine::remoteDelete(s8(f), &err) : engine::localDelete(s8(active->path()), s8(f), &err);
+      bool r = active->isRemote() ? engine::remoteDelete(s8(f), &err, alternative) : engine::localDelete(s8(active->path()), s8(f), &err);
       if (r) ++ok; else lastErr = err;
     }
     engine::logLine("[ui] doDelete done: " + std::to_string(ok) + "/" + std::to_string(sel.size()) + (lastErr.empty() ? "" : (" lastErr=" + lastErr)));
     active->refresh();
-    window.statusBar()->showMessage(QString("Deleted %1/%2 item(s)").arg(ok).arg(sel.size()));
-    if (ok < sel.size()) appMessage(&window, "Delete", "Some items could not be deleted:\n" + u8(lastErr));
+    window.statusBar()->showMessage(QString(recycle ? "Moved %1/%2 item(s) to recycle bin" : "Deleted %1/%2 item(s)").arg(ok).arg(sel.size()));
+    if (ok < sel.size()) appMessage(&window, "Delete", (recycle ? "Some items could not be moved to the recycle bin, they were not deleted:\n"
+                                                                : "Some items could not be deleted:\n") + u8(lastErr));
   };
+  auto doDelete = [&] { deleteFiles(false); };
   // Properties (F9) of the selected entries: permissions, and on servers that allow it owner and group.
   auto doProps = [&] {
     if (active->isRemote() && busy()) return;
@@ -3279,6 +3286,7 @@ int main(int argc, char ** argv)
   shortcut(Qt::Key_F7, doMkdir);
   shortcut(Qt::Key_F8, doDelete);
   shortcut(QKeySequence::Delete, doDelete);
+  for (int k : { int(Qt::Key_F8), int(Qt::Key_Delete) }) shortcut(QKeySequence(Qt::SHIFT | k), [&] { deleteFiles(true); });
   shortcut(Qt::Key_F9, doProps);
   shortcut(Qt::Key_F10, doQuit);
   // toggle the session log
@@ -3627,9 +3635,9 @@ int main(int argc, char ** argv)
     pn->refresh();
     fprintf(stdout, "[mkdir] %s %s\n", ok ? "ok" : "FAILED", err.c_str()); fflush(stdout);
   };
-  uiCmd["delete"] = [&](const QStringList & a) {      // delete|right : F8 on the selection, confirmed
+  uiCmd["delete"] = [&](const QStringList & a) {      // delete|right[|alt][|ask] : F8 (alt: Shift+F8) on the selection, confirmed (ask: only the question)
     side(a.value(0))->onActivated();
-    const bool confirm = gConfirmDelete; gConfirmDelete = false; doDelete(); gConfirmDelete = confirm;
+    const bool confirm = gConfirmDelete; gConfirmDelete = a.contains("ask"); deleteFiles(a.contains("alt")); gConfirmDelete = confirm;
   };
   uiCmd["icons"] = [&](const QStringList & a) {       // icons|file.png : every own icon on one sheet, for review
     const QStringList names = appIconNames();
@@ -3712,9 +3720,23 @@ int main(int argc, char ** argv)
     engine::ConnectOptions o; o.host = s8(p.value(0)); o.port = p.value(1).toInt(); o.user = s8(p.value(2)); o.password = s8(p.mid(3).join(':'));
     o.proxyPassword = s8(a.value(2)); o.tunnelPassword = s8(a.value(3));
     o.keyFile = s8(a.value(4)); o.remoteDir = s8(a.value(5)); o.localDir = s8(a.value(6));
-    if (a.value(7) == "scp") o.protocol = engine::Protocol::Scp;
+    if (a.value(7) == "scp") o.protocol = engine::Protocol::Scp; else if (a.value(7) == "ftp") o.protocol = engine::Protocol::Ftp;
+    else if (a.value(7) == "dav") o.protocol = engine::Protocol::WebDav; else if (a.value(7) == "s3") o.protocol = engine::Protocol::S3;
     const bool ok = saveSite(a.value(0), o);
     fprintf(stdout, "[savesite] %s ok=%d\n", a.value(0).toUtf8().constData(), ok ? 1 : 0); fflush(stdout);
+  };
+  uiCmd["siteopts"] = [&](const QStringList & a) {    // siteopts|<name>[|key=value...] : what of Advanced Site Settings differs from the defaults (first set some)
+    engine::ConnectOptions o; bool ok = loadSite(a.value(0), o);
+    if (ok && a.size() > 1)
+    {
+      QMap<QString, QString> set; for (const QString & kv : a.mid(1)) set[kv.section('=', 0, 0)] = kv.section('=', 1);
+      std::string bad; for (auto i = set.constBegin(); i != set.constEnd(); ++i) if (!engine::setSiteOption(o, s8(i.key()), s8(i.value()))) bad += s8(i.key()) + " ";
+      if (!bad.empty()) fprintf(stdout, "[siteopts] unknown: %s\n", bad.c_str());
+      ok = saveSite(a.value(0), o) && loadSite(a.value(0), o);
+    }
+    QStringList l; const QMap<QString, QVariant> m = changedSiteOptions(o);
+    for (auto i = m.constBegin(); i != m.constEnd(); ++i) l << i.key() + "=" + i.value().toString().replace('\n', "\\n");
+    fprintf(stdout, "[siteopts] %s ok=%d %s\n", a.value(0).toUtf8().constData(), ok ? 1 : 0, l.join(" ").toUtf8().constData()); fflush(stdout);
   };
   uiCmd["renamesite"] = [&](const QStringList & a) {  // renamesite|<old>|<new> : as Login > Manage > Rename
     const bool ok = renameSite(a.value(0), a.value(1));

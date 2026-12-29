@@ -37,7 +37,7 @@ public:
     }
     FTree->expandAll();
   }
-  void setCurrentIndex(int i) { FTree->setCurrentItem(FItems[i]); }
+  void setCurrentIndex(int i) { if (FItems[i]->treeWidget() != nullptr) FTree->setCurrentItem(FItems[i]); }
   int count() const { return FItems.size(); }
 private:
   QTreeWidget * FTree; QStackedWidget * FStack; QList<QTreeWidgetItem *> FItems;

@@ -9,6 +9,7 @@
 // Options:  host= port= user= pass= proto=sftp|scp|ftp|dav|s3  key=<file>  tls=0|1|implicit
 //           passive=0|1  tunnel=host:port:user:pass  tunnelkey=<file>
 //           proxy=socks4|socks5|http:host:port[:user:pass]
+//           x.<key>=<value>   (an option of Advanced Site Settings: engine::eachSiteOption)
 //           answers=a|b|c   (queue of answers for authentication prompts; unset = no prompt callback)
 //           reopen=<ms>     (Preferences > Endurance: keep reconnecting for; default unlimited)
 // Commands: see the dispatch table in main().
@@ -93,6 +94,8 @@ int main(int argc, char ** argv)
     o.pingType = o.ftpPingType = std::atoi(arg(p, 0).c_str());
     o.pingInterval = o.ftpPingInterval = std::atoi(arg(p, 1, "30").c_str());
   }
+  for (const auto & kv : opt)
+    if (kv.first.compare(0, 2, "x.") == 0 && !engine::setSiteOption(o, kv.first.substr(2), kv.second)) { std::fprintf(stderr, "no site option %s\n", kv.first.c_str()); return 3; }
   if (opt.count("forward")) o.agentForward = (opt["forward"] != "0");  // forward=1: agent forwarding
   if (opt.count("agent")) o.useAgent = (opt["agent"] != "0");          // agent=0: do not use the ssh-agent
   if (opt.count("agentsock")) engine::setAgentSocket(opt["agentsock"]);   // instead of $SSH_AUTH_SOCK
@@ -286,6 +289,7 @@ int main(int argc, char ** argv)
     else if (cmd == "mkdir") ok = engine::remoteMakeDir(arg(a, 1), &err);
     else if (cmd == "rename") { engine::listRemoteDir(std::string()); ok = engine::remoteRename(arg(a, 1), arg(a, 2), &err); }   // rename|old|new
     else if (cmd == "rm") { engine::listRemoteDir(std::string()); ok = engine::remoteDelete(arg(a, 1), &err); }
+    else if (cmd == "rmalt") { engine::listRemoteDir(std::string()); std::printf("RECYCLES %d/%d\n", engine::deleteRecycles(), engine::deleteRecycles(true)); ok = engine::remoteDelete(arg(a, 1), &err, true); }
     else if (cmd == "lsl")   // lsl[|dir] : long listing (rights, owner, group, link target) of the directory
     {
       auto list = engine::listRemoteDir(arg(a, 1), &err);

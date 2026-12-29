@@ -5178,6 +5178,16 @@ int __fastcall TSFTPFileSystem::SFTPOpenRemote(void * AOpenParams, void * /*Para
   bool Success = false;
   bool ConfirmOverwriting;
 
+#ifndef _WIN32
+  // With "Preserve overwritten remote files to recycle bin", the partial file to be resumed was taken for an overwritten
+  // one: it went to the bin, and the rest of the transfer into a new, empty file - the result lacked its beginning
+  // (UPSTREAM-PATCHES.md)
+  if (OpenParams->Resuming)
+  {
+    OpenParams->DontRecycle = true;
+  }
+#endif
+
   do
   {
     try

@@ -11,6 +11,10 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   so far are moved there at start. Without a keyring everything stays as it was; *Preferences > Security* says how passwords are stored
   and can turn it off.
 
+- **Remote recycle bin** for a site (Advanced > Environment > Recycle bin): deleted files, and with SFTP overwritten ones, are moved to a
+  directory of the server. What cannot be moved there is not deleted. Shift+Delete deletes for good.
+- A site's daylight saving time mode and time zone offset (Advanced > Environment), and MLSD on or off (Advanced > Environment > FTP).
+
 ### Fixed
 - A site whose second password the Keychain refused was not saved, but its first password had been changed already.
 

@@ -16,6 +16,7 @@
 #include "CopyParam.h"
 #include "Interface.h"
 #include "RemoteFiles.h"
+#include "FileSystems.h"      // dfAlternative
 #include "Exceptions.h"
 #include "TextsCore.h"        // TUNNEL_INSTRUCTION2 (recognizing prompts asked by the tunnel)
 #include "Cryptography.h"     // AES256EncyptWithMAC & co. (master password)
@@ -563,7 +564,26 @@ UnicodeString PrepareKey(const std::string & keyFile, UnicodeString & passphrase
   return kf;
 }
 
-// Session settings shared by the primary connection and the parallel-transfer connections.
+// "Automatic" switches of engine::SiteOptions: 0 = auto, 1 = on, 2 = off
+TAutoSwitch AutoSwitch(int v) { return (v == 1) ? asOn : (v == 2) ? asOff : asAuto; }
+int FromAutoSwitch(TAutoSwitch v) { return (v == asOn) ? 1 : (v == asOff) ? 2 : 0; }
+
+// The options of Advanced Site Settings (engine::SiteOptions).
+void ConfigureSiteOptions(TSessionData * d, const engine::ConnectOptions & o)
+{
+  d->TimeDifference = TDateTime(double(std::max(-26 * 60, std::min(26 * 60, o.timeOffset))) / (24 * 60));
+  d->TimeDifferenceAuto = o.timeOffsetAuto;
+  d->DSTMode = o.dstWin ? dstmWin : dstmUnix;
+  d->FtpUseMlsd = AutoSwitch(o.ftpMlsd);
+  d->DeleteToRecycleBin = o.recycleDeleted;
+  d->OverwrittenToRecycleBin = o.recycleOverwritten;
+  // Never empty while it is in use: the engine then deletes for good, without a word
+  if (o.recycleDeleted || o.recycleOverwritten || !o.recyclePath.empty())
+    d->RecycleBinPath = FromU8(o.recyclePath.empty() ? engine::kDefaultRecyclePath : o.recyclePath);
+}
+
+// Session settings shared by the primary connection, the parallel-transfer connections and reconnects. The
+// tunnel's session (TSessionData::CreateTunnelData) and the queue's take theirs from this one.
 void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, std::vector<std::string> & temps)
 {
   using engine::Protocol;
@@ -631,6 +651,7 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
   if (o.utf8Names == 1) d->NotUtf = asOff;        // "UTF-8 encoding for filenames: On"
   else if (o.utf8Names == 2) d->NotUtf = asOn;    // Off
   d->FingerprintScan = false;
+  ConfigureSiteOptions(d, o);
   // Always read fresh listings: with the cache on, a panel refresh after an upload/op could show a
   // stale directory (the uploaded file appeared missing). The GUI re-lists on every navigate anyway.
   d->CacheDirectories = false;
@@ -1603,7 +1624,32 @@ bool remoteMakeDir(const std::string & nameUtf8, std::string * error)
   catch (...) { if (error) *error = g_lastTransferError.empty() ? "unknown error" : g_lastTransferError; return false; }
 }
 
-bool remoteDelete(const std::string & nameUtf8, std::string * error)
+bool setSiteOption(SiteOptions & o, const std::string & key, const std::string & value)
+{
+  struct Setter
+  {
+    const std::string & key, & value; bool & found;
+    void operator()(const char * k, bool & v) const { if (key == k) { v = (value != "0"); found = true; } }
+    void operator()(const char * k, std::string & v) const { if (key == k) { v = value; found = true; } }
+    void operator()(const char * k, int & v, int min, int max) const { if (key == k) { v = std::max(min, std::min(max, atoi(value.c_str()))); found = true; } }
+  };
+  bool found = false;
+  eachSiteOption(o, Setter{ key, value, found });
+  return found;
+}
+
+const char * const kDefaultRecyclePath = "/tmp";   // WinSCP: SiteAdvanced.cpp, DefaultRecycleBinPath
+
+bool deleteRecycles(bool alternative)
+{
+  ENGINE_LOCK;
+  if (!remoteConnected()) return false;
+  TSessionData * d = g_terminal->SessionData;
+  return (d->DeleteToRecycleBin != alternative) && !d->RecycleBinPath.IsEmpty() &&
+         !UnixSamePath(g_terminal->CurrentDirectory, d->RecycleBinPath);     // what is in it already is deleted
+}
+
+bool remoteDelete(const std::string & nameUtf8, std::string * error, bool alternative)
 {
   LogLine("remoteDelete('" + nameUtf8 + "') ...");
   ENGINE_LOCK;
@@ -1616,9 +1662,12 @@ bool remoteDelete(const std::string & nameUtf8, std::string * error)
     g_lastTransferError.clear();
     // A directory's FullFileName ends in "/" (LEARNINGS 19h). S3 appends its own "/" to a directory
     // key, so "dir//" was sent and no directory could be deleted there.
-    g_terminal->DeleteFile(UnixExcludeTrailingBackslash(rf->FullFileName), rf, nullptr);
+    int params = alternative ? dfAlternative : 0;
+    g_userDeclined = false;
+    g_terminal->DeleteFile(UnixExcludeTrailingBackslash(rf->FullFileName), rf, &params);
     LogLine("  delete: DeleteFile returned");
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; LogLine("  delete: failed: " + g_lastTransferError); return false; }
+    if (g_userDeclined) { if (error) *error = "Not deleted."; return false; }
     LogLine("  delete: OK");
     return true;
   }
@@ -3166,6 +3215,13 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
   o.pingInterval = d->PingInterval;
   o.ftpPingType = (d->FtpPingType == fptOff) ? 0 : (d->FtpPingType == fptDirectoryListing) ? 2 : 1;
   o.ftpPingInterval = d->FtpPingInterval;
+  o.timeOffset = TimeToMinutes(d->TimeDifference);
+  o.timeOffsetAuto = d->TimeDifferenceAuto;
+  o.dstWin = (d->DSTMode == dstmWin);
+  o.ftpMlsd = FromAutoSwitch(d->FtpUseMlsd);
+  o.recycleDeleted = d->DeleteToRecycleBin; o.recycleOverwritten = d->OverwrittenToRecycleBin;
+  o.recyclePath = ToU8(d->RecycleBinPath);
+  // WinSCP deletes for good when the box is ticked and the path is empty: importing it as "/tmp" is the safe reading
   const unsigned int c = static_cast<unsigned int>(d->Color) & 0xFFFFFF;     // TColor is 0xBBGGRR
   o.color = static_cast<int>(((c & 0xFF) << 16) | (c & 0xFF00) | (c >> 16));
   o.note = ToU8(d->Note);

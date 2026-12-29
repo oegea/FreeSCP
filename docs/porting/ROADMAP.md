@@ -54,9 +54,7 @@ brought in line (see ../history/status-log-2026.md).
   Not there: "existing files only", minimising to the tray, beep on change.
 
 ## Auth / connection (fidelity gaps)
-- ⬜ **Time zone offset / DST mode** per site (SCP needs it only for servers whose `ls` has no
-  `--full-time`; FTP servers without MLSD
-  need it for files across a DST change).
+- ✅ Time zone offset / DST mode per site.
 - 🟡 Proxy: SOCKS4/5 + HTTP done; Telnet / local-command proxies and "proxy localhost too" not exposed.
 - 🟡 **ssh-agent**: done (keys of the running agent through `SSH_AUTH_SOCK`, per-site switch, socket setting,
   a `.pub` file picks one key). Agent forwarding per site. Not there: choosing among the agent's keys in a list.

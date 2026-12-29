@@ -81,8 +81,39 @@ struct ConnectResult
 // File-transfer protocol for a remote session.
 enum class Protocol { Sftp = 0, Scp = 1, WebDav = 2, S3 = 3, Ftp = 4 };
 
+// The rest of WinSCP's Advanced Site Settings. To be stored with a site, copied and set by the test tools a
+// member only has to be listed in eachSiteOption(); it is stored when it differs from its default. The defaults
+// are what sites of older versions get: they stay as those sites have always behaved, which is not WinSCP's
+// default everywhere (marked "WinSCP: ...").
+// "Automatic" switches: 0 = auto, 1 = on, 2 = off.
+struct SiteOptions
+{
+  // Environment
+  int timeOffset = 0;             // server time zone offset in minutes: SCP (listings without a zone), FTP without MLSD
+  bool timeOffsetAuto = true;     // FTP: "Detect automatically"
+  bool dstWin = false;            // SFTP/SCP: "Adjust remote timestamp with DST" instead of "to local conventions"
+  int ftpMlsd = 0;                // automatic switch: "Use MLSD command for directory listing"
+  // Environment > Recycle bin
+  bool recycleDeleted = false, recycleOverwritten = false;
+  std::string recyclePath;        // empty = /tmp (WinSCP)
+};
+// f(key, member) for a switch or a text, f(key, member, min, max) for a number.
+template <class O, class F> void eachSiteOption(O & o, F f)
+{
+  f("timeOffset", o.timeOffset, -26 * 60, 26 * 60);
+  f("timeOffsetAuto", o.timeOffsetAuto);
+  f("dstWin", o.dstWin);
+  f("ftpMlsd", o.ftpMlsd, 0, 2);
+  f("recycleDeleted", o.recycleDeleted);
+  f("recycleOverwritten", o.recycleOverwritten);
+  f("recyclePath", o.recyclePath);
+}
+// Sets the member `key` from a text (test tools). False: there is no such member.
+bool setSiteOption(SiteOptions & o, const std::string & key, const std::string & value);
+extern const char * const kDefaultRecyclePath;   // "/tmp"
+
 // Everything the Login dialog can configure for one connection.
-struct ConnectOptions
+struct ConnectOptions : SiteOptions
 {
   std::string host; int port = 22;
   std::string user, password;
@@ -296,7 +327,11 @@ bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & 
 // Remote file operations on the live SFTP session (TTerminal). `name` is the entry name in the
 // current remote directory (rename/delete look it up in the live listing). Return true on success.
 bool remoteMakeDir(const std::string & nameUtf8, std::string * error = nullptr);
-bool remoteDelete(const std::string & nameUtf8, std::string * error = nullptr);
+// `alternative` (Shift+Delete): the other way than the site's setting - really deleted instead of moved to the
+// remote recycle bin. Nothing is deleted when the recycle bin cannot take the file: that is an error.
+bool remoteDelete(const std::string & nameUtf8, std::string * error = nullptr, bool alternative = false);
+// Would that move the files of the current directory to the recycle bin (the text of the question)?
+bool deleteRecycles(bool alternative = false);
 bool remoteRename(const std::string & oldNameUtf8, const std::string & newNameUtf8,
                   std::string * error = nullptr);
 
