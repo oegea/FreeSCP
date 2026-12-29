@@ -1,8 +1,10 @@
 # Builds, tests and packages FreeSCP for Linux (x86-64 and ARM64) as AppImages.
 #
-#  - every push to a `ci-*` branch and every manual run: build + tests, AppImages kept as artifacts
+#  - every pull request, every push to a `ci-*` branch and every manual run: build + tests, AppImages
+#    kept as artifacts. The feature tests run in parallel jobs on the binaries of the build.
 #  - a `v*` tag (or a manual run with `release_tag`): additionally attaches the AppImages to that
-#    GitHub release (the release must already exist; a draft is fine)
+#    GitHub release (it must exist and be a draft). This waits for the build only: a
+#    flaky container does not block the files, but the run is red until it is looked at.
 #
 # Built on Ubuntu 22.04 so the result runs on glibc 2.35+ (Ubuntu 22.04, Debian 12, Fedora 36, ...).
 name: Linux
@@ -16,14 +18,45 @@ on:
   push:
     branches: ["ci-*"]
     tags: ["v*"]
+  pull_request:
 
+# Pull requests run code that nobody has reviewed yet: read-only here; only the job that attaches the
+# files to a release may write.
 permissions:
-  contents: write
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: linux-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Documentation only: nothing to build. (Not "paths-ignore": the required check below has to report.)
+  scope:
+    name: What changed
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.files.outputs.code }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          code=true
+          if [ -n "$PR" ]; then
+            files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
+            if [ -n "$files" ] && ! grep -qvE '\.md$|^docs/' <<< "$files"; then code=false; fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   appimage:
     name: AppImage (${{ matrix.arch }})
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -34,16 +67,14 @@ jobs:
       LANG: C.UTF-8
       LC_ALL: C.UTF-8
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/debs
+          key: debs-build-${{ matrix.arch }}-${{ hashFiles('native/scripts/deps-linux.sh') }}
       - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            clang lld cmake ninja-build python3 qt6-base-dev libqt6svg6-dev qt6-qpa-plugins libssl-dev \
-            nasm autoconf automake libtool pkg-config zlib1g-dev libgl1-mesa-dev \
-            openssh-server xvfb file desktop-file-utils libxkbcommon-x11-0 libxcb-cursor0 \
-            libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0
+        run: DEB_CACHE=~/debs native/scripts/deps-linux.sh
 
       - name: Build
         run: native/scripts/build-linux.sh Release
@@ -64,30 +95,11 @@ jobs:
       - name: End-to-end tests (engine, SFTP + SCP)
         run: native/scripts/e2e-ssh.sh native/build-linux 127.0.0.1 2222 winscp winscp123
 
-      # The feature suite needs Docker images that only exist for x86-64. It does not gate the
-      # packaging below (a flaky container must not block a release) - read its log before releasing.
-      - name: Feature tests against real servers (SFTP/SCP/FTP/FTPS/WebDAV/S3, tunnel, proxy, 2FA, GUI)
-        if: matrix.arch == 'x86_64'
-        continue-on-error: true
+      - name: Keep the binaries for the feature tests
         run: |
-          sudo apt-get install -y --no-install-recommends xxd time python3-venv >/dev/null
-          native/scripts/e2e/servers.sh up "$RUNNER_TEMP/e2e-data"
-          native/scripts/e2e-features.sh native/build-linux "$RUNNER_TEMP/e2e-data" 2>&1 | tee "$RUNNER_TEMP/e2e-features.log"
-          if ! grep -q '^ALL OK' "$RUNNER_TEMP/e2e-features.log"; then
-            echo "::group::diagnostics"
-            sudo apt-get install -y --no-install-recommends gdb curl >/dev/null
-            docker ps -a --format '{{.Names}}  {{.Status}}'
-            for c in ftp dav s3 jump; do echo "--- logs $c"; docker logs --tail 25 freescp-e2e-$c 2>&1; done
-            ls -lan "$RUNNER_TEMP/e2e-data" "$RUNNER_TEMP/e2e-data/davdata" "$RUNNER_TEMP/e2e-data/ftphome" | head -60
-            echo "--- curl ftp"; curl -sS -m 20 -v ftp://winscp:winscp123@127.0.0.1/ 2>&1 | tail -25
-            echo "--- bridge cli ftp under gdb"
-            WINSCP_INI=/tmp/diag.ini timeout 120 gdb -batch -ex run -ex 'thread apply all bt 25' --args \
-              native/build-linux/ui-qt/freescp-bridge-cli port=21 user=winscp pass=winscp123 proto=ftp -- ls 2>&1 | tail -150
-            echo "--- session log"; tail -80 /tmp/freescp-e2e/logs/freescp-session.log 2>/dev/null; tail -80 /tmp/freescp-e2e/logs/freescp.log 2>/dev/null
-            echo "::endgroup::"
-          fi
-          native/scripts/e2e/servers.sh down "$RUNNER_TEMP/e2e-data"
-          grep -q '^ALL OK' "$RUNNER_TEMP/e2e-features.log"
+          tar -czf binaries-${{ matrix.arch }}.tar.gz -C native/build-linux ui-qt/winscp-qt ui-qt/freescp-bridge-cli harness/winscp-harness
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: "test-binaries-${{ matrix.arch }}", path: "binaries-${{ matrix.arch }}.tar.gz", retention-days: 2 }
 
       - name: Backtrace (only if the end-to-end tests failed)
         if: failure()
@@ -97,10 +109,16 @@ jobs:
 
       - name: Package AppImage
         run: |
-          curl -fL --retry 3 -o /tmp/appimagetool \
-            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.arch }}.AppImage"
+          # exact versions: both end up in, or make, what users run
+          fetch() { curl -fL --retry 3 -o "$2" "$1" && echo "$3  $2" | sha256sum -c -; }
+          case ${{ matrix.arch }} in
+            x86_64)  tool=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0; runtime=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d;;
+            aarch64) tool=f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158; runtime=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444;;
+          esac
+          fetch "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-${{ matrix.arch }}.AppImage" /tmp/appimagetool "$tool"
+          fetch "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-${{ matrix.arch }}" /tmp/appimage-runtime "$runtime"
           chmod +x /tmp/appimagetool
-          printf '#!/bin/sh\nexec /tmp/appimagetool --appimage-extract-and-run "$@"\n' | sudo tee /usr/local/bin/appimagetool >/dev/null
+          printf '#!/bin/sh\nexec /tmp/appimagetool --appimage-extract-and-run --runtime-file /tmp/appimage-runtime "$@"\n' | sudo tee /usr/local/bin/appimagetool >/dev/null
           sudo chmod +x /usr/local/bin/appimagetool
           native/scripts/package-linux.sh
           ls -la FreeSCP-Linux-${{ matrix.arch }}.AppImage
@@ -116,6 +134,29 @@ jobs:
           test "$(cat /tmp/dlq/hello.txt)" = hello
           test "$(cat /tmp/dlq/testdir/nested.txt)" = n
 
+      # The real AppImage replaces itself with a signed copy and starts again (the section `update` of the feature
+      # tests uses the bare program). With a key made here; the real one is not available to this job.
+      - name: The AppImage installs an update
+        run: |
+          set -euo pipefail
+          f=FreeSCP-Linux-${{ matrix.arch }}.AppImage; d=$(mktemp -d); mkdir "$d/apps" "$d/srv"; chmod +x "$f"
+          cp "$f" "$d/apps/My FreeSCP.AppImage"; cp "$f" "$d/srv/$f"
+          version=$(./"$f" --appimage-extract-and-run --version | sed 's/^FreeSCP //')
+          printf '{"tag_name":"v%s"}' "$version" > "$d/latest.json"
+          openssl genpkey -algorithm ed25519 -out "$d/key.pem"
+          sum=$(sha256sum "$f" | cut -d' ' -f1)
+          printf 'FreeSCP update 1\n%s\n%s\n%s\n' "$version" "$f" "$sum" > "$d/msg"
+          openssl pkeyutl -sign -rawin -inkey "$d/key.pem" -in "$d/msg" | base64 -w0 > "$d/srv/$f.sig"
+          before=$(stat -c %i "$d/apps/My FreeSCP.AppImage")
+          xvfb-run -a env WINSCP_NO_AUTOLOGIN=1 WINSCP_UITEST="wait|60000" WINSCP_DIALOG_ACCEPT=update FREESCP_UPDATE_CURRENT=0.0.1 \
+            WINSCP_UPDATE_URL="file://$d/latest.json" FREESCP_UPDATE_BASE="file://$d/srv/" FREESCP_UPDATE_RELAUNCH="$d/again" \
+            FREESCP_UPDATE_KEY="$(openssl pkey -in "$d/key.pem" -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n')" \
+            sh -c '"$0" --appimage-extract-and-run; sleep 15' "$d/apps/My FreeSCP.AppImage" > "$d/log" 2>&1 || true
+          grep -a '\[update\]' "$d/log"; ls -la "$d/apps"
+          grep -aq "\[update\] installed $version" "$d/log"
+          test "$(stat -c %i "$d/apps/My FreeSCP.AppImage")" != "$before"
+          grep -aq 'wait|300' "$d/again"
+
       # The "newer version?" request is HTTPS through Qt Network: this proves the AppImage carries a
       # working TLS backend. The answer is a fixed test file on the project site (v0.0.1).
       - name: Update check works inside the AppImage (HTTPS)
@@ -125,17 +166,163 @@ jobs:
             ./FreeSCP-Linux-${{ matrix.arch }}.AppImage --appimage-extract-and-run 2>&1 | tee /tmp/update-check.log | grep -a "update" || true
           grep -aq '\[update\] latest=0.0.1 current=' /tmp/update-check.log
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: FreeSCP-Linux-${{ matrix.arch }}
-          path: |
-            FreeSCP-Linux-${{ matrix.arch }}.AppImage
-            /tmp/appimage.png
+          path: FreeSCP-Linux-${{ matrix.arch }}.AppImage      # this file only: the jobs `release` and `sign` expect it at the top
           if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: "screenshot-${{ matrix.arch }}", path: /tmp/appimage.png, if-no-files-found: error }
 
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
-        env:
+  # The feature and the adversarial suite against real servers in Docker, on both architectures.
+  features:
+    name: ${{ matrix.group.name }} (${{ matrix.arch }})
+    needs: appimage
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+        group:
+          # balanced by how long the sections take (about 2 1/2 minutes each); a new section of a suite
+          # has to be added here (checked by the step "Every section is in a group")
+          - { name: endurance,  suite: features,    sections: "endurance auth ftps proxy" }
+          - { name: review,     suite: features,    sections: "review find" }
+          - { name: sync,       suite: features,    sections: "sync ops" }
+          - { name: queue,      suite: features,    sections: "queue custom security selection" }
+          - { name: panels,     suite: features,    sections: "panels editor editors terminal keychain" }
+          - { name: sites,      suite: features,    sections: "sites update" }
+          - { name: transfers,  suite: features,    sections: "xfer gui agent" }
+          - { name: sessions,   suite: features,    sections: "conn tunnel resume hostkey" }
+          - { name: content,    suite: adversarial, sections: "content" }
+          - { name: outage,     suite: adversarial, sections: "outage" }
+          - { name: patience,   suite: adversarial, sections: "patience gui" }
+    env:
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Every section is in a group
+        run: |
+          for suite in features adversarial; do
+            have=$(grep -oE '^if want [a-z]+' native/scripts/e2e-$suite.sh | awk '{print $3}' | sort -u)
+            here=$(grep -E "^ *- \{ name: .* suite: $suite," .github/workflows/linux.yml | cut -d'"' -f2 | tr ' ' '\n' | sort -u)
+            diff <(echo "$have") <(echo "$here")
+          done
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/debs
+          key: debs-tests-${{ matrix.arch }}-${{ hashFiles('native/scripts/deps-linux.sh') }}
+      - name: Install what the tests need
+        run: DEB_CACHE=~/debs native/scripts/deps-linux.sh xxd time python3-venv
+      # one of the server images (WebDAV) exists for x86-64 only
+      - if: matrix.arch == 'aarch64'
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        with: { platforms: amd64 }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: "test-binaries-${{ matrix.arch }}" }
+      - name: Tests
+        run: |
+          mkdir -p native/build-linux && tar -xzf binaries-${{ matrix.arch }}.tar.gz -C native/build-linux
+          native/scripts/e2e/servers.sh up "$RUNNER_TEMP/e2e-data"
+          native/scripts/e2e-${{ matrix.group.suite }}.sh native/build-linux "$RUNNER_TEMP/e2e-data" ${{ matrix.group.sections }} 2>&1 | tee features.log
+          grep -E '^passed|  FAIL |  skip ' features.log >> "$GITHUB_STEP_SUMMARY" || true
+          grep -q '^ALL OK' features.log
+      - name: State of the servers and the logs
+        if: failure()
+        run: |
+          docker ps -a --format '{{.Names}}  {{.Status}}'
+          for c in $(docker ps -a --format '{{.Names}}' | grep '^freescp-e2e'); do echo "--- $c"; docker logs --tail 25 "$c" 2>&1; done
+          tail -80 /tmp/freescp-e2e/logs/freescp.log /tmp/freescp-adv/logs/freescp.log 2>/dev/null || true
+
+  release:
+    name: Attach to the release
+    needs: appimage
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: FreeSCP-Linux-x86_64 }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: FreeSCP-Linux-aarch64 }
+      - env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ inputs.release_tag != '' && inputs.release_tag || github.ref_name }}
-        run: gh release upload "$TAG" FreeSCP-Linux-${{ matrix.arch }}.AppImage --clobber
+        run: |
+          set -euo pipefail
+          # The files of a published release are what people have and what the signatures are for: they are not replaced.
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
+          [ "$draft" = true ] || { echo "$TAG is published: its files are not changed"; exit 1; }
+          gh release upload "$TAG" FreeSCP-Linux-x86_64.AppImage FreeSCP-Linux-aarch64.AppImage --clobber
+
+  # Signs the AppImages, so that an installed FreeSCP accepts them as an update (native/ui-qt/updatesign.h).
+  # The key is a secret of the environment "release": GitHub gives it only to a run of a tag "v*", and only after the
+  # maintainer has approved it. Pull requests cannot get it, whatever they change in this file. This job runs nothing of
+  # the project: it hashes the two files the build job made, and signs that. Keep it that way.
+  sign:
+    name: Sign the updates
+    needs: [appimage, features, release]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: FreeSCP-Linux-x86_64 }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { name: FreeSCP-Linux-aarch64 }
+      - env:
+          KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "not a version: nothing is signed"; exit 1; }
+          umask 077; dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$KEY" > "$dir/key.pem"; unset KEY
+          openssl pkey -in "$dir/key.pem" -pubout -out "$dir/pub.pem"
+          # the key the application of this very version believes
+          want=$(gh api "repos/$GH_REPO/contents/native/ui-qt/updatesign.h?ref=$TAG" --jq .content | base64 -d | sed -n 's/.*kPublicKey = "\([0-9a-f]*\)".*/\1/p')
+          have=$(openssl pkey -in "$dir/key.pem" -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n')
+          [ -n "$want" ] && [ "$want" = "$have" ] || { echo "the key does not belong to updatesign.h"; exit 1; }
+          # the application compares its own version with the tag, digit by digit
+          built=$(gh api "repos/$GH_REPO/contents/native/ui-qt/CMakeLists.txt?ref=$TAG" --jq .content | base64 -d | sed -n 's/^set(FREESCP_VERSION "\(.*\)")$/\1/p')
+          [ "v$built" = "$TAG" ] || { echo "the tag is $TAG, the application says $built"; exit 1; }
+          draft=$(gh release view "$TAG" --json isDraft --jq .isDraft)
+          [ "$draft" = true ] || { echo "$TAG is published already"; exit 1; }
+          for arch in x86_64 aarch64; do
+            f=FreeSCP-Linux-$arch.AppImage
+            test -s "$f"
+            sum=$(sha256sum "$f" | cut -d' ' -f1); [ "${#sum}" = 64 ]
+            printf 'FreeSCP update 1\n%s\n%s\n%s\n' "${TAG#v}" "$f" "$sum" > "$dir/msg"
+            openssl pkeyutl -sign -rawin -inkey "$dir/key.pem" -in "$dir/msg" -out "$dir/sig"
+            openssl pkeyutl -verify -rawin -pubin -inkey "$dir/pub.pem" -in "$dir/msg" -sigfile "$dir/sig"
+            base64 -w0 "$dir/sig" > "$f.sig"
+            # what users will download is what was signed
+            gh release download "$TAG" -p "$f" -O "$dir/uploaded" --clobber
+            cmp "$f" "$dir/uploaded"
+          done
+          gh release upload "$TAG" FreeSCP-Linux-*.AppImage.sig --clobber
+
+  # The one check that main requires. "skipped" counts only when there was nothing to build.
+  gate:
+    name: Linux
+    needs: [scope, appimage, features]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          SCOPE: ${{ needs.scope.result }}
+          CODE: ${{ needs.scope.outputs.code }}
+          RESULTS: "${{ needs.appimage.result }} ${{ needs.features.result }}"
+        run: |
+          echo "scope=$SCOPE code=$CODE results=$RESULTS"
+          [ "$SCOPE" = success ] || exit 1
+          [ "$CODE" = false ] && exit 0
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done

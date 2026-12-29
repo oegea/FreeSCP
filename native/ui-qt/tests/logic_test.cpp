@@ -14,6 +14,7 @@
 #include "../keeplogic.h"
 #include "../editorlogic.h"
 #include "../terminallogic.h"
+#include "../sitelogic.h"
 
 using textdiff::Row;
 
@@ -51,6 +52,18 @@ static engine::DirEntry F(const char * name, long long size, long long mtime, bo
 { engine::DirEntry e; e.name = name; e.size = size; e.mtimeSecs = mtime; e.mtimeHasSeconds = secs; return e; }
 static engine::DirEntry D(const char * name) { engine::DirEntry e; e.name = name; e.isDir = true; return e; }
 static std::string J(const std::vector<std::string> & v) { std::string s; for (auto & x : v) s += x + ","; return s; }
+
+static void siteTests()
+{
+  using namespace sitelogic;
+  assert(key("a/b c/d") == "a%2Fb c%2Fd" && nameOf("a%2Fb c%2Fd") == "a/b c/d");
+  assert(nameOf(key("100%/x%2")) == "100%/x%2" && key("plain") == "plain");
+  assert(folderOf("a/b/c") == "a/b" && folderOf("c").empty() && baseName("a/b/c") == "c" && baseName("c") == "c");
+  assert(isIn("a/b", "a") && isIn("a/b/c", "a") && !isIn("ab/c", "a") && !isIn("a", "a") && isIn("x", ""));
+  assert(moved("a/b/c", "a/b", "z") == "z/c" && moved("a/b/c", "a", "") == "b/c" && moved("c", "", "z") == "z/c");
+  assert(clean(" /a//b c / ") == "a/b c" && clean("///").empty());
+  assert(unique("n", [](const std::string & s) { return s == "n" || s == "n (1)"; }) == "n (2)");
+}
 
 #include "versioncmp.h"
 #include "../launcherenv.h"
@@ -357,6 +370,7 @@ static void testTerminalLogic()
 
 int main()
 {
+  siteTests();
   testPanelLogic();
   testKeepLogic();
   testEditorLogic();

@@ -2,7 +2,7 @@
 #
 # The WinSCP fork's libs/neon/src/config.h is Windows-only (everything under `#ifdef WIN32`); a
 # guarded `#else` there pulls native/neon/neon_config_unix.h (captured from autotools configure —
-# see docs/porting/STATUS.md "Phase 4 neon build"). We build the 26 portable src/*.c with -DWINSCP
+# see docs/history/status-log-2026.md "Phase 4 neon build"). We build the 26 portable src/*.c with -DWINSCP
 # (the engine + the fork's NeonIntf expect WinSCP integration hooks) and -DHAVE_CONFIG_H. The few
 # WinSCP branches that assumed Windows (ne_openssl <windows.h>, ne_socket ioctlsocket/FIONBIO) are
 # now guarded with _WIN32 (see UPSTREAM-PATCHES.md), so the unix portable paths compile.

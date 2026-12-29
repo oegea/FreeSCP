@@ -13,10 +13,13 @@
 #   - GUI: several sessions in tabs, sites saved by 0.2, a Copy target that does not exist,
 #     quitting while a transfer runs
 #
-# Usage: native/scripts/e2e-adversarial.sh <build-dir> <data-dir>      (takes about 12 minutes)
+# Usage: native/scripts/e2e-adversarial.sh <build-dir> <data-dir> [content|patience|outage|gui ...]
+#        (everything: about 12 minutes; the groups can run on different machines)
 # It restarts / pauses the test containers while it runs.
 set -uo pipefail
-BUILD="$(cd "${1:?build dir}" && pwd)"; D="$(cd "${2:?data dir (servers.sh up)}" && pwd)"
+BUILD="$(cd "${1:?build dir}" && pwd)"; D="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
+SECTIONS="${*:-content patience outage gui}"
+want() { case " $SECTIONS " in *" $1 "*) return 0;; *) return 1;; esac; }
 . "$D/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -35,6 +38,7 @@ mt()  { if stat -f %m "$1" >/dev/null 2>&1; then stat -f %m "$1"; else stat -c %
 SSH="port=2223 user=winscp pass=winscp123"; FTP="port=21 user=winscp pass=winscp123 proto=ftp"
 DAV="port=8087 user=winscp pass=winscp123 proto=dav"; S3="port=9101 user=minioadmin pass=minioadmin123 proto=s3"
 
+if want content; then
 echo "== time zones: timestamps survive, and the listing shows local wall time"
 echo w > $W/w.txt; echo s > $W/s.txt
 for TZN in America/New_York Asia/Kolkata Australia/Sydney UTC Europe/Madrid; do
@@ -78,6 +82,9 @@ for p in "sftp|$SSH|/config/adv|$D/sshhome/adv" "scp|$SSH proto=scp|/config/adv|
   chk "$name: cancelled download fails, retry is complete" "grep -aq 'FAIL get' $OUT && cmp -s $W/c.bin $W/dl/c.bin"
 done
 
+fi
+if want outage; then
+mkdir -p $D/sshhome/adv $D/ftphome/adv; chmod 777 $D/sshhome/adv $D/ftphome/adv; head -c 6000000 /dev/urandom > $W/c.bin
 echo "== server restarts mid-transfer: WinSCP's automatic reconnect (0.6.0) completes the upload intact"
 H=$D/sshhome/adv; R=/config/adv
 rm -f $D/sshhome/adv/c.bin*
@@ -96,6 +103,8 @@ T0=$(date +%s); TMO=90 run host=freescp-e2e-sshd port=2222 user=winscp pass=wins
 chk "upload through a tunnel whose jump host restarts: rc=$RC after $((T1-T0)) s, reconnected through it and complete" "[ $RC -eq 0 ] && cmp -s $W/c.bin $D/sshhome/adv/c.bin"
 sleep 8
 
+fi
+if want content; then
 echo "== text / automatic mode on FTP, WebDAV, S3 (Unix servers): content must come back identical"
 printf 'l1\nl2\n' > $W/t.txt; head -c 5000 /dev/urandom > $W/b.bin; printf '\r\n\n\r' >> $W/b.bin
 for p in "ftp|$FTP|/home/winscp/adv|$D/ftphome/adv" "dav|$DAV|/adv|$D/davdata/data/adv" "s3|$S3|/testbucket/adv|$D/s3data/testbucket/adv"; do
@@ -119,6 +128,8 @@ mkdir -p $W/ro; chmod 555 $W/ro
 run $SSH -- "get|/config/adv/blk.dat|$W/ro"; chmod 755 $W/ro
 chk "readable error, rc=$RC: $(grep -a FAIL $OUT | cut -c1-100)" "[ $RC -eq 2 ]"
 
+fi
+if want patience; then
 R=/home/winscp/adv2; H=$D/ftphome/adv2
 rm -rf $H; mkdir -p $H; chmod 777 $H
 head -c 6000000 /dev/urandom > $W/c.bin; head -c 30000000 /dev/urandom > $W/long.bin
@@ -141,20 +152,28 @@ rm -f "$LOG"
 WINSCP_SESSIONLOG=1 TMO=150 run $FTP -- "ls|$R" "sleep|75" "ls|$R" "put|$W/c.bin|$R"
 chk "ls after idling, then upload (keep-alive commands sent: $(grep -ac '^> .* \(NOOP\|PWD\|REST 0\|TYPE [AI]\)$' "$LOG"))" "[ $RC -eq 0 ]"
 grep -a "^> " "$LOG" | sed -n '/LIST/,$p' | awk '{print $4,$5}' | tr '\n' ';' | cut -c1-300; echo
-echo "== FTP: a server that stops answering -> timeout error, not an endless wait (reconnecting for 20 s)"
+fi
+if want outage; then
+R=/home/winscp/adv2; H=$D/ftphome/adv2
+rm -rf $H; mkdir -p $H; chmod 777 $H
+head -c 6000000 /dev/urandom > $W/c.bin
+echo "== FTP: a server that stops answering -> timeout error, not an endless wait (reconnecting for 18 s)"
+# (an attempt takes 15 s + 5 s of waiting: a limit of 20 s was met or missed by milliseconds, 43 or 63 s in all)
 ( sleep 3; docker pause freescp-e2e-ftp >/dev/null 2>&1 ) &
-T0=$(date +%s); TMO=120 run $FTP reopen=20000 -- "ls|$R" "sleep|6" "ls|$R"; T1=$(date +%s); wait; docker unpause freescp-e2e-ftp >/dev/null 2>&1
+T0=$(date +%s); TMO=120 run $FTP reopen=18000 -- "ls|$R" "sleep|6" "ls|$R"; T1=$(date +%s); wait; docker unpause freescp-e2e-ftp >/dev/null 2>&1
 chk "frozen server during a listing: rc=$RC after $((T1-T0)) s: $(grep -a FAIL $OUT | head -1 | cut -c1-110)" "[ $RC -eq 2 ] && [ $((T1-T0)) -lt 60 ]"
 sleep 3
 ( sleep 4; docker pause freescp-e2e-ftp >/dev/null 2>&1 ) &
-T0=$(date +%s); TMO=120 run $FTP reopen=20000 -- "set|speed=300" "put|$W/c.bin|$R"; T1=$(date +%s); wait; docker unpause freescp-e2e-ftp >/dev/null 2>&1
+T0=$(date +%s); TMO=120 run $FTP reopen=18000 -- "set|speed=300" "put|$W/c.bin|$R"; T1=$(date +%s); wait; docker unpause freescp-e2e-ftp >/dev/null 2>&1
 chk "frozen server during an upload: rc=$RC after $((T1-T0)) s: $(grep -a FAIL $OUT | head -1 | cut -c1-110)" "[ $RC -eq 2 ] && [ $((T1-T0)) -lt 80 ]"
 sleep 3
 echo "== SFTP: a server that stops answering -> timeout error"
 ( sleep 3; docker pause freescp-e2e-sshd >/dev/null 2>&1 ) &
-T0=$(date +%s); TMO=120 run port=2223 user=winscp pass=winscp123 reopen=20000 -- "ls" "sleep|6" "ls|/config"; T1=$(date +%s); wait; docker unpause freescp-e2e-sshd >/dev/null 2>&1
+T0=$(date +%s); TMO=120 run port=2223 user=winscp pass=winscp123 reopen=18000 -- "ls" "sleep|6" "ls|/config"; T1=$(date +%s); wait; docker unpause freescp-e2e-sshd >/dev/null 2>&1
 chk "frozen SSH server: rc=$RC after $((T1-T0)) s: $(grep -a 'FAIL' $OUT | head -1 | cut -c1-110)" "[ $RC -eq 2 ] && [ $((T1-T0)) -lt 110 ] && ! grep -aq 'Terminated by user' $OUT"
 
+fi
+if want content; then
 mkdir -p $W/many/sub; for i in $(seq 1 400); do echo "file $i" > $W/many/f$i.txt; done; for i in $(seq 1 100); do echo "s $i" > $W/many/sub/s$i.txt; done
 
 echo "== 500 files up and down in ONE session: no descriptor leak, identical tree (the default limit is 256 descriptors)"
@@ -188,8 +207,11 @@ echo pct > "$O/100%25 done.txt"; run $SSH -- "put|$O/100%25 done.txt|/config/adv
 chk "a literal %XX in a local name is not decoded on upload" "[ -f \"$H/100%25 done.txt\" ]"
 ls "$H" | sed 's/^/        [/; s/$/]/'; ls $W/dl | sed 's/^/        dl: [/; s/$/]/'
 
+fi
+
 #----------------------------------------------------------------------------------------------
 # GUI (offscreen)
+if want gui; then
 export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
 gui() { tmo 150 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
 ghas() { grep -aq -- "$1" "$GO"; }
@@ -208,17 +230,15 @@ gui $AC WINSCP_UITEST="nav|right|/config/adv4;connect|127.0.0.1:21:winscp:winscp
 chk "closing tabs: the remaining session keeps working, the last close returns to a local panel" "ghas 'count=1' && ghas 'on-ftp.txt' && ghas 'count=0'"
 
 echo "== sites saved by 0.2 (no tls / tunnel / proxy keys) still load and connect"
-defaults write com.winscp-native-port-test.WinSCP "sites.old-ssh.protocol" -int 0
-defaults write com.winscp-native-port-test.WinSCP "sites.old-ssh.host" -string 127.0.0.1
-defaults write com.winscp-native-port-test.WinSCP "sites.old-ssh.port" -int 2223
-defaults write com.winscp-native-port-test.WinSCP "sites.old-ssh.user" -string winscp
-defaults write com.winscp-native-port-test.WinSCP "sites.old-ssh.pass" -string winscp123
-defaults write com.winscp-native-port-test.WinSCP "sites.old-ssh.keyFile" -string ""
-defaults write com.winscp-native-port-test.WinSCP "sites.old-ftp.protocol" -int 2
-defaults write com.winscp-native-port-test.WinSCP "sites.old-ftp.host" -string 127.0.0.1
-defaults write com.winscp-native-port-test.WinSCP "sites.old-ftp.port" -int 21
-defaults write com.winscp-native-port-test.WinSCP "sites.old-ftp.user" -string winscp
-defaults write com.winscp-native-port-test.WinSCP "sites.old-ftp.pass" -string winscp123
+old() {   # old <site> <key> <int|string> <value> : as 0.2 stored it
+  if [ "$(uname)" = Darwin ]; then defaults write com.winscp-native-port-test.WinSCP "sites.$1.$2" "-$3" "$4"
+  else mkdir -p "$HOME/.config/WinSCP-native-port-test"; F="$HOME/.config/WinSCP-native-port-test/WinSCP.conf"
+    [ -f "$F" ] && grep -q '^\[sites\]' "$F" || printf '\n[sites]\n' >> "$F"
+    printf '%s\\%s=%s\n' "$1" "$2" "$4" >> "$F"; fi
+}
+rm -rf "$HOME/.config/WinSCP-native-port-test"
+old old-ssh protocol int 0; old old-ssh host string 127.0.0.1; old old-ssh port int 2223; old old-ssh user string winscp; old old-ssh pass string winscp123; old old-ssh keyFile string ""
+old old-ftp protocol int 2; old old-ftp host string 127.0.0.1; old old-ftp port int 21; old old-ftp user string winscp; old old-ftp pass string winscp123
 sleep 1
 gui WINSCP_AUTOCONNECT_SITE=old-ssh WINSCP_UITEST="nav|right|/config/adv4;print|right"; chk "0.2 SFTP site" "ghas 'on-ssh.txt'"
 gui WINSCP_AUTOCONNECT_SITE=old-ftp WINSCP_UITEST="nav|right|/home/winscp/adv4;print|right"; chk "0.2 FTP site (plain, passive)" "ghas 'on-ftp.txt'"
@@ -237,6 +257,7 @@ gui $AC WINSCP_UITEST="setxfer|defaults=1|speed=500;nav|left|$W/l;nav|right|/con
 chk "exit code $RC (no crash report)" "[ $RC -eq 0 ] && ! grep -aq 'CRASH' $GO"
 gui WINSCP_UITEST="setxfer|defaults=1"
 unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
 echo
 echo "passed $PASSED, failed $FAILED"
 [ $FAILED -eq 0 ] && echo "ALL OK" || echo "SOME CHECKS FAILED"

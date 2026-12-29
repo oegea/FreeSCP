@@ -20,6 +20,11 @@ struct FindContext
   std::function<void()> release;
   // "Focus": show `dir` in the panel and select `name`.
   std::function<void(const QString & dir, const QString & name)> focus;
+  // Edit, Download, Delete: the entry is shown in the panel first, then this happens to it. Called when the
+  // dialog has closed. What is not set has no button.
+  enum Action { Edit, Download, Delete };
+  std::function<void(Action what, const QString & dir, const QString & name)> act;
+  bool canDownload = false;
 };
 
 // `autoMask` (scripted runs): start searching for it at once, print the results and close.

@@ -1,39 +1,41 @@
 //---------------------------------------------------------------------------
 // logindialog.h — the Login dialog (sites + Session form + Advanced: proxy / SSH tunnel / FTP),
-// saved sites, and the authentication prompt (password, passphrase, keyboard-interactive / 2FA).
+// folders, workspaces, and the authentication prompt (password, passphrase, keyboard-interactive / 2FA).
 //---------------------------------------------------------------------------
 #ifndef WINSCP_UIQT_LOGINDIALOG_H
 #define WINSCP_UIQT_LOGINDIALOG_H
 
+#include <QIcon>
 #include <QString>
 #include <QStringList>
+#include <functional>
 #include <vector>
 #include <string>
 #include "enginebridge.h"
+#include "sites.h"
 
+class QMenu;
 class QWidget;
 
 struct LoginParams
 {
   bool ok = false;
   engine::ConnectOptions o;
+  // Login pressed on a site folder or a workspace: open all of it (`o` is not used)
+  QString folder, workspace;
 };
+
+// What the dialog's Tools menu offers of the rest of the program.
+struct LoginTools { std::function<void(QWidget * parent)> checkForUpdates; std::function<void()> preferences, about; };
+void setLoginTools(const LoginTools & t);
 
 // Shows the Login dialog. `preset` (optional) pre-fills the form.
 LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * preset = nullptr);
 
-// Saved sites (QSettings group "sites/<name>").
-QStringList savedSiteNames();
-bool loadSite(const QString & name, engine::ConnectOptions & o);
-// False if the site was not saved (a master password is set and was not given, or the keychain
-// refused: see secrets.h). `carryFrom`: while a stored password could not be read in this run, an
-// EMPTY password in `o` means "could not be read", not "none": the value stored for that site is
-// kept as it is. Renaming (`carryFrom` != `name`, then deleteSite(carryFrom)) moves the keychain items.
-// deleteSite deletes the site's keychain items too.
-bool saveSite(const QString & name, const engine::ConnectOptions & o, const QString & carryFrom = QString());
-void deleteSite(const QString & name);
-// Save under `to`, then delete `from` (Login > Manage > Rename). False: nothing was changed.
-bool renameSite(const QString & from, const QString & to);
+// Colors of sessions (0xRRGGBB, 0 = none): the icon of one, and WinSCP's menu to choose one.
+QIcon sessionColorIcon(int color);
+QIcon sessionIcon(int color);          // the computer of a site or a tab, its screen in that color
+void fillColorMenu(QMenu * m, QWidget * parent, int current, const std::function<void(int)> & choose);
 
 // "SFTP", "SCP", "FTP", "WebDAV", "S3".
 QString protocolName(engine::Protocol p);

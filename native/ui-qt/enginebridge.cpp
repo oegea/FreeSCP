@@ -26,6 +26,8 @@
 #include <csignal>
 #include <execinfo.h>
 #include <filesystem>
+#include <fstream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <atomic>
@@ -169,6 +171,7 @@ struct Sess {
   bool lostReported = false;           // engine::idle() has reported this session lost
   std::string lostReason;              // ... and why
   int id = 0;                          // see engine::activeSessionId()
+  bool dormant = false;                // not connected on purpose: see engine::addDormantSession()
 };
 int g_nextSessionId = 1;
 std::vector<std::unique_ptr<Sess>> g_sess;
@@ -493,6 +496,14 @@ void EnsureEngineInited()
     Configuration->SetExplicitIniFileStorageName(IniPath);
   }
   Configuration->Default();
+  // Test runs: FREESCP_TUNNEL_PORTS=<low>-<high> makes the ports for tunnels scarce, so that tunnels opened at
+  // the same time collide if they can.
+  if (const char * ports = getenv("FREESCP_TUNNEL_PORTS"))
+  {
+    int low = 0, high = 0;
+    if (sscanf(ports, "%d-%d", &low, &high) == 2 && low > 1024 && high >= low && high < 65536)
+    { Configuration->TunnelLocalPortNumberLow = low; Configuration->TunnelLocalPortNumberHigh = high; }
+  }
   // CoreInitialize normally creates this; TSessionData::CreateTunnelData reads
   // StoredSessions->DefaultSettings, so an SSH tunnel dereferenced NULL without it.
   if (StoredSessions == nullptr) StoredSessions = new TStoredSessionList();
@@ -729,14 +740,23 @@ std::string joinPath(const std::string & dir, const std::string & name)
   return ToU8(IncludeTrailingBackslash(FromU8(dir)) + FromU8(name));
 }
 
+// WinSCP's FormatBytes: three significant digits ("28.0 KB", "3.91 KB", "162 KB")
 std::string formatSize(std::int64_t bytes)
 {
-  const char * unit[] = { "B", "KiB", "MiB", "GiB", "TiB" };
+  const char * unit[] = { "B", "KB", "MB", "GB", "TB" };
   double v = static_cast<double>(bytes); int u = 0;
-  while (v >= 1024.0 && u < 4) { v /= 1024.0; ++u; }
+  while (v >= 999.5 && u < 4) { v /= 1024.0; ++u; }
   char buf[48];
-  std::snprintf(buf, sizeof(buf), (u == 0 ? "%.0f %s" : "%.1f %s"), v, unit[u]);
+  std::snprintf(buf, sizeof(buf), (u == 0 || v >= 99.95) ? "%.0f %s" : (v >= 9.995) ? "%.1f %s" : "%.2f %s", v, unit[u]);
   return buf;
+}
+
+// ... and the sizes in the panels (FormatPanelBytes, its default "Kilobytes"): whole KB, rounded up
+std::string formatPanelSize(std::int64_t bytes)
+{
+  std::string n = std::to_string(bytes <= 0 ? 0 : (bytes + 1023) / 1024);
+  for (int i = (int)n.size() - 3; i > 0; i -= 3) n.insert((size_t)i, ",");
+  return n + " KB";
 }
 
 bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8)
@@ -899,10 +919,13 @@ ConnectResult connect(const ConnectOptions & o)
   if (o.host.empty()) { r.error = "Host name is empty."; LogLine("  connect: empty host"); return r; }   // engine produces a garbage message for an empty host
   if (o.tunnel && o.tunnelHost.empty()) { r.error = "SSH tunnel host name is empty."; return r; }
   if (o.proxyMethod != 0 && o.proxyHost.empty()) { r.error = "Proxy host name is empty."; return r; }
+  const int before = g_active;
   try
   {
     EnsureEngineInited();
     // Open a NEW session (tab). Each connect adds a tab; closing is via disconnectSftp/closeSession.
+    // If it fails, the session that was active is active again: it is the one the window shows.
+    // (It was the last one: what was done next in another tab went to that server.)
     g_sess.push_back(std::unique_ptr<Sess>(new Sess()));
     g_active = (int)g_sess.size() - 1;
     Sess * self = g_sess[g_active].get();   // stable: sessions are held by unique_ptr
@@ -1069,6 +1092,7 @@ ConnectResult connect(const ConnectOptions & o)
                  "(Advanced > Authentication).";
     if (g_active >= 0 && g_active < (int)g_sess.size()) RemoveTempKeys(g_sess[g_active]->tempKeys);
     DropActiveSession();   // remove the failed tab
+    if (before < (int)g_sess.size()) g_active = before;
     LogLine("  connect: FAILED: " + r.error);
   }
   catch (...)
@@ -1076,6 +1100,7 @@ ConnectResult connect(const ConnectOptions & o)
     g_connecting = false; r.error = "unknown error";
     if (g_active >= 0 && g_active < (int)g_sess.size()) RemoveTempKeys(g_sess[g_active]->tempKeys);
     DropActiveSession(); LogLine("  connect: unknown exception");
+    if (before < (int)g_sess.size()) g_active = before;
   }
   return r;
 }
@@ -1204,7 +1229,7 @@ bool remoteConnected() { ENGINE_LOCK; return g_terminal && g_terminal->Active; }
 bool sessionLost()
 {
   ENGINE_LOCK;
-  return g_active >= 0 && g_active < (int)g_sess.size() && AS().params.valid && !(g_terminal && g_terminal->Active);
+  return g_active >= 0 && g_active < (int)g_sess.size() && AS().params.valid && !AS().dormant && !(g_terminal && g_terminal->Active);
 }
 
 namespace { void RetireQueue(int session, std::unique_ptr<Sess> & old); }
@@ -1254,7 +1279,7 @@ std::vector<LostSession> idle()
   for (size_t i = 0; i < g_sess.size(); i++)
   {
     Sess * s = g_sess[i].get();
-    if (!s->term || !s->params.valid || s->lostReported) continue;
+    if (!s->term || !s->params.valid || s->lostReported || s->dormant) continue;
     std::string reason;
     if (s->term->Active)
     {
@@ -1935,6 +1960,8 @@ bool remoteCapable(Capability capability)
     case Capability::SpaceAvailable: c = fcCheckingSpaceAvailable; break;
     case Capability::Rename: c = fcRename; break;
     case Capability::AnyCommand: c = fcAnyCommand; break;
+    case Capability::TimestampChanging: c = fcTimestampChanging; break;
+    case Capability::Checksum: c = fcCalculatingChecksum; break;
   }
   try { return g_terminal->IsCapable[c]; } catch (...) { return false; }
 }
@@ -2270,84 +2297,143 @@ SessionInformation sessionInformation()
 }
 
 //=== directory synchronization =============================================
-namespace { TSynchronizeChecklist * g_checklist = nullptr; }
+namespace {
+TSynchronizeChecklist * g_checklist = nullptr;
+int g_syncParams = 0;                       // what it was collected with: applying needs the same
+std::string g_syncLocal, g_syncRemote;
 
-std::vector<SyncItem> synchronizeCollect(const std::string & localDir, const std::string & remoteDir,
-                                         int mode, bool del, std::string * error, bool subdirs)
+SyncItem SyncItemOf(int index)
+{
+  const TSynchronizeChecklist::TItem * it = g_checklist->Item[index];
+  SyncItem si;
+  si.index = index;
+  si.kind = static_cast<SyncItem::Kind>(it->Action);
+  si.checked = it->Checked;
+  switch (it->Action)
+  {
+    case TSynchronizeChecklist::saUploadNew: case TSynchronizeChecklist::saUploadUpdate: si.action = "Upload"; break;
+    case TSynchronizeChecklist::saDownloadNew: case TSynchronizeChecklist::saDownloadUpdate: si.action = "Download"; break;
+    case TSynchronizeChecklist::saDeleteRemote: si.action = "Delete remote"; break;
+    case TSynchronizeChecklist::saDeleteLocal: si.action = "Delete local"; break;
+    default: si.action = "?"; break;
+  }
+  auto below = [](const std::string & dir, const std::string & base) {
+    std::string rel;
+    if (dir.size() > base.size() && dir.compare(0, base.size(), base) == 0) rel = dir.substr(base.size());
+    while (!rel.empty() && rel.front() == '/') rel.erase(0, 1);
+    while (!rel.empty() && rel.back() == '/') rel.pop_back();
+    return rel;
+  };
+  auto side = [&](const TSynchronizeChecklist::TItem::TFileInfo & f, const std::string & base) {
+    SyncItem::Side x;
+    x.dir = below(ToU8(f.Directory), base);
+    x.size = it->IsDirectory ? 0 : f.Size;
+    x.mtimeSecs = SecondsOf(f.Modification);
+    x.secondsKnown = (f.ModificationFmt == mfFull);
+    return x;
+  };
+  si.local = side(it->Info1, g_syncLocal);
+  si.remote = side(it->Info2, g_syncRemote);
+  // The name with its directory below the synchronized one ("sub/deep/x.txt"): a checklist of a
+  // tree otherwise lists same-named files of different directories alike.
+  const std::string rel = it->IsRemoteOnly() ? si.remote.dir : si.local.dir;
+  si.name = rel.empty() ? ToU8(it->GetFileName()) : rel + "/" + ToU8(it->GetFileName());
+  si.isDir = it->IsDirectory;
+  si.size = it->IsDirectory ? 0 : it->GetSize();
+  return si;
+}
+} // namespace
+
+std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std::string & remoteDir, const SyncOptions & o,
+                                         const std::function<bool(const std::string & dir)> & progress, std::string * error)
 {
   ENGINE_LOCK;
   std::vector<SyncItem> out;
+  if (error) error->clear();
   if (!remoteConnected()) { if (error) *error = "not connected"; return out; }
   synchronizeRelease();
   {
     std::error_code ec;      // the engine compares a missing local directory as an empty one
     if (!std::filesystem::is_directory(localDir, ec)) { if (error) *error = "The local directory \"" + localDir + "\" does not exist."; return out; }
   }
+  bool stopped = false;
   try
   {
-    TTerminal::TSynchronizeMode m = (mode == 1) ? TTerminal::smLocal : (mode == 2) ? TTerminal::smBoth : TTerminal::smRemote;
-    int params = TTerminal::spNoConfirmation | (subdirs ? TTerminal::spSubDirs : TTerminal::spNoRecurse);
-    if (del && mode != 2) params |= TTerminal::spDelete;
+    const TTerminal::TSynchronizeMode m = (o.direction == 1) ? TTerminal::smLocal : (o.direction == 2) ? TTerminal::smBoth : TTerminal::smRemote;
+    // the combinations WinSCP's dialog allows (TFullSynchronizeDialog::UpdateControls)
+    const bool both = (o.direction == 2), times = (o.mode == 2), mirror = (o.mode == 1) && !both;
+    int params = TTerminal::spNoConfirmation;
+    if (times) params |= TTerminal::spTimestamp | TTerminal::spExistingOnly | (o.subdirs ? 0 : TTerminal::spNoRecurse);
+    else params |= o.subdirs ? TTerminal::spSubDirs : TTerminal::spNoRecurse;
+    if (mirror) params |= TTerminal::spMirror;
+    if (o.del && !both && !times) params |= TTerminal::spDelete;
+    if (o.existingOnly) params |= TTerminal::spExistingOnly;
+    if (!o.byTime && !both && !times) params |= TTerminal::spNotByTime;
+    if (o.bySize && !both) params |= TTerminal::spBySize;
+    if (o.byChecksum && !both && !times) params |= TTerminal::spByChecksum;
+    if (o.caseSensitive) params |= TTerminal::spCaseSensitive;
     g_lastTransferError.clear();
     TCopyParamType cp; FillCopyParam(cp);
-    g_checklist = g_terminal->SynchronizeCollect(FromU8(localDir), FromU8(remoteDir), m, &cp, params, nullptr, nullptr);
-    if (g_checklist != nullptr)
-      for (int i = 0; i < g_checklist->Count; i++)
-      {
-        const TSynchronizeChecklist::TItem * it = g_checklist->Item[i];
-        // The checklist also carries what the engine noticed but will NOT do with these options
-        // (e.g. files that exist only on the target when "delete" is off): unchecked items.
-        // SynchronizeApply skips them, so they are not changes to show.
-        if (!it->Checked) continue;
-        SyncItem si;
-        switch (it->Action)
-        {
-          case TSynchronizeChecklist::saUploadNew: case TSynchronizeChecklist::saUploadUpdate: si.action = "Upload"; break;
-          case TSynchronizeChecklist::saDownloadNew: case TSynchronizeChecklist::saDownloadUpdate: si.action = "Download"; break;
-          case TSynchronizeChecklist::saDeleteRemote: si.action = "Delete remote"; break;
-          case TSynchronizeChecklist::saDeleteLocal: si.action = "Delete local"; break;
-          default: si.action = "?"; break;
-        }
-        // The name with its directory below the synchronized one ("sub/deep/x.txt"): a checklist of a
-        // tree otherwise lists same-named files of different directories alike.
-        {
-          const bool viaRemote = it->IsRemoteOnly();
-          std::string dir = ToU8(viaRemote ? it->Info2.Directory : it->Info1.Directory);   // 1 = local, 2 = remote
-          const std::string base = viaRemote ? remoteDir : localDir;
-          std::string rel;
-          if (dir.size() > base.size() && dir.compare(0, base.size(), base) == 0) rel = dir.substr(base.size());
-          while (!rel.empty() && rel.front() == '/') rel.erase(0, 1);
-          while (!rel.empty() && rel.back() == '/') rel.pop_back();
-          si.name = rel.empty() ? ToU8(it->GetFileName()) : rel + "/" + ToU8(it->GetFileName());
-        }
-        si.isDir = it->IsDirectory;
-        si.size = it->IsDirectory ? 0 : it->GetSize();
-        out.push_back(si);
-      }
+    g_syncParams = params; g_syncLocal = localDir; g_syncRemote = remoteDir;
+    TSynchronizeDirectory step;
+    if (progress)
+      step = [&](const UnicodeString & Local, const UnicodeString &, bool & Continue, bool, const TSynchronizeOptions *)
+      { if (stopped || !progress(ToU8(Local))) { stopped = true; Continue = false; } };
+    g_checklist = g_terminal->SynchronizeCollect(FromU8(localDir), FromU8(remoteDir), m, &cp, params, step, nullptr);
+    if (stopped) { synchronizeRelease(); return out; }
+    if (g_checklist != nullptr) for (int i = 0; i < g_checklist->Count; i++) out.push_back(SyncItemOf(i));
     // a directory that cannot be read is reported, not thrown: without this it compared as empty
     if (error && !g_lastTransferError.empty()) { *error = g_lastTransferError; synchronizeRelease(); out.clear(); }
   }
-  catch (Exception & E) { if (error) *error = ExceptionToU8(E); synchronizeRelease(); }
-  catch (...) { if (error) *error = "unknown error"; synchronizeRelease(); }
+  catch (Exception & E) { if (error && !stopped) *error = ExceptionToU8(E); synchronizeRelease(); out.clear(); }
+  catch (...) { if (error && !stopped) *error = "unknown error"; synchronizeRelease(); out.clear(); }
   return out;
 }
 
-bool synchronizeApply(std::string * error)
+std::vector<SyncItem> synchronizeCollect(const std::string & localDir, const std::string & remoteDir,
+                                         int mode, bool del, std::string * error, bool subdirs)
+{
+  SyncOptions o; o.direction = (mode == 1) ? 1 : (mode == 2) ? 2 : 0; o.del = del; o.subdirs = subdirs;
+  std::vector<SyncItem> out;
+  // The checklist also carries what the engine noticed but will NOT do with these options (e.g. files that
+  // exist only on the target when "delete" is off): unchecked items. SynchronizeApply skips them, so they are
+  // not changes to show.
+  for (const SyncItem & i : synchronizeCompare(localDir, remoteDir, o, nullptr, error)) if (i.checked) out.push_back(i);
+  return out;
+}
+
+SyncItem synchronizeSet(int index, bool checked, bool reverse)
+{
+  ENGINE_LOCK;
+  if (g_checklist == nullptr || index < 0 || index >= g_checklist->Count) return SyncItem();
+  const TSynchronizeChecklist::TItem * it = g_checklist->Item[index];
+  g_checklist->Update(it, checked, reverse ? TSynchronizeChecklist::Reverse(it->Action) : it->Action);
+  return SyncItemOf(index);
+}
+
+bool synchronizeApply(std::string * error, SyncStatistics * statistics)
 {
   ENGINE_LOCK;
   if (g_checklist == nullptr) { if (error) *error = "nothing to synchronize"; return false; }
+  TFileOperationStatistics st;
+  auto report = [&] {
+    if (statistics == nullptr) return;
+    statistics->uploaded = st.FilesUploaded; statistics->uploadedBytes = st.TotalUploaded;
+    statistics->downloaded = st.FilesDownloaded; statistics->downloadedBytes = st.TotalDownloaded;
+    statistics->deletedLocal = st.FilesDeletedLocal; statistics->deletedRemote = st.FilesDeletedRemote;
+  };
   try
   {
     TCopyParamType cp; FillCopyParam(cp);
     g_lastTransferError.clear();
-    g_terminal->SynchronizeApply(g_checklist, &cp, TTerminal::spNoConfirmation | TTerminal::spSubDirs,
-                                 nullptr, nullptr, nullptr, nullptr, nullptr);
+    g_terminal->SynchronizeApply(g_checklist, &cp, g_syncParams, nullptr, nullptr, nullptr, nullptr, &st);
+    report();
     // a file that could not be transferred is reported through the error query (and skipped), not thrown
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
     return true;
   }
-  catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
-  catch (...) { if (error) *error = "unknown error"; return false; }
+  catch (Exception & E) { report(); if (error) *error = ExceptionToU8(E); return false; }
+  catch (...) { report(); if (error) *error = "unknown error"; return false; }
 }
 
 void synchronizeRelease() { delete g_checklist; g_checklist = nullptr; }
@@ -2378,6 +2464,7 @@ bool remoteFind(const std::string & dir, const std::string & mask,
           f.isDir = File->IsDirectory;
           f.size = File->IsDirectory ? 0 : File->Size;
           f.modified = ToU8(File->ModificationStr);
+          f.mtimeSecs = SecondsOf(File->Modification); f.mtimeHasSeconds = (File->ModificationFmt == mfFull);
         }
         if (onFound && onFound(f)) Cancel = true;
       },
@@ -2437,6 +2524,7 @@ bool localFind(const std::string & dir, const std::string & mask,
           TDateTime when = EncodeDate(lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday) + EncodeTime(lt.tm_hour, lt.tm_min, lt.tm_sec, 0);
           params.Modification = when;
           f.modified = ToU8(when.DateTimeString());
+          f.mtimeSecs = SecondsOf(when);
         }
         // Same rule as the engine's remote search (TTerminal::FileFind): a directory that is only
         // "implicitly" included (so that its contents get searched) is not itself a result, and a
@@ -2935,6 +3023,260 @@ void closeSession(int i)
   if (g_sess.empty()) g_active = -1;
   else if (g_active > i) g_active--;
   else if (g_active == i) g_active = std::min(i, (int)g_sess.size() - 1);
+}
+
+int addDormantSession(const ConnectOptions & o)
+{
+  ENGINE_LOCK;
+  std::unique_ptr<Sess> s(new Sess());
+  s->id = g_nextSessionId++;
+  s->label = o.user + "@" + o.host;
+  s->params.o = o;
+  s->params.valid = true;
+  s->dormant = true;
+  g_sess.push_back(std::move(s));
+  if (g_active < 0) g_active = 0;
+  return (int)g_sess.size() - 1;
+}
+bool sessionDormant(int i)
+{ ENGINE_LOCK; if (i < 0) i = g_active; return i >= 0 && i < (int)g_sess.size() && g_sess[i]->dormant; }
+void disconnectSession()
+{
+  ENGINE_LOCK;
+  if (g_active < 0 || g_active >= (int)g_sess.size() || g_sess[g_active]->dormant) return;
+  std::unique_ptr<Sess> s(new Sess());
+  Sess * old = g_sess[g_active].get();
+  s->id = old->id; s->label = old->label; s->params = old->params; s->password = old->password;
+  s->dormant = true;
+  std::unique_ptr<Sess> last = std::move(g_sess[g_active]);
+  g_sess[g_active] = std::move(s);
+  bool queued = false;
+  for (auto & q : g_queues) queued = queued || (q->session == last->id && q->accepts);
+  if (queued) DropQueues(last->id, std::move(last));      // its queue refers to it: they go together
+  else
+  {
+    DropQueues(last->id, nullptr);
+    if (last->term) { try { if (last->term->Active) last->term->Close(); } catch (...) {} }
+  }
+}
+void moveSession(int from, int to)
+{
+  ENGINE_LOCK;
+  const int n = (int)g_sess.size();
+  if (from < 0 || to < 0 || from >= n || to >= n || from == to) return;
+  Sess * active = (g_active >= 0 && g_active < n) ? g_sess[g_active].get() : nullptr;
+  std::unique_ptr<Sess> s = std::move(g_sess[from]);
+  g_sess.erase(g_sess.begin() + from);
+  g_sess.insert(g_sess.begin() + to, std::move(s));
+  for (int i = 0; i < n; i++) if (g_sess[i].get() == active) g_active = i;
+}
+void setSiteName(const std::string & name) { ENGINE_LOCK; if (g_active >= 0 && g_active < (int)g_sess.size()) g_sess[g_active]->params.o.siteName = name; }
+ConnectOptions sessionOptions(int i)
+{ ENGINE_LOCK; if (i < 0) i = g_active; return (i >= 0 && i < (int)g_sess.size()) ? g_sess[i]->params.o : ConnectOptions(); }
+
+//--- sites of other programs ---
+namespace {
+
+// The text of a password as WinSCP stores it in its INI file (source/core/Security.cpp: hexadecimal,
+// each byte inverted and XORed; behind the flag, a length and some padding: key + password). The engine's
+// own DecryptPassword returns its argument here (interface_stub.cpp): nothing is stored in that form.
+// Throws if a master password protects it. Text that is not in this form is the password itself.
+std::string FromWinScp(const std::string & stored, const std::string & key)
+{
+  std::string b;
+  if (stored.size() < 8 || stored.size() % 2 != 0) return stored;
+  for (size_t i = 0; i < stored.size(); i += 2)
+  {
+    if (!isxdigit((unsigned char)stored[i]) || !isxdigit((unsigned char)stored[i + 1])) return stored;
+    b += (char)(~(strtol(stored.substr(i, 2).c_str(), nullptr, 16) ^ 0xA3) & 0xFF);
+  }
+  auto at = [&](size_t i) { return i < b.size() ? (unsigned char)b[i] : 0; };
+  if (at(0) != 0xFF) return stored;
+  size_t length, p;
+  if (at(1) == 0) { length = at(2); p = 3; }
+  else if (at(1) == 2) { length = (at(2) << 8) + at(3); p = 4; }
+  else throw Exception(L"master password");
+  p += 1 + at(p);
+  const std::string text = (p <= b.size()) ? b.substr(p, length) : std::string();
+  if (text.size() != length || text.compare(0, key.size(), key) != 0) return std::string();
+  return text.substr(key.size());
+}
+
+// A session as WinSCP reads it -> what our sites hold.
+ImportedSite SiteOf(TSessionData * d, bool winScp)
+{
+  ImportedSite s;
+  ConnectOptions & o = s.o;
+  auto warn = [&](const std::string & w) { s.warning += (s.warning.empty() ? "" : "\n") + w; };
+  auto secret = [&](const std::function<UnicodeString()> & get, const std::string & key) -> std::string {
+    try { return winScp ? FromWinScp(ToU8(get()), key) : ToU8(get()); }
+    catch (...) { warn("Its password is protected by a master password and was not imported."); return std::string(); }
+  };
+  s.name = ToU8(d->Name);
+  o.host = ToU8(d->HostName); o.port = d->PortNumber; o.user = ToU8(d->UserName);
+  switch (d->FSProtocol)
+  {
+    case fsSCPonly: o.protocol = Protocol::Scp; break;
+    case fsFTP:     o.protocol = Protocol::Ftp; break;
+    case fsWebDAV:  o.protocol = Protocol::WebDav; break;
+    case fsS3:      o.protocol = Protocol::S3; break;
+    default:        o.protocol = Protocol::Sftp; break;
+  }
+  const bool ssh = (o.protocol == Protocol::Sftp || o.protocol == Protocol::Scp);
+  o.tls = !ssh && (d->Ftps != ftpsNone);
+  o.ftpExplicitTls = (d->Ftps != ftpsImplicit);
+  o.ftpPassive = d->FtpPasvMode;
+  o.serverCrLf = (d->EOLType == eolCRLF);
+  o.utf8Names = (d->NotUtf == asOff) ? 1 : (d->NotUtf == asOn) ? 2 : 0;
+  auto keyFile = [&](const UnicodeString & f) -> std::string {
+    if (f.IsEmpty()) return std::string();
+    if (!FileExists(f)) warn("The private key file \"" + ToU8(f) + "\" does not exist on this computer.");
+    return ToU8(f);
+  };
+  if (ssh) o.keyFile = keyFile(d->PublicKeyFile);
+  o.password = secret([&] { return d->Password; }, o.user + o.host);
+  if (!o.keyFile.empty())
+    if (const std::string p = secret([&] { return d->Passphrase; }, o.user + o.host); !p.empty()) o.password = p;
+  o.useAgent = d->TryAgent;
+  if (d->Tunnel)
+  {
+    o.tunnel = true;
+    o.tunnelHost = ToU8(d->TunnelHostName); o.tunnelPort = d->TunnelPortNumber; o.tunnelUser = ToU8(d->TunnelUserName);
+    o.tunnelKeyFile = keyFile(d->TunnelPublicKeyFile);
+    o.tunnelPassword = secret([&] { return d->TunnelPassword; }, o.tunnelUser + o.tunnelHost);
+    if (!o.tunnelKeyFile.empty())
+      if (const std::string p = secret([&] { return d->TunnelPassphrase; }, o.tunnelKeyFile); !p.empty()) o.tunnelPassword = p;
+  }
+  if (d->ProxyMethod != ::pmNone)
+  {
+    o.proxyMethod = (d->ProxyMethod == pmSocks4) ? 1 : (d->ProxyMethod == pmSocks5) ? 2 : (d->ProxyMethod == pmHTTP) ? 3 : 0;
+    if (o.proxyMethod == 0) warn("Its proxy type is not supported: the proxy was not imported.");
+    else
+    {
+      o.proxyHost = ToU8(d->ProxyHost); o.proxyPort = d->ProxyPort; o.proxyUser = ToU8(d->ProxyUsername);
+      o.proxyPassword = secret([&] { return d->ProxyPassword; }, o.proxyUser + o.proxyHost);
+    }
+  }
+  o.remoteDir = ToU8(d->RemoteDirectory);
+  // a Windows path means nothing here
+  if (const std::string l = ToU8(d->LocalDirectory); !l.empty() && l[0] == '/') o.localDir = l;
+  o.timeout = d->Timeout;
+  o.pingType = (d->PingType == ptNullPacket) ? 1 : (d->PingType == ptDummyCommand) ? 2 : 0;
+  o.pingInterval = d->PingInterval;
+  o.ftpPingType = (d->FtpPingType == fptOff) ? 0 : (d->FtpPingType == fptDirectoryListing) ? 2 : 1;
+  o.ftpPingInterval = d->FtpPingInterval;
+  const unsigned int c = static_cast<unsigned int>(d->Color) & 0xFFFFFF;     // TColor is 0xBBGGRR
+  o.color = static_cast<int>(((c & 0xFF) << 16) | (c & 0xFF00) | (c >> 16));
+  o.note = ToU8(d->Note);
+  return s;
+}
+
+// PuTTY for Unix: a file "Key=Value" per session, the name with %XX
+std::vector<ImportedSite> PuttySites(const std::string & dir)
+{
+  std::vector<ImportedSite> r;
+  std::error_code ec;
+  for (const auto & e : std::filesystem::directory_iterator(dir, ec))
+  {
+    if (!e.is_regular_file(ec)) continue;
+    std::map<std::string, std::string> v;
+    std::ifstream in(e.path());
+    for (std::string line; std::getline(in, line); )
+      if (const size_t p = line.find('='); p != std::string::npos) v[line.substr(0, p)] = line.substr(p + 1);
+    auto num = [&](const char * k, int def) { auto i = v.find(k); return (i == v.end() || i->second.empty()) ? def : atoi(i->second.c_str()); };
+    ImportedSite s;
+    const std::string f = e.path().filename().string();
+    for (size_t i = 0; i < f.size(); i++)
+      if (f[i] == '%' && i + 2 < f.size() && isxdigit((unsigned char)f[i + 1]) && isxdigit((unsigned char)f[i + 2]))
+      { s.name += (char)strtol(f.substr(i + 1, 2).c_str(), nullptr, 16); i += 2; }
+      else s.name += f[i];
+    ConnectOptions & o = s.o;
+    o.host = v["HostName"]; o.user = v["UserName"]; o.port = num("PortNumber", 22);
+    if (const size_t at = o.host.rfind('@'); at != std::string::npos) { o.user = o.host.substr(0, at); o.host.erase(0, at + 1); }
+    if (o.host.empty() || (!v["Protocol"].empty() && v["Protocol"] != "ssh") || s.name == "Default Settings") continue;
+    o.keyFile = v["PublicKeyFile"];
+    if (!o.keyFile.empty() && !std::filesystem::exists(o.keyFile, ec)) s.warning = "The private key file \"" + o.keyFile + "\" does not exist on this computer.";
+    o.useAgent = num("TryAgent", 1) != 0;
+    const int proxy = num("ProxyMethod", 0);
+    if (proxy >= 1 && proxy <= 3)
+    { o.proxyMethod = proxy; o.proxyHost = v["ProxyHost"]; o.proxyPort = num("ProxyPort", 80); o.proxyUser = v["ProxyUsername"]; o.proxyPassword = v["ProxyPassword"]; }
+    else if (proxy != 0) s.warning += std::string(s.warning.empty() ? "" : "\n") + "Its proxy type is not supported: the proxy was not imported.";
+    if (const int secs = num("PingIntervalSecs", 0) + 60 * num("PingInterval", 0); secs > 0) { o.pingType = 1; o.pingInterval = std::min(3600, secs); }
+    r.push_back(s);
+  }
+  return r;
+}
+
+} // namespace
+
+std::vector<ImportedSite> importSites(SiteSource source, const std::string & file, std::string * error)
+{
+  ENGINE_LOCK;
+  std::vector<ImportedSite> r;
+  UnicodeString Error;
+  try
+  {
+    EnsureEngineInited();
+    if (source == SiteSource::Putty)
+    {
+      std::error_code ec;
+      const char * dirs = getenv("PUTTYDIR");
+      std::string dir = !file.empty() ? file : dirs != nullptr ? std::string(dirs) + "/sessions" : homeDir() + "/.config/putty/sessions";
+      if (file.empty() && dirs == nullptr && !std::filesystem::is_directory(dir, ec)) dir = homeDir() + "/.putty/sessions";
+      r = PuttySites(dir);
+      if (r.empty()) Error = FromU8("No PuTTY sessions found.\n(" + dir + ")");
+    }
+    else
+    {
+      std::unique_ptr<TStoredSessionList> List;
+      if (source == SiteSource::OpenSsh) List.reset(Configuration->SelectOpensshSessionsForImport(StoredSessions, Error));
+      else if (source == SiteSource::WinScpIni)
+      {
+        if (!std::filesystem::is_regular_file(file)) throw Exception(FromU8("The file \"" + file + "\" does not exist."));
+        List.reset(Configuration->SelectSessionsForImport(StoredSessions, FromU8(file), Error));
+      }
+      else
+      {
+        const std::string dir = homeDir() + "/.config/filezilla/";
+        const std::string sites = file.empty() ? dir + "sitemanager.xml" : file;
+        if (!std::filesystem::is_regular_file(sites)) throw Exception(FromU8("FileZilla site manager file was not found.\n(" + sites + ")"));
+        List.reset(new TStoredSessionList(true));
+        List->DefaultSettings = StoredSessions->DefaultSettings;
+        const std::string settings = std::filesystem::path(sites).parent_path().string() + "/filezilla.xml";
+        List->ImportFromFilezilla(FromU8(sites), FromU8(settings));
+        if (List->Count == 0) Error = FromU8("No sites found in the FileZilla site manager file.\n(" + sites + ")");
+      }
+      for (int i = 0; i < List->Count; i++)
+      {
+        TSessionData * d = List->Sessions[i];
+        if (d->IsWorkspace || d->Hidden || d->HostName.IsEmpty()) continue;
+        r.push_back(SiteOf(d, source == SiteSource::WinScpIni));
+      }
+    }
+  }
+  catch (Exception & E) { r.clear(); Error = FromU8(ExceptionToU8(E)); }
+  catch (...) { r.clear(); Error = L"The sites could not be read."; }
+  std::sort(r.begin(), r.end(), [](const ImportedSite & a, const ImportedSite & b) { return a.name < b.name; });
+  if (error) *error = r.empty() ? ToU8(RemoveMainInstructionsTag(Error)) : std::string();
+  return r;
+}
+
+void importHostKeys(const std::string & iniFile, const std::vector<std::string> & names)
+{
+  ENGINE_LOCK;
+  try
+  {
+    EnsureEngineInited();
+    UnicodeString Error;
+    std::unique_ptr<TStoredSessionList> List(Configuration->SelectSessionsForImport(StoredSessions, FromU8(iniFile), Error));
+    for (int i = 0; i < List->Count; i++)
+      List->Sessions[i]->Selected = std::find(names.begin(), names.end(), ToU8(List->Sessions[i]->Name)) != names.end();
+    std::unique_ptr<THierarchicalStorage> Ini(TIniFileStorage::CreateFromPath(FromU8(iniFile)));
+    Ini->AccessMode = smRead;
+    TStoredSessionList::ImportHostKeys(Ini.get(), List.get(), true);
+  }
+  catch (Exception & E) { LogLine("importHostKeys: " + ExceptionToU8(E)); }
+  catch (...) {}
 }
 
 } // namespace engine

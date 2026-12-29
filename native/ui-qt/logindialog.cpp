@@ -7,16 +7,19 @@
 // Proxy and SSH Tunnel.
 //---------------------------------------------------------------------------
 #include "logindialog.h"
+#include "navpages.h"
 #include "uicommon.h"
 #include <QRadioButton>
 #include "icons.h"
 #include "secrets.h"
 
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -27,11 +30,19 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
+#include "sitelogic.h"
 #include <QSpinBox>
+#include <QStackedWidget>
+#include <QDropEvent>
+#include <QKeyEvent>
 #include <QTabWidget>
 #include <QToolButton>
+#include <QUrl>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -79,14 +90,15 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
 {
   QDialog d(parent);
   d.setWindowTitle("Advanced Site Settings");
-  d.resize(540, 520);
+  d.resize(680, 500);
   auto * outer = new QVBoxLayout(&d);
-  auto * tabs = new QTabWidget;
+  auto * tabs = new NavPages;
   outer->addWidget(tabs, 1);
 
   //--- Connection ---
   auto * conTab = new QWidget; auto * conLay = new QVBoxLayout(conTab);
-  auto * cbPassive = new QCheckBox("&Passive mode (FTP)");
+  auto * envTab = new QWidget; auto * envLay = new QVBoxLayout(envTab);
+  auto * cbPassive = new QCheckBox("&Passive mode");
   cbPassive->setChecked(o.ftpPassive);
   cbPassive->setEnabled(o.protocol == engine::Protocol::Ftp);
   auto * conHint = new QLabel(o.protocol == engine::Protocol::Ftp
@@ -94,25 +106,24 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
       "require active mode (the server then connects back to this computer)."
     : "Passive mode applies to the FTP protocol only.");
   conHint->setWordWrap(true); conHint->setStyleSheet("color: gray;");
-  auto * cbCrLf = new QCheckBox("Server uses CR/&LF line endings (Windows server)");
-  cbCrLf->setChecked(o.serverCrLf);
-  cbCrLf->setEnabled(isSsh(o.protocol));
-  auto * crlfHint = new QLabel("Used by text-mode transfers over SFTP and SCP to convert line endings. "
-                               "Leave it off for Unix servers.");
-  crlfHint->setWordWrap(true); crlfHint->setStyleSheet("color: gray;");
-  auto * utfRow = new QHBoxLayout;
+  auto * eolCombo = new QComboBox; eolCombo->setObjectName("eol"); eolCombo->addItems({ "LF", "CR/LF" });
+  eolCombo->setCurrentIndex(o.serverCrLf ? 1 : 0); eolCombo->setEnabled(isSsh(o.protocol));
+  auto * eolLabel = new QLabel("End-of-&line characters (if not indicated by server):"); eolLabel->setBuddy(eolCombo);
   auto * utfCombo = new QComboBox; utfCombo->addItems({ "Auto", "On", "Off" });
   utfCombo->setCurrentIndex(qBound(0, o.utf8Names, 2));
   auto * utfLabel = new QLabel("&UTF-8 encoding for filenames:"); utfLabel->setBuddy(utfCombo);
-  utfRow->addWidget(utfLabel); utfRow->addWidget(utfCombo); utfRow->addStretch(1);
   auto * utfHint = new QLabel("Choose On if file names with accents or non-Latin characters look wrong or cannot "
                               "be transferred (typically SCP, or FTP servers that do not announce UTF-8).");
   utfHint->setWordWrap(true); utfHint->setStyleSheet("color: gray;");
-  conLay->addWidget(cbPassive); conLay->addWidget(conHint);
-  conLay->addSpacing(8);
-  conLay->addWidget(cbCrLf); conLay->addWidget(crlfHint);
-  conLay->addSpacing(8);
-  conLay->addLayout(utfRow); conLay->addWidget(utfHint);
+  auto * conBox = new QGroupBox("Connection"); auto * conBoxLay = new QVBoxLayout(conBox);
+  conBoxLay->addWidget(cbPassive); conHint->hide(); cbPassive->setToolTip(conHint->text()); conHint->setParent(conBox);
+  conLay->addWidget(conBox);
+  // WinSCP: these two on the page Environment
+  auto * envBox = new QGroupBox("Server environment"); auto * envGrid = new QGridLayout(envBox);
+  envGrid->addWidget(eolLabel, 0, 0); envGrid->addWidget(eolCombo, 0, 1);
+  envGrid->addWidget(utfLabel, 1, 0); envGrid->addWidget(utfCombo, 1, 1);
+  envGrid->addWidget(utfHint, 2, 0, 1, 2); envGrid->setColumnStretch(0, 1);
+  envLay->addWidget(envBox); envLay->addStretch(1);
   // Timeouts and keepalives, as on WinSCP's Connection page
   auto * toBox = new QGroupBox("Timeouts");
   auto * toRow = new QHBoxLayout(toBox);
@@ -141,25 +152,33 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
   QObject::connect(kaOff, &QRadioButton::toggled, &d, syncKa);
   kaBox->setVisible(keepalives);
   conLay->addSpacing(8); conLay->addWidget(toBox); conLay->addWidget(kaBox); conLay->addStretch(1);
-  tabs->addTab(conTab, "Connection");
+  tabs->addPage(conTab, "Connection");
 
   //--- Proxy ---
-  auto * pxTab = new QWidget; auto * pxForm = new QFormLayout(pxTab);
+  // WinSCP's arrangement for a server: the name and the port, below them the user and the password
+  auto serverGrid = [&d](QGridLayout * g, int row, const QString & hostText, QLineEdit * h, QSpinBox * p, QLineEdit * u, QLineEdit * pw) {
+    auto cap = [](const QString & t, QWidget * w) { auto * l = new QLabel(t); l->setBuddy(w); return l; };
+    g->addWidget(cap(hostText, h), row, 0, 1, 3); g->addWidget(cap("Po&rt number:", p), row, 3);
+    g->addWidget(h, row + 1, 0, 1, 3); g->addWidget(p, row + 1, 3);
+    g->addWidget(cap("&Username:", u), row + 2, 0, 1, 2); g->addWidget(cap("&Password:", pw), row + 2, 2, 1, 2);
+    g->addWidget(u, row + 3, 0, 1, 2); g->addWidget(pw, row + 3, 2, 1, 2);
+    for (int c = 0; c < 4; ++c) g->setColumnStretch(c, 1);
+  };
+  auto * pxTab = new QWidget; auto * pxLay = new QVBoxLayout(pxTab);
+  auto * pxBox = new QGroupBox("Proxy"); auto * pxGrid = new QGridLayout(pxBox); pxLay->addWidget(pxBox);
   auto * pxType = new QComboBox; pxType->addItems({ "None", "SOCKS4", "SOCKS5", "HTTP" });
   pxType->setCurrentIndex(qBound(0, o.proxyMethod, 3));
-  auto * pxHost = new QLineEdit(u8(o.proxyHost)); pxHost->setPlaceholderText("proxy host name");
+  auto * pxHost = new QLineEdit(u8(o.proxyHost));
   auto * pxPort = new QSpinBox; pxPort->setRange(1, 65535);
   pxPort->setValue(o.proxyPort > 0 ? o.proxyPort : defaultProxyPort(o.proxyMethod));
   auto * pxUser = new QLineEdit(u8(o.proxyUser));
   auto * pxPass = new QLineEdit(u8(o.proxyPassword)); pxPass->setEchoMode(QLineEdit::Password);
-  pxForm->addRow("Proxy &type:", pxType);
-  pxForm->addRow("Proxy &host name:", pxHost);
-  pxForm->addRow("Po&rt number:", pxPort);
-  pxForm->addRow("&User name:", pxUser);
-  pxForm->addRow("Pass&word:", pxPass);
+  auto * pxTypeLabel = new QLabel("Proxy &type:"); pxTypeLabel->setBuddy(pxType);
+  pxGrid->addWidget(pxTypeLabel, 0, 0); pxGrid->addWidget(pxType, 0, 1);
+  serverGrid(pxGrid, 1, "Proxy &hostname:", pxHost, pxPort, pxUser, pxPass);
   auto * pxHint = new QLabel("SFTP and SCP connections to this computer (localhost) are never sent through the proxy.");
   pxHint->setWordWrap(true); pxHint->setStyleSheet("color: gray;");
-  pxForm->addRow(pxHint);
+  pxLay->addWidget(pxHint); pxLay->addStretch(1);
   auto syncProxy = [=] {
     bool on = pxType->currentIndex() != 0;
     for (QWidget * w : { (QWidget *)pxHost, (QWidget *)pxPort, (QWidget *)pxUser, (QWidget *)pxPass }) w->setEnabled(on);
@@ -170,40 +189,39 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
     syncProxy();
   });
   syncProxy();
-  tabs->addTab(pxTab, "Proxy");
+  tabs->addPage(pxTab, "Proxy");
 
   //--- SSH tunnel ---
-  auto * tnTab = new QWidget; auto * tnForm = new QFormLayout(tnTab);
+  auto * tnTab = new QWidget; auto * tnLay = new QVBoxLayout(tnTab);
   auto * tnOn = new QCheckBox("&Connect through SSH tunnel");
   tnOn->setChecked(o.tunnel);
-  auto * tnHost = new QLineEdit(u8(o.tunnelHost)); tnHost->setPlaceholderText("SSH server to tunnel through (jump host)");
+  auto * tnHost = new QLineEdit(u8(o.tunnelHost));
   auto * tnPort = new QSpinBox; tnPort->setRange(1, 65535); tnPort->setValue(o.tunnelPort > 0 ? o.tunnelPort : 22);
   auto * tnUser = new QLineEdit(u8(o.tunnelUser));
   auto * tnPass = new QLineEdit(u8(o.tunnelPassword)); tnPass->setEchoMode(QLineEdit::Password);
-  tnPass->setPlaceholderText("password (or key passphrase)");
-  auto * tnKey = new QLineEdit(u8(o.tunnelKeyFile)); tnKey->setPlaceholderText("(optional) SSH private key");
+  tnPass->setToolTip("The password, or the passphrase of the private key");
+  auto * tnKey = new QLineEdit(u8(o.tunnelKeyFile));
   auto * tnKeyRow = keyRow(&d, tnKey);
-  tnForm->addRow(tnOn);
-  tnForm->addRow("&Host name:", tnHost);
-  tnForm->addRow("Po&rt number:", tnPort);
-  tnForm->addRow("&User name:", tnUser);
-  tnForm->addRow("Pass&word:", tnPass);
-  tnForm->addRow("Private &key:", tnKeyRow);
-  auto * tnHint = new QLabel("The session is opened from the tunnel's SSH server: the host name on the Login "
+  auto * tnBox = new QGroupBox("Host to setup tunnel on"); auto * tnGrid = new QGridLayout(tnBox);
+  serverGrid(tnGrid, 0, "&Hostname:", tnHost, tnPort, tnUser, tnPass);
+  auto * tnAuth = new QGroupBox("Tunnel authentication parameters"); auto * tnAuthLay = new QVBoxLayout(tnAuth);
+  auto * tnKeyLabel = new QLabel("Private &key file:"); tnKeyLabel->setBuddy(tnKey);
+  tnAuthLay->addWidget(tnKeyLabel); tnAuthLay->addWidget(tnKeyRow);
+  auto * tnHint = new QLabel("The session is opened from the tunnel's SSH server: the hostname on the Login "
                              "dialog is resolved and reached from there. FTP data connections cannot be tunnelled.");
   tnHint->setWordWrap(true); tnHint->setStyleSheet("color: gray;");
-  tnForm->addRow(tnHint);
+  tnLay->addWidget(tnOn); tnLay->addWidget(tnBox); tnLay->addWidget(tnAuth); tnLay->addWidget(tnHint); tnLay->addStretch(1);
   auto syncTunnel = [=] {
     bool on = tnOn->isChecked();
     for (QWidget * w : { (QWidget *)tnHost, (QWidget *)tnPort, (QWidget *)tnUser, (QWidget *)tnPass, tnKeyRow }) w->setEnabled(on);
   };
   QObject::connect(tnOn, &QCheckBox::toggled, &d, [=](bool) { syncTunnel(); });
   syncTunnel();
-  tabs->addTab(tnTab, "Tunnel");
+  tabs->addPage(tnTab, "Tunnel");
 
   //--- Authentication (SSH) ---
   auto * auTab = new QWidget; auto * auLay = new QVBoxLayout(auTab);
-  auto * cbAgent = new QCheckBox("Attempt authentication using the SSH &agent"); cbAgent->setObjectName("useAgent");
+  auto * cbAgent = new QCheckBox("Attempt authentication using &agent"); cbAgent->setObjectName("useAgent");
   cbAgent->setChecked(o.useAgent);
   // also for the other protocols when they go through an SSH tunnel: the jump host is an SSH login
   cbAgent->setEnabled(isSsh(o.protocol) || tnOn->isChecked());
@@ -219,8 +237,18 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
                              "(\"Too many authentication failures\"), enter the public key file (.pub) of the key "
                              "to use as the site's private key: only that key is then requested from the agent.");
   auHint->setWordWrap(true); auHint->setStyleSheet("color: gray;");
-  auLay->addWidget(cbAgent); auLay->addWidget(auState); auLay->addSpacing(8); auLay->addWidget(auHint); auLay->addStretch(1);
-  tabs->addTab(auTab, "Authentication");
+  // WinSCP: "Authentication parameters"
+  auto * auBox = new QGroupBox("Authentication parameters"); auto * auBoxLay = new QVBoxLayout(auBox);
+  auto * auKey = new QLineEdit(u8(o.keyFile)); auKey->setObjectName("keyFile"); auKey->setPlaceholderText("(none)");
+  auto * auKeyRow = keyRow(&d, auKey);
+  auto * auKeyLabel = new QLabel("Private &key file:"); auKeyLabel->setBuddy(auKey);
+  auBoxLay->addWidget(auKeyLabel); auBoxLay->addWidget(auKeyRow);
+  auKeyRow->setEnabled(isSsh(o.protocol)); auKeyLabel->setEnabled(isSsh(o.protocol));
+  auto * opBox = new QGroupBox("Authentication options"); auto * opLay = new QVBoxLayout(opBox);
+  opLay->addWidget(cbAgent); opLay->addWidget(auState); opBox->setToolTip(auHint->text());
+  auHint->setParent(opBox); auHint->hide();
+  auLay->addWidget(opBox); auLay->addWidget(auBox); auLay->addStretch(1);
+  tabs->addPage(auTab, "Authentication");
 
   //--- Directories (WinSCP: Environment > Directories) ---
   auto * drTab = new QWidget; auto * drLay = new QVBoxLayout(drTab);
@@ -238,22 +266,46 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
                                                   drLocal->text().isEmpty() ? QDir::homePath() : drLocal->text());
     if (!f.isEmpty()) drLocal->setText(f);
   });
-  drForm->addRow("&Remote directory:", drRemote);
-  drForm->addRow("&Local directory:", drLocalRow);
+  auto * drBox = new QGroupBox("Directories"); auto * drBoxLay = new QVBoxLayout(drBox);
+  auto * drRl = new QLabel("&Remote directory:"); drRl->setBuddy(drRemote); auto * drLl = new QLabel("&Local directory:"); drLl->setBuddy(drLocal);
+  drBoxLay->addWidget(drRl); drBoxLay->addWidget(drRemote); drBoxLay->addWidget(drLl); drBoxLay->addWidget(drLocalRow);
+  delete drForm;
   auto * drHint = new QLabel("The directories the panels open when the session connects.");
   drHint->setWordWrap(true); drHint->setStyleSheet("color: gray;");
-  drLay->addLayout(drForm); drLay->addWidget(drHint); drLay->addStretch(1);
-  tabs->addTab(drTab, "Directories");
+  drLay->addWidget(drBox); drLay->addWidget(drHint); drLay->addStretch(1);
+  tabs->addPage(drTab, "Directories");
+
+  //--- Note (with the color, which WinSCP has beside the buttons of this dialog) ---
+  auto * ntTab = new QWidget; auto * ntLay = new QVBoxLayout(ntTab);
+  auto * ntEdit = new QPlainTextEdit(u8(o.note)); ntEdit->setObjectName("note");
+  int color = o.color;
+  auto * coBtn = new QPushButton("C&olor"); coBtn->setObjectName("siteColor");
+  auto * coMenu = new QMenu(coBtn); coBtn->setMenu(coMenu);
+  coBtn->setIcon(sessionColorIcon(color));
+  QObject::connect(coMenu, &QMenu::aboutToShow, &d, [&] { fillColorMenu(coMenu, &d, color, [&](int c) { color = c; coBtn->setIcon(sessionColorIcon(c)); }); });
+  auto * ntBox = new QGroupBox("Note"); auto * ntBoxLay = new QVBoxLayout(ntBox); ntBoxLay->addWidget(ntEdit);
+  ntLay->addWidget(ntBox, 1);
+  tabs->addPage(ntTab, "Note");
+  if (uiScripted() && !qEnvironmentVariableIsEmpty("WINSCP_ADVANCED_NOTE")) ntEdit->setPlainText(qEnvironmentVariable("WINSCP_ADVANCED_NOTE"));
+  if (uiScripted() && !qEnvironmentVariableIsEmpty("WINSCP_ADVANCED_COLOR")) color = qEnvironmentVariable("WINSCP_ADVANCED_COLOR").toInt(nullptr, 16);
+
+  tabs->addPage(envTab, "Environment");
+  auto * sshTab = new QWidget; auto * sshLay = new QVBoxLayout(sshTab);
+  auto * sshHint = new QLabel("Private key file, SSH agent: see Authentication."); sshHint->setStyleSheet("color: gray;");
+  sshLay->addWidget(sshHint); sshLay->addStretch(1);
+  tabs->addPage(sshTab, "SSH");
+  tabs->arrange({ "Environment", "Environment/Directories", "Connection", "Connection/Proxy", "Connection/Tunnel", "SSH", "SSH/Authentication", "Note" });
 
   // open on the page that has something set
-  tabs->setCurrentIndex(o.tunnel ? 2 : (o.proxyMethod != 0 ? 1 : 0));
+  tabs->setCurrentIndex(o.tunnel ? 2 : (o.proxyMethod != 0 ? 1 : 6));    // else Environment, the first in the tree
   {
     bool okIdx = false; int forced = qEnvironmentVariable("WINSCP_ADVANCED_TAB").toInt(&okIdx);   // dev: render a given page
     if (okIdx) tabs->setCurrentIndex(qBound(0, forced, tabs->count() - 1));
   }
 
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-  outer->addWidget(bb);
+  auto * bottom = new QHBoxLayout; bottom->addWidget(coBtn); bottom->addWidget(bb, 1);
+  outer->addLayout(bottom);
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
     if (pxType->currentIndex() != 0 && pxHost->text().trimmed().isEmpty())
@@ -265,7 +317,7 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
 
   if (execDialog(d, "advanced") != QDialog::Accepted) return false;
   o.ftpPassive = cbPassive->isChecked();
-  o.serverCrLf = cbCrLf->isChecked();
+  o.serverCrLf = eolCombo->currentIndex() == 1;
   o.utf8Names = utfCombo->currentIndex();
   o.timeout = toSpin->value();
   if (keepalives)
@@ -286,12 +338,78 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
   o.tunnelPassword = s8(tnPass->text());
   o.tunnelKeyFile = s8(tnKey->text().trimmed());
   o.useAgent = cbAgent->isChecked();
+  if (isSsh(o.protocol)) o.keyFile = s8(auKey->text().trimmed());
   o.remoteDir = s8(drRemote->text().trimmed());
   o.localDir = s8(drLocal->text().trimmed());
+  o.note = s8(ntEdit->toPlainText().trimmed());
+  o.color = color;
   return true;
 }
 
+// The sites tree: a site can be dragged into another folder (WinSCP).
+class SiteTree : public QTreeWidget
+{
+public:
+  std::function<void(QTreeWidgetItem * target)> onDrop;   // the current item was dropped on it (null = no item)
+  std::function<bool(QKeyEvent *)> onKey;
+  std::function<bool()> mayChange;                        // asked before another item is chosen
+protected:
+  void mousePressEvent(QMouseEvent * ev) override
+  {
+    if (itemAt(ev->position().toPoint()) != currentItem() && mayChange && !mayChange()) return;
+    QTreeWidget::mousePressEvent(ev);
+  }
+  void dropEvent(QDropEvent * ev) override
+  {
+    ev->setDropAction(Qt::IgnoreAction); ev->accept();    // the tree is filled again from what is stored
+    QTreeWidgetItem * target = itemAt(ev->position().toPoint());
+    if (onDrop) QTimer::singleShot(0, this, [this, target] { onDrop(target); });
+  }
+  void keyPressEvent(QKeyEvent * ev) override { const int k = ev->key();
+    if ((k == Qt::Key_Up || k == Qt::Key_Down || k == Qt::Key_Home || k == Qt::Key_End || k == Qt::Key_PageUp || k == Qt::Key_PageDown || k == Qt::Key_Left)
+        && mayChange && !mayChange()) return;
+    if (!onKey || !onKey(ev)) QTreeWidget::keyPressEvent(ev); }
+};
+
+enum NodeKind { NodeNewSite = 0, NodeSite, NodeFolder, NodeWorkspace };
+const int kKindRole = Qt::UserRole + 1, kPathRole = Qt::UserRole + 2;   // (Qt::UserRole: a site's name, else empty)
+
 } // namespace
+
+static LoginTools gLoginTools;
+void setLoginTools(const LoginTools & t) { gLoginTools = t; }
+
+QIcon sessionColorIcon(int color)
+{
+  if (color == 0) return QIcon();
+  QPixmap pm(32, 32); pm.setDevicePixelRatio(2); pm.fill(Qt::transparent);
+  QPainter p(&pm); p.setRenderHint(QPainter::Antialiasing);
+  p.setPen(QColor(QRgb(color)).darker(150)); p.setBrush(QColor(QRgb(color)));
+  p.drawRoundedRect(QRectF(2, 2, 12, 12), 3, 3);
+  return QIcon(pm);
+}
+
+QIcon sessionIcon(int color) { return color == 0 ? appIcon("login") : tintedIcon("login", QColor(QRgb(color))); }
+
+void fillColorMenu(QMenu * m, QWidget * parent, int current, const std::function<void(int)> & choose)
+{
+  static const struct { const char * name; int rgb; } kColors[] = {
+    { "Red", 0xFFB3B3 }, { "Orange", 0xFFD6A5 }, { "Yellow", 0xFFF3A6 }, { "Green", 0xC2EBB5 },
+    { "Turquoise", 0xAEE9E2 }, { "Blue", 0xB5D6FF }, { "Purple", 0xD9C6FA }, { "Gray", 0xD5D8DC } };
+  m->clear();
+  auto add = [&](const QString & text, const QIcon & icon, int rgb) {
+    auto * a = m->addAction(icon, text, [choose, rgb] { choose(rgb); });
+    a->setCheckable(true); a->setChecked(rgb == current);
+  };
+  add("&Default", QIcon(), 0);
+  m->addSeparator();
+  for (const auto & c : kColors) add(c.name, sessionColorIcon(c.rgb), c.rgb);
+  m->addSeparator();
+  m->addAction("&More Colors\xE2\x80\xA6", [parent, current, choose] {
+    const QColor c = QColorDialog::getColor(current != 0 ? QColor(QRgb(current)) : QColor(Qt::white), parent, "Session color");
+    if (c.isValid()) choose(qMax(1, int(c.rgb() & 0xFFFFFF)));       // 0 stands for "no color"
+  });
+}
 
 QString protocolName(engine::Protocol p)
 {
@@ -323,150 +441,6 @@ QString routeSummary(const engine::ConnectOptions & o)
   return parts.join(" \xC2\xB7 ");
 }
 
-//--- saved sites -------------------------------------------------------------
-QStringList savedSiteNames()
-{
-  QSettings s;
-  s.beginGroup("sites");
-  QStringList names = s.childGroups();
-  s.endGroup();
-  return names;
-}
-
-bool loadSite(const QString & name, engine::ConnectOptions & o)
-{
-  QSettings s;
-  if (!s.childGroups().contains("sites")) return false;
-  s.beginGroup("sites/" + name);
-  if (s.childKeys().isEmpty()) { s.endGroup(); return false; }
-  o = engine::ConnectOptions();
-  o.protocol = kProtocols[qBound(0, s.value("protocol", 0).toInt(), 4)];
-  o.host = s8(s.value("host").toString());
-  o.port = s.value("port", 22).toInt();
-  o.user = s8(s.value("user").toString());
-  // encrypted values need the master password: asked for once per run; without it the password is
-  // simply not filled in (the connection then asks for it, as for a site saved without one)
-  QWidget * top = QApplication::activeWindow();
-  o.password = s8(secrets::fromStored(name, "pass", s.value("pass").toString(), top, nullptr));
-  o.keyFile = s8(s.value("keyFile").toString());
-  o.useAgent = s.value("useAgent", true).toBool();
-  // Sites saved before 0.3 have no "tls" key (the Encryption choice was not stored): an HTTP-based
-  // site on port 443 was necessarily meant as HTTPS.
-  o.tls = s.contains("tls") ? s.value("tls").toBool()
-                            : ((o.protocol == engine::Protocol::WebDav || o.protocol == engine::Protocol::S3) && o.port == 443);
-  o.ftpExplicitTls = s.value("ftpExplicitTls", true).toBool();
-  o.ftpPassive = s.value("ftpPassive", true).toBool();
-  o.serverCrLf = s.value("serverCrLf", false).toBool();
-  o.utf8Names = qBound(0, s.value("utf8Names", 0).toInt(), 2);
-  o.proxyMethod = qBound(0, s.value("proxyMethod", 0).toInt(), 3);
-  o.proxyHost = s8(s.value("proxyHost").toString());
-  o.proxyPort = s.value("proxyPort", 0).toInt();
-  o.proxyUser = s8(s.value("proxyUser").toString());
-  o.proxyPassword = s8(secrets::fromStored(name, "proxyPass", s.value("proxyPass").toString(), top, nullptr));
-  o.tunnel = s.value("tunnel", false).toBool();
-  o.tunnelHost = s8(s.value("tunnelHost").toString());
-  o.tunnelPort = s.value("tunnelPort", 22).toInt();
-  o.tunnelUser = s8(s.value("tunnelUser").toString());
-  o.tunnelPassword = s8(secrets::fromStored(name, "tunnelPass", s.value("tunnelPass").toString(), top, nullptr));
-  o.tunnelKeyFile = s8(s.value("tunnelKeyFile").toString());
-  o.remoteDir = s8(s.value("remoteDir").toString());
-  o.localDir = s8(s.value("localDir").toString());
-  o.timeout = qBound(5, s.value("timeout", 15).toInt(), 6000);
-  o.pingType = qBound(0, s.value("pingType", 0).toInt(), 2);
-  o.pingInterval = qBound(1, s.value("pingInterval", 30).toInt(), 3600);
-  o.ftpPingType = qBound(0, s.value("ftpPingType", 1).toInt(), 2);
-  o.ftpPingInterval = qBound(1, s.value("ftpPingInterval", 30).toInt(), 3600);
-  s.endGroup();
-  return true;
-}
-
-bool saveSite(const QString & name, const engine::ConnectOptions & o, const QString & carryFrom)
-{
-  secrets::askAgain();      // saving is something the user asked for: the prompt may come back
-  // With a master password the passwords are stored encrypted, with the keychain in its items -
-  // never as plain text because the master password was not given or the keychain refused: then
-  // the site is not saved at all.
-  QWidget * top = QApplication::activeWindow();
-  QSettings s;
-  const QString from = carryFrom.isEmpty() ? name : carryFrom;
-  auto who = [](const std::string & user, const std::string & host) {
-    return host.empty() ? u8(user) : user.empty() ? u8(host) : u8(user) + "@" + u8(host);
-  };
-  auto store = [&](const char * key, const std::string & plain, const QString & whoText, QString & value) {
-    // Not unlocked (master password not given / keychain refused): the form was filled without the
-    // protected passwords. An empty one means "could not be read", and saving must not wipe it.
-    const QString stored = s.value("sites/" + from + "/" + key).toString();
-    if (!secrets::unlocked() && plain.empty() && secrets::isProtected(stored))
-    {
-      if (secrets::isInKeychain(stored) && (from != name)) return false;   // cannot move an item it cannot read
-      value = stored;
-      return true;
-    }
-    bool ok = true;
-    value = secrets::toStored(name, key, u8(plain), whoText, top, &ok);
-    return ok;
-  };
-  QString pass, proxyPass, tunnelPass;
-  if (!store("pass", o.password, who(o.user, o.host), pass)
-      || !store("proxyPass", o.proxyPassword, who(o.proxyUser, o.proxyHost), proxyPass)
-      || !store("tunnelPass", o.tunnelPassword, who(o.tunnelUser, o.tunnelHost), tunnelPass))
-    return false;
-  s.remove("sites/" + name);                 // no stale keys from an earlier version of the site
-  s.beginGroup("sites/" + name);
-  s.setValue("protocol", protocolIndex(o.protocol));
-  s.setValue("host", u8(o.host));
-  s.setValue("port", o.port);
-  s.setValue("user", u8(o.user));
-  s.setValue("pass", pass);                  // as typed, encrypted, or "keychain:" (secrets.h)
-  s.setValue("keyFile", u8(o.keyFile));
-  s.setValue("useAgent", o.useAgent);
-  s.setValue("tls", o.tls);
-  s.setValue("ftpExplicitTls", o.ftpExplicitTls);
-  s.setValue("ftpPassive", o.ftpPassive);
-  s.setValue("serverCrLf", o.serverCrLf);
-  s.setValue("utf8Names", o.utf8Names);
-  s.setValue("proxyMethod", o.proxyMethod);
-  s.setValue("proxyHost", u8(o.proxyHost));
-  s.setValue("proxyPort", o.proxyPort);
-  s.setValue("proxyUser", u8(o.proxyUser));
-  s.setValue("proxyPass", proxyPass);
-  s.setValue("tunnel", o.tunnel);
-  s.setValue("tunnelHost", u8(o.tunnelHost));
-  s.setValue("tunnelPort", o.tunnelPort);
-  s.setValue("tunnelUser", u8(o.tunnelUser));
-  s.setValue("tunnelPass", tunnelPass);
-  s.setValue("tunnelKeyFile", u8(o.tunnelKeyFile));
-  if (!o.remoteDir.empty()) s.setValue("remoteDir", u8(o.remoteDir));
-  if (!o.localDir.empty()) s.setValue("localDir", u8(o.localDir));
-  // only what differs from WinSCP's defaults
-  const engine::ConnectOptions defaults;
-  if (o.timeout != defaults.timeout) s.setValue("timeout", o.timeout);
-  if (o.pingType != defaults.pingType) s.setValue("pingType", o.pingType);
-  if (o.pingInterval != defaults.pingInterval) s.setValue("pingInterval", o.pingInterval);
-  if (o.ftpPingType != defaults.ftpPingType) s.setValue("ftpPingType", o.ftpPingType);
-  if (o.ftpPingInterval != defaults.ftpPingInterval) s.setValue("ftpPingInterval", o.ftpPingInterval);
-  s.endGroup();
-  s.sync();                                  // persist immediately (survives an abrupt close)
-  return true;
-}
-
-bool renameSite(const QString & from, const QString & to)
-{
-  engine::ConnectOptions o;
-  if (!loadSite(from, o)) return false;
-  if (!saveSite(to, o, from)) return false;
-  deleteSite(from);
-  return true;
-}
-
-void deleteSite(const QString & name)
-{
-  secrets::forgetSite(name);                 // its keychain items
-  QSettings s;
-  s.remove("sites/" + name);
-  s.sync();
-}
-
 //--- the dialog ---------------------------------------------------------------
 LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * preset)
 {
@@ -477,50 +451,98 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
   secrets::askAgain();
   QDialog dlg(parent);
   dlg.setWindowTitle("Login");
-  dlg.resize(720, 430);
+  dlg.resize(760, 440);
 
   auto * outer = new QVBoxLayout(&dlg);
   auto * top = new QHBoxLayout;
   outer->addLayout(top, 1);
 
-  // Left: sites tree — "New Site" plus saved sessions (the WinSCP Site Manager experience: pick a
-  // saved server instead of retyping).
-  auto * sites = new QTreeWidget;
+  // Left: the sites - "New Site", workspaces, folders and saved sites, in this order as in WinSCP.
+  auto * leftCol = new QVBoxLayout;
+  auto * sites = new SiteTree;
   sites->setHeaderHidden(true);
-  sites->setRootIsDecorated(false);
   sites->setIconSize(QSize(16, 16));
-  sites->setMaximumWidth(230);
-  sites->setMinimumWidth(190);
+  sites->setMinimumWidth(230);
+  sites->setIndentation(16);
+  sites->setDragDropMode(QAbstractItemView::InternalMove);
   auto * newSite = new QTreeWidgetItem(sites, QStringList("New Site"));
   newSite->setIcon(0, appIcon("newtab"));
-  top->addWidget(sites);
+  newSite->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+  auto * searchLabel = new QLabel; searchLabel->setVisible(false); searchLabel->setTextFormat(Qt::PlainText);
+  leftCol->addWidget(sites, 1); leftCol->addWidget(searchLabel);
+  top->addLayout(leftCol, 4);
 
-  auto reloadSites = [&] {
+  auto kindOf = [](const QTreeWidgetItem * it) { return it ? it->data(0, kKindRole).toInt() : int(NodeNewSite); };
+  auto pathOf = [](const QTreeWidgetItem * it) { return it ? it->data(0, kPathRole).toString() : QString(); };
+  auto eachItem = [&](const std::function<void(QTreeWidgetItem *)> & f) {
+    for (QTreeWidgetItemIterator i(sites); *i; ++i) if (*i != newSite) f(*i);
+  };
+  auto findNode = [&](int kind, const QString & path) {
+    QTreeWidgetItem * r = nullptr;
+    eachItem([&](QTreeWidgetItem * it) { if (r == nullptr && kindOf(it) == kind && pathOf(it) == path) r = it; });
+    return r;
+  };
+  // the folder `path`, made with those above it if the tree does not have it
+  std::function<QTreeWidgetItem *(const QString &)> folderNode = [&](const QString & path) -> QTreeWidgetItem * {
+    if (path.isEmpty()) return nullptr;
+    if (QTreeWidgetItem * f = findNode(NodeFolder, path)) return f;
+    QTreeWidgetItem * parentNode = folderNode(siteFolder(path));
+    auto * it = new QTreeWidgetItem(QStringList(siteBaseName(path)));
+    it->setIcon(0, appIcon("folder")); it->setData(0, kKindRole, NodeFolder); it->setData(0, kPathRole, path);
+    it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDropEnabled);
+    if (parentNode != nullptr)
+    {
+      int at = 0; while (at < parentNode->childCount() && kindOf(parentNode->child(at)) == NodeFolder) ++at;
+      parentNode->insertChild(at, it);
+    }
+    else
+    {
+      int at = 1; while (at < sites->topLevelItemCount() && kindOf(sites->topLevelItem(at)) != NodeSite) ++at;
+      sites->insertTopLevelItem(at, it);
+    }
+    return it;
+  };
+  // Folders are known by their sites; one just created is there until the dialog closes (WinSCP).
+  QStringList emptyFolders;
+  auto openFolders = [&] { QStringList r; eachItem([&](QTreeWidgetItem * it) { if (it->isExpanded()) r << pathOf(it); }); return r; };
+  auto reloadSites = [&](const QStringList & open) {
+    const QSignalBlocker block(sites);
     while (sites->topLevelItemCount() > 1) delete sites->takeTopLevelItem(1);
+    for (const QString & w : workspaceNames())
+    {
+      auto * it = new QTreeWidgetItem(sites, QStringList(w));
+      it->setIcon(0, appIcon("workspace")); it->setData(0, kKindRole, NodeWorkspace); it->setData(0, kPathRole, w);
+      it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+    }
+    for (const QString & f : siteFolders() + emptyFolders) folderNode(f);
+    QSettings st;
     for (const QString & name : savedSiteNames())
     {
-      auto * it = new QTreeWidgetItem(sites, QStringList(name));
-      it->setIcon(0, appIcon("login"));
-      it->setData(0, Qt::UserRole, name);
+      auto * it = new QTreeWidgetItem(QStringList(siteBaseName(name)));
+      it->setIcon(0, sessionIcon(siteColor(name)));
+      it->setData(0, Qt::UserRole, name); it->setData(0, kKindRole, NodeSite); it->setData(0, kPathRole, name);
+      it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled);
+      if (QTreeWidgetItem * f = folderNode(siteFolder(name))) f->addChild(it); else sites->addTopLevelItem(it);
     }
+    eachItem([&](QTreeWidgetItem * it) { if (open.contains(pathOf(it))) it->setExpanded(true); });
   };
-  reloadSites();
+  reloadSites(QSettings().value("login/openFolders").toStringList());
 
   // Right: Session group.
+  auto * sitePage = new QWidget; auto * sitePageLay = new QVBoxLayout(sitePage); sitePageLay->setContentsMargins(0, 0, 0, 0);
   auto * session = new QGroupBox("Session");
+  sitePageLay->addWidget(session);
   auto * grid = new QGridLayout(session);
   auto * proto = new QComboBox;
   proto->addItem("SFTP"); proto->addItem("SCP"); proto->addItem("FTP");
   proto->addItem("WebDAV"); proto->addItem("Amazon S3");
   auto * enc = new QComboBox;
   auto * encLabel = new QLabel("Encryption:");
-  auto * host = new QLineEdit; host->setPlaceholderText("hostname or IP");
+  auto * host = new QLineEdit; host->setObjectName("host");
   auto * port = new QSpinBox; port->setRange(1, 65535); port->setValue(22);
-  auto * user = new QLineEdit; user->setPlaceholderText("username");
-  auto * pass = new QLineEdit; pass->setEchoMode(QLineEdit::Password); pass->setPlaceholderText("password (or key passphrase)");
-  auto * keyEdit = new QLineEdit; keyEdit->setPlaceholderText("(optional) SSH private key");
-  auto * keyLabel = new QLabel("Private key:");
-  auto * keyWidget = keyRow(&dlg, keyEdit);
+  auto * user = new QLineEdit; user->setObjectName("user");
+  auto * pass = new QLineEdit; pass->setEchoMode(QLineEdit::Password); pass->setObjectName("password");
+  auto * cbAnonymous = new QCheckBox("A&nonymous login"); cbAnonymous->setObjectName("anonymous");
 
   // WinSCP's Session box: captions above the fields - protocol (and encryption), host + port,
   // user + password - then Save on the left and Advanced on the right.
@@ -532,32 +554,47 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
   grid->addWidget(proto, 1, 0);
   grid->addWidget(enc, 1, 1, 1, 2);
   grid->setRowMinimumHeight(2, 8);
-  grid->addWidget(caption("&Host name:", host), 3, 0, 1, 2);
+  grid->addWidget(caption("&Hostname:", host), 3, 0, 1, 2);
   grid->addWidget(caption("Po&rt number:", port), 3, 2);
   grid->addWidget(host, 4, 0, 1, 2);
   grid->addWidget(port, 4, 2);
   grid->setRowMinimumHeight(5, 8);
-  grid->addWidget(caption("&User name:", user), 6, 0);
-  grid->addWidget(caption("&Password:", pass), 6, 1, 1, 2);
+  auto * userLabel = caption("&Username:", user); auto * passLabel = caption("&Password:", pass);
+  grid->addWidget(userLabel, 6, 0);
+  grid->addWidget(passLabel, 6, 1, 1, 2);
   grid->addWidget(user, 7, 0);
   grid->addWidget(pass, 7, 1, 1, 2);
   grid->setRowMinimumHeight(8, 8);
-  keyLabel->setText("Private &key:"); keyLabel->setBuddy(keyEdit);
-  grid->addWidget(keyLabel, 9, 0, 1, 3);
-  grid->addWidget(keyWidget, 10, 0, 1, 3);
+  grid->addWidget(cbAnonymous, 9, 0, 1, 3);
   grid->setRowMinimumHeight(11, 10);
   // Advanced settings: a button + a line saying what is configured, so a tunnel or proxy is never
   // an invisible property of the site.
-  auto * saveBtn = new QPushButton("&Save\xE2\x80\xA6");
-  auto * advBtn = new QPushButton("&Advanced\xE2\x80\xA6");
+  // A saved site is shown read-only until Edit is pressed; then Save and Cancel take its place (WinSCP).
+  auto * saveBtn = new QPushButton("&Save"); saveBtn->setObjectName("saveSite"); saveBtn->setAutoDefault(false);
+  auto * saveMore = new QPushButton; saveMore->setFixedWidth(30); saveMore->setAutoDefault(false); saveMore->setToolTip("Save As\xE2\x80\xA6");
+  auto * editBtn = new QPushButton("&Edit"); auto * cancelBtn = new QPushButton("Cancel");
+  auto * advBtn = new QPushButton("A&dvanced\xE2\x80\xA6");
   auto * sessionBtns = new QHBoxLayout;
-  sessionBtns->addWidget(saveBtn); sessionBtns->addStretch(1); sessionBtns->addWidget(advBtn);
+  auto * savePair = new QHBoxLayout; savePair->setSpacing(1); savePair->addWidget(saveBtn); savePair->addWidget(saveMore); sessionBtns->addLayout(savePair); sessionBtns->addWidget(editBtn); sessionBtns->addWidget(cancelBtn); sessionBtns->addStretch(1); sessionBtns->addWidget(advBtn);
   grid->addLayout(sessionBtns, 12, 0, 1, 3);
   auto * advSummary = new QLabel; advSummary->setStyleSheet("color: gray;"); advSummary->setWordWrap(true);
   grid->addWidget(advSummary, 13, 0, 1, 3);
   grid->setRowStretch(14, 1);
   grid->setColumnStretch(0, 3); grid->setColumnStretch(1, 2); grid->setColumnStretch(2, 1);
-  top->addWidget(session, 1);
+  auto * noteBox = new QGroupBox("Note"); auto * noteLay = new QVBoxLayout(noteBox);
+  auto * noteText = new QPlainTextEdit; noteText->setReadOnly(true); noteText->setObjectName("noteText"); noteText->setMaximumHeight(70);
+  noteLay->addWidget(noteText); sitePageLay->addWidget(noteBox); sitePageLay->addStretch(1);
+  // For a folder or a workspace: what is in it, instead of the form
+  auto * contents = new QGroupBox("Site Folder");
+  auto * contentsLay = new QVBoxLayout(contents);
+  auto * contentsName = new QLineEdit; contentsName->setReadOnly(true); contentsName->setObjectName("contentsName");
+  auto * contentsRow = new QHBoxLayout; contentsRow->addWidget(new QLabel("Name:")); contentsRow->addWidget(contentsName);
+  contentsLay->addLayout(contentsRow);
+  auto * contentsText = new QPlainTextEdit; contentsText->setReadOnly(true); contentsText->setObjectName("contents");
+  contentsLay->addWidget(contentsText);
+  auto * stack = new QStackedWidget; stack->addWidget(sitePage); stack->addWidget(contents);
+  auto * rightCol = new QVBoxLayout; rightCol->addWidget(stack, 1);
+  top->addLayout(rightCol, 7);
 
   auto currentProtocol = [&]() { return kProtocols[qBound(0, proto->currentIndex(), 4)]; };
   // The form's encryption choice as (tls, ftpExplicit).
@@ -566,7 +603,9 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
   auto refreshSummary = [&] {
     engine::ConnectOptions tmp = adv; tmp.protocol = currentProtocol();
     QString sum = routeSummary(tmp);
-    advSummary->setText(sum.isEmpty() ? "Direct connection" : sum);
+    if (isSsh(tmp.protocol) && !tmp.keyFile.empty())
+      sum = "Private key " + u8(tmp.keyFile).section('/', -1) + (sum.isEmpty() ? QString() : " \xC2\xB7 " + sum);
+    advSummary->setText(sum); advSummary->setVisible(!sum.isEmpty());
   };
 
   bool loading = false;   // true while the form is being filled programmatically: no default-port side effects
@@ -580,7 +619,9 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     enc->setCurrentIndex(!tls ? 0 : (pr == engine::Protocol::Ftp && !ftpExplicit) ? 2 : 1);
     enc->blockSignals(false);
     encLabel->setVisible(!isSsh(pr)); enc->setVisible(!isSsh(pr));
-    keyLabel->setVisible(isSsh(pr)); keyWidget->setVisible(isSsh(pr));
+    cbAnonymous->setVisible(pr == engine::Protocol::Ftp);
+    userLabel->setText(pr == engine::Protocol::S3 ? "A&ccess key ID:" : "&Username:");
+    passLabel->setText(pr == engine::Protocol::S3 ? "Secret access &key:" : "&Password:");
   };
   QObject::connect(proto, &QComboBox::currentIndexChanged, &dlg, [&](int) {
     engine::Protocol pr = currentProtocol();
@@ -599,6 +640,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
   });
 
   // form <-> options
+  engine::ConnectOptions loadedFrom;
   auto setForm = [&](const engine::ConnectOptions & o) {
     loading = true;
     proto->setCurrentIndex(protocolIndex(o.protocol));
@@ -607,8 +649,8 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     port->setValue(o.port > 0 ? o.port : defaultPort(o.protocol, o.tls, o.ftpExplicitTls));
     user->setText(u8(o.user));
     pass->setText(u8(o.password));
-    keyEdit->setText(u8(o.keyFile));
-    adv = o;
+    adv = o; loadedFrom = o;
+    noteText->setPlainText(u8(o.note)); noteBox->setVisible(!noteText->toPlainText().trimmed().isEmpty());
     loading = false;
     refreshSummary();
   };
@@ -619,15 +661,26 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     o.port = port->value();
     o.user = s8(user->text());
     o.password = s8(pass->text());
-    o.keyFile = isSsh(o.protocol) ? s8(keyEdit->text().trimmed()) : std::string();
+    if (!isSsh(o.protocol)) o.keyFile.clear();
     o.tls = !isSsh(o.protocol) && currentTls();
     o.ftpExplicitTls = currentFtpExplicit();
+    // changed into another account or server: no longer the saved site it was filled from
+    if (o.host != loadedFrom.host || o.user != loadedFrom.user || o.protocol != loadedFrom.protocol) o.siteName.clear();
     return o;
   };
 
   QObject::connect(advBtn, &QPushButton::clicked, &dlg, [&] {
     engine::ConnectOptions tmp = getForm();
-    if (showAdvancedDialog(&dlg, tmp)) { adv = tmp; refreshSummary(); }
+    if (showAdvancedDialog(&dlg, tmp))
+    { adv = tmp; refreshSummary(); noteText->setPlainText(u8(adv.note)); noteBox->setVisible(!noteText->toPlainText().trimmed().isEmpty()); }
+  });
+  QObject::connect(cbAnonymous, &QCheckBox::clicked, &dlg, [&](bool on) {
+    user->setText(on ? "anonymous" : ""); pass->setText(on ? "anonymous@example.com" : ""); });
+  QObject::connect(user, &QLineEdit::textChanged, &dlg, [&](const QString & t) { cbAnonymous->setChecked(t == "anonymous"); });
+  // "user@host" typed or pasted as the host (WinSCP)
+  QObject::connect(host, &QLineEdit::editingFinished, &dlg, [&] {
+    const QString t = host->text().trimmed(); const int at = t.lastIndexOf('@');
+    if (at > 0 && !host->isReadOnly()) { user->setText(t.left(at)); host->setText(t.mid(at + 1)); }
   });
 
   {
@@ -637,91 +690,363 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
   }
   sites->setCurrentItem(newSite);
 
+  auto currentSiteName = [&]() { return sites->currentItem() ? sites->currentItem()->data(0, Qt::UserRole).toString() : QString(); };
+  // the folder new things go to: the selected one, or the one the selected site is in
+  auto currentFolder = [&]() -> QString {
+    const QTreeWidgetItem * it = sites->currentItem();
+    return kindOf(it) == NodeFolder ? pathOf(it) : kindOf(it) == NodeSite ? siteFolder(pathOf(it)) : QString();
+  };
+  auto selectNode = [&](int kind, const QString & path) {
+    QTreeWidgetItem * it = findNode(kind, path);
+    if (it == nullptr) { sites->setCurrentItem(newSite); return false; }
+    for (QTreeWidgetItem * f = it->parent(); f != nullptr; f = f->parent()) f->setExpanded(true);
+    sites->setCurrentItem(it); sites->scrollToItem(it);
+    return true;
+  };
+
+  // Below the tree Tools and Manage (the selected site), below the form Login / Close / Help, as in WinSCP.
+  auto * treeRow = new QHBoxLayout;
+  auto * btnRow = new QHBoxLayout;
+  auto * toolsBtn = new QPushButton("&Tools"); auto * toolsMenu = new QMenu(toolsBtn); toolsBtn->setMenu(toolsMenu);
+  auto * closeBtn = new QPushButton("Close");
+  auto * helpBtn = new QPushButton("Help");
+  auto * loginBtn = new QPushButton("Login"); loginBtn->setDefault(true);
+  auto * manageBtn = new QPushButton("&Manage");
+  auto * manageMenu = new QMenu(manageBtn);
+
+  // What the selection and Edit allow
+  bool editing = false;
+  auto syncForm = [&] {
+    const int kind = kindOf(sites->currentItem());
+    const bool site = (kind == NodeSite), editable = editing || kind == NodeNewSite;
+    for (QLineEdit * e : { host, user, pass }) e->setReadOnly(!editable);
+    port->setReadOnly(!editable); port->setButtonSymbols(editable ? QAbstractSpinBox::UpDownArrows : QAbstractSpinBox::NoButtons);
+    proto->setEnabled(editable); enc->setEnabled(editable); cbAnonymous->setEnabled(editable);
+    cbAnonymous->setVisible(editable && currentProtocol() == engine::Protocol::Ftp);
+    QPalette ro = dlg.palette(); if (!editable) ro.setColor(QPalette::Base, ro.color(QPalette::Window));
+    for (QWidget * w : { (QWidget *)host, (QWidget *)user, (QWidget *)pass, (QWidget *)port }) w->setPalette(ro);
+    saveBtn->setVisible(editable); saveMore->setVisible(editable); editBtn->setVisible(site && !editing); cancelBtn->setVisible(editing);
+    advBtn->setEnabled(editable);
+    manageBtn->setEnabled(!editing); toolsBtn->setEnabled(!editing); closeBtn->setEnabled(!editing);
+    const bool set = (kind == NodeFolder || kind == NodeWorkspace);
+    loginBtn->setText(set ? "Open" : "Login");
+    loginBtn->setIcon(appIcon(kind == NodeFolder ? "folder" : set ? "workspace" : "loginarrow"));
+    loginBtn->setEnabled(!editing && (set ? !contentsText->toPlainText().isEmpty() : !host->text().trimmed().isEmpty()));
+    loginBtn->setDefault(!editing);
+  };
+  QObject::connect(host, &QLineEdit::textChanged, &dlg, [&] { syncForm(); });
+  QObject::connect(proto, &QComboBox::currentIndexChanged, &dlg, [&](int) { syncForm(); });
+  auto startEditing = [&] {
+    if (kindOf(sites->currentItem()) != NodeSite || editing) return;
+    editing = true; syncForm(); host->setFocus();
+  };
+  auto cancelEditing = [&] {
+    if (!editing) return;
+    editing = false;
+    engine::ConnectOptions o; if (loadSite(currentSiteName(), o)) setForm(o);
+    syncForm();
+  };
+
   QObject::connect(sites, &QTreeWidget::currentItemChanged, &dlg, [&](QTreeWidgetItem * cur, QTreeWidgetItem *) {
     if (cur == nullptr) return;
+    editing = false;
+    const int kind = kindOf(cur);
+    const bool set = (kind == NodeFolder || kind == NodeWorkspace);
+    stack->setCurrentIndex(set ? 1 : 0);
+    if (set)
+    {
+      QStringList lines;
+      if (kind == NodeFolder)
+        for (const QString & n : sitesIn(pathOf(cur))) lines << n.mid(pathOf(cur).size() + 1);
+      else
+        for (const WorkspaceTab & t : loadWorkspace(pathOf(cur))) lines << (!t.title.isEmpty() ? t.title : !t.o.siteName.empty() ? u8(t.o.siteName) : u8(t.o.user) + "@" + u8(t.o.host));
+      contents->setTitle(kind == NodeFolder ? "Site Folder" : "Workspace");
+      contentsName->setText(pathOf(cur));
+      contentsText->setPlainText(lines.join("\n"));
+      syncForm();
+      return;
+    }
     QString n = cur->data(0, Qt::UserRole).toString();
     engine::ConnectOptions o;
     if (n.isEmpty()) setForm(engine::ConnectOptions());          // "New Site": a clean form
     else if (loadSite(n, o)) setForm(o);
+    syncForm();
   });
   QObject::connect(sites, &QTreeWidget::itemDoubleClicked, &dlg, [&](QTreeWidgetItem * it, int) {
-    if (it && !it->data(0, Qt::UserRole).toString().isEmpty()) dlg.accept();
+    if ((kindOf(it) == NodeSite || kindOf(it) == NodeWorkspace) && loginBtn->isEnabled()) dlg.accept();
   });
 
-  // Bottom buttons, as in WinSCP: Manage (the selected site) on the left, Login / Close on the right.
-  auto * btnRow = new QHBoxLayout;
-  auto * manageBtn = new QPushButton("&Manage");
-  auto * manageMenu = new QMenu(manageBtn);
-  auto * actRename = manageMenu->addAction("&Rename\xE2\x80\xA6");
-  auto * actDelete = manageMenu->addAction("&Delete");
-  manageBtn->setMenu(manageMenu);
-  btnRow->addWidget(manageBtn);
-  auto currentSiteName = [&]() { return sites->currentItem() ? sites->currentItem()->data(0, Qt::UserRole).toString() : QString(); };
-  auto selectSite = [&](const QString & name) {
-    for (int i = 1; i < sites->topLevelItemCount(); ++i)
-      if (sites->topLevelItem(i)->data(0, Qt::UserRole).toString() == name) sites->setCurrentItem(sites->topLevelItem(i));
+  //--- what can be done with sites and folders ---
+  auto refused = [&](const QString & title, const QString & text) { appMessage(&dlg, title, text); return false; };
+  auto folderNameFree = [&](const QString & path) {
+    return findNode(NodeFolder, path) == nullptr && !workspaceNames().contains(path)
+           ? true : refused("Site folder", QString("Site folder or workspace with name '%1' already exists.").arg(path));
   };
-  QObject::connect(manageMenu, &QMenu::aboutToShow, &dlg, [&] {
-    const bool saved = !currentSiteName().isEmpty();
-    actRename->setEnabled(saved); actDelete->setEnabled(saved);
-  });
-  QObject::connect(actRename, &QAction::triggered, &dlg, [&] {
-    const QString old = currentSiteName();
-    if (old.isEmpty()) return;
-    bool okIn = false;
-    QString name = QInputDialog::getText(&dlg, "Rename site", "New site name:", QLineEdit::Normal, old, &okIn).trimmed();
-    if (!okIn || name.isEmpty() || name == old) return;
-    name.replace('/', '_');
-    if (savedSiteNames().contains(name)) { appMessage(&dlg, "Rename site", QString("A site named \"%1\" already exists.").arg(name)); return; }
-    if (!renameSite(old, name)) { appMessage(&dlg, "Rename site", "The site was not renamed: its password could not be read or stored (master password / keychain)."); return; }
-    reloadSites(); selectSite(name);
-  });
-  QObject::connect(saveBtn, &QPushButton::clicked, &dlg, [&] {
-    engine::ConnectOptions o = getForm();
-    QString def = sites->currentItem() ? sites->currentItem()->data(0, Qt::UserRole).toString() : QString();
-    const QString loadedFrom = def;          // the saved site the form was filled from, if any
-    if (def.isEmpty()) def = u8(o.user) + "@" + u8(o.host);
-    bool okIn = false;
-    QString name = QInputDialog::getText(&dlg, "Save session", "Site name:", QLineEdit::Normal, def, &okIn).trimmed();
-    if (!okIn || name.isEmpty()) return;
-    name.replace('/', '_');                  // '/' would nest the QSettings group
-    if (!saveSite(name, o, loadedFrom)) { appMessage(&dlg, "Save session", "The site was not saved: its password could not be stored (master password / keychain)."); return; }
-    reloadSites();
-    selectSite(name);
-  });
-  QObject::connect(actDelete, &QAction::triggered, &dlg, [&] {
-    auto * it = sites->currentItem();
-    if (!it) return;
-    QString n = it->data(0, Qt::UserRole).toString();
-    if (n.isEmpty()) return;
-    deleteSite(n);
-    reloadSites();
+  auto newFolder = [&](const QString & typed) {
+    const QString path = cleanSiteName(typed);
+    if (path.isEmpty() || !folderNameFree(path)) return;
+    if (workspaceNames().contains(path.section('/', 0, 0))) { refused("Site folder", QString("'%1' is workspace, not site folder.").arg(path.section('/', 0, 0))); return; }
+    emptyFolders << path;
+    reloadSites(openFolders());
+    selectNode(NodeFolder, path);
+  };
+  auto moveSite = [&](const QString & from, const QString & to) {
+    if (from == to) return;
+    const bool exists = savedSiteNames().contains(to);
+    if (exists && appMessage(&dlg, "Sites", QString("Site with name '%1' already exists. Overwrite?").arg(to),
+                             QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
+    const QString left = siteFolder(from);
+    const QStringList open = openFolders();
+    if (!renameSite(from, to)) { refused("Sites", "The site was not renamed: its password could not be read or stored (master password / keychain)."); return; }
+    if (!left.isEmpty() && !siteFolders().contains(left)) emptyFolders << left;      // an emptied folder stays until the dialog closes
+    reloadSites(open); selectNode(NodeSite, to);
+  };
+  auto renameCurrent = [&](const QString & typed) {
+    QTreeWidgetItem * it = sites->currentItem();
+    const int kind = kindOf(it); const QString old = pathOf(it), base = typed.trimmed();
+    if (kind == NodeNewSite || base.isEmpty() || base == siteBaseName(old)) return;
+    if (base.contains('/')) { refused("Rename", "A name cannot contain '/'."); return; }
+    const QString to = u8(sitelogic::join(kind == NodeWorkspace ? std::string() : s8(siteFolder(old)), s8(base)));
+    if (kind == NodeSite) { moveSite(old, to); return; }
+    if (!folderNameFree(to)) return;
+    QStringList open = openFolders();
+    if (kind == NodeWorkspace) { const QList<WorkspaceTab> tabs = loadWorkspace(old); saveWorkspace(to, tabs); deleteWorkspace(old); }
+    else
+    {
+      QString error;
+      if (!moveSiteFolder(old, to, &error)) appMessage(&dlg, "Rename", error);
+      auto inNew = [&](QStringList & l) { for (QString & f : l) if (f == old) f = to; else if (sitelogic::isIn(s8(f), s8(old))) f = u8(sitelogic::moved(s8(f), s8(old), s8(to))); };
+      inNew(emptyFolders); inNew(open);
+    }
+    reloadSites(open); selectNode(kind, to);
+  };
+  auto deleteCurrent = [&] {
+    QTreeWidgetItem * it = sites->currentItem();
+    const int kind = kindOf(it); const QString path = pathOf(it);
+    if (kind == NodeNewSite) return;
+    const QStringList in = (kind == NodeFolder) ? sitesIn(path) : QStringList();
+    const QString question = (kind == NodeSite) ? QString("Are you sure you want to delete site '%1'?").arg(path)
+      : (kind == NodeFolder) ? QString("Are you sure you want to delete site folder '%1' with %2 site(s)?").arg(path).arg(in.size())
+      : QString("Are you sure you want to delete workspace '%1' with %2 session(s)?").arg(path).arg(loadWorkspace(path).size());
+    if (!(kind == NodeFolder && in.isEmpty())
+        && appMessage(&dlg, "Confirm", question, QMessageBox::Ok | QMessageBox::Cancel, uiScripted() ? QMessageBox::Ok : QMessageBox::Cancel) != QMessageBox::Ok) return;
+    if (kind == NodeSite) deleteSite(path);
+    else if (kind == NodeWorkspace) deleteWorkspace(path);
+    else
+    {
+      for (const QString & n : in) deleteSite(n);
+      QStringList keep; for (const QString & f : emptyFolders) if (f != path && !sitelogic::isIn(s8(f), s8(path))) keep << f;
+      emptyFolders = keep;
+    }
+    reloadSites(openFolders());
+    sites->setCurrentItem(newSite); setForm(engine::ConnectOptions()); stack->setCurrentIndex(0); syncForm();
+  };
+  auto cloneCurrent = [&] {
+    engine::ConnectOptions o;
+    if (!loadSite(currentSiteName(), o)) return;
     sites->setCurrentItem(newSite);
+    o.siteName.clear();
+    setForm(o);
+  };
+  auto importInto = [&] {
+    const QStringList added = showImportSites(&dlg);
+    if (added.isEmpty()) return;
+    reloadSites(openFolders()); selectNode(NodeSite, added.first());
+  };
+  sites->onDrop = [&](QTreeWidgetItem * target) {
+    const QString site = currentSiteName();
+    if (site.isEmpty() || kindOf(target) == NodeWorkspace) return;
+    const QString folder = kindOf(target) == NodeFolder ? pathOf(target) : kindOf(target) == NodeSite ? siteFolder(pathOf(target)) : QString();
+    moveSite(site, u8(sitelogic::join(s8(folder), s8(siteBaseName(site)))));
+  };
+  // Typing in the tree finds a site by any part of its name (WinSCP's incremental search); Down / Up go
+  // to the next / previous match, Esc ends the search.
+  // Manage > Options: the beginning of the name, any part of it, or also host, user and note.
+  QString search;
+  int searchIn = qBound(0, QSettings().value("login/siteSearch", 1).toInt(), 2);
+  auto matches = [&](QTreeWidgetItem * it) {
+    if (searchIn == 0) return it->text(0).startsWith(search, Qt::CaseInsensitive);
+    if (it->text(0).contains(search, Qt::CaseInsensitive)) return true;
+    if (searchIn == 1 || kindOf(it) != NodeSite) return false;
+    return siteSearchText(pathOf(it)).contains(search, Qt::CaseInsensitive);
+  };
+  auto searchSite = [&](int step) {
+    QList<QTreeWidgetItem *> hits; int at = -1;
+    eachItem([&](QTreeWidgetItem * it) { if (matches(it)) { if (it == sites->currentItem()) at = hits.size(); hits << it; } });
+    if (!hits.isEmpty()) { QTreeWidgetItem * h = hits[at < 0 ? 0 : (at + step + hits.size()) % hits.size()]; selectNode(kindOf(h), pathOf(h)); }
+    searchLabel->setText(hits.isEmpty() ? QString("Not found: %1").arg(search) : QString("Search: %1").arg(search));
+    searchLabel->setVisible(!search.isEmpty());
+  };
+  sites->onKey = [&](QKeyEvent * ev) -> bool {
+    const QString t = ev->text();
+    if (editing) return false;
+    if (ev->key() == Qt::Key_Escape && !search.isEmpty()) { search.clear(); searchLabel->hide(); return true; }
+    if (ev->key() == Qt::Key_Backspace && !search.isEmpty()) { search.chop(1); if (search.isEmpty()) searchLabel->hide(); else searchSite(0); return true; }
+    if ((ev->key() == Qt::Key_Down || ev->key() == Qt::Key_Up) && !search.isEmpty()) { searchSite(ev->key() == Qt::Key_Down ? 1 : -1); return true; }
+    if (ev->key() == Qt::Key_Delete && search.isEmpty()) { deleteCurrent(); return true; }
+    if (t.isEmpty() || !t[0].isPrint() || (ev->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) || (search.isEmpty() && t == " ")) return false;
+    search += t; searchSite(0);
+    return true;
+  };
+
+  auto saveAs = [&] {
+    engine::ConnectOptions o = getForm();
+    const QString from = currentSiteName();
+    QString name = !from.isEmpty() ? from
+      : u8(sitelogic::join(s8(currentFolder()), s8(QString(u8(o.user) + "@" + u8(o.host)).replace('/', '_'))));
+    if (!askSiteName(&dlg, from, name, nullptr)) return;
+    if (!saveSite(name, o, from)) { refused("Save session", "The site was not saved: its password could not be stored (master password / keychain)."); return; }
+    editing = false;
+    reloadSites(openFolders());
+    sites->setCurrentItem(nullptr); selectNode(NodeSite, name);
+  };
+  auto saveEdited = [&] {      // the site being edited, under its name; a new one asks for it
+    if (!editing) { saveAs(); return; }
+    const QString name = currentSiteName();
+    if (!saveSite(name, getForm(), name)) { refused("Save session", "The site was not saved: its password could not be stored (master password / keychain)."); return; }
+    editing = false;
+    reloadSites(openFolders());
+    sites->setCurrentItem(nullptr); selectNode(NodeSite, name);
+  };
+  auto * saveMenu = new QMenu(saveMore); saveMore->setMenu(saveMenu);
+  QObject::connect(saveMenu, &QMenu::aboutToShow, &dlg, [&] {
+    saveMenu->clear(); saveMenu->addAction("&Save", [&] { saveEdited(); }); saveMenu->addAction("Save &As\xE2\x80\xA6", [&] { saveAs(); }); });
+  QObject::connect(saveBtn, &QPushButton::clicked, &dlg, [&] { saveEdited(); });
+  QObject::connect(editBtn, &QPushButton::clicked, &dlg, [&] { startEditing(); });
+  QObject::connect(cancelBtn, &QPushButton::clicked, &dlg, [&] { cancelEditing(); });
+
+  // WinSCP's menus: one for each kind of node
+  auto fillManage = [&](QMenu * m) {
+    m->clear();
+    const int kind = kindOf(sites->currentItem());
+    const QString path = pathOf(sites->currentItem());
+    m->addAction(loginBtn->icon(), kind == NodeFolder || kind == NodeWorkspace ? "&Open" : "&Login", [&] { loginBtn->click(); })->setEnabled(loginBtn->isEnabled());
+    m->addSeparator();
+    if (kind == NodeNewSite)
+    {
+      m->addAction("Save &As\xE2\x80\xA6", [&] { saveAs(); });
+      m->addAction("&Reset", [&] { setForm(engine::ConnectOptions()); syncForm(); });
+    }
+    else
+    {
+      if (kind == NodeSite) m->addAction(appIcon("edit"), "&Edit", [&] { startEditing(); });
+      m->addAction(appIcon("delete"), "&Delete", [&] { deleteCurrent(); });
+      m->addAction(appIcon("rename"), "&Rename", [&, path] {
+        bool okIn = false;
+        const QString name = QInputDialog::getText(&dlg, "Rename", "New name:", QLineEdit::Normal, siteBaseName(path), &okIn);
+        if (okIn) renameCurrent(name);
+      });
+      if (kind == NodeSite) m->addAction("&Clone to New Site", [&] { cloneCurrent(); });
+    }
+    if (kind != NodeWorkspace)
+    {
+      m->addSeparator();
+      m->addAction(appIcon("folder"), "Ne&w Folder\xE2\x80\xA6", [&] {
+        bool okIn = false;
+        const QString name = QInputDialog::getText(&dlg, "Create Site Folder", "New folder name:", QLineEdit::Normal,
+                                                   u8(sitelogic::join(s8(currentFolder()), "New folder")), &okIn);
+        if (okIn) newFolder(name);
+      });
+    }
+    m->addSection("Search");
+    m->addAction(appIcon("find"), "&Find Site", [&] { sites->setFocus(); searchLabel->setText("Search: "); searchLabel->show(); });
+    auto * op = m->addMenu("&Options");
+    static const char * const kinds[] = { "&Beginning of Site Name Only", "&Any Part of Site Name", "All &Major Site Fields" };
+    for (int i = 0; i < 3; ++i)
+    {
+      auto * a = op->addAction(kinds[i], [&, i] { searchIn = i; QSettings().setValue("login/siteSearch", i); });
+      a->setCheckable(true); a->setChecked(i == searchIn);
+    }
+  };
+  auto fillTools = [&](QMenu * m) {
+    m->clear();
+    m->addAction("&Import Sites\xE2\x80\xA6", [&] { importInto(); });
+    m->addSeparator();
+    if (gLoginTools.checkForUpdates) { m->addAction("Check for &Updates", [&] { gLoginTools.checkForUpdates(&dlg); }); m->addSeparator(); }
+    if (gLoginTools.preferences) m->addAction(appIcon("settings"), "&Preferences\xE2\x80\xA6", [] { gLoginTools.preferences(); });
+    if (gLoginTools.about) m->addAction("A&bout\xE2\x80\xA6", [] { gLoginTools.about(); });
+  };
+  QObject::connect(toolsMenu, &QMenu::aboutToShow, &dlg, [&] { fillTools(toolsMenu); });
+  manageBtn->setMenu(manageMenu);
+  QObject::connect(manageMenu, &QMenu::aboutToShow, &dlg, [&] { fillManage(manageMenu); });
+  sites->setContextMenuPolicy(Qt::CustomContextMenu);
+  QObject::connect(sites, &QWidget::customContextMenuRequested, &dlg, [&](const QPoint & at) {
+    if (QTreeWidgetItem * it = sites->itemAt(at)) sites->setCurrentItem(it);
+    QMenu m; fillManage(&m); m.exec(sites->viewport()->mapToGlobal(at));
   });
+  treeRow->addWidget(toolsBtn, 1); treeRow->addWidget(manageBtn, 1);
+  leftCol->addLayout(treeRow);
   btnRow->addStretch(1);
-  auto * loginBtn = new QPushButton("Login"); loginBtn->setDefault(true);
-  auto * closeBtn = new QPushButton("Close");
-  btnRow->addWidget(loginBtn);
-  btnRow->addWidget(closeBtn);
-  outer->addLayout(btnRow);
+  btnRow->addWidget(loginBtn); btnRow->addWidget(closeBtn); btnRow->addWidget(helpBtn);
+  rightCol->addLayout(btnRow);
+  for (QPushButton * b : { toolsBtn, manageBtn, editBtn, cancelBtn, closeBtn, helpBtn }) b->setAutoDefault(false);
 
   QObject::connect(loginBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
   QObject::connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+  QObject::connect(helpBtn, &QPushButton::clicked, &dlg, [] { QDesktopServices::openUrl(QUrl("https://winscp.net/eng/docs/ui_login")); });
+  auto * findKey = new QAction(&dlg); findKey->setShortcut(QKeySequence::Find); dlg.addAction(findKey);
+  QObject::connect(findKey, &QAction::triggered, &dlg, [&] { if (!editing) { sites->setFocus(); searchLabel->setText("Search: "); searchLabel->show(); } });
+  // Another node while a site is being edited: save it? (WinSCP). The tree changes only after the answer.
+  sites->mayChange = [&]() -> bool {
+    if (!editing) return true;
+    const auto answer = appMessage(&dlg, "Login", "You are editing a site. Do you want to save your changes?",
+                                   QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, QMessageBox::Yes);
+    if (answer == QMessageBox::Yes) saveEdited(); else if (answer == QMessageBox::No) cancelEditing();
+    return !editing;
+  };
+  syncForm();
 
+  // where the dialog was left the last time (WinSCP), unless it was opened for something else
+  if (preset == nullptr)
+  {
+    const QString last = QSettings().value("login/last").toString();
+    if (!last.isEmpty()) selectNode(last.section(':', 0, 0).toInt(), last.section(':', 1));
+  }
   // Dev/test affordances (scripted runs only): select a saved site, or save the form as one.
-  if (!qEnvironmentVariableIsEmpty("WINSCP_LOGIN_SELECT_SITE"))
-    for (int i = 1; i < sites->topLevelItemCount(); ++i)
-      if (sites->topLevelItem(i)->data(0, Qt::UserRole).toString() == qEnvironmentVariable("WINSCP_LOGIN_SELECT_SITE"))
-        sites->setCurrentItem(sites->topLevelItem(i));
+  if (!qEnvironmentVariableIsEmpty("WINSCP_LOGIN_SELECT_SITE")) selectNode(NodeSite, qEnvironmentVariable("WINSCP_LOGIN_SELECT_SITE"));
+  // WINSCP_LOGIN_ACTIONS="select|<site>;folder|<path>;rename|<name>;..." : the tree's actions, then what it shows
+  for (const QString & step : qEnvironmentVariable("WINSCP_LOGIN_ACTIONS").split(';', Qt::SkipEmptyParts))
+  {
+    const QString what = step.section('|', 0, 0), a = step.section('|', 1, 1);
+    if (what == "select") selectNode(NodeSite, a); else if (what == "folder") selectNode(NodeFolder, a);
+    else if (what == "workspace") selectNode(NodeWorkspace, a);
+    else if (what == "newfolder") newFolder(a); else if (what == "rename") renameCurrent(a);
+    else if (what == "delete") deleteCurrent(); else if (what == "clone") cloneCurrent();
+    else if (what == "import") importInto(); else if (what == "save") saveBtn->click();
+    else if (what == "edit") startEditing(); else if (what == "cancel") cancelEditing(); else if (what == "leave") sites->mayChange();
+    else if (what == "advanced") advBtn->click(); else if (what == "host") host->setText(a); else if (what == "searchin") searchIn = a.toInt();
+    else if (what == "menu") { QMenu m; fillManage(&m); QStringList o; for (QAction * x : m.actions()) if (!x->isSeparator()) o << QString(x->text()).remove('&'); fprintf(stdout, "[manage] %s\n", o.join(",").toUtf8().constData()); fflush(stdout); }
+    else if (what == "form") { fprintf(stdout, "[form] readonly=%d save=%d edit=%d cancel=%d advanced=%d login=%d/%s note=<%s>\n", host->isReadOnly(), !saveBtn->isHidden(), !editBtn->isHidden(), !cancelBtn->isHidden(), advBtn->isEnabled(), loginBtn->isEnabled(), loginBtn->text().toUtf8().constData(), noteBox->isHidden() ? "" : noteText->toPlainText().toUtf8().constData()); fflush(stdout); }
+    else if (what == "dropon") sites->onDrop(a.isEmpty() ? nullptr : findNode(NodeFolder, a));
+    else if (what == "type") for (const QChar & c : a) { QKeyEvent k(QEvent::KeyPress, 0, Qt::NoModifier, QString(c)); QApplication::sendEvent(sites, &k); }
+    else if (what == "key") { QKeyEvent k(QEvent::KeyPress, a == "down" ? Qt::Key_Down : Qt::Key_Escape, Qt::NoModifier); QApplication::sendEvent(sites, &k); }
+    else if (what == "tree")
+    {
+      QStringList out;
+      eachItem([&](QTreeWidgetItem * it) { out << QString(kindOf(it) == NodeFolder ? "[%1]" : kindOf(it) == NodeWorkspace ? "{%1}" : "%1").arg(pathOf(it)); });
+      const QTreeWidgetItem * c = sites->currentItem();
+      fprintf(stdout, "[tree] %s current=<%s> host=<%s> contents=<%s> search=<%s>\n", out.join(" , ").toUtf8().constData(), pathOf(c).toUtf8().constData(),
+              host->text().toUtf8().constData(), stack->currentIndex() == 1 ? contentsText->toPlainText().replace('\n', '+').toUtf8().constData() : "", searchLabel->text().toUtf8().constData());
+      fflush(stdout);
+    }
+  }
   if (!qEnvironmentVariableIsEmpty("WINSCP_LOGIN_OPEN_ADVANCED"))
-    QTimer::singleShot(50, &dlg, [&] { advBtn->click(); });
+    QTimer::singleShot(50, &dlg, [&] { startEditing(); advBtn->click(); });
 
   const int rc = execDialog(dlg, "login");
   if (!qEnvironmentVariableIsEmpty("WINSCP_LOGIN_SAVE_AS"))
   { saveSite(qEnvironmentVariable("WINSCP_LOGIN_SAVE_AS"), getForm()); }
+  {
+    QSettings st;
+    st.setValue("login/openFolders", openFolders());
+    const QTreeWidgetItem * c = sites->currentItem();
+    st.setValue("login/last", kindOf(c) == NodeNewSite ? QString() : QString("%1:%2").arg(kindOf(c)).arg(pathOf(c)));
+  }
   if (rc != QDialog::Accepted) return p;
 
   p.ok = true;
+  if (kindOf(sites->currentItem()) == NodeFolder) { p.folder = pathOf(sites->currentItem()); return p; }
+  if (kindOf(sites->currentItem()) == NodeWorkspace) { p.workspace = pathOf(sites->currentItem()); return p; }
   p.o = getForm();
   return p;
 }

@@ -638,7 +638,12 @@ UnicodeString __fastcall ParamStr(int Index)
   return UnicodeString();
 }
 
-int __fastcall TEncoding::GetBufferEncoding(const System::DynamicArray<System::Byte> &, TEncoding *& E, TEncoding * Default) { E = Default ? Default : TEncoding::UTF8; return 0; }
+int __fastcall TEncoding::GetBufferEncoding(const System::DynamicArray<System::Byte> & Buffer, TEncoding *& E, TEncoding * Default)
+{
+  E = Default ? Default : TEncoding::UTF8;
+  System::DynamicArray<System::Byte> & B = const_cast<System::DynamicArray<System::Byte> &>(Buffer);
+  return (B.Length >= 3 && B[0] == 0xEF && B[1] == 0xBB && B[2] == 0xBF) ? 3 : 0;    // the UTF-8 mark is not text
+}
 UnicodeString __fastcall TEncoding::GetString(const System::DynamicArray<System::Byte> & B, int Offset, int Count)
 { RawByteString r; for (int i = 0; i < Count; ++i) r.raw().push_back((char)const_cast<System::DynamicArray<System::Byte>&>(B)[Offset + i]); return UTF8ToString(r); }
 

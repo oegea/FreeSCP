@@ -38,7 +38,7 @@ int __fastcall FileWrite(int Handle, const void * Buffer, int Count)
 {
   return static_cast<int>(::write(Handle, Buffer, static_cast<size_t>(Count)));
 }
-int __fastcall FileRead(int Handle, System::DynamicArray<System::Byte> Buffer, int Offset, int Count)
+int __fastcall FileRead(int Handle, System::DynamicArray<System::Byte> & Buffer, int Offset, int Count)
 {
   return FileRead(Handle, &Buffer[Offset], Count);
 }

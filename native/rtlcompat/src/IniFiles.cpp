@@ -41,6 +41,11 @@ Impl & __fastcall TCustomIniFile::D()
 
 // UTF-8 file -> sections. Lines: "[Section]" opens a section; "ident=value" adds an entry;
 // blanks and ';'/'#' comments are skipped.
+// The path delimiter is '/' here (IncludeTrailingBackslash), in a file written by WinSCP on Windows it is
+// '\\': "[Sessions\\name]". (A backslash in a name itself is stored as %5C.)
+static UnicodeString SectionName(const UnicodeString & S)
+{ UnicodeString R; for (int i = 1; i <= S.Length(); ++i) R += (S[i] == L'\\') ? L'/' : S[i]; return R; }
+
 void __fastcall TCustomIniFile::EnsureLoaded()
 {
   if (FLoaded) return;
@@ -71,7 +76,7 @@ void __fastcall TCustomIniFile::EnsureLoaded()
     if (c0 == L'[')
     {
       int rb = line.Pos(L"]");
-      UnicodeString name = (rb > 2) ? line.SubString(2, rb - 2) : UnicodeString();
+      UnicodeString name = SectionName((rb > 2) ? line.SubString(2, rb - 2) : UnicodeString());
       cur = &d.Ensure(name);
     }
     else
@@ -202,7 +207,7 @@ void __fastcall TMemIniFile::SetStrings(TStrings * Strings)
     if (line[1] == L'[')
     {
       int rb = line.Pos(L"]");
-      cur = &D().Ensure((rb > 2) ? line.SubString(2, rb - 2) : UnicodeString());
+      cur = &D().Ensure(SectionName((rb > 2) ? line.SubString(2, rb - 2) : UnicodeString()));
     }
     else
     {

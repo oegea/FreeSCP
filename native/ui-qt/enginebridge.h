@@ -57,7 +57,8 @@ std::vector<DirEntry> listLocalDir(const std::string & utf8Path);
 std::string homeDir();
 std::string parentDir(const std::string & utf8Path);
 std::string joinPath(const std::string & dir, const std::string & name);
-std::string formatSize(std::int64_t bytes);
+std::string formatSize(std::int64_t bytes);        // "28.0 KB"
+std::string formatPanelSize(std::int64_t bytes);   // "29 KB": the Size column of a panel
 
 // Copy a local file (real file operation via the platform layer). Returns true on success.
 bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8);
@@ -116,7 +117,20 @@ struct ConnectOptions
   int timeout = 15;
   int pingType = 0, pingInterval = 30;
   int ftpPingType = 1, ftpPingInterval = 30;
+  // Used by the GUI only: the saved site this comes from ("Folder/Name", empty = none), its color
+  // (0xRRGGBB, 0 = none) and note.
+  std::string siteName, note;
+  int color = 0;
 };
+
+// Sites of other programs (WinSCP's Import Sites, with its own readers). `file`: empty = where that
+// program keeps them. Passwords come along where the program stores them readably; `warning` says what
+// of a site could not be taken over. Workspaces are left out.
+enum class SiteSource { Putty, FileZilla, OpenSsh, WinScpIni };
+struct ImportedSite { std::string name; ConnectOptions o; std::string warning; };
+std::vector<ImportedSite> importSites(SiteSource source, const std::string & file, std::string * error);
+// The host keys a WinSCP.ini holds for these sites of it (as WinSCP does when it imports them).
+void importHostKeys(const std::string & iniFile, const std::vector<std::string> & names);
 
 // An authentication prompt the server (or the tunnel's server) asks during connect:
 // password, key passphrase, keyboard-interactive / 2FA challenges, proxy credentials.
@@ -324,7 +338,7 @@ bool remoteMoveTo(const std::string & nameUtf8, const std::string & targetDirUtf
 
 // What the active session's protocol/server can do (WinSCP disables what is not available).
 enum class Capability { ChangeMode, ChangeOwner, ChangeGroup, SymbolicLink, HardLink, RemoteCopy, RemoteMove,
-                        SpaceAvailable, Rename, AnyCommand };
+                        SpaceAvailable, Rename, AnyCommand, TimestampChanging, Checksum };
 bool remoteCapable(Capability capability);
 
 //--- custom commands (WinSCP's patterns: "!" the file, "!&" the selected files, "!/" the remote path, ...) ---
@@ -388,6 +402,7 @@ struct FoundFile
   std::int64_t size = 0;
   bool isDir = false;
   std::string modified;    // formatted timestamp
+  std::int64_t mtimeSecs = 0; bool mtimeHasSeconds = true;   // as in DirEntry
 };
 // Recursive search below `dir` for entries matching `mask` (WinSCP file mask: "*.txt", "*.log; *.tmp",
 // "*.jpg | thumb*", "*>1M", ...). `onFound` is called for every match, `onDirectory` when a directory
@@ -442,6 +457,14 @@ int sessionIdAt(int i);             // the id of tab i
 std::string sessionLabel(int i);    // "user@host" for tab i
 void switchSession(int i);          // make session i active (subsequent remote calls target it)
 void closeSession(int i);           // close + remove session i
+// A tab that is not connected yet (a workspace, a folder of sites): a session that has its options but
+// no connection. reconnect() opens it when its tab is shown. Returns its index; the active one stays.
+int addDormantSession(const ConnectOptions & o);
+bool sessionDormant(int i = -1);    // -1 = the active one. (Not "lost": sessionLost() is false.)
+void disconnectSession();           // closes the active session's connection, the tab stays (dormant)
+void moveSession(int from, int to); // the tab was dragged to another place
+void setSiteName(const std::string & name);  // the active session has been saved as this site
+ConnectOptions sessionOptions(int i = -1);   // what tab i was opened with, a password typed at its prompt included
 
 //--- the transfer queue (WinSCP's TTerminalQueue, source/core/Queue.cpp) ---
 // Each session has a queue. Its transfers run in the background over connections of their own (up to
@@ -506,14 +529,37 @@ struct SyncItem
   std::string name;     // relative file/dir name
   std::int64_t size = 0;
   bool isDir = false;
+  // The checklist's view of it (synchronizeCompare)
+  enum Kind { None, UploadNew, DownloadNew, UploadUpdate, DownloadUpdate, DeleteRemote, DeleteLocal };   // TSynchronizeChecklist::TAction
+  struct Side { std::string dir; std::int64_t size = 0; std::int64_t mtimeSecs = 0; bool secondsKnown = true; };
+  int index = -1;              // for synchronizeSet
+  Kind kind = None;
+  bool checked = false;
+  Side local, remote;
 };
+// WinSCP's Synchronize dialog.
+struct SyncOptions
+{
+  int direction = 0;           // target: 0 = remote, 1 = local, 2 = both
+  int mode = 0;                // 0 = synchronize files, 1 = mirror files, 2 = synchronize timestamps
+  bool del = false, existingOnly = false, subdirs = true;
+  bool byTime = true, bySize = false, byChecksum = false, caseSensitive = false;
+};
+// Compares the directories and keeps the checklist; every item WinSCP's checklist shows, also those that are not
+// checked. `progress` is called with the directory being read; it returns false to stop (the result is then empty
+// and `error` too).
+std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std::string & remoteDir, const SyncOptions & o,
+                                         const std::function<bool(const std::string & dir)> & progress, std::string * error);
+// Checks an item (or not), and optionally turns its direction round. Returns the item as it is then.
+SyncItem synchronizeSet(int index, bool checked, bool reverse = false);
+struct SyncStatistics { std::int64_t uploaded = 0, uploadedBytes = 0, downloaded = 0, downloadedBytes = 0, deletedLocal = 0, deletedRemote = 0; };
 // Compare localDir vs remoteDir. mode: 0 = mirror local->remote, 1 = mirror remote->local, 2 = both.
 // `del` includes deletions of extra files on the target. Returns the change list and keeps an internal
 // checklist for synchronizeApply(). On failure returns empty + sets error.
 // `subdirs` = false compares the two directories' own files only.
 std::vector<SyncItem> synchronizeCollect(const std::string & localDir, const std::string & remoteDir,
                                          int mode, bool del, std::string * error = nullptr, bool subdirs = true);
-bool synchronizeApply(std::string * error = nullptr);    // execute the collected checklist
+bool synchronizeApply(std::string * error = nullptr, SyncStatistics * statistics = nullptr);    // execute what is checked
 void synchronizeRelease();                                // free the checklist
 
 } // namespace engine

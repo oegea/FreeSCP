@@ -1,0 +1,329 @@
+//---------------------------------------------------------------------------
+// sites.cpp — see sites.h.
+//---------------------------------------------------------------------------
+#include "sites.h"
+#include "secrets.h"
+#include "sitelogic.h"
+#include "uicommon.h"
+
+#include <QApplication>
+#include <QSettings>
+
+namespace {
+
+// Protocol <-> what saved sites store as "protocol" (also the index in the Login dialog's list).
+const engine::Protocol kProtocols[] = { engine::Protocol::Sftp, engine::Protocol::Scp, engine::Protocol::Ftp,
+                                        engine::Protocol::WebDav, engine::Protocol::S3 };
+int protocolIndex(engine::Protocol p)
+{
+  for (int i = 0; i < 5; ++i) if (kProtocols[i] == p) return i;
+  return 0;
+}
+
+QString siteKey(const QString & name) { return u8(sitelogic::key(s8(name))); }
+// "Site 2" before "Site 10", upper and lower case alike (WinSCP: CompareLogicalText). Not QCollator's numeric
+// mode: it does nothing in the C / POSIX locale, which programs started from a service or over ssh have.
+int compareNames(const QString & a, const QString & b)
+{
+  int i = 0, k = 0;
+  while (i < a.size() && k < b.size())
+  {
+    const bool digits = a[i].isDigit();
+    if (digits != b[k].isDigit()) return QString::localeAwareCompare(a.mid(i).toCaseFolded(), b.mid(k).toCaseFolded());
+    auto part = [digits](const QString & s, int & at) { const int from = at; while (at < s.size() && s[at].isDigit() == digits) ++at; return s.mid(from, at - from); };
+    QString x = part(a, i), y = part(b, k);
+    if (digits)
+    {
+      while (x.size() > 1 && x[0] == '0') x.remove(0, 1);
+      while (y.size() > 1 && y[0] == '0') y.remove(0, 1);
+      if (x.size() != y.size()) return x.size() < y.size() ? -1 : 1;
+    }
+    const int r = digits ? x.compare(y) : QString::localeAwareCompare(x.toCaseFolded(), y.toCaseFolded());
+    if (r != 0) return r;
+  }
+  return (i < a.size() ? 1 : 0) - (k < b.size() ? 1 : 0);
+}
+void sortNames(QStringList & names)
+{
+  std::sort(names.begin(), names.end(), [](const QString & a, const QString & b) { const int r = compareNames(a, b); return r != 0 ? r < 0 : a < b; });
+}
+
+} // namespace
+
+//--- saved sites -------------------------------------------------------------
+QStringList savedSiteNames()
+{
+  QSettings s;
+  s.beginGroup("sites");
+  QStringList names;
+  for (const QString & k : s.childGroups()) names << u8(sitelogic::nameOf(s8(k)));
+  s.endGroup();
+  sortNames(names);
+  return names;
+}
+
+namespace {
+// Everything of a site but its passwords, in the group `s` is in.
+void readFields(QSettings & s, engine::ConnectOptions & o)
+{
+  o.protocol = kProtocols[qBound(0, s.value("protocol", 0).toInt(), 4)];
+  o.host = s8(s.value("host").toString());
+  o.port = s.value("port", 22).toInt();
+  o.user = s8(s.value("user").toString());
+  o.keyFile = s8(s.value("keyFile").toString());
+  o.useAgent = s.value("useAgent", true).toBool();
+  // Sites saved before 0.3 have no "tls" key (the Encryption choice was not stored): an HTTP-based
+  // site on port 443 was necessarily meant as HTTPS.
+  o.tls = s.contains("tls") ? s.value("tls").toBool()
+                            : ((o.protocol == engine::Protocol::WebDav || o.protocol == engine::Protocol::S3) && o.port == 443);
+  o.ftpExplicitTls = s.value("ftpExplicitTls", true).toBool();
+  o.ftpPassive = s.value("ftpPassive", true).toBool();
+  o.serverCrLf = s.value("serverCrLf", false).toBool();
+  o.utf8Names = qBound(0, s.value("utf8Names", 0).toInt(), 2);
+  o.proxyMethod = qBound(0, s.value("proxyMethod", 0).toInt(), 3);
+  o.proxyHost = s8(s.value("proxyHost").toString());
+  o.proxyPort = s.value("proxyPort", 0).toInt();
+  o.proxyUser = s8(s.value("proxyUser").toString());
+  o.tunnel = s.value("tunnel", false).toBool();
+  o.tunnelHost = s8(s.value("tunnelHost").toString());
+  o.tunnelPort = s.value("tunnelPort", 22).toInt();
+  o.tunnelUser = s8(s.value("tunnelUser").toString());
+  o.tunnelKeyFile = s8(s.value("tunnelKeyFile").toString());
+  o.remoteDir = s8(s.value("remoteDir").toString());
+  o.localDir = s8(s.value("localDir").toString());
+  o.timeout = qBound(5, s.value("timeout", 15).toInt(), 6000);
+  o.pingType = qBound(0, s.value("pingType", 0).toInt(), 2);
+  o.pingInterval = qBound(1, s.value("pingInterval", 30).toInt(), 3600);
+  o.ftpPingType = qBound(0, s.value("ftpPingType", 1).toInt(), 2);
+  o.ftpPingInterval = qBound(1, s.value("ftpPingInterval", 30).toInt(), 3600);
+  o.color = s.value("color", 0).toInt() & 0xFFFFFF;
+  o.note = s8(s.value("note").toString());
+}
+} // namespace
+
+bool loadSite(const QString & name, engine::ConnectOptions & o)
+{
+  const QString key = siteKey(name);
+  QSettings s;
+  if (!s.childGroups().contains("sites")) return false;
+  s.beginGroup("sites/" + key);
+  if (s.childKeys().isEmpty()) { s.endGroup(); return false; }
+  o = engine::ConnectOptions();
+  o.siteName = s8(name);
+  readFields(s, o);
+  // encrypted values need the master password: asked for once per run; without it the password is
+  // simply not filled in (the connection then asks for it, as for a site saved without one)
+  QWidget * top = QApplication::activeWindow();
+  o.password = s8(secrets::fromStored(key, "pass", s.value("pass").toString(), top, nullptr));
+  o.proxyPassword = s8(secrets::fromStored(key, "proxyPass", s.value("proxyPass").toString(), top, nullptr));
+  o.tunnelPassword = s8(secrets::fromStored(key, "tunnelPass", s.value("tunnelPass").toString(), top, nullptr));
+  s.endGroup();
+  return true;
+}
+
+namespace {
+void writeFields(QSettings & s, const engine::ConnectOptions & o)
+{
+  s.setValue("protocol", protocolIndex(o.protocol));
+  s.setValue("host", u8(o.host));
+  s.setValue("port", o.port);
+  s.setValue("user", u8(o.user));
+  s.setValue("keyFile", u8(o.keyFile));
+  s.setValue("useAgent", o.useAgent);
+  s.setValue("tls", o.tls);
+  s.setValue("ftpExplicitTls", o.ftpExplicitTls);
+  s.setValue("ftpPassive", o.ftpPassive);
+  s.setValue("serverCrLf", o.serverCrLf);
+  s.setValue("utf8Names", o.utf8Names);
+  s.setValue("proxyMethod", o.proxyMethod);
+  s.setValue("proxyHost", u8(o.proxyHost));
+  s.setValue("proxyPort", o.proxyPort);
+  s.setValue("proxyUser", u8(o.proxyUser));
+  s.setValue("tunnel", o.tunnel);
+  s.setValue("tunnelHost", u8(o.tunnelHost));
+  s.setValue("tunnelPort", o.tunnelPort);
+  s.setValue("tunnelUser", u8(o.tunnelUser));
+  s.setValue("tunnelKeyFile", u8(o.tunnelKeyFile));
+  if (!o.remoteDir.empty()) s.setValue("remoteDir", u8(o.remoteDir));
+  if (!o.localDir.empty()) s.setValue("localDir", u8(o.localDir));
+  // only what differs from WinSCP's defaults
+  const engine::ConnectOptions defaults;
+  if (o.timeout != defaults.timeout) s.setValue("timeout", o.timeout);
+  if (o.pingType != defaults.pingType) s.setValue("pingType", o.pingType);
+  if (o.pingInterval != defaults.pingInterval) s.setValue("pingInterval", o.pingInterval);
+  if (o.ftpPingType != defaults.ftpPingType) s.setValue("ftpPingType", o.ftpPingType);
+  if (o.ftpPingInterval != defaults.ftpPingInterval) s.setValue("ftpPingInterval", o.ftpPingInterval);
+  if (o.color != 0) s.setValue("color", o.color);
+  if (!o.note.empty()) s.setValue("note", u8(o.note));
+}
+} // namespace
+
+bool saveSite(const QString & name, const engine::ConnectOptions & o, const QString & carryFrom)
+{
+  secrets::askAgain();      // saving is something the user asked for: the prompt may come back
+  // With a master password the passwords are stored encrypted, with the keychain in its items -
+  // never as plain text because the master password was not given or the keychain refused: then
+  // the site is not saved at all.
+  QWidget * top = QApplication::activeWindow();
+  QSettings s;
+  const QString to = siteKey(name), from = carryFrom.isEmpty() ? to : siteKey(carryFrom);
+  auto who = [](const std::string & user, const std::string & host) {
+    return host.empty() ? u8(user) : user.empty() ? u8(host) : u8(user) + "@" + u8(host);
+  };
+  auto store = [&](const char * key, const std::string & plain, const QString & whoText, QString & value) {
+    // Not unlocked (master password not given / keychain refused): the form was filled without the
+    // protected passwords. An empty one means "could not be read", and saving must not wipe it.
+    const QString stored = s.value("sites/" + from + "/" + key).toString();
+    if (!secrets::unlocked() && plain.empty() && secrets::isProtected(stored))
+    {
+      if (secrets::isInKeychain(stored) && (from != to)) return false;   // cannot move an item it cannot read
+      value = stored;
+      return true;
+    }
+    bool ok = true;
+    value = secrets::toStored(to, key, u8(plain), whoText, top, &ok);
+    return ok;
+  };
+  QString pass, proxyPass, tunnelPass;
+  if (!store("pass", o.password, who(o.user, o.host), pass)
+      || !store("proxyPass", o.proxyPassword, who(o.proxyUser, o.proxyHost), proxyPass)
+      || !store("tunnelPass", o.tunnelPassword, who(o.tunnelUser, o.tunnelHost), tunnelPass))
+    return false;
+  s.remove("sites/" + to);                   // no stale keys from an earlier version of the site
+  s.beginGroup("sites/" + to);
+  writeFields(s, o);
+  s.setValue("pass", pass);                  // as typed, encrypted, or "keychain:" (secrets.h)
+  s.setValue("proxyPass", proxyPass);
+  s.setValue("tunnelPass", tunnelPass);
+  s.endGroup();
+  s.sync();                                  // persist immediately (survives an abrupt close)
+  return true;
+}
+
+bool renameSite(const QString & from, const QString & to)
+{
+  engine::ConnectOptions o;
+  if (!loadSite(from, o)) return false;
+  if (!saveSite(to, o, from)) return false;
+  if (from != to) deleteSite(from);
+  // workspaces refer to it by its name
+  QSettings s;
+  for (const QString & w : workspaceNames())
+  {
+    s.beginGroup("workspaces/" + w);
+    for (const QString & i : s.childGroups()) if (s.value(i + "/link").toString() == siteKey(from)) s.setValue(i + "/link", siteKey(to));
+    s.endGroup();
+  }
+  return true;
+}
+
+void deleteSite(const QString & name)
+{
+  secrets::forgetSite(siteKey(name));                 // its keychain items
+  QSettings s;
+  s.remove("sites/" + siteKey(name));
+  s.sync();
+}
+
+int siteColor(const QString & name) { return QSettings().value("sites/" + siteKey(name) + "/color", 0).toInt() & 0xFFFFFF; }
+QString siteSearchText(const QString & name)
+{ QSettings s; s.beginGroup("sites/" + siteKey(name)); return s.value("host").toString() + "\n" + s.value("user").toString() + "\n" + s.value("note").toString(); }
+QString siteFolder(const QString & name) { return u8(sitelogic::folderOf(s8(name))); }
+QString siteBaseName(const QString & name) { return u8(sitelogic::baseName(s8(name))); }
+QString cleanSiteName(const QString & name) { return u8(sitelogic::clean(s8(name))); }
+
+QStringList siteFolders()
+{
+  QStringList r;
+  for (const QString & n : savedSiteNames())
+    for (QString f = siteFolder(n); !f.isEmpty(); f = siteFolder(f)) if (!r.contains(f)) r << f;
+  sortNames(r);
+  return r;
+}
+
+QStringList sitesIn(const QString & folder)
+{
+  QStringList r;
+  for (const QString & n : savedSiteNames()) if (sitelogic::isIn(s8(n), s8(folder))) r << n;
+  return r;
+}
+
+bool moveSiteFolder(const QString & from, const QString & to, QString * error)
+{
+  const QStringList all = savedSiteNames(), sites = sitesIn(from);
+  QList<QPair<QString, QString>> moves;
+  for (const QString & n : sites)
+  {
+    const QString t = u8(sitelogic::moved(s8(n), s8(from), s8(to)));
+    if (t == n) continue;
+    if (all.contains(t) && !sites.contains(t)) { if (error) *error = QString("A site named \"%1\" already exists.").arg(t); return false; }
+    moves.append({ n, t });
+  }
+  for (const auto & m : moves)
+    if (!renameSite(m.first, m.second))
+    {
+      if (error) *error = QString("The site \"%1\" was not moved: its password could not be read or stored (master password / keychain).").arg(m.first);
+      return false;
+    }
+  return true;
+}
+
+//--- workspaces ----------------------------------------------------------------
+// "workspaces/<name>/<0000>/...": link = the saved site's key, or the fields of a site of its own
+// (WinSCP: TStoredSessionList::SaveWorkspaceData).
+QStringList workspaceNames()
+{
+  QSettings s;
+  s.beginGroup("workspaces");
+  QStringList names = s.childGroups();
+  s.endGroup();
+  sortNames(names);
+  return names;
+}
+
+void saveWorkspace(const QString & name, const QList<WorkspaceTab> & tabs)
+{
+  QSettings s;
+  s.remove("workspaces/" + name);
+  const QStringList sites = savedSiteNames();
+  int index = 0;
+  for (const WorkspaceTab & t : tabs)
+  {
+    s.beginGroup(QString("workspaces/%1/%2").arg(name).arg(index++, 4, 16, QChar('0')));
+    const QString site = u8(t.o.siteName);
+    if (!site.isEmpty() && sites.contains(site)) s.setValue("link", siteKey(site));
+    else writeFields(s, t.o);                // without its passwords: they are asked for
+    s.setValue("title", t.title);
+    s.setValue("color", t.o.color);
+    s.setValue("remoteDir", u8(t.o.remoteDir));
+    s.setValue("localDir", u8(t.o.localDir));
+    s.endGroup();
+  }
+  s.sync();
+}
+
+QList<WorkspaceTab> loadWorkspace(const QString & name)
+{
+  QList<WorkspaceTab> r;
+  QSettings s;
+  s.beginGroup("workspaces/" + name);
+  QStringList items = s.childGroups();
+  items.sort();
+  for (const QString & i : items)
+  {
+    WorkspaceTab t;
+    s.beginGroup(i);
+    const QString link = s.value("link").toString();
+    const bool found = link.isEmpty() || loadSite(u8(sitelogic::nameOf(s8(link))), t.o);   // a site deleted since is left out
+    if (link.isEmpty()) readFields(s, t.o);
+    t.title = s.value("title").toString();
+    t.o.color = s.value("color", 0).toInt() & 0xFFFFFF;
+    t.o.remoteDir = s8(s.value("remoteDir").toString());
+    t.o.localDir = s8(s.value("localDir").toString());
+    s.endGroup();
+    if (found && !t.o.host.empty()) r << t;
+  }
+  return r;
+}
+
+void deleteWorkspace(const QString & name) { QSettings s; s.remove("workspaces/" + name); s.sync(); }

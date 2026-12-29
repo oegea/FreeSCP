@@ -208,7 +208,8 @@ public:
   virtual ~TStream() {}
   virtual int __fastcall Read(void * Buffer, int Count) = 0;
   virtual int __fastcall Write(const void * Buffer, int Count) = 0;
-  virtual int __fastcall Read(System::DynamicArray<System::Byte> Buffer, int Offset, int Count)
+  // by reference: a Delphi dynamic array is one, and what is read has to arrive in the caller's
+  virtual int __fastcall Read(System::DynamicArray<System::Byte> & Buffer, int Offset, int Count)
   { return Read(&Buffer[Offset], Count); }
   virtual int __fastcall Write(const System::DynamicArray<System::Byte> Buffer, int Offset, int Count)
   { return Write(&const_cast<System::DynamicArray<System::Byte> &>(Buffer)[Offset], Count); }

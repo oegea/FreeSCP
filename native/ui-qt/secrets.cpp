@@ -56,7 +56,7 @@ keychain::Item keychainItem(const QString & site, const QString & key, const QSt
   item.service = keychainService(key);
   item.account = site;
   const QString what = (key == "proxyPass") ? " - proxy" : (key == "tunnelPass") ? " - SSH tunnel" : "";
-  item.label = "FreeSCP: " + site + what + (who.isEmpty() ? QString() : " (" + who + ")");
+  item.label = "FreeSCP: " + QString(site).replace("%2F", "/") + what + (who.isEmpty() ? QString() : " (" + who + ")");
   item.description = "FreeSCP saved site password";
   return item;
 }
@@ -125,7 +125,7 @@ bool recodeAll(Form to, const QString & newMaster, bool haveOld, const QString &
         std::string plain;
         if (!haveOld || !engine::unprotectSecret(s8(stored.mid(4)), s8(oldMaster), plain))
         {
-          if (error) *error = QString("The password stored for the site \"%1\" cannot be decrypted with the current master password. Nothing was changed.").arg(site);
+          if (error) *error = QString("The password stored for the site \"%1\" cannot be decrypted with the current master password. Nothing was changed.").arg(QString(site).replace("%2F", "/"));
           return false;
         }
         c.plain = u8(plain);
@@ -136,7 +136,7 @@ bool recodeAll(Form to, const QString & newMaster, bool haveOld, const QString &
         const keychain::Result r = keychain::read(keychainItem(site, key, c.who), secret, &err);
         if (r == keychain::Result::Failed)
         {
-          if (error) *error = QString("The password of the site \"%1\" cannot be read from %2: %3. Nothing was changed.").arg(site, keychain::describe(), err);
+          if (error) *error = QString("The password of the site \"%1\" cannot be read from %2: %3. Nothing was changed.").arg(QString(site).replace("%2F", "/"), keychain::describe(), err);
           return false;
         }
         c.plain = QString::fromUtf8(secret);   // an item that is gone: no password (as it already was)
@@ -159,7 +159,7 @@ bool recodeAll(Form to, const QString & newMaster, bool haveOld, const QString &
       if (!keychain::write(item, c.plain.toUtf8(), &err))
       {
         for (const keychain::Item & w : written) keychain::remove(w, nullptr);
-        if (error) *error = QString("The password of the site \"%1\" cannot be stored in %2: %3. Nothing was changed.").arg(c.site, keychain::describe(), err);
+        if (error) *error = QString("The password of the site \"%1\" cannot be stored in %2: %3. Nothing was changed.").arg(QString(c.site).replace("%2F", "/"), keychain::describe(), err);
         return false;
       }
       written.append(item);

@@ -26,7 +26,7 @@ misreads memory.
   `<stddef.h>` (not `<wchar.h>`) in C, and `#define`-redirects. A macro redirect does NOT survive a
   later `<wchar.h>` include in C (its poison pragma clobbers the macro) — this is why we did NOT
   flip the putty libs to `-fshort-wchar` (their wide-string utils `#include <wchar.h>` and call
-  `wcslen`/`wcscpy`; they're off the SFTP path so 4-byte putty is fine — see STATUS.md).
+  `wcslen`/`wcscpy`; they're off the SFTP path so 4-byte putty is fine — see ../history/status-log-2026.md).
 - **Audit command**: `grep -rhoE '\b(wcs[a-z]+|swscanf|swprintf|vswscanf|wmem[a-z]+)\(' source/core/*.cpp`.
 
 ## 2. LP64 vs LLP64: `sizeof(unsigned long)`/`sizeof(long)` is 8 here, 4 on Windows
@@ -175,7 +175,7 @@ silently corrupts data far away. Confirmed cases (all caused a remote bug):
 - `WINSCP_OPS=1` — mkdir/rename/delete self-test.
 - Combine, e.g. `WINSCP_SCP=1 WINSCP_XFER=1 ./native/build/harness/winscp-harness 127.0.0.1 2222 winscp winscp123`.
 
-## GOTCHAS (also in RESUME/NEXT-STEPS)
+## GOTCHAS
 
 - After Write, strip any stray `</content>` line: `perl -ni -e 'print unless /^<\/content>\s*$/' <file>`.
 - LSP/clangd shows false errors on rtlcompat/engine headers (no flags) — trust `cmake --build`.
@@ -719,3 +719,8 @@ developer's Mac, under the developer's account. Never read an item's *password* 
 macOS asks the person at the Mac for the keychain's password - a dialog in the middle of a test run,
 about a keychain they do not know. Read the passwords through the app; `security` without `-w`
 (existence, attributes) asks nothing.
+
+**k. C functions that return their own memory are per thread on Windows, not on Unix.** `inet_ntoa`, `localtime`, `gmtime`
+(`gethostbyname` on Linux): two parallel FTP connections read each other's half-written address on macOS, once in some 250 runs.
+The engine's sources get per-thread versions (`winscp/PerThread.h`). When upstream starts to use another one, add it there
+(`nm -u` on the application lists what is imported). Do not rerun a check that fails once in a while: repeat it in a loop, with the session log.

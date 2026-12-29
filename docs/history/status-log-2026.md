@@ -1,3 +1,5 @@
+> **Archive.** The work log until 2026-12-29. Present state: [CHANGELOG](../../CHANGELOG.md) and [ROADMAP](../porting/ROADMAP.md).
+
 # Port status — single source of truth for progress
 
 Update this whenever a target starts/stops building. Verify by actually building.
@@ -1920,3 +1922,31 @@ Same pipeline as 0.7.2 (workflows started by hand on `main`, then the tag).
   browsing meanwhile, suspend / resume. The zip downloaded back from GitHub: identical to the signed one, 0.8.0,
   `spctl` accepted (Notarized Developer ID), ticket validated, `codesign --verify --deep --strict` OK.
 - Website (`gh-pages`): version strings.
+
+### Two tabs: commands went to the wrong server (found 2026-12-29, in every version with tabs up to 0.8.0)
+- With two tabs, a third login that failed left the engine on the **last** tab while the window showed another
+  one: the next command there (new folder, delete, ...) went to the last tab's server. `connect()` now puts the
+  session back that was active.
+- Open Terminal, Copy Path and Home Directory used the server connected last, not the tab shown.
+- Checks in the section `review`. Reproduced first with the released 0.8.0.
+
+### Site folders, workspaces, tabs, Import Sites (2026-12-29)
+- `sites.{h,cpp}`: sites are named "Folder/Site" and stored as "Folder%2FSite" (`sitelogic.h`, unit-tested; the key
+  also names the keychain items). Workspaces: "workspaces/<name>/<0000>", a link to a saved site or its fields
+  without passwords. `siteimport.cpp`: Save session as site, Import sites.
+- A tab may be *dormant* (`engine::addDormantSession`): options but no connection until it is shown. Folders and
+  workspaces open this way, as in WinSCP. Tabs carry the session's id; `engine::moveSession` keeps the order.
+- Import uses WinSCP's own readers. Two defects of rtlcompat came up: `TStream::Read(TBytes, ...)` read into a copy
+  (always empty), and INI sections written on Windows ("Sessions\\x") were not found (also a guarded patch, see
+  UPSTREAM-PATCHES). WinSCP's stored passwords are decoded at import (`FromWinScp`), not those behind a master password.
+- Compared with WinSCP's .dfm files and the screenshots of its documentation. Changed: Login (tree of sites on the
+  left, Tools / Manage below it, a saved site is read-only until Edit, note, folder contents, private key file in
+  Advanced > SSH > Authentication), Advanced and Preferences (tree of pages), toolbar (icons, few texts), tabs row
+  always there, Hot Keys Toolbar off by default (Options), Size in KB, "Date modified", hidden files dimmed, no
+  alternating rows by default, Rename button, Find on the remote panel only, queue columns / words / icon bar.
+- Known differences: Set Defaults, Paste Session URL, Generate Session URL/Code, desktop icons, known_hosts and KiTTY
+  as import sources, the pages of settings the port does not have.
+- Files can be dropped on a folder of a list (they went beside it): upload, download, from Finder, and within a panel
+  (a move, after asking). Files dropped on their own panel were "imported" over themselves: now nothing happens.
+- Qt 6.9.3 in the macOS bundle (was 6.8.3): another project reported a crash of 6.8.3 in Qt's accessibility code when a
+  window closes. Not reproduced here.

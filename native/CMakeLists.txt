@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(winscp_native LANGUAGES C CXX)
 
-# WinSCP native port (macOS first, Linux next). See ../CLAUDE.md and ../docs/porting/PLAN.md.
+# WinSCP native port (macOS first, Linux next). See ../AGENTS.md and ../docs/architecture.md.
 # This tree NEVER builds the upstream Windows projects; it builds the ported engine + Qt UI.
 
 set(CMAKE_CXX_STANDARD 17)

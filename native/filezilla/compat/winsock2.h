@@ -4,7 +4,7 @@
 // Maps the Winsock2 surface AsyncSocketEx uses onto POSIX sockets. Struct layouts come from the
 // system headers (so they interop with getaddrinfo); the only Windows-ism patched is in6_addr's
 // `s6_bytes` member (Windows) -> POSIX `s6_addr`. The WSAAsyncSelect message model is NOT here —
-// CAsyncSocketEx is ported to a select()/poll() loop in the .cpp (see FTP-SCOPE.md).
+// CAsyncSocketEx is ported to a select()/poll() loop in the .cpp (see docs/history/ftp-scope-2026-06.md).
 //---------------------------------------------------------------------------
 #ifndef WINSCP_FZ_WINSOCK2_H
 #define WINSCP_FZ_WINSOCK2_H

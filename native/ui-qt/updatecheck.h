@@ -3,8 +3,8 @@
 //
 // The ONLY network request FreeSCP makes on its own: one GET for the latest release of the project
 // (GitHub's public API), at most once a day, with no identifier, no version and no system
-// information in it. It can be turned off (Preferences > Environment). Nothing is downloaded or
-// installed: "Update" opens the releases page in the browser.
+// information in it. It can be turned off (Preferences > Updates). Nothing is downloaded or
+// installed unless the user presses "Install" (updateinstall.h).
 //---------------------------------------------------------------------------
 #ifndef WINSCP_UIQT_UPDATECHECK_H
 #define WINSCP_UIQT_UPDATECHECK_H

@@ -39,6 +39,12 @@ Directories** (remote / local directory the session opens in).
 ✅ Added 2026-12-28 (GitHub issue #3): **transferred files are deselected**, failed ones stay selected ·
 commands work on the **focused file** when nothing is selected · refresh keeps the selection.
 
+✅ Added 2026-12-29: **site folders** (new, rename, delete, drag a site into one, open all) · site **notes and colors** ·
+**workspaces** (save, open, automatic) · session tabs: rename, duplicate, color, move, disconnect / reconnect, save
+as site, a site's name as caption · **Import Sites** (FileZilla, PuTTY, OpenSSH config, WinSCP.ini) · Login, Advanced
+Site Settings, Preferences, main toolbar, queue and panels compared with WinSCP's forms and screenshots and
+brought in line (see ../history/status-log-2026.md).
+
 ## High value, next
 - 🟡 **Drag OUT of folders** — drag-out works for files; remote *directories* aren't exported yet
   (needs recursive temp download or macOS file promises).
@@ -59,7 +65,17 @@ commands work on the **focused file** when nothing is selected · refresh keeps 
 - 🟡 **Master password**: done, opt-in (Preferences > Security). **macOS**: without it the
   passwords are kept in the Keychain by default, one item per site (see STATUS, 2026-12-20). **Linux**: still stored as typed (file 0600) - libsecret is next. No "remember the
   master password".
-- ⬜ Site folders, per-site color/notes.
+
+## Compared with WinSCP's screenshots (2026-12-29): settings and buttons still missing
+- ⬜ **Advanced Site Settings**: recycle bin, encryption, SFTP, shell, key exchange, bugs; IPv4 / IPv6; time zone; "Remember last used
+  directory", synchronized browsing per site, directory cache and symbolic link options; keyboard-interactive options, certificate, agent
+  forwarding, GSSAPI; proxy: Telnet / local command, localhost, DNS at the proxy; local tunnel port.
+- ⬜ **Preferences**: search box; interface, window, languages, file colors, internal editor, drag & drop, network, logging, integration,
+  storage; more confirmations, notifications, double-click operation, panel font, size format, queue options.
+- ⬜ **Transfer settings**: presets, BOM / EOF marks, ignore permission errors, calculate total size, empty directories.
+- ⬜ **Synchronize**: selected files only, move detection, commands and size calculation in the checklist.
+- ⬜ **Open directory**: bookmarks per site and shared ones, location profiles. **Properties**: checksum tab, Calculate.
+- ⬜ File mask editor ("Edit..."), Help buttons, drop-down histories in the dialogs.
 
 ## Transfer
 - 🟡 Transfer settings: done globally; **presets** and per-site / per-transfer settings still to do.
@@ -71,7 +87,7 @@ commands work on the **focused file** when nothing is selected · refresh keeps 
 
 ## Navigation / panels
 - ⬜ **Explorer mode** (single pane + tree) — only Commander now.
-- ⬜ Workspaces (save/restore a set of tabs).
+- 🟡 Workspaces: done; not there: "Save passwords" for sessions that are not saved sites, connecting all tabs at once.
 - 🟡 Bookmarks: Open Directory dialog (Ctrl+O) and the Local / Remote > Bookmarks menus; no per-session
   bookmarks and no bookmark toolbar.
 - 🟡 Columns: WinSCP's default sets, widths remembered; no add/remove/reorder, sort order not persisted.
@@ -96,7 +112,6 @@ commands work on the **focused file** when nothing is selected · refresh keeps 
 ## UI / polish
 - ⬜ **Dark theme** (option) + font/color config.
 - 🟡 Toolbars: WinSCP's arrangement, own icons; not configurable, no bookmark bar.
-- 🟡 Icon overlays: symbolic links are marked; hidden files are not dimmed.
 - 🟡 Free space: in Server and Protocol Information (SFTP, WebDAV); not in the status bar.
 - ⬜ Full Preferences (WinSCP has ~15 pages: Storage, Logging, Integration, Editors list, presets…).
 - ✅ Reconnect (0.6.0): WinSCP's error with "Reconnect" pressed by itself, Preferences > Endurance
@@ -117,8 +132,7 @@ portable INI mode.
 - Local custom commands run with `/bin/sh`; what a pattern stands for is passed in an environment
   variable, not written into the command, so a file name is never run as code. The default "Print"
   command is `lpr`. Results of a remote command open in a plain window, not in a console.
-- Updates: a notice that a newer version exists (0.3.1), with a link to the releases page. No
-  in-app download or automatic install (WinSCP has both).
+- Updates: installed when the user asks for it, never by themselves (WinSCP can, for donors).
 - File names are transferred verbatim: no `%XX` replacement of the characters Windows forbids.
 - Transfer Settings are one global set (no presets); a file excluded by the mask shows "done".
 - Sync browsing mirror is relative + no-ops if the subdir doesn't exist (WinSCP is similar).

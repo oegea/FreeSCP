@@ -26,6 +26,10 @@
 
 #ifndef AUTO_WINSOCK
 #include <winsock2.h>
+#ifndef _WIN32
+#include <mutex>
+#include <set>
+#endif
 #endif
 //---------------------------------------------------------------------------
 #define FILE_OPERATION_LOOP_TERMINAL this
@@ -1743,6 +1747,23 @@ void __fastcall TTerminal::Open()
   }
 }
 //---------------------------------------------------------------------------
+#ifndef _WIN32
+// Ports given to tunnels of this process. A port is only bound once the tunnel has authenticated; until then
+// another session opening its tunnel (parallel transfers) found it free as well, and one of the two failed.
+static std::mutex TunnelPortsMutex;
+static std::set<int> TunnelPorts;
+static bool ReserveTunnelPort(int Port)
+{
+  std::lock_guard<std::mutex> Guard(TunnelPortsMutex);
+  return TunnelPorts.insert(Port).second;
+}
+static void ReleaseTunnelPort(int Port)
+{
+  std::lock_guard<std::mutex> Guard(TunnelPortsMutex);
+  TunnelPorts.erase(Port);
+}
+#endif
+//---------------------------------------------------------------------------
 bool __fastcall TTerminal::IsListenerFree(unsigned int PortNumber)
 {
   SOCKET Socket = socket(AF_INET, SOCK_STREAM, 0);
@@ -1755,6 +1776,12 @@ bool __fastcall TTerminal::IsListenerFree(unsigned int PortNumber)
     Address.sin_family = AF_INET;
     Address.sin_port = htons(static_cast<short>(PortNumber));
     Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+#ifndef _WIN32
+    // On Unix a port stays "in use" for up to a minute after its last connection, unless asked like this
+    // (as the listener itself does). A port that is listened on is still refused.
+    int Reuse = 1;
+    setsockopt(Socket, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&Reuse), sizeof(Reuse));
+#endif
     Result = (bind(Socket, reinterpret_cast<sockaddr *>(&Address), sizeof(Address)) == 0);
     closesocket(Socket);
   }
@@ -1785,7 +1812,16 @@ void __fastcall TTerminal::OpenTunnel()
       int Index = Random(SizeToIntChecked(Ports.size()));
       int Port = Ports[Index];
       Ports.erase(Ports.begin() + Index);
+#ifndef _WIN32
+      if (!ReserveTunnelPort(Port)) continue;
+      if (!IsListenerFree(Port))
+      {
+        ReleaseTunnelPort(Port);
+      }
+      else
+#else
       if (IsListenerFree(Port))
+#endif
       {
         FTunnelLocalPortNumber = Port;
         LogEvent(FORMAT(L"Autoselected tunnel local port number %d", (FTunnelLocalPortNumber)));
@@ -1852,6 +1888,9 @@ void __fastcall TTerminal::CloseTunnel()
   SAFE_DESTROY_EX(TSessionLog, FTunnelLog);
   SAFE_DESTROY(FTunnelData);
 
+#ifndef _WIN32
+  if (FSessionData->TunnelLocalPortNumber == 0) ReleaseTunnelPort(FTunnelLocalPortNumber);
+#endif
   FTunnelLocalPortNumber = 0;
 }
 //---------------------------------------------------------------------------

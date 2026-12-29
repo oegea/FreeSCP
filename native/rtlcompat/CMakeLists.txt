@@ -44,3 +44,7 @@ add_test(NAME format COMMAND test_format)
 add_executable(test_wintime test/test_wintime.cpp)
 target_link_libraries(test_wintime PRIVATE rtlcompat)
 add_test(NAME wintime COMMAND test_wintime)
+
+add_executable(test_perthread test/test_perthread.cpp)
+target_link_libraries(test_perthread PRIVATE rtlcompat)
+add_test(NAME perthread COMMAND test_perthread)
