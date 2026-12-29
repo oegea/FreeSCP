@@ -4,10 +4,12 @@
 #include <QString>
 #include <QStringList>
 
+#include "translate.h"
+
 bool macMakeDefaultUrlHandler(const QStringList & schemes, QString * error)
 {
   NSString * const bundle = NSBundle.mainBundle.bundleIdentifier;
-  if (bundle == nil) { if (error) *error = "FreeSCP does not run from its application bundle."; return false; }
+  if (bundle == nil) { if (error) *error = T("FreeSCP does not run from its application bundle."); return false; }
   QStringList failed;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"     // (what replaces it needs macOS 12)

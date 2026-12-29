@@ -123,7 +123,7 @@ bool configured() { return backend(nullptr) != Backend::None; }
 bool available(QString * why)
 {
   if (configured()) return true;
-  if (why) *why = "No keychain is in use.";
+  if (why) *why = T("No keychain is in use.");
   return false;
 }
 bool openNow() { return configured(); }
@@ -134,7 +134,7 @@ QString describe()
   QString file;
   switch (backend(&file))
   {
-    case Backend::Default: return "the macOS Keychain";
+    case Backend::Default: return T("the macOS Keychain");
     case Backend::File: return "the keychain " + file;
     default: return QString();
   }
@@ -143,7 +143,7 @@ QString describe()
 Result read(const Item & item, QByteArray & secret, QString * error)
 {
   secret.clear();
-  if (!available()) { if (error) *error = "No keychain is in use."; return Result::Failed; }
+  if (!available()) { if (error) *error = T("No keychain is in use."); return Result::Failed; }
   bool failed = false;
   CFMutableDictionaryRef q = query(item, false, error, &failed);
   if (failed) { CFRelease(q); return Result::Failed; }
@@ -162,7 +162,7 @@ Result read(const Item & item, QByteArray & secret, QString * error)
 
 bool write(const Item & item, const QByteArray & secret, QString * error)
 {
-  if (!available()) { if (error) *error = "No keychain is in use."; return false; }
+  if (!available()) { if (error) *error = T("No keychain is in use."); return false; }
   bool failed = false;
   CFDataRef data = CFDataCreate(kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(secret.constData()), secret.size());
   // replace what is there

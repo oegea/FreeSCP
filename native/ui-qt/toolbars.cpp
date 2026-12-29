@@ -14,6 +14,7 @@
 #include <QToolButton>
 #include <QWidget>
 
+#include "translate.h"
 #include "uioptions.h"
 
 int Toolbars::iconPixels() { return gUi.toolbarSize >= 2 ? 24 : gUi.toolbarSize == 1 ? 20 : 16; }      // WinSCP: the images of 100, 125 and 150 %
@@ -136,13 +137,13 @@ void Toolbars::fillMenu(QMenu * menu, const QStringList & bars, bool options)
   }
   if (!options) return;
   menu->addSeparator();
-  QAction * t = menu->addAction("Sho&w Selective Text Labels", [this] { gUi.toolbarText = !gUi.toolbarText; QSettings().setValue("toolbars/text", gUi.toolbarText); apply(); });
+  QAction * t = menu->addAction(T("Sho&w Selective Text Labels"), [this] { gUi.toolbarText = !gUi.toolbarText; QSettings().setValue("toolbars/text", gUi.toolbarText); apply(); });
   t->setCheckable(true); t->setChecked(gUi.toolbarText);
-  QMenu * s = menu->addMenu("T&oolbar Icons Size");
-  static const char * const sizes[] = { "&Normal", "&Large", "&Very Large" };
+  QMenu * s = menu->addMenu(T("T&oolbar Icons Size"));
+  static const char * const sizes[] = { TN("&Normal"), TN("&Large"), TN("&Very Large") };
   for (int i = 0; i < 3; ++i)
   {
-    QAction * a = s->addAction(sizes[i], [this, i] { gUi.toolbarSize = i; QSettings().setValue("toolbars/size", i); apply(); });
+    QAction * a = s->addAction(T(sizes[i]), [this, i] { gUi.toolbarSize = i; QSettings().setValue("toolbars/size", i); apply(); });
     a->setCheckable(true); a->setChecked(gUi.toolbarSize == i);
   }
 }
@@ -175,7 +176,7 @@ void Toolbars::fillContextMenu(QMenu * menu, QWidget * row)
   QStringList all;
   for (const Bar & b : FBars) if (panel ? b.key.startsWith(prefix) : !b.key.contains('/')) all << b.key;
   fillMenu(menu, all);
-  fillButtons(menu->addMenu("&Customize Toolbar"), row);
+  fillButtons(menu->addMenu(T("&Customize Toolbar")), row);
   if (moreMenu) { menu->addSeparator(); moreMenu(menu, row); }
 }
 

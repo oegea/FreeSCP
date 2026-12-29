@@ -66,8 +66,8 @@ QString gMissingWhy;
 bool gMute = false;               // it did not answer in time: not asked again until retry()
 bool gAsking = false;             // its window is open
 
-const QString kMuteText = "the keyring does not answer";
-const QString kLockedText = "the keyring is locked";
+const char * const kMuteText = TN("the keyring does not answer");
+const char * const kLockedText = TN("the keyring is locked");
 
 QString environment() { return qEnvironmentVariable("FREESCP_KEYCHAIN"); }
 
@@ -95,10 +95,10 @@ bool isNone(const QDBusObjectPath & p) { return p.path().isEmpty() || p.path() =
 bool call(const QString & service, const QString & path, const QString & interface, const QString & method,
           const QVariantList & arguments, QVariantList & reply, QString * error)
 {
-  if (gMute) { setError(error, kMuteText); return false; }
-  if (gAsking) { setError(error, "the keyring is waiting for an answer"); return false; }
+  if (gMute) { setError(error, T(kMuteText)); return false; }
+  if (gAsking) { setError(error, T("the keyring is waiting for an answer")); return false; }
   const QDBusConnection c = bus();
-  if (!c.isConnected()) { setError(error, "there is no session bus"); return false; }
+  if (!c.isConnected()) { setError(error, T("there is no session bus")); return false; }
   QDBusMessage m = QDBusMessage::createMethodCall(service, path, interface, method);
   m.setArguments(arguments);
   const QDBusMessage r = c.call(m, QDBus::Block, kCallMs);
@@ -108,11 +108,11 @@ bool call(const QString & service, const QString & path, const QString & interfa
       || name == "org.freedesktop.DBus.Error.TimedOut")
   {
     gMute = true;
-    setError(error, kMuteText);
+    setError(error, T(kMuteText));
   }
-  else if (name == "org.freedesktop.Secret.Error.IsLocked") setError(error, kLockedText);
+  else if (name == "org.freedesktop.Secret.Error.IsLocked") setError(error, T(kLockedText));
   else if (name == "org.freedesktop.DBus.Error.ServiceUnknown" || name.startsWith("org.freedesktop.DBus.Error.Spawn"))
-    setError(error, "no keyring service is running");
+    setError(error, T("no keyring service is running"));
   else setError(error, r.errorMessage().isEmpty() ? name : r.errorMessage());
   return false;
 }
@@ -139,14 +139,14 @@ bool defaultCollection(QDBusObjectPath & path, QString * error)
 }
 
 // Let the service ask the user (unlock, confirm). True: done, not refused.
-bool prompt(const QDBusObjectPath & path, QVariant * result, QString * error, const QString & refused = "access to the keyring was not allowed")
+bool prompt(const QDBusObjectPath & path, QVariant * result, QString * error, const QString & refused = T("access to the keyring was not allowed"))
 {
   if (isNone(path)) return true;
   if (uiScripted() && qEnvironmentVariableIsEmpty("FREESCP_KEYCHAIN_PROMPT")) { setError(error, refused); return false; }
   PromptWaiter w;
   QDBusConnection c = bus();
   if (!c.connect(kService, path.path(), kIfPrompt, "Completed", &w, SLOT(onCompleted(bool, QDBusVariant))))
-  { setError(error, "the keyring cannot ask for its password"); return false; }
+  { setError(error, T("the keyring cannot ask for its password")); return false; }
   // The answer to this call may come only after the user's (KeePassXC 2.6 shows its question inside of it).
   QDBusMessage m = QDBusMessage::createMethodCall(kService, path.path(), kIfPrompt, "Prompt");
   m.setArguments({ QString() });
@@ -163,7 +163,7 @@ bool prompt(const QDBusObjectPath & path, QVariant * result, QString * error, co
   {
     QVariantList ignored;
     secretCall(path.path(), kIfPrompt, "Dismiss", {}, ignored, nullptr);
-    setError(error, "the keyring's question was not answered");
+    setError(error, T("the keyring's question was not answered"));
     return false;
   }
   if (w.dismissed) { setError(error, refused); return false; }
@@ -179,9 +179,9 @@ bool unlock(const QDBusObjectPath & path, const QString & interface, QString * e
   if (!locked.toBool()) return true;
   QVariantList r;
   if (!secretCall(kRoot, kIfService, "Unlock", { QVariant::fromValue(Paths{ path }) }, r, error)) return false;
-  if (!prompt(r.value(1).value<QDBusObjectPath>(), nullptr, error, kLockedText)) return false;
+  if (!prompt(r.value(1).value<QDBusObjectPath>(), nullptr, error, T(kLockedText))) return false;
   if (!property(path.path(), interface, "Locked", locked, error)) return false;
-  if (locked.toBool()) { setError(error, kLockedText); return false; }
+  if (locked.toBool()) { setError(error, T(kLockedText)); return false; }
   return true;
 }
 
@@ -215,7 +215,7 @@ keychain::Result find(const keychain::Item & item, QDBusObjectPath & path, QStri
   if (!search(item, collection, open, locked, error)) return Result::Failed;
   if (open.isEmpty() && locked.isEmpty())
   {
-    if (isNone(collection)) { setError(error, "the keyring is locked, or there is none"); return Result::Failed; }
+    if (isNone(collection)) { setError(error, T("the keyring is locked, or there is none")); return Result::Failed; }
     QVariant was;
     if (!property(collection.path(), kIfCollection, "Locked", was, error)) return Result::Failed;
     if (was.toBool())
@@ -237,7 +237,7 @@ keychain::Result find(const keychain::Item & item, QDBusObjectPath & path, QStri
   {
     QVariant isLocked;
     if (!property(p.path(), kIfCollection, "Locked", isLocked, error)) return Result::Failed;
-    if (isLocked.toBool()) { setError(error, "the password is not in the default keyring, and another keyring is locked"); break; }
+    if (isLocked.toBool()) { setError(error, T("the password is not in the default keyring, and another keyring is locked")); break; }
   }
   return Result::NotFound;
 }
@@ -269,11 +269,11 @@ bool look(QString * why)
   if (!r.value(0).toBool())
   {
     if (!call(daemon, daemonPath, daemon, "ListActivatableNames", {}, r, why)) return false;
-    if (!r.value(0).toStringList().contains(kService)) { setError(why, "no keyring service is running"); return false; }
+    if (!r.value(0).toStringList().contains(kService)) { setError(why, T("no keyring service is running")); return false; }
   }
   QDBusObjectPath collection;
   if (!defaultCollection(collection, why)) return false;
-  if (isNone(collection)) { setError(why, "the keyring service has no default keyring, or it is locked"); return false; }
+  if (isNone(collection)) { setError(why, T("the keyring service has no default keyring, or it is locked")); return false; }
   return true;
 }
 
@@ -290,7 +290,7 @@ bool configured()
 
 bool available(QString * why)
 {
-  if (!configured()) { setError(why, "no keyring is in use"); return false; }
+  if (!configured()) { setError(why, T("no keyring is in use")); return false; }
   if (gSeen) return true;
   if (!gMissing)
   {
@@ -310,12 +310,12 @@ bool openNow()
 
 void retry() { gMissing = false; gMute = false; }
 
-QString describe() { return configured() ? "the desktop's keyring" : QString(); }
+QString describe() { return configured() ? T("the desktop's keyring") : QString(); }
 
 Result read(const Item & item, QByteArray & secret, QString * error)
 {
   secret.clear();
-  if (!configured()) { setError(error, "no keyring is in use"); return Result::Failed; }
+  if (!configured()) { setError(error, T("no keyring is in use")); return Result::Failed; }
   QDBusObjectPath path;
   const Result found = find(item, path, error);
   if (found != Result::Found) return found;
@@ -323,9 +323,9 @@ Result read(const Item & item, QByteArray & secret, QString * error)
   if (!session.open(error)) return Result::Failed;
   QVariantList r;
   if (!secretCall(path.path(), kIfItem, "GetSecret", { QVariant::fromValue(session.path) }, r, error)) return Result::Failed;
-  if (!r.value(0).canConvert<QDBusArgument>()) { setError(error, "the keyring gave an answer that is not a password"); return Result::Failed; }
+  if (!r.value(0).canConvert<QDBusArgument>()) { setError(error, T("the keyring gave an answer that is not a password")); return Result::Failed; }
   const QDBusArgument a = r.value(0).value<QDBusArgument>();
-  if (a.currentSignature() != "(oayays)") { setError(error, "the keyring gave an answer that is not a password"); return Result::Failed; }
+  if (a.currentSignature() != "(oayays)") { setError(error, T("the keyring gave an answer that is not a password")); return Result::Failed; }
   QDBusObjectPath in; QByteArray parameters; QString type;
   a.beginStructure(); a >> in >> parameters >> secret >> type; a.endStructure();
   return Result::Found;
@@ -333,10 +333,10 @@ Result read(const Item & item, QByteArray & secret, QString * error)
 
 bool write(const Item & item, const QByteArray & secret, QString * error)
 {
-  if (!configured()) { setError(error, "no keyring is in use"); return false; }
+  if (!configured()) { setError(error, T("no keyring is in use")); return false; }
   QDBusObjectPath collection;
   if (!defaultCollection(collection, error)) return false;
-  if (isNone(collection)) { setError(error, "the keyring service has no default keyring, or it is locked"); return false; }
+  if (isNone(collection)) { setError(error, T("the keyring service has no default keyring, or it is locked")); return false; }
   if (!unlock(collection, kIfCollection, error)) return false;
   Session session;
   if (!session.open(error)) return false;
@@ -353,7 +353,7 @@ bool write(const Item & item, const QByteArray & secret, QString * error)
     QVariant result;
     if (!prompt(r.value(1).value<QDBusObjectPath>(), &result, error)) return false;
     created = result.value<QDBusObjectPath>();
-    if (isNone(created)) { setError(error, "the keyring did not store the password"); return false; }
+    if (isNone(created)) { setError(error, T("the keyring did not store the password")); return false; }
   }
   // An older one in another keyring (the default one was changed) would come back when this one is gone.
   Paths open, locked;
@@ -376,7 +376,7 @@ bool remove(const Item & item, QString * error)
     if (!secretCall(path.path(), kIfItem, "Delete", {}, r, error)) return false;
     if (!prompt(r.value(0).value<QDBusObjectPath>(), nullptr, error)) return false;
   }
-  setError(error, "the keyring did not delete the password");
+  setError(error, T("the keyring did not delete the password"));
   return false;
 }
 

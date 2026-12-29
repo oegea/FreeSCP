@@ -34,13 +34,13 @@ namespace customcommands
 List defaults()
 {
   // TWinConfiguration::DefaultLocalized; "Print" with this system's command instead of Notepad
-  auto make = [](const char * name, const char * command) { Command c; c.name = name; c.command = command; return c; };
-  Command execute = make("&Execute", "\"./!\"");
-  Command touch = make("&Touch", "touch \"!\""); touch.directories = touch.recursive = true;
-  Command tar = make("Ta&r/GZip\xE2\x80\xA6", "tar -cz  -f \"!?&Archive Name:?archive.tgz!\" !&"); tar.directories = true;
-  Command untar = make("&UnTar/GZip\xE2\x80\xA6", "tar -xz --directory=\"!?&Extract to directory:?.!\" -f \"!\"");
-  Command grep = make("&Grep\xE2\x80\xA6", "grep \"!?&Search for pattern:?!\" !&"); grep.showResults = true;
-  Command print = make("&Print", "lpr \"!\""); print.local = true;
+  auto make = [](const QString & name, const QString & command) { Command c; c.name = name; c.command = command; return c; };
+  Command execute = make(T("&Execute"), "\"./!\"");
+  Command touch = make(T("&Touch"), "touch \"!\""); touch.directories = touch.recursive = true;
+  Command tar = make(T("Ta&r/GZip\xE2\x80\xA6"), "tar -cz  -f \"!?" + T("&Archive Name:") + "?archive.tgz!\" !&"); tar.directories = true;
+  Command untar = make(T("&UnTar/GZip\xE2\x80\xA6"), "tar -xz --directory=\"!?" + T("&Extract to directory:") + "?.!\" -f \"!\"");
+  Command grep = make(T("&Grep\xE2\x80\xA6"), "grep \"!?" + T("&Search for pattern:") + "?!\" !&"); grep.showResults = true;
+  Command print = make(T("&Print"), "lpr \"!\""); print.local = true;
   return { execute, touch, tar, untar, grep, print };
 }
 
@@ -87,33 +87,33 @@ void save(const List & list)
 bool editDialog(QWidget * parent, Command & c, Mode mode, const List & list, const QStringList & taken)
 {
   QDialog d(parent);
-  d.setWindowTitle(mode == Mode::Add ? "Add Custom Command" : mode == Mode::Edit ? "Edit Custom Command" : "Custom Command");
+  d.setWindowTitle(mode == Mode::Add ? T("Add Custom Command") : mode == Mode::Edit ? T("Edit Custom Command") : T("Custom Command"));
   auto * lay = new QVBoxLayout(&d);
   auto * box = new QGroupBox; auto * grid = new QGridLayout(box);
   auto * name = new QLineEdit(c.name); name->setObjectName("description");
   auto * command = new QLineEdit(c.command); command->setObjectName("command"); command->setMinimumWidth(420);
-  auto * nameLabel = new QLabel("&Description:"); nameLabel->setBuddy(name);
-  auto * commandLabel = new QLabel("&Custom command:"); commandLabel->setBuddy(command);
+  auto * nameLabel = new QLabel(T("&Description:")); nameLabel->setBuddy(name);
+  auto * commandLabel = new QLabel(T("&Custom command:")); commandLabel->setBuddy(command);
   auto * hint = new QLabel("<a href=\"#\">patterns</a>"); hint->setObjectName("patterns");
   const QString patterns =
-    "!!\texclamation mark\n!\tfile name\n!&\tlist of selected files (quoted, space-delimited)\n!/\tcurrent remote path\n"
+    T("!!\texclamation mark\n!\tfile name\n!&\tlist of selected files (quoted, space-delimited)\n!/\tcurrent remote path\n"
     "!S\tcurrent session URL\n!@\tcurrent session hostname\n!U\tcurrent session username\n!P\tcurrent session password\n"
     "!#\tcurrent session port number\n!N\tcurrent session name\n!K\tcurrent session private key path\n"
     "!?prompt[\\]?default!\tuser-entered value with given prompt and default (optional \\ avoids escaping)\n"
     "!`command`\toutput of local command\n\nLocal command patterns:\n!\\\tcurrent local path\n!^!\tfile name from local panel\n\n"
-    "Example:\ngrep \"!?Pattern:?!\" !&";
+    "Example:\ngrep \"!?Pattern:?!\" !&");
   hint->setToolTip(patterns);
-  QObject::connect(hint, &QLabel::linkActivated, &d, [&d, patterns] { appMessage(&d, "Patterns", patterns); });
-  auto * remote = new QRadioButton("&Remote command"); remote->setObjectName("remote");
-  auto * local = new QRadioButton("&Local command"); local->setObjectName("local");
-  auto * dirs = new QCheckBox("&Apply to directories"); dirs->setObjectName("directories");
-  auto * recursive = new QCheckBox("&Execute recursively"); recursive->setObjectName("recursive");
-  auto * show = new QCheckBox("&Show results"); show->setObjectName("showResults");
-  auto * copy = new QCheckBox("Copy results to clip&board"); copy->setObjectName("copyResults");
-  auto * remoteFiles = new QCheckBox("&Use remote files"); remoteFiles->setObjectName("remoteFiles");
+  QObject::connect(hint, &QLabel::linkActivated, &d, [&d, patterns] { appMessage(&d, T("Patterns"), patterns); });
+  auto * remote = new QRadioButton(T("&Remote command")); remote->setObjectName("remote");
+  auto * local = new QRadioButton(T("&Local command")); local->setObjectName("local");
+  auto * dirs = new QCheckBox(T("&Apply to directories")); dirs->setObjectName("directories");
+  auto * recursive = new QCheckBox(T("&Execute recursively")); recursive->setObjectName("recursive");
+  auto * show = new QCheckBox(T("&Show results")); show->setObjectName("showResults");
+  auto * copy = new QCheckBox(T("Copy results to clip&board")); copy->setObjectName("copyResults");
+  auto * remoteFiles = new QCheckBox(T("&Use remote files")); remoteFiles->setObjectName("remoteFiles");
   auto * keys = new QKeySequenceEdit(QKeySequence::fromString(c.shortcut, QKeySequence::PortableText));
-  auto * keysLabel = new QLabel("&Keyboard shortcut:"); keysLabel->setBuddy(keys);
-  auto * keysClear = new QPushButton("Clear"); keysClear->setAutoDefault(false);
+  auto * keysLabel = new QLabel(T("&Keyboard shortcut:")); keysLabel->setBuddy(keys);
+  auto * keysClear = new QPushButton(T("Clear")); keysClear->setAutoDefault(false);
   QObject::connect(keysClear, &QPushButton::clicked, keys, &QKeySequenceEdit::clear);
   (c.local ? local : remote)->setChecked(true);
   dirs->setChecked(c.directories); recursive->setChecked(c.recursive); show->setChecked(c.showResults);
@@ -184,9 +184,9 @@ bool editDialog(QWidget * parent, Command & c, Mode mode, const List & list, con
 QWidget * preferencesPage(QDialog * dialog, const std::shared_ptr<List> & items, const QStringList & taken)
 {
   auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
-  auto * box = new QGroupBox("Custom commands"); auto * boxLay = new QVBoxLayout(box);
+  auto * box = new QGroupBox(T("Custom commands")); auto * boxLay = new QVBoxLayout(box);
   auto * view = new QTreeWidget; view->setObjectName("customCommandList");
-  view->setRootIsDecorated(false); view->setHeaderLabels({ "Description", "Command", "L/R" });
+  view->setRootIsDecorated(false); view->setHeaderLabels({ T("Description"), T("Command"), "L/R" });
   view->setColumnWidth(0, 130); view->setColumnWidth(1, 230);
   auto fill = [view, items](int select) {
     view->clear();
@@ -196,8 +196,8 @@ QWidget * preferencesPage(QDialog * dialog, const std::shared_ptr<List> & items,
   };
   fill(0);
   auto * btns = new QGridLayout;
-  auto * add = new QPushButton("&Add\xE2\x80\xA6"); auto * edit = new QPushButton("&Edit\xE2\x80\xA6"); auto * remove = new QPushButton("&Remove");
-  auto * up = new QPushButton("&Up"); auto * down = new QPushButton("&Down");
+  auto * add = new QPushButton(T("&Add\xE2\x80\xA6")); auto * edit = new QPushButton(T("&Edit\xE2\x80\xA6")); auto * remove = new QPushButton(T("&Remove"));
+  auto * up = new QPushButton(T("&Up")); auto * down = new QPushButton(T("&Down"));
   btns->addWidget(add, 0, 0); btns->addWidget(edit, 0, 1); btns->addWidget(up, 0, 3); btns->addWidget(remove, 1, 0); btns->addWidget(down, 1, 3); btns->setColumnStretch(2, 1);
   boxLay->addWidget(view, 1); boxLay->addLayout(btns);
   auto current = [view] { return view->indexOfTopLevelItem(view->currentItem()); };
@@ -231,7 +231,7 @@ QWidget * preferencesPage(QDialog * dialog, const std::shared_ptr<List> & items,
   };
   QObject::connect(up, &QPushButton::clicked, dialog, [=] { move(-1); });
   QObject::connect(down, &QPushButton::clicked, dialog, [=] { move(1); });
-  auto * hint = new QLabel("Run them from Files > File Custom Commands, or with their keyboard shortcut.");
+  auto * hint = new QLabel(T("Run them from Files > File Custom Commands, or with their keyboard shortcut."));
   hint->setWordWrap(true); hint->setStyleSheet("color: gray;");
   lay->addWidget(box, 1); lay->addWidget(hint);
   return page;
@@ -246,14 +246,14 @@ bool ask(QWidget * parent, const Command & c, const QString & localDir, QString 
   {
     QDialog d(parent);
     const QString name = QString(c.name).remove('&').remove(QChar(0x2026));
-    d.setWindowTitle(name.isEmpty() ? QString("Custom Command") : QString("'%1' command parameters").arg(name));
+    d.setWindowTitle(name.isEmpty() ? T("Custom Command") : QString("'%1' command parameters").arg(name));
     auto * form = new QFormLayout(&d); form->setRowWrapPolicy(QFormLayout::WrapAllRows);
     std::vector<QLineEdit *> edits;
     for (const engine::CommandPrompt & p : prompts)
     {
       auto * e = new QLineEdit(u8(p.value)); e->setMinimumWidth(320);
       e->setObjectName(QString("param%1").arg(edits.size()));
-      form->addRow(p.prompt.empty() ? QString("&Parameter value:") : u8(p.prompt), e);
+      form->addRow(p.prompt.empty() ? T("&Parameter value:") : u8(p.prompt), e);
       edits.push_back(e);
     }
     auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -303,8 +303,8 @@ bool runLocal(QWidget * parent, const QString & name, const engine::LocalCommand
   QByteArray out, err;
   QObject::connect(&p, &QProcess::readyReadStandardOutput, &p, [&] { out += p.readAllStandardOutput(); });
   QObject::connect(&p, &QProcess::readyReadStandardError, &p, [&] { err += p.readAllStandardError(); });
-  QProgressDialog wait(QString(name).remove('&'), "Stop", 0, 0, parent);
-  wait.setWindowTitle("Custom Command"); wait.setWindowModality(Qt::ApplicationModal); wait.setMinimumDuration(700);
+  QProgressDialog wait(QString(name).remove('&'), T("Stop"), 0, 0, parent);
+  wait.setWindowTitle(T("Custom Command")); wait.setWindowModality(Qt::ApplicationModal); wait.setMinimumDuration(700);
   bool stopped = false;
   QEventLoop loop;
   QObject::connect(&p, &QProcess::finished, &loop, &QEventLoop::quit);
@@ -332,7 +332,7 @@ void showResults(QWidget * parent, const QString & name, const QStringList & lin
   auto * text = new QPlainTextEdit(lines.join('\n')); text->setReadOnly(true); text->setLineWrapMode(QPlainTextEdit::NoWrap);
   text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Close);
-  auto * copy = bb->addButton("&Copy", QDialogButtonBox::ActionRole);
+  auto * copy = bb->addButton(T("&Copy"), QDialogButtonBox::ActionRole);
   QObject::connect(copy, &QPushButton::clicked, text, [text] { QApplication::clipboard()->setText(text->toPlainText()); });
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   lay->addWidget(text, 1); lay->addWidget(bb);

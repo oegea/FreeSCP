@@ -67,6 +67,7 @@ protected:
 };
 
 const QString kThen = QString(" ") + QChar(0x203A) + " ";      // between a page and what is on it
+const int kName = Qt::UserRole + 1;                           // of an entry of the tree: the page as arrange() calls it
 
 } // namespace
 
@@ -74,7 +75,7 @@ NavPages::NavPages()
 {
   auto * l = new QHBoxLayout(this); l->setContentsMargins(0, 0, 0, 0);
   auto * side = new QVBoxLayout; side->setContentsMargins(0, 0, 0, 0);
-  FSearch = new QLineEdit; FSearch->setObjectName("search"); FSearch->setPlaceholderText("Search"); FSearch->setClearButtonEnabled(true);
+  FSearch = new QLineEdit; FSearch->setObjectName("search"); FSearch->setPlaceholderText(T("Search")); FSearch->setClearButtonEnabled(true);
   FSearch->setFixedWidth(165); FSearch->installEventFilter(this);
   FTree = new QTreeWidget; FTree->setHeaderHidden(true); FTree->setRootIsDecorated(false); FTree->setItemsExpandable(false);
   FTree->setIndentation(14); FTree->setFixedWidth(165);
@@ -101,13 +102,13 @@ void NavPages::showEvent(QShowEvent * ev)
 
 void NavPages::addPage(QWidget * w, const QString & name)
 {
-  FItems.append(new QTreeWidgetItem(QStringList(name)));
-  FItems.last()->setData(0, Qt::UserRole, FStack->addWidget(w));
+  FItems.append(new QTreeWidgetItem(QStringList(T(name))));
+  FItems.last()->setData(0, Qt::UserRole, FStack->addWidget(w)); FItems.last()->setData(0, kName, name);
 }
 
 void NavPages::arrange(const QStringList & order)
 {
-  QHash<QString, QTreeWidgetItem *> by; for (QTreeWidgetItem * it : FItems) by[it->text(0)] = it;
+  QHash<QString, QTreeWidgetItem *> by; for (QTreeWidgetItem * it : FItems) by[it->data(0, kName).toString()] = it;
   for (const QString & path : order)
   {
     QTreeWidgetItem * it = by.value(path.section('/', 1)), * up = nullptr;        // (a page may have a '/' in its name: "SCP/Shell")
@@ -183,8 +184,8 @@ void NavPages::search(const QString & what)
   for (QTreeWidgetItem * it : order) it->setHidden(!has[it]);
 
   auto * list = new QWidget; auto * lay = new QVBoxLayout(list);
-  auto * box = new QGroupBox("Search"); auto * bl = new QVBoxLayout(box); bl->setSpacing(1);
-  if (FFound.isEmpty()) bl->addWidget(new QLabel("No results found."));
+  auto * box = new QGroupBox(T("Search")); auto * bl = new QVBoxLayout(box); bl->setSpacing(1);
+  if (FFound.isEmpty()) bl->addWidget(new QLabel(T("No results found.")));
   for (int i = 0; i < FFound.size(); ++i)
   {
     const Found & f = FFound[i];

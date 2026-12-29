@@ -46,11 +46,11 @@ bool confirmShell(QWidget * parent, bool directories)
     return !no;
   }
   QMessageBox box(parent); ownMessageBox(box);
-  box.setWindowTitle("Confirm"); box.setIcon(QMessageBox::Question); box.setTextFormat(Qt::PlainText); box.setText(main);
+  box.setWindowTitle(T("Confirm")); box.setIcon(QMessageBox::Question); box.setTextFormat(Qt::PlainText); box.setText(main);
   box.setInformativeText(QString("Current session does not support direct duplication of remote %1. A separate shell session may be opened to process the duplication. "
                                  "Alternatively you may duplicate the %1 via local temporary copy.").arg(what));
   box.setStandardButtons(QMessageBox::Ok | QMessageBox::Cancel); box.setDefaultButton(QMessageBox::Ok);
-  auto * never = new QCheckBox("&Never ask me again"); box.setCheckBox(never);
+  auto * never = new QCheckBox(T("&Never ask me again")); box.setCheckBox(never);
   if (box.exec() != QMessageBox::Ok) return false;
   if (never->isChecked()) QSettings().setValue("prefs/confirmCommandSession", false);
   return true;
@@ -59,17 +59,17 @@ bool confirmShell(QWidget * parent, bool directories)
 
 bool showRemoteTransferDialog(QWidget * parent, RemoteTransfer & t)
 {
-  QDialog d(parent); d.setWindowTitle("Duplicate"); d.setMinimumWidth(500);
+  QDialog d(parent); d.setWindowTitle(T("Duplicate")); d.setMinimumWidth(500);
   auto * lay = new QVBoxLayout(&d);
   auto * group = new QGroupBox; lay->addWidget(group);
   auto * grid = new QGridLayout(group); grid->setColumnStretch(1, 1); grid->setHorizontalSpacing(12);
   auto * icon = new QLabel; icon->setPixmap(appIcon("duplicate").pixmap(32, 32)); grid->addWidget(icon, 0, 0, 2, 1, Qt::AlignTop);
   auto * session = new QComboBox; session->setObjectName("session"); session->setMaxVisibleItems(16);
-  auto * sessionLabel = new QLabel("Target &session:"); sessionLabel->setBuddy(session);
+  auto * sessionLabel = new QLabel(T("Target &session:")); sessionLabel->setBuddy(session);
   for (const RemoteTransfer::Session & s : t.sessions) { session->addItem(s.name, s.id); if (s.id == t.target) session->setCurrentIndex(session->count() - 1); }
   auto * path = new QLineEdit(withSlash(t.directory) + t.mask); path->setObjectName("target");
-  auto * pathLabel = new QLabel("Target remote &path:"); pathLabel->setBuddy(path);
-  auto * temporary = new QCheckBox("Duplicate via local &temporary copy"); temporary->setObjectName("temporary");
+  auto * pathLabel = new QLabel(T("Target remote &path:")); pathLabel->setBuddy(path);
+  auto * temporary = new QCheckBox(T("Duplicate via local &temporary copy")); temporary->setObjectName("temporary");
   grid->addWidget(sessionLabel, 0, 1); grid->addWidget(session, 1, 1); grid->addWidget(pathLabel, 2, 1); grid->addWidget(path, 3, 1); grid->addWidget(temporary, 4, 1);
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
   auto * ok = bb->button(QDialogButtonBox::Ok); ok->setObjectName("dialogOk");
@@ -96,7 +96,7 @@ bool showRemoteTransferDialog(QWidget * parent, RemoteTransfer & t)
       split(path->text(), chosen().dir, dir, mask);
     }
     if (t.several && !engine::isNameMask(s8(mask)) &&
-        appMessage(&d, "Confirm", QString("Are you sure you want to transfer multiple files to a single file '%1' in a directory '%2'?\n\nThe files will overwrite one another.\n\n"
+        appMessage(&d, T("Confirm"), QString("Are you sure you want to transfer multiple files to a single file '%1' in a directory '%2'?\n\nThe files will overwrite one another.\n\n"
                                           "If you actually want to transfer all files to a directory '%3', keeping their name, make sure you terminate the path with a slash.")
                                   .arg(mask, dir, withSlash(dir) + mask), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
     if (!temporary->isChecked() && (t.direct == RemoteTransfer::ConfirmShellFiles || t.direct == RemoteTransfer::ConfirmShellDirectories) &&

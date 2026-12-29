@@ -27,39 +27,39 @@ void showGenerateUrlDialog(QWidget * parent, const QStringList & paths)
 {
   const engine::UrlParts can = engine::urlParts();
   const bool files = !paths.isEmpty();
-  QDialog d(parent); d.setWindowTitle(files ? "Generate file URL" : "Generate session URL/code"); d.resize(580, 380);
+  QDialog d(parent); d.setWindowTitle(files ? T("Generate file URL") : T("Generate session URL/code")); d.resize(580, 380);
   auto * lay = new QVBoxLayout(&d);
   auto * tabs = new QTabWidget; tabs->setObjectName("tabs"); lay->addWidget(tabs);
   QSettings st;
-  auto check = [&](const char * text, const char * name, bool possible, bool standard) {
+  auto check = [&](const QString & text, const char * name, bool possible, bool standard) {
     auto * c = new QCheckBox(text); c->setObjectName(name); c->setEnabled(possible);
     c->setChecked(possible && st.value(QString("generateUrl/") + name, standard).toBool());
     return c;
   };
   auto * url = new QWidget; auto * g = new QGridLayout(url);
-  auto * user = check("&Username", "userName", can.userName, true), * password = check("&Password", "urlPassword", can.password, false), * hostKey = check("SSH &host key", "hostKey", can.hostKey, false);
-  auto * dir = check("Initial &directory", "remoteDir", !files, true), * special = check("&WinSCP-specific", "specific", true, false), * save = check("&Save extension", "save", !files, false);
-  auto * raw = check("&Advanced settings", "rawSettings", can.rawSettings, false);
+  auto * user = check(T("&Username"), "userName", can.userName, true), * password = check(T("&Password"), "urlPassword", can.password, false), * hostKey = check(T("SSH &host key"), "hostKey", can.hostKey, false);
+  auto * dir = check(T("Initial &directory"), "remoteDir", !files, true), * special = check("&WinSCP-specific", "specific", true, false), * save = check(T("&Save extension"), "save", !files, false);
+  auto * raw = check(T("&Advanced settings"), "rawSettings", can.rawSettings, false);
   password->setChecked(false);
   g->addWidget(user, 0, 0); g->addWidget(password, 0, 1); g->addWidget(hostKey, 0, 2); g->addWidget(dir, 1, 0); g->addWidget(special, 1, 1); g->addWidget(save, 1, 2); g->addWidget(raw, 2, 0);
   if (files) { dir->hide(); save->hide(); }
   tabs->addTab(url, "URL");
-  auto * scriptPassword = new QCheckBox("&Password"); scriptPassword->setObjectName("scriptPassword"); scriptPassword->setEnabled(can.password);
+  auto * scriptPassword = new QCheckBox(T("&Password")); scriptPassword->setObjectName("scriptPassword"); scriptPassword->setEnabled(can.password);
   if (!files)
   {
     auto * script = new QWidget; auto * v = new QVBoxLayout(script);
-    auto * hint = new QLabel("A script file for WinSCP's scripting (on Windows)."); hint->setWordWrap(true); hint->setStyleSheet("color: gray;");
+    auto * hint = new QLabel(T("A script file for WinSCP's scripting (on Windows).")); hint->setWordWrap(true); hint->setStyleSheet("color: gray;");
     v->addWidget(hint); v->addWidget(scriptPassword); v->addStretch(1);
-    tabs->addTab(script, "Script");
+    tabs->addTab(script, T("Script"));
   }
   auto * box = new QGroupBox; auto * bl = new QVBoxLayout(box); lay->addWidget(box, 1);
   auto * result = new QPlainTextEdit; result->setObjectName("result"); result->setReadOnly(true); result->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont)); bl->addWidget(result);
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Close); lay->addWidget(bb);
-  auto * copy = bb->addButton("&Copy to Clipboard", QDialogButtonBox::ActionRole); copy->setObjectName("copy");
+  auto * copy = bb->addButton(T("&Copy to Clipboard"), QDialogButtonBox::ActionRole); copy->setObjectName("copy");
   auto update = [&] {
     password->setEnabled(can.password && user->isChecked()); hostKey->setEnabled(can.hostKey && user->isChecked()); raw->setEnabled(can.rawSettings && user->isChecked());
     std::string error, text;
-    if (tabs->currentIndex() == 1) { box->setTitle("Script file"); text = engine::generateScript(scriptPassword->isChecked(), &error); }
+    if (tabs->currentIndex() == 1) { box->setTitle(T("Script file")); text = engine::generateScript(scriptPassword->isChecked(), &error); }
     else
     {
       box->setTitle("URL");

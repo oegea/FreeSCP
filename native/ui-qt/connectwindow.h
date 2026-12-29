@@ -43,7 +43,7 @@ public:
     FElapsed = new QLabel(this);
     FElapsed->setObjectName("connectElapsed");
     h->addWidget(FElapsed, 1);
-    FCancel = new QPushButton("Cancel", this);
+    FCancel = new QPushButton(T("Cancel"), this);
     FCancel->setObjectName("connectCancel");
     h->addWidget(FCancel);
     v->addLayout(h);
@@ -74,7 +74,7 @@ public:
     if (FCancelled) return;
     FCancelled = true;
     FCancel->setEnabled(false);
-    addStep("Cancelling\xE2\x80\xA6");
+    addStep(T("Cancelling\xE2\x80\xA6"));
     if (FOnCancel) FOnCancel();
   }
 

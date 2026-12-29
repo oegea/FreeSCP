@@ -27,17 +27,17 @@ typedef engine::TransferAnswer A;
 // "New name": another name for the file, which must not be taken. "" = back to the question.
 QString askNewName(QWidget * parent, const QString & name, const std::function<bool(const QString &)> & taken)
 {
-  QDialog d(parent); d.setWindowTitle("Transfer under different name"); d.setMinimumWidth(380);
+  QDialog d(parent); d.setWindowTitle(T("Transfer under different name")); d.setMinimumWidth(380);
   auto * lay = new QVBoxLayout(&d);
   auto * edit = new QLineEdit(name); edit->setObjectName("name");
-  auto * label = new QLabel("&New name:"); label->setBuddy(edit);
+  auto * label = new QLabel(T("&New name:")); label->setBuddy(edit);
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
   bb->button(QDialogButtonBox::Ok)->setObjectName("dialogOk");
   lay->addWidget(label); lay->addWidget(edit); lay->addWidget(bb);
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
     const QString n = edit->text().trimmed();
-    if (n.isEmpty() || n.contains('/') || n == "." || n == "..") { appMessage(&d, d.windowTitle(), "Enter a file name (without \"/\")."); return; }
+    if (n.isEmpty() || n.contains('/') || n == "." || n == "..") { appMessage(&d, d.windowTitle(), T("Enter a file name (without \"/\").")); return; }
     if (n == name || (taken && taken(n))) { appMessage(&d, d.windowTitle(), QString("\"%1\" already exists, or it cannot be found out.").arg(n)); return; }
     d.accept();
   });
@@ -45,7 +45,7 @@ QString askNewName(QWidget * parent, const QString & name, const std::function<b
   return execDialog(d, "newname") == QDialog::Accepted ? edit->text().trimmed() : QString();
 }
 
-// FREESCP_ASK="No;Yes to All;New name=x.txt": the answers of a scripted run, one after the other; then Yes
+// FREESCP_ASK="No;Yes to All;New name=x.txt": the answers of a scripted run, one after the other (in English, in every language); then Yes
 bool scriptedAnswer(const engine::TransferQuestion & q, const std::function<bool(const QString &)> & taken, A & a)
 {
   static QStringList answers = qEnvironmentVariable("FREESCP_ASK").split(';', Qt::SkipEmptyParts);
@@ -53,7 +53,7 @@ bool scriptedAnswer(const engine::TransferQuestion & q, const std::function<bool
   const QString label = want.section('=', 0, 0).remove('!');
   QStringList labels;
   a.answer = A::Cancel;
-  for (const auto & b : q.buttons) { labels << u8(b.label); if (u8(b.label).compare(label, Qt::CaseInsensitive) == 0) a.answer = b.answer; }
+  for (const auto & b : q.buttons) { labels << u8(b.label); if (sameLabel(u8(b.label), label)) a.answer = b.answer; }
   a.neverAgain = want.endsWith('!');
   if (a.answer == A::Rename)
   {
@@ -71,7 +71,7 @@ bool scriptedAnswer(const engine::TransferQuestion & q, const std::function<bool
 engine::TransferAnswer askTransferQuestion(QWidget * parent, const engine::TransferQuestion & q, const std::function<bool(const QString &)> & taken)
 {
   A result;
-  QDialog d(parent); d.setWindowTitle("Confirm");
+  QDialog d(parent); d.setWindowTitle(T("Confirm"));
   auto * lay = new QVBoxLayout(&d); lay->setContentsMargins(18, 16, 18, 14); lay->setSpacing(12);
   auto * top = new QHBoxLayout; lay->addLayout(top);
   auto * icon = new QLabel; icon->setPixmap(d.style()->standardIcon(QStyle::SP_MessageBoxQuestion).pixmap(48, 48)); icon->setAlignment(Qt::AlignTop); top->addWidget(icon); top->addSpacing(8);
@@ -103,13 +103,13 @@ engine::TransferAnswer askTransferQuestion(QWidget * parent, const engine::Trans
   auto * more = new QLabel(plain.trimmed()); more->setTextFormat(Qt::PlainText); more->setWordWrap(true); text->addWidget(more); text->addLayout(table);
   // Yes and its variants in the first row, No and its own below them
   auto * buttons = new QGridLayout; lay->addLayout(buttons); int column[2] = { 0, 0 };
-  auto * never = new QCheckBox("&Never ask me again"); never->setObjectName("neverAgain");
-  static const QHash<unsigned, QString> captions { { A::Yes, "&Yes" }, { A::YesToAll, "Yes to A&ll" }, { A::Newer, "Ne&wer only" }, { A::No, "&No" }, { A::NoToAll, "N&o to All" }, { A::Rename, "New na&me" }, { A::Cancel, "&Cancel" } };
+  auto * never = new QCheckBox(T("&Never ask me again")); never->setObjectName("neverAgain");
+  static const QHash<unsigned, QString> captions { { A::Yes, T("&Yes") }, { A::YesToAll, T("Yes to A&ll") }, { A::Newer, T("Ne&wer only") }, { A::No, T("&No") }, { A::NoToAll, T("N&o to All") }, { A::Rename, T("New na&me") }, { A::Cancel, T("&Cancel") } };
   bool more2 = false; for (const auto & b : q.buttons) more2 = more2 || b.answer == A::YesToAll;
   for (const auto & b : q.buttons)
   {
     // what comes with a text of its own (Append / Resume), or by itself (Yes / No / Cancel), is written as the engine has it
-    const QString caption = captions.contains(b.answer) ? captions.value(b.answer) : u8(b.label) == "Append" ? "A&ppend" : u8(b.label) == "Resume" ? "&Resume" : u8(b.label);
+    const QString caption = captions.contains(b.answer) ? captions.value(b.answer) : u8(b.label) == "Append" ? T("A&ppend") : u8(b.label) == "Resume" ? T("&Resume") : u8(b.label);
     auto * p = new QPushButton(caption); p->setAutoDefault(b.answer == A::Yes); p->setDefault(b.answer == A::Yes);
     const int row = more2 && (b.answer == A::No || b.answer == A::NoToAll || b.answer == A::Rename || b.answer == A::Cancel) ? 1 : 0;
     buttons->addWidget(p, row, column[row]++);
@@ -121,7 +121,7 @@ engine::TransferAnswer askTransferQuestion(QWidget * parent, const engine::Trans
   }
   lay->addWidget(never);
   never->setVisible(q.neverAsk);
-  never->setToolTip("With Yes: files are overwritten without asking. Preferences > Environment > Confirmations turns the question on again.");
+  never->setToolTip(T("With Yes: files are overwritten without asking. Preferences > Environment > Confirmations turns the question on again."));
   if (uiScripted())
   {
     if (const QString dir = qEnvironmentVariable("WINSCP_DIALOG_SHOTS"); !dir.isEmpty()) { d.show(); d.grab().save(dir + (q.overwrite ? "/overwrite.png" : "/appendorresume.png")); d.hide(); }
@@ -146,14 +146,14 @@ engine::TransferQuestion overwriteQuestion(const ExistingFile & f, bool remote)
   if (f.folder) q.mainInstruction = s8(QString("Directory '%1' already exists. Overwrite?").arg(f.name));
   else
   {
-    q.mainInstruction = s8(QString(remote ? "Overwrite remote file '%1'?" : "Overwrite local file '%1'?").arg(f.name));
+    q.mainInstruction = s8(QString(remote ? T("Overwrite remote file '%1'?") : T("Overwrite local file '%1'?")).arg(f.name));
     const auto line = [](qint64 size, std::int64_t time, bool seconds) { return QString("%L1 bytes, %2").arg(size).arg(formatPanelTime(time, seconds)); };
     q.message = s8(QString("Destination directory already contains file '%1'.\nChoose, if you want to overwrite the file or skip this transfer and keep existing file.\n \nNew:\t%2\nExisting:\t%3")
                    .arg(f.name, line(f.newSize, f.newTime, f.newSeconds), line(f.oldSize, f.oldTime, f.oldSeconds)));
   }
-  q.buttons = { { A::Yes, "Yes" }, { A::YesToAll, "Yes to All" } };
-  if (!f.folder) q.buttons.push_back({ A::Newer, "Newer only" });
-  for (const auto & b : std::vector<engine::TransferQuestion::Button>{ { A::No, "No" }, { A::NoToAll, "No to All" }, { A::Cancel, "Cancel" } }) q.buttons.push_back(b);
+  q.buttons = { { A::Yes, s8(T("Yes")) }, { A::YesToAll, s8(T("Yes to All")) } };
+  if (!f.folder) q.buttons.push_back({ A::Newer, s8(T("Newer only")) });
+  for (const auto & b : std::vector<engine::TransferQuestion::Button>{ { A::No, s8(T("No")) }, { A::NoToAll, s8(T("No to All")) }, { A::Cancel, s8(T("Cancel")) } }) q.buttons.push_back(b);
   return q;
 }
 

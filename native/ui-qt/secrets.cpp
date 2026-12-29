@@ -48,8 +48,8 @@ QString keychainService(const QString & key)
   QString service = "FreeSCP";
   if (key == "proxyPass") service += " proxy";
   else if (key == "tunnelPass") service += " tunnel";
-  else if (key == "s3Token") service += " session token";
-  else if (key == "encryptKey") service += " encryption key";
+  else if (key == "s3Token") service += T(" session token");
+  else if (key == "encryptKey") service += T(" encryption key");
   const QString org = QCoreApplication::organizationName();
   if (org != "WinSCP-native-port") service += " [" + org + "]";
   return service;
@@ -60,9 +60,9 @@ keychain::Item keychainItem(const QString & site, const QString & key, const QSt
   keychain::Item item;
   item.service = keychainService(key);
   item.account = site;
-  const QString what = (key == "proxyPass") ? " - proxy" : (key == "tunnelPass") ? " - SSH tunnel" : (key == "s3Token") ? " - session token" : (key == "encryptKey") ? " - encryption key" : "";
+  const QString what = (key == "proxyPass") ? " - proxy" : (key == "tunnelPass") ? T(" - SSH tunnel") : (key == "s3Token") ? T(" - session token") : (key == "encryptKey") ? T(" - encryption key") : "";
   item.label = "FreeSCP: " + QString(site).replace("%2F", "/") + what + (who.isEmpty() ? QString() : " (" + who + ")");
-  item.description = "FreeSCP saved site password";
+  item.description = T("FreeSCP saved site password");
   return item;
 }
 
@@ -98,8 +98,8 @@ void keychainRefused(const QString & error, QWidget * parent)
   gKeychainLost = true;
   fprintf(stderr, "[keychain] %s\n", error.toUtf8().constData());
   if (!gKeychainWarned && !uiScripted())
-    appMessage(parent, "Saved passwords", "The saved password could not be read from "
-               + (keychain::configured() ? keychain::describe() : QString("the keychain"))
+    appMessage(parent, T("Saved passwords"), "The saved password could not be read from "
+               + (keychain::configured() ? keychain::describe() : T("the keychain"))
                + ". Type the password when you connect.\n\n" + sentence(error));
   gKeychainWarned = true;
 }
@@ -108,12 +108,12 @@ void keychainRefused(const QString & error, QWidget * parent)
 void removeItem(const keychain::Item & item, QWidget * parent)
 {
   QString error;
-  if (gKeychainFailed || gKeychainRefusedWrite) error = "it refused a moment ago";
+  if (gKeychainFailed || gKeychainRefusedWrite) error = T("it refused a moment ago");
   else if (keychain::remove(item, &error)) return;
   gKeychainRefusedWrite = true;
   fprintf(stderr, "[keychain] the item \"%s\" was not deleted: %s\n", item.label.toUtf8().constData(), error.toUtf8().constData());
   if (!gLeftWarned && !uiScripted())
-    appMessage(parent, "Saved passwords", "A password that is not needed any more could not be deleted from " + keychain::describe()
+    appMessage(parent, T("Saved passwords"), "A password that is not needed any more could not be deleted from " + keychain::describe()
                + ". You can delete it there (\"" + item.label + "\").\n\n" + sentence(error));
   gLeftWarned = true;
 }
@@ -202,7 +202,7 @@ bool recodeAll(Form to, const QString & newMaster, bool haveOld, const QString &
         // the only copy from now on: it must come back as it went in
         QByteArray back;
         stored = (keychain::read(item, back, &err) == keychain::Result::Found) && (back == c.plain.toUtf8());
-        if (!stored && err.isEmpty()) err = "it does not come back as it was stored";
+        if (!stored && err.isEmpty()) err = T("it does not come back as it was stored");
       }
       if (!stored)
       {
@@ -222,7 +222,7 @@ bool recodeAll(Form to, const QString & newMaster, bool haveOld, const QString &
   s.sync();
   if (s.status() != QSettings::NoError)      // the keychain may hold the only copy
   {
-    if (error) *error = "The settings could not be written. Nothing was deleted from " + (keychain::configured() ? keychain::describe() : QString("the keychain")) + ".";
+    if (error) *error = "The settings could not be written. Nothing was deleted from " + (keychain::configured() ? keychain::describe() : T("the keychain")) + ".";
     return false;
   }
   if (to != Form::Keychain)
@@ -267,7 +267,7 @@ bool isInKeychain(const QString & stored) { return formOf(stored) == Form::Keych
 
 QString stateText()
 {
-  if (masterEnabled()) return "A master password is set: the saved passwords are stored encrypted with it.";
+  if (masterEnabled()) return T("A master password is set: the saved passwords are stored encrypted with it.");
   QString why;
   if (keychainWanted())
   {
@@ -277,10 +277,10 @@ QString stateText()
     return "The saved passwords are kept in " + keychain::describe() + ", one item per site (see Keychain Access).";
 #else
     return "The saved passwords are kept in " + keychain::describe() + ", one item per site."
-           + (anyStoredAs(Form::Plain) ? " Some are still stored unprotected, as typed: they are moved when FreeSCP starts and the keyring is unlocked." : "");
+           + (anyStoredAs(Form::Plain) ? T(" Some are still stored unprotected, as typed: they are moved when FreeSCP starts and the keyring is unlocked.") : "");
 #endif
   }
-  const QString plain = "No master password is set: the saved passwords are stored unprotected, as typed.";
+  const QString plain = T("No master password is set: the saved passwords are stored unprotected, as typed.");
   if (keychain::configured() && !keychain::available(&why))
     return plain + " " + keychain::describe().replace(0, 1, "T") + " cannot be used. " + sentence(why);
   return plain;
@@ -303,7 +303,7 @@ void startup(QWidget * parent)
   {
     fprintf(stderr, "[keychain] the saved passwords stay as they were: %s\n", error.toUtf8().constData());
     if (!uiScripted())
-      appMessage(parent, "Saved passwords", "The passwords of the saved sites could not be moved to " + keychain::describe()
+      appMessage(parent, T("Saved passwords"), "The passwords of the saved sites could not be moved to " + keychain::describe()
                  + ", they are stored as before.\n\n" + error);
     keychain::retry();
   }
@@ -325,14 +325,14 @@ bool unlock(QWidget * parent)
   for (int attempt = 0; attempt < 3; ++attempt)
   {
     bool okIn = false;
-    const QString given = QInputDialog::getText(parent, "Master password",
-      attempt == 0 ? QString("The passwords of the saved sites are protected.\n\n&Master password:")
-                   : QString("That is not the master password.\n\n&Master password:"),
+    const QString given = QInputDialog::getText(parent, T("Master password"),
+      attempt == 0 ? T("The passwords of the saved sites are protected.\n\n&Master password:")
+                   : T("That is not the master password.\n\n&Master password:"),
       QLineEdit::Password, QString(), &okIn);
     if (!okIn) { gDeclined = true; return false; }
     if (engine::masterVerify(s8(given), s8(v))) { gMaster = given; gHaveMaster = true; return true; }
   }
-  appMessage(parent, "Master password", "The master password was wrong three times.");
+  appMessage(parent, T("Master password"), T("The master password was wrong three times."));
   gDeclined = true;
   return false;
 }
@@ -366,7 +366,7 @@ QString toStored(const QString & site, const QString & key, const QString & plai
     // never as plain text because the keychain refused: the site is not saved
     fprintf(stderr, "[keychain] %s\n", error.toUtf8().constData());
     if (!uiScripted())
-      appMessage(parent, "Saved passwords", "The password could not be stored in " + keychain::describe()
+      appMessage(parent, T("Saved passwords"), "The password could not be stored in " + keychain::describe()
                  + ", so the site was not saved.\n\n" + sentence(error)
                  + "\n\nTo store passwords without it, turn it off in Preferences > Security.");
     if (ok) *ok = false;
@@ -432,9 +432,9 @@ void forgetSite(const QString & site, QWidget * parent)
 
 bool setMaster(const QString & current, const QString & newPassword, QString * error)
 {
-  if (newPassword.isEmpty()) { if (error) *error = "The master password cannot be empty."; return false; }
+  if (newPassword.isEmpty()) { if (error) *error = T("The master password cannot be empty."); return false; }
   const bool had = masterEnabled();
-  if (had && !engine::masterVerify(s8(current), s8(verifier()))) { if (error) *error = "The current master password is wrong."; return false; }
+  if (had && !engine::masterVerify(s8(current), s8(verifier()))) { if (error) *error = T("The current master password is wrong."); return false; }
   askAgain();
   if (!recodeAll(Form::Master, newPassword, had, current, true, error)) return false;
   QSettings s; s.setValue(kVerifierKey, u8(engine::masterVerifier(s8(newPassword)))); s.sync();
@@ -445,7 +445,7 @@ bool setMaster(const QString & current, const QString & newPassword, QString * e
 bool removeMaster(const QString & current, QString * error)
 {
   if (!masterEnabled()) return true;
-  if (!engine::masterVerify(s8(current), s8(verifier()))) { if (error) *error = "The current master password is wrong."; return false; }
+  if (!engine::masterVerify(s8(current), s8(verifier()))) { if (error) *error = T("The current master password is wrong."); return false; }
   if (!recodeAll(keychainWanted() ? Form::Keychain : Form::Plain, QString(), true, current, true, error)) return false;
   QSettings s; s.remove(kVerifierKey); s.sync();
   lock();
@@ -470,26 +470,26 @@ bool showMasterPasswordDialog(QWidget * parent)
 {
   const bool had = masterEnabled();
   QDialog d(parent);
-  d.setWindowTitle(had ? "Change master password" : "Set master password");
+  d.setWindowTitle(had ? T("Change master password") : T("Set master password"));
   auto * lay = new QVBoxLayout(&d);
   auto * intro = new QLabel(had
     ? (keychainWanted() ? "Enter the current master password, and a new one - or tick \"Remove\" to keep the passwords in " + keychain::describe() + " again."
-                        : "Enter the current master password, and a new one - or tick \"Remove\" to store the passwords unprotected again.")
-    : "The passwords of your saved sites (also tunnel and proxy passwords) will be stored encrypted with AES-256, "
+                        : T("Enter the current master password, and a new one - or tick \"Remove\" to store the passwords unprotected again."))
+    : T("The passwords of your saved sites (also tunnel and proxy passwords) will be stored encrypted with AES-256, "
       "with a key made from this master password. You are asked for it once each time FreeSCP starts and a saved "
-      "password is needed.\n\nThere is no way to recover the saved passwords if you forget it.");
+      "password is needed.\n\nThere is no way to recover the saved passwords if you forget it."));
   intro->setWordWrap(true); intro->setMinimumWidth(420);
   lay->addWidget(intro);
   auto * form = new QFormLayout;
   auto * cur = new QLineEdit; cur->setEchoMode(QLineEdit::Password); cur->setObjectName("current");
   auto * pw1 = new QLineEdit; pw1->setEchoMode(QLineEdit::Password); pw1->setObjectName("new");
   auto * pw2 = new QLineEdit; pw2->setEchoMode(QLineEdit::Password); pw2->setObjectName("confirm");
-  if (had) form->addRow("&Current master password:", cur); else cur->hide();
-  form->addRow("&New master password:", pw1);
-  form->addRow("&Repeat it:", pw2);
+  if (had) form->addRow(T("&Current master password:"), cur); else cur->hide();
+  form->addRow(T("&New master password:"), pw1);
+  form->addRow(T("&Repeat it:"), pw2);
   lay->addLayout(form);
-  auto * remove = new QCheckBox(keychainWanted() ? QString("Re&move the master password (keep the passwords in the keychain instead)")
-                                                 : QString("Re&move the master password (store passwords unprotected)")); remove->setObjectName("remove");
+  auto * remove = new QCheckBox(keychainWanted() ? T("Re&move the master password (keep the passwords in the keychain instead)")
+                                                 : T("Re&move the master password (store passwords unprotected)")); remove->setObjectName("remove");
   remove->setVisible(had);
   lay->addWidget(remove);
   QObject::connect(remove, &QCheckBox::toggled, &d, [pw1, pw2](bool on) { pw1->setEnabled(!on); pw2->setEnabled(!on); });
@@ -506,8 +506,8 @@ bool showMasterPasswordDialog(QWidget * parent)
     }
     else
     {
-      if (pw1->text().isEmpty()) { appMessage(&d, d.windowTitle(), "Enter the new master password."); pw1->setFocus(); return; }
-      if (pw1->text() != pw2->text()) { appMessage(&d, d.windowTitle(), "The two passwords are not the same."); pw2->setFocus(); return; }
+      if (pw1->text().isEmpty()) { appMessage(&d, d.windowTitle(), T("Enter the new master password.")); pw1->setFocus(); return; }
+      if (pw1->text() != pw2->text()) { appMessage(&d, d.windowTitle(), T("The two passwords are not the same.")); pw2->setFocus(); return; }
       if (!setMaster(cur->text(), pw1->text(), &error)) { appMessage(&d, d.windowTitle(), error); return; }
     }
     changed = true;

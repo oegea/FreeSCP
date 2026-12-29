@@ -70,8 +70,8 @@ namespace
 {
 QPushButton * browseButton(QDialog * d, QLineEdit * edit)
 {
-  auto * b = new QPushButton("B&rowse\xE2\x80\xA6"); b->setAutoDefault(false);
-  QObject::connect(b, &QPushButton::clicked, d, [d, edit] { const QString p = QFileDialog::getExistingDirectory(d, "Select directory", edit->text()); if (!p.isEmpty()) edit->setText(p); });
+  auto * b = new QPushButton(T("B&rowse\xE2\x80\xA6")); b->setAutoDefault(false);
+  QObject::connect(b, &QPushButton::clicked, d, [d, edit] { const QString p = QFileDialog::getExistingDirectory(d, T("Select directory"), edit->text()); if (!p.isEmpty()) edit->setText(p); });
   return b;
 }
 
@@ -81,8 +81,8 @@ QWidget * bookmarkPage(QDialog * d, QLineEdit * edit, const QString & site, cons
   auto * page = new QWidget; auto * h = new QHBoxLayout(page);
   auto * list = new QListWidget; list->setObjectName(name); list->addItems(bookmarks(site)); h->addWidget(list, 1);
   auto * v = new QVBoxLayout; h->addLayout(v);
-  auto button = [&](const char * text, const char * what) { auto * b = new QPushButton(text); b->setObjectName(QString(name) + what); b->setAutoDefault(false); v->addWidget(b); return b; };
-  auto * add = button("&Add", "Add"), * remove = button("Remo&ve", "Remove"), * up = button("&Up", "Up"), * down = button("&Down", "Down"); v->addStretch(1);
+  auto button = [&](const QString & text, const char * what) { auto * b = new QPushButton(text); b->setObjectName(QString(name) + what); b->setAutoDefault(false); v->addWidget(b); return b; };
+  auto * add = button(T("&Add"), "Add"), * remove = button(T("Remo&ve"), "Remove"), * up = button(T("&Up"), "Up"), * down = button(T("&Down"), "Down"); v->addStretch(1);
   auto save = [list, site] { QStringList b; for (int i = 0; i < list->count(); ++i) b << list->item(i)->text(); setBookmarks(site, b); };
   auto update = [=] { const int r = list->currentRow(); remove->setEnabled(r >= 0); up->setEnabled(r > 0); down->setEnabled(r >= 0 && r + 1 < list->count()); };
   QObject::connect(add, &QPushButton::clicked, d, [=] {
@@ -103,15 +103,15 @@ QWidget * bookmarkPage(QDialog * d, QLineEdit * edit, const QString & site, cons
 
 Result openDirectory(QWidget * parent, const QString & site, bool localSide, const Choice & current, const QStringList & recent, Choice & chosen, bool allowProfiles)
 {
-  QDialog d(parent); d.setWindowTitle("Open directory"); d.resize(500, 400);
+  QDialog d(parent); d.setWindowTitle(T("Open directory")); d.resize(500, 400);
   auto * lay = new QVBoxLayout(&d);
   auto * edit = new QLineEdit(localSide ? current.local : current.remote); edit->setObjectName("path");
-  auto * label = new QLabel("&Open directory:"); label->setBuddy(edit); lay->addWidget(label);
+  auto * label = new QLabel(T("&Open directory:")); label->setBuddy(edit); lay->addWidget(label);
   auto * row = new QHBoxLayout; row->addWidget(edit, 1); if (localSide) row->addWidget(browseButton(&d, edit)); lay->addLayout(row);
   auto * tabs = new QTabWidget; tabs->setObjectName("tabs"); lay->addWidget(tabs, 1);
-  if (!site.isEmpty()) tabs->addTab(bookmarkPage(&d, edit, site, "siteBookmarks"), "Site bookmarks");
-  const int shared = tabs->addTab(bookmarkPage(&d, edit, QString(), "bookmarks"), site.isEmpty() ? "Bookmarks" : "Shared bookmarks");
-  auto * recentList = new QListWidget; recentList->addItems(recent); tabs->addTab(recentList, "Recent directories");
+  if (!site.isEmpty()) tabs->addTab(bookmarkPage(&d, edit, site, "siteBookmarks"), T("Site bookmarks"));
+  const int shared = tabs->addTab(bookmarkPage(&d, edit, QString(), "bookmarks"), site.isEmpty() ? T("Bookmarks") : T("Shared bookmarks"));
+  auto * recentList = new QListWidget; recentList->addItems(recent); tabs->addTab(recentList, T("Recent directories"));
   QObject::connect(recentList, &QListWidget::currentTextChanged, &d, [edit](const QString & t) { if (!t.isEmpty()) edit->setText(t); });
   QObject::connect(recentList, &QListWidget::itemDoubleClicked, &d, [&d, edit](QListWidgetItem * it) { edit->setText(it->text()); d.accept(); });
   // (a site without bookmarks of its own yet: the shared ones, if there are any)
@@ -120,7 +120,7 @@ Result openDirectory(QWidget * parent, const QString & site, bool localSide, con
   bool toProfiles = false;
   if (!site.isEmpty() && allowProfiles)
   {
-    auto * b = bb->addButton("&Location Profiles\xE2\x80\xA6", QDialogButtonBox::ResetRole); b->setObjectName("toProfiles"); b->setAutoDefault(false);
+    auto * b = bb->addButton(T("&Location Profiles\xE2\x80\xA6"), QDialogButtonBox::ResetRole); b->setObjectName("toProfiles"); b->setAutoDefault(false);
     QObject::connect(b, &QPushButton::clicked, &d, [&] { toProfiles = true; d.reject(); });
   }
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
@@ -148,8 +148,8 @@ struct ProfilePage : QWidget
     auto * h = new QHBoxLayout(this);
     tree = new QTreeWidget; tree->setObjectName(name); tree->setHeaderHidden(true); h->addWidget(tree, 1);
     auto * v = new QVBoxLayout; h->addLayout(v);
-    auto button = [&](const char * text, const char * what) { auto * b = new QPushButton(text); b->setObjectName(QString(name) + what); b->setAutoDefault(false); v->addWidget(b); return b; };
-    bAdd = button("&Add\xE2\x80\xA6", "Add"); bRemove = button("Remo&ve", "Remove"); bRename = button("Re&name", "Rename"); bMove = button("&Move To\xE2\x80\xA6", "Move"); bUp = button("&Up", "Up"); bDown = button("&Down", "Down"); v->addStretch(1);
+    auto button = [&](const QString & text, const char * what) { auto * b = new QPushButton(text); b->setObjectName(QString(name) + what); b->setAutoDefault(false); v->addWidget(b); return b; };
+    bAdd = button(T("&Add\xE2\x80\xA6"), "Add"); bRemove = button(T("Remo&ve"), "Remove"); bRename = button(T("Re&name"), "Rename"); bMove = button(T("&Move To\xE2\x80\xA6"), "Move"); bUp = button(T("&Up"), "Up"); bDown = button(T("&Down"), "Down"); v->addStretch(1);
     QObject::connect(bAdd, &QPushButton::clicked, this, [this] { add(); });
     QObject::connect(bRemove, &QPushButton::clicked, this, [this] { remove_(); });
     QObject::connect(bRename, &QPushButton::clicked, this, [this] { rename(); });
@@ -191,7 +191,7 @@ struct ProfilePage : QWidget
     bRemove->setEnabled(i > -2); bRename->setEnabled(i > -2); bMove->setEnabled(i >= 0);
     bUp->setEnabled(i >= 0 && neighbour(i, -1) >= 0); bDown->setEnabled(i >= 0 && neighbour(i, 1) >= 0);
   }
-  static bool ask(QWidget * parent, const char * title, const char * prompt, const char * shot, QString & text)
+  static bool ask(QWidget * parent, const QString & title, const QString & prompt, const char * shot, QString & text)
   {
     QDialog d(parent); d.setWindowTitle(title); d.setMinimumWidth(380); auto * lay = new QVBoxLayout(&d);
     auto * e = new QLineEdit(text); e->setObjectName("name"); auto * l = new QLabel(prompt); l->setBuddy(e);
@@ -202,13 +202,13 @@ struct ProfilePage : QWidget
     text = e->text().trimmed();
     return true;
   }
-  bool named(const QString & name) { if (validName(name)) return true; appMessage(dialog, "Location profiles", QString("'%1' is not valid Location Profile name.").arg(name)); return false; }
+  bool named(const QString & name) { if (validName(name)) return true; appMessage(dialog, T("Location profiles"), QString("'%1' is not valid Location Profile name.").arg(name)); return false; }
   void add()
   {
     Profile p; p.local = local->text().trimmed(); p.remote = remote->text().trimmed(); p.folder = currentFolder();
     if (p.local.isEmpty() && p.remote.isEmpty()) return;
     p.name = p.remote.isEmpty() ? p.local : p.remote;
-    if (!ask(dialog, "Add Location Profile", "Location Profile &name:", "profilename", p.name) || !named(p.name)) return;
+    if (!ask(dialog, T("Add Location Profile"), T("Location Profile &name:"), "profilename", p.name) || !named(p.name)) return;
     // the same name again: with these directories from now on (WinSCP)
     for (int i = 0; i < list.size(); ++i) if (list[i].name == p.name && list[i].folder == p.folder) { list[i] = p; kept(i); return; }
     const int at = current() >= 0 ? current() : (int)list.size();
@@ -219,7 +219,7 @@ struct ProfilePage : QWidget
     const int i = current();
     if (i >= 0) { list.removeAt(i); kept(-1); return; }
     const QString f = currentFolder();
-    if (i != -1 || appMessage(dialog, "Location profiles", "Delete selected Location Profile folder?", QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
+    if (i != -1 || appMessage(dialog, T("Location profiles"), T("Delete selected Location Profile folder?"), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
     list.erase(std::remove_if(list.begin(), list.end(), [&](const Profile & p) { return p.folder == f; }), list.end());
     kept(-1);
   }
@@ -227,15 +227,15 @@ struct ProfilePage : QWidget
   {
     const int i = current(); if (i == -2) return;
     const QString was = i >= 0 ? list[i].name : currentFolder(); QString name = was;
-    if (!ask(dialog, "Rename", i >= 0 ? "Location Profile &name:" : "New &folder name:", "profilename", name) || name == was) return;
+    if (!ask(dialog, T("Rename"), i >= 0 ? T("Location Profile &name:") : T("New &folder name:"), "profilename", name) || name == was) return;
     if (i >= 0)
     {
       if (!named(name)) return;
-      for (const Profile & p : list) if (p.folder == list[i].folder && p.name == name) { appMessage(dialog, "Location profiles", QString("\"%1\" already exists.").arg(name)); return; }
+      for (const Profile & p : list) if (p.folder == list[i].folder && p.name == name) { appMessage(dialog, T("Location profiles"), QString("\"%1\" already exists.").arg(name)); return; }
       list[i].name = name; kept(i); return;
     }
-    if (!validName(name)) { appMessage(dialog, "Location profiles", QString("'%1' is not valid Location Profile folder name.").arg(name)); return; }
-    if (folders().contains(name)) { appMessage(dialog, "Location profiles", QString("Location Profile folder with name '%1' already exists.").arg(name)); return; }
+    if (!validName(name)) { appMessage(dialog, T("Location profiles"), QString("'%1' is not valid Location Profile folder name.").arg(name)); return; }
+    if (folders().contains(name)) { appMessage(dialog, T("Location profiles"), QString("Location Profile folder with name '%1' already exists.").arg(name)); return; }
     for (Profile & p : list) if (p.folder == was) p.folder = name;
     kept(-1, name);
   }
@@ -243,8 +243,8 @@ struct ProfilePage : QWidget
   {
     const int i = current(); if (i < 0) return;
     QString f = list[i].folder;
-    if (!ask(dialog, "Move Location Profile", "New &folder name:", "profilefolder", f) || f == list[i].folder) return;      // empty: out of its folder
-    for (const Profile & p : list) if (p.folder == f && p.name == list[i].name) { appMessage(dialog, "Location profiles", QString("\"%1\" already exists.").arg(p.name)); return; }
+    if (!ask(dialog, T("Move Location Profile"), T("New &folder name:"), "profilefolder", f) || f == list[i].folder) return;      // empty: out of its folder
+    for (const Profile & p : list) if (p.folder == f && p.name == list[i].name) { appMessage(dialog, T("Location profiles"), QString("\"%1\" already exists.").arg(p.name)); return; }
     list[i].folder = f; kept(i);
   }
   void shift(int by) { const int i = current(), k = i >= 0 ? neighbour(i, by) : -1; if (k < 0) return; std::swap(list[i], list[k]); kept(k); }
@@ -252,17 +252,17 @@ struct ProfilePage : QWidget
 
 Result openProfile(QWidget * parent, const QString & site, bool localSide, const Choice & current, Choice & chosen)
 {
-  QDialog d(parent); d.setWindowTitle("Location profiles"); d.resize(560, 460);
+  QDialog d(parent); d.setWindowTitle(T("Location profiles")); d.resize(560, 460);
   auto * lay = new QVBoxLayout(&d); auto * g = new QGridLayout; lay->addLayout(g);
   auto * local = new QLineEdit(current.local), * remote = new QLineEdit(current.remote); local->setObjectName("local"); remote->setObjectName("remote");
-  auto * a = new QLabel("&Local directory:"), * b = new QLabel("&Remote directory:"); a->setBuddy(local); b->setBuddy(remote);
+  auto * a = new QLabel(T("&Local directory:")), * b = new QLabel(T("&Remote directory:")); a->setBuddy(local); b->setBuddy(remote);
   g->addWidget(a, 0, 0); g->addWidget(local, 0, 1); g->addWidget(browseButton(&d, local), 0, 2); g->addWidget(b, 1, 0); g->addWidget(remote, 1, 1, 1, 2);
   auto * tabs = new QTabWidget; lay->addWidget(tabs, 1);
-  tabs->addTab(new ProfilePage(&d, site, "siteProfiles", local, remote), "Site Location profiles");
-  tabs->addTab(new ProfilePage(&d, QString(), "sharedProfiles", local, remote), "Shared Location profiles");
+  tabs->addTab(new ProfilePage(&d, site, "siteProfiles", local, remote), T("Site Location profiles"));
+  tabs->addTab(new ProfilePage(&d, QString(), "sharedProfiles", local, remote), T("Shared Location profiles"));
   tabs->setCurrentIndex(sharedFirst() ? 1 : 0);
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel); lay->addWidget(bb);
-  auto * back = bb->addButton("&Bookmarks\xE2\x80\xA6", QDialogButtonBox::ResetRole); back->setObjectName("toBookmarks"); back->setAutoDefault(false);
+  auto * back = bb->addButton(T("&Bookmarks\xE2\x80\xA6"), QDialogButtonBox::ResetRole); back->setObjectName("toBookmarks"); back->setAutoDefault(false);
   bool toBookmarks = false;
   QObject::connect(back, &QPushButton::clicked, &d, [&] { toBookmarks = true; d.reject(); });
   auto enable = [=] { bb->button(QDialogButtonBox::Ok)->setEnabled(!local->text().trimmed().isEmpty() || !remote->text().trimmed().isEmpty()); };

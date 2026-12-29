@@ -175,7 +175,7 @@ QString showFileComparison(QWidget * parent, const DiffSide & left, const DiffSi
   if (!li.isFile() || !ri.isFile())
   {
     QString m = "Cannot compare: " + (li.isFile() ? right.path : left.path) + " is not a file.";
-    appMessage(parent, "Compare Files", m);
+    appMessage(parent, T("Compare Files"), m);
     return m;
   }
   const QString sizes = QString("%1: %2 bytes\n%3: %4 bytes").arg(left.title).arg(li.size()).arg(right.title).arg(ri.size());
@@ -187,22 +187,22 @@ QString showFileComparison(QWidget * parent, const DiffSide & left, const DiffSi
     QFile fa(left.path), fb(right.path);
     bool same = (li.size() == ri.size()) && fa.open(QIODevice::ReadOnly) && fb.open(QIODevice::ReadOnly);
     while (same && !fa.atEnd()) same = (fa.read(1 << 20) == fb.read(1 << 20));
-    QString m = QString(same ? "The files are identical." : "The files are different.") + " (Too large to show side by side.)";
-    appMessage(parent, "Compare Files", m + "\n\n" + sizes);
+    QString m = QString(same ? T("The files are identical.") : T("The files are different.")) + " (Too large to show side by side.)";
+    appMessage(parent, T("Compare Files"), m + "\n\n" + sizes);
     return m;
   }
-  if (!readAll(left.path, la, &err) || !readAll(right.path, ra, &err)) { appMessage(parent, "Compare Files", err); return err; }
+  if (!readAll(left.path, la, &err) || !readAll(right.path, ra, &err)) { appMessage(parent, T("Compare Files"), err); return err; }
   if (la == ra)
   {
-    QString m = "The files are identical.";
-    appMessage(parent, "Compare Files", m + "\n\n" + sizes);
+    QString m = T("The files are identical.");
+    appMessage(parent, T("Compare Files"), m + "\n\n" + sizes);
     return m;
   }
   const std::string ls(la.constData(), (size_t)la.size()), rs(ra.constData(), (size_t)ra.size());
   if (textdiff::looksBinary(ls) || textdiff::looksBinary(rs))
   {
-    QString m = "The files are different (binary files, not shown as text).";
-    appMessage(parent, "Compare Files", m + "\n\n" + sizes);
+    QString m = T("The files are different (binary files, not shown as text).");
+    appMessage(parent, T("Compare Files"), m + "\n\n" + sizes);
     return m;
   }
 
@@ -210,18 +210,18 @@ QString showFileComparison(QWidget * parent, const DiffSide & left, const DiffSi
   const std::vector<std::string> ll = textdiff::splitLines(ls, &lcrlf), rl = textdiff::splitLines(rs, &rcrlf);
 
   QDialog d(parent);
-  d.setWindowTitle("Compare Files");
+  d.setWindowTitle(T("Compare Files"));
   d.resize(1100, 680);
   d.setWindowFlag(Qt::WindowMaximizeButtonHint, true);
   auto * lay = new QVBoxLayout(&d);
 
   auto * bar = new QHBoxLayout;
-  auto * prevBtn = new QPushButton("\xE2\x96\xB2 Previous difference");
-  auto * nextBtn = new QPushButton("\xE2\x96\xBC Next difference");
+  auto * prevBtn = new QPushButton(T("\xE2\x96\xB2 Previous difference"));
+  auto * nextBtn = new QPushButton(T("\xE2\x96\xBC Next difference"));
   prevBtn->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F7)); nextBtn->setShortcut(QKeySequence(Qt::Key_F7));
   prevBtn->setToolTip("Shift+F7"); nextBtn->setToolTip("F7");
-  auto * cbSpace = new QCheckBox("Ignore trailing &whitespace");
-  auto * cbCase = new QCheckBox("Ignore &case");
+  auto * cbSpace = new QCheckBox(T("Ignore trailing &whitespace"));
+  auto * cbCase = new QCheckBox(T("Ignore &case"));
   auto * summary = new QLabel; summary->setTextFormat(Qt::PlainText);
   bar->addWidget(prevBtn); bar->addWidget(nextBtn); bar->addSpacing(12);
   bar->addWidget(cbSpace); bar->addWidget(cbCase); bar->addStretch(1); bar->addWidget(summary);
@@ -245,13 +245,13 @@ QString showFileComparison(QWidget * parent, const DiffSide & left, const DiffSi
   auto * legend = new QLabel; legend->setTextFormat(Qt::RichText);
   {
     const Colors c = colorsFor(d.palette());
-    auto chip = [](const QColor & col, const char * text) {
+    auto chip = [](const QColor & col, const QString & text) {
       return QString("<span style='background:%1'>&nbsp;&nbsp;&nbsp;&nbsp;</span> %2 &nbsp;&nbsp;").arg(col.name(), text);
     };
     QString eol;
     if (lcrlf != rcrlf)
       eol = QString(" &nbsp; Line endings differ (%1 vs %2) \xE2\x80\x94 ignored in the comparison.").arg(lcrlf ? "CR/LF" : "LF", rcrlf ? "CR/LF" : "LF");
-    legend->setText(chip(c.changed, "changed") + chip(c.onlyHere, "only on this side") + chip(c.missing, "missing on this side") + eol);
+    legend->setText(chip(c.changed, "changed") + chip(c.onlyHere, T("only on this side")) + chip(c.missing, T("missing on this side")) + eol);
   }
   lay->addWidget(legend);
 
@@ -292,7 +292,7 @@ QString showFileComparison(QWidget * parent, const DiffSide & left, const DiffSi
     const int keep = lp->firstVisibleRow();
     lp->setRows(ltext, lno, llook); rp->setRows(rtext, rno, rlook);
     lp->verticalScrollBar()->setValue(keep);
-    summary->setText(blocks == 0 ? QStringLiteral("No differences with these options")
+    summary->setText(blocks == 0 ? T("No differences with these options")
                                  : QString("%1 difference%2 \xC2\xB7 %3 / %4 lines").arg(blocks).arg(blocks == 1 ? "" : "s").arg(ll.size()).arg(rl.size()));
     prevBtn->setEnabled(blocks > 0); nextBtn->setEnabled(blocks > 0);
   };

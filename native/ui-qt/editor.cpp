@@ -54,17 +54,17 @@ EditorWindow::EditorWindow(QWidget * parent, const QString & title) : QMainWindo
   auto * fl = new QVBoxLayout(FFindBar);
   fl->setContentsMargins(6, 4, 6, 4); fl->setSpacing(4);
   auto * row1 = new QHBoxLayout;
-  FFindEdit = new QLineEdit; FFindEdit->setObjectName("find"); FFindEdit->setPlaceholderText("Find");
-  FCase = new QCheckBox("&Case sensitive");
-  auto * nextBtn = new QPushButton("Find &Next"); auto * prevBtn = new QPushButton("Find &Previous");
-  auto * closeBtn = new QToolButton; closeBtn->setIcon(appIcon("delete")); closeBtn->setAutoRaise(true); closeBtn->setToolTip("Close (Esc)");
-  row1->addWidget(new QLabel("Find:")); row1->addWidget(FFindEdit, 1); row1->addWidget(FCase); row1->addWidget(nextBtn); row1->addWidget(prevBtn); row1->addWidget(closeBtn);
+  FFindEdit = new QLineEdit; FFindEdit->setObjectName("find"); FFindEdit->setPlaceholderText(T("Find"));
+  FCase = new QCheckBox(T("&Case sensitive"));
+  auto * nextBtn = new QPushButton(T("Find &Next")); auto * prevBtn = new QPushButton(T("Find &Previous"));
+  auto * closeBtn = new QToolButton; closeBtn->setIcon(appIcon("delete")); closeBtn->setAutoRaise(true); closeBtn->setToolTip(T("Close (Esc)"));
+  row1->addWidget(new QLabel(T("Find:"))); row1->addWidget(FFindEdit, 1); row1->addWidget(FCase); row1->addWidget(nextBtn); row1->addWidget(prevBtn); row1->addWidget(closeBtn);
   fl->addLayout(row1);
   FReplaceRow = new QWidget;
   auto * row2 = new QHBoxLayout(FReplaceRow); row2->setContentsMargins(0, 0, 0, 0);
-  FReplaceEdit = new QLineEdit; FReplaceEdit->setObjectName("replace"); FReplaceEdit->setPlaceholderText("Replace with");
-  auto * replBtn = new QPushButton("&Replace"); auto * replAllBtn = new QPushButton("Replace &All");
-  row2->addWidget(new QLabel("Replace:")); row2->addWidget(FReplaceEdit, 1); row2->addWidget(replBtn); row2->addWidget(replAllBtn);
+  FReplaceEdit = new QLineEdit; FReplaceEdit->setObjectName("replace"); FReplaceEdit->setPlaceholderText(T("Replace with"));
+  auto * replBtn = new QPushButton(T("&Replace")); auto * replAllBtn = new QPushButton(T("Replace &All"));
+  row2->addWidget(new QLabel(T("Replace:"))); row2->addWidget(FReplaceEdit, 1); row2->addWidget(replBtn); row2->addWidget(replAllBtn);
   fl->addWidget(FReplaceRow);
   FFindBar->setStyleSheet("QWidget#findbar { border-top:1px solid palette(mid); }"); FFindBar->setObjectName("findbar");
   FFindBar->hide();
@@ -89,7 +89,7 @@ EditorWindow::EditorWindow(QWidget * parent, const QString & title) : QMainWindo
   });
 
   // --- toolbar, in the order of WinSCP's editor ---
-  auto * tb = addToolBar("Editor"); tb->setMovable(false); tb->setIconSize(QSize(16, 16));
+  auto * tb = addToolBar(T("Editor")); tb->setMovable(false); tb->setIconSize(QSize(16, 16));
   tb->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   auto add = [&](const QString & icon, const QString & text, const QKeySequence & key, const std::function<void()> & fn, bool showText = false) {
     QAction * a = tb->addAction(appIcon(icon), text);
@@ -98,44 +98,44 @@ EditorWindow::EditorWindow(QWidget * parent, const QString & title) : QMainWindo
     connect(a, &QAction::triggered, this, fn);
     return a;
   };
-  add("save", "Save", QKeySequence::Save, [this] { save(); }, true);
-  add("refresh", "Reload", QKeySequence(Qt::CTRL | Qt::Key_R), [this] { reload(); });
+  add("save", T("Save"), QKeySequence::Save, [this] { save(); }, true);
+  add("refresh", T("Reload"), QKeySequence(Qt::CTRL | Qt::Key_R), [this] { reload(); });
   tb->addSeparator();
-  add("cut", "Cut", QKeySequence::Cut, [this] { FEdit->cut(); });
-  add("copy", "Copy", QKeySequence::Copy, [this] { FEdit->copy(); });
-  add("paste", "Paste", QKeySequence::Paste, [this] { FEdit->paste(); });
+  add("cut", T("Cut"), QKeySequence::Cut, [this] { FEdit->cut(); });
+  add("copy", T("Copy"), QKeySequence::Copy, [this] { FEdit->copy(); });
+  add("paste", T("Paste"), QKeySequence::Paste, [this] { FEdit->paste(); });
   tb->addSeparator();
-  QAction * undo = add("undo", "Undo", QKeySequence::Undo, [this] { FEdit->undo(); });
-  QAction * redo = add("redo", "Redo", QKeySequence::Redo, [this] { FEdit->redo(); });
+  QAction * undo = add("undo", T("Undo"), QKeySequence::Undo, [this] { FEdit->undo(); });
+  QAction * redo = add("redo", T("Redo"), QKeySequence::Redo, [this] { FEdit->redo(); });
   undo->setEnabled(false); redo->setEnabled(false);
   connect(FEdit, &QPlainTextEdit::undoAvailable, undo, &QAction::setEnabled);
   connect(FEdit, &QPlainTextEdit::redoAvailable, redo, &QAction::setEnabled);
   tb->addSeparator();
-  add("find", "Find", QKeySequence::Find, [this] { showFindBar(false); }, true);
+  add("find", T("Find"), QKeySequence::Find, [this] { showFindBar(false); }, true);
 #ifdef Q_OS_MACOS
   const QKeySequence replaceKey(Qt::CTRL | Qt::ALT | Qt::Key_F);     // Cmd+H hides the application
 #else
   const QKeySequence replaceKey(Qt::CTRL | Qt::Key_H);
 #endif
-  add("replace", "Replace", replaceKey, [this] { showFindBar(true); });
-  add("forward", "Find Next", QKeySequence(Qt::Key_F3), [this, notFound] {
+  add("replace", T("Replace"), replaceKey, [this] { showFindBar(true); });
+  add("forward", T("Find Next"), QKeySequence(Qt::Key_F3), [this, notFound] {
     if (FFindEdit->text().isEmpty()) showFindBar(false);
     else if (!findNext(FFindEdit->text(), FCase->isChecked())) notFound(FFindEdit->text());
   });
-  add("goto", "Go to Line", QKeySequence(Qt::CTRL | Qt::Key_G), [this] {
+  add("goto", T("Go to Line"), QKeySequence(Qt::CTRL | Qt::Key_G), [this] {
     bool ok = false;
-    const int n = QInputDialog::getInt(this, "Go to line", "Line number:", FEdit->textCursor().blockNumber() + 1, 1, qMax(1, FEdit->blockCount()), 1, &ok);
+    const int n = QInputDialog::getInt(this, T("Go to line"), T("Line number:"), FEdit->textCursor().blockNumber() + 1, 1, qMax(1, FEdit->blockCount()), 1, &ok);
     if (ok) goToLine(n);
   });
   tb->addSeparator();
-  auto * enc = new QToolButton; enc->setObjectName("encoding"); enc->setText("Encoding   "); enc->setToolTip("Change file encoding");
+  auto * enc = new QToolButton; enc->setObjectName("encoding"); enc->setText(T("Encoding   ")); enc->setToolTip(T("Change file encoding"));
   enc->setToolButtonStyle(Qt::ToolButtonTextOnly);      // (the blanks: room for the arrow) enc->setPopupMode(QToolButton::InstantPopup); enc->setFocusPolicy(Qt::NoFocus);
   FEncodings = new QMenu(enc); enc->setMenu(FEncodings);
   connect(FEncodings, &QMenu::aboutToShow, this, [this] { fillEncodings(); });
   tb->addWidget(enc);
   tb->addSeparator();
-  QAction * wrap = tb->addAction(appIcon("wrap"), "Word Wrap"); wrap->setCheckable(true);
-  wrap->setToolTip("Word wrap"); wrap->setPriority(QAction::LowPriority);     // no shortcut: Ctrl/Cmd+W closes windows
+  QAction * wrap = tb->addAction(appIcon("wrap"), T("Word Wrap")); wrap->setCheckable(true);
+  wrap->setToolTip(T("Word wrap")); wrap->setPriority(QAction::LowPriority);     // no shortcut: Ctrl/Cmd+W closes windows
   connect(wrap, &QAction::toggled, this, [this](bool w) {
     FEdit->setLineWrapMode(w ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
     if (w != gUi.editorWordWrap) { gUi.editorWordWrap = w; QSettings().setValue("editor/wordWrap", w); }     // as in WinSCP: for the next one, too
@@ -193,7 +193,7 @@ bool EditorWindow::load(const QByteArray & bytes, QString * refusal)
   const editorlogic::FileKind k = editorlogic::detect(raw, gUi.editorEncoding == 1 ? Encoding::Latin1 : Encoding::Utf8);
   if (k.binary)
   {
-    if (refusal) *refusal = "This does not look like a text file. The editor only opens text files, because saving would change a binary file.";
+    if (refusal) *refusal = T("This does not look like a text file. The editor only opens text files, because saving would change a binary file.");
     return false;
   }
   return show_(bytes, k, refusal);
@@ -213,7 +213,7 @@ bool EditorWindow::show_(const QByteArray & bytes, const editorlogic::FileKind &
   // (the document has these for itself, and would give back line ends)
   if (text.contains(QChar::ParagraphSeparator) || text.contains(QChar(0xFDD0)) || text.contains(QChar(0xFDD1)))
   {
-    if (refusal) *refusal = "The file contains special characters (paragraph separators) this editor would change. Open it with another editor.";
+    if (refusal) *refusal = T("The file contains special characters (paragraph separators) this editor would change. Open it with another editor.");
     return false;
   }
   text.replace("\r\n", "\n"); text.replace('\r', '\n');
@@ -251,8 +251,8 @@ QByteArray EditorWindow::encoded(bool * cancelled)
     if (!fits)
     {
       // typed or pasted text the file's encoding cannot hold
-      const auto r = appMessage(this, "Save", "The file is encoded in ISO-8859-1, but the text now contains characters that encoding "
-                                              "does not have.\n\nSave it as UTF-8 instead?", QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes);
+      const auto r = appMessage(this, T("Save"), T("The file is encoded in ISO-8859-1, but the text now contains characters that encoding "
+                                              "does not have.\n\nSave it as UTF-8 instead?"), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes);
       if (r != QMessageBox::Yes) { if (cancelled) *cancelled = true; return QByteArray(); }
       FKind.encoding = Encoding::Utf8;
     }
@@ -260,7 +260,7 @@ QByteArray EditorWindow::encoded(bool * cancelled)
   if (FKind.mixedEol)
   {
     // the file had several kinds of line ending; the editor works with one
-    const auto r = appMessage(this, "Save", QString("This file mixes different line endings. Saving writes %1 on every line.\n\nSave it?")
+    const auto r = appMessage(this, T("Save"), QString("This file mixes different line endings. Saving writes %1 on every line.\n\nSave it?")
                                               .arg(editorlogic::eolName(FKind.eol)), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes);
     if (r != QMessageBox::Yes) { if (cancelled) *cancelled = true; return QByteArray(); }
     FKind.mixedEol = false;
@@ -294,13 +294,13 @@ void EditorWindow::fillEncodings()
 {
   FEncodings->clear();
   auto * group = new QActionGroup(FEncodings);
-  auto add = [&](Encoding e, const char * hint) {
+  auto add = [&](Encoding e, const QString & hint) {
     QAction * a = FEncodings->addAction(editorlogic::encodingName(e)); a->setToolTip(hint); a->setCheckable(true); group->addAction(a);
     a->setChecked(editorlogic::sameChoice(FKind.encoding, e));
     connect(a, &QAction::triggered, this, [this, e] { changeEncoding(e); });
   };
   // WinSCP's two: the system's (here ISO-8859-1), UTF-8. What a file of another kind is, is shown.
-  add(Encoding::Latin1, "Default system encoding"); add(Encoding::Utf8, "UTF-8 encoding");
+  add(Encoding::Latin1, T("Default system encoding")); add(Encoding::Utf8, "UTF-8 encoding");
   if (FKind.encoding == Encoding::Utf16LE || FKind.encoding == Encoding::Utf16BE) add(FKind.encoding, "");
 }
 
@@ -314,7 +314,7 @@ QString EditorWindow::encodingMenu() const
 bool EditorWindow::changeEncoding(Encoding encoding)
 {
   if (editorlogic::sameChoice(FKind.encoding, encoding)) return true;
-  if (isModified() && appMessage(this, "Confirm", "File was modified. Changes will be lost, if file is reloaded using different encoding. Continue?",
+  if (isModified() && appMessage(this, T("Confirm"), T("File was modified. Changes will be lost, if file is reloaded using different encoding. Continue?"),
                                  QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return false;
   editorlogic::FileKind k;
   QString why;
@@ -322,7 +322,7 @@ bool EditorWindow::changeEncoding(Encoding encoding)
   // what is not text in it stays as it is: with replacement characters it would be damaged by the next save
   if (!editorlogic::readAs(FBytes.toStdString(), encoding, k) || !show_(FBytes, k, &why))
   {
-    appMessage(this, "Error", QString("Error loading file '%1' using '%2' encoding.").arg(FBase.section("  ", 0, 0), editorlogic::encodingName(encoding)) + (why.isEmpty() ? QString() : "\n\n" + why));
+    appMessage(this, T("Error"), QString("Error loading file '%1' using '%2' encoding.").arg(FBase.section("  ", 0, 0), editorlogic::encodingName(encoding)) + (why.isEmpty() ? QString() : "\n\n" + why));
     return false;
   }
   FChosen = true;
@@ -333,18 +333,18 @@ bool EditorWindow::changeEncoding(Encoding encoding)
 bool EditorWindow::reload()
 {
   if (!onReload) return false;
-  if (isModified() && appMessage(this, "Reload", "Discard the changes and read the file again?",
+  if (isModified() && appMessage(this, T("Reload"), T("Discard the changes and read the file again?"),
                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) != QMessageBox::Yes) return false;
   QByteArray bytes; QString error;
-  if (!onReload(bytes, &error)) { appMessage(this, "Reload", "The file could not be read again:\n\n" + error); return false; }
+  if (!onReload(bytes, &error)) { appMessage(this, T("Reload"), "The file could not be read again:\n\n" + error); return false; }
   const int line = FEdit->textCursor().blockNumber() + 1;
   QString refusal;
   // in the encoding the user has chosen; without one, or if it is not in that anymore, in what it is now
   editorlogic::FileKind k;
   const bool same = FChosen && editorlogic::readAs(bytes.toStdString(), FKind.encoding, k) && show_(bytes, k, &refusal);
-  if (!same && !load(bytes, &refusal)) { appMessage(this, "Reload", refusal); return false; }
+  if (!same && !load(bytes, &refusal)) { appMessage(this, T("Reload"), refusal); return false; }
   goToLine(line);
-  statusBar()->showMessage("Reloaded", 3000);
+  statusBar()->showMessage(T("Reloaded"), 3000);
   return true;
 }
 
@@ -428,7 +428,7 @@ void EditorWindow::closeEvent(QCloseEvent * e)
 {
   if (isModified())
   {
-    const auto r = appMessage(this, "Editor", QString("The file \"%1\" was modified. Save the changes?").arg(FBase.section("  ", 0, 0)),
+    const auto r = appMessage(this, T("Editor"), QString("The file \"%1\" was modified. Save the changes?").arg(FBase.section("  ", 0, 0)),
                               QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
     if (r == QMessageBox::Cancel) { e->ignore(); return; }
     if (r == QMessageBox::Save && !save()) { e->ignore(); return; }

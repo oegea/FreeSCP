@@ -153,7 +153,7 @@ bool registerHandler(QString * error)
 {
   // the AppImage itself, not the program in it: that one is only there while it runs
   const QString program = !qEnvironmentVariableIsEmpty("APPIMAGE") ? qEnvironmentVariable("APPIMAGE") : QCoreApplication::applicationFilePath();
-  if (!urllogic::harmlessText(s8(program), false)) { if (error) *error = "The path of the application contains characters that cannot be used."; return false; }
+  if (!urllogic::harmlessText(s8(program), false)) { if (error) *error = T("The path of the application contains characters that cannot be used."); return false; }
   QDir().mkpath(applicationsDir());
   QSaveFile f(applicationsDir() + "/" + kDesktopFile);
   const std::string text = "[Desktop Entry]\nType=Application\nName=FreeSCP\nComment=SFTP, FTP, SCP, WebDAV and S3 file manager\nExec=" + urllogic::desktopExec(s8(program)) +
@@ -183,27 +183,27 @@ bool makeDefault(QString * error)
 preferences::PrefPage preferences::integrationPage()
 {
   auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
-  auto * box = new QGroupBox("URL addresses"); auto * v = new QVBoxLayout(box); lay->addWidget(box); lay->addStretch(1);
-  auto * button = new QPushButton("Register to handle &URL addresses"); button->setObjectName("registerUrls"); button->setAutoDefault(false);
+  auto * box = new QGroupBox(T("URL addresses")); auto * v = new QVBoxLayout(box); lay->addWidget(box); lay->addStretch(1);
+  auto * button = new QPushButton(T("Register to handle &URL addresses")); button->setObjectName("registerUrls"); button->setAutoDefault(false);
   auto * menu = new QMenu(button); button->setMenu(menu);
   auto * hint = new QLabel(QString("Links like sftp://user@example.com/ in other applications open FreeSCP: sftp, scp, ftp, ftps, ftpes, dav, davs, s3, and the same with \"winscp-\" before them. "
                                    "Host and user name are always shown before anything is connected.") +
-                           (sessionurl::canRegister() ? QString() : QString(" macOS knows this from the application; what is chosen here is which application opens them if there are several.")));
+                           (sessionurl::canRegister() ? QString() : T(" macOS knows this from the application; what is chosen here is which application opens them if there are several.")));
   hint->setWordWrap(true); hint->setStyleSheet("color: gray;");
   auto * state = new QLabel; state->setObjectName("urlState"); state->setVisible(sessionurl::canRegister());
   v->addWidget(button); v->addWidget(hint); v->addWidget(state);
-  auto show = [state] { state->setText(sessionurl::registered() ? "FreeSCP is registered to handle URL addresses." : "FreeSCP is not registered to handle URL addresses."); };
+  auto show = [state] { state->setText(sessionurl::registered() ? T("FreeSCP is registered to handle URL addresses.") : T("FreeSCP is not registered to handle URL addresses.")); };
   show();
   auto act = [page, show](const QString & question, bool (*what)(QString *)) {
-    if (!question.isEmpty() && appMessage(page, "Confirm", question, QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) != QMessageBox::Yes) return;
+    if (!question.isEmpty() && appMessage(page, T("Confirm"), question, QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) != QMessageBox::Yes) return;
     QString error;
-    if (!what(&error)) appMessage(page, "Preferences", "Cannot register application to handle URL addresses.\n\n" + error);
+    if (!what(&error)) appMessage(page, T("Preferences"), "Cannot register application to handle URL addresses.\n\n" + error);
     show();
   };
-  auto add = [menu](const char * text, const char * name, const std::function<void()> & f) { auto * a = menu->addAction(text); a->setObjectName(name); QObject::connect(a, &QAction::triggered, menu, f); };
-  if (sessionurl::canRegister()) add("&Register", "urlRegister", [act] { act("Do you want to register FreeSCP to handle URL addresses?", sessionurl::registerHandler); });
-  add("Make FreeSCP &default handler\xE2\x80\xA6", "urlDefault", [act] { act("Do you want FreeSCP to open all URL addresses of these protocols, instead of the application that opens them now?", sessionurl::makeDefault); });
-  if (sessionurl::canRegister()) add("&Unregister", "urlUnregister", [act] { act("Do you want to unregister FreeSCP from handling all URL addresses?", sessionurl::unregisterHandler); });
-  PrefPage p; p.name = "Integration"; p.widget = page; p.apply = [](QSettings &) {};
+  auto add = [menu](const QString & text, const char * name, const std::function<void()> & f) { auto * a = menu->addAction(text); a->setObjectName(name); QObject::connect(a, &QAction::triggered, menu, f); };
+  if (sessionurl::canRegister()) add(T("&Register"), "urlRegister", [act] { act(T("Do you want to register FreeSCP to handle URL addresses?"), sessionurl::registerHandler); });
+  add(T("Make FreeSCP &default handler\xE2\x80\xA6"), "urlDefault", [act] { act(T("Do you want FreeSCP to open all URL addresses of these protocols, instead of the application that opens them now?"), sessionurl::makeDefault); });
+  if (sessionurl::canRegister()) add(T("&Unregister"), "urlUnregister", [act] { act(T("Do you want to unregister FreeSCP from handling all URL addresses?"), sessionurl::unregisterHandler); });
+  PrefPage p; p.name = TN("Integration"); p.widget = page; p.apply = [](QSettings &) {};
   return p;
 }

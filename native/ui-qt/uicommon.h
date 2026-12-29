@@ -29,6 +29,8 @@
 #include <QPushButton>
 #include <QPlainTextEdit>
 
+#include "translate.h"
+
 inline QString u8(const std::string & s) { return QString::fromUtf8(s.c_str(), static_cast<qsizetype>(s.size())); }
 inline std::string s8(const QString & s) { QByteArray b = s.toUtf8(); return std::string(b.constData(), static_cast<size_t>(b.size())); }
 
@@ -80,6 +82,10 @@ inline QMessageBox::StandardButton appMessage(
   if (!p.isNull()) box.setIconPixmap(p.scaled(64, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation));
   return static_cast<QMessageBox::StandardButton>(box.exec());
 }
+
+// Scripted runs: is `label` the button called `wanted`? Tests name it in English, whatever the language is.
+inline bool sameLabel(const QString & label, const QString & wanted)
+{ return label.compare(wanted, Qt::CaseInsensitive) == 0 || label.compare(T(wanted), Qt::CaseInsensitive) == 0; }
 
 // A question of the engine (engine::ServerQuery, passed as a QueryView so this header does not
 // need the bridge): WinSCP's message box with the engine's buttons. A button may press itself after
@@ -167,7 +173,7 @@ inline int askQuery(QWidget * parent, const QueryView & q)
     {
       chosen = -1;
       for (int i = 0; i < q.buttons.size(); i++)
-        if (q.buttons[i].compare(want, Qt::CaseInsensitive) == 0) chosen = i;
+        if (sameLabel(q.buttons[i], want)) chosen = i;
       if (chosen < 0) chosen = q.cancelIndex;
     }
   }

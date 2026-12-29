@@ -117,7 +117,7 @@ public:
   explicit PathCaption(QWidget * parent = nullptr) : QStackedWidget(parent)
   {
     FLabel = new QLabel; FLabel->setTextFormat(Qt::PlainText);
-    FLabel->setToolTip("Click to type a path (Ctrl+O opens the Open Directory dialog)");
+    FLabel->setToolTip(T("Click to type a path (Ctrl+O opens the Open Directory dialog)"));
     FLabel->setCursor(Qt::IBeamCursor);
     FLabel->installEventFilter(this);
     FEdit = new QLineEdit; FEdit->setFrame(false);
@@ -342,17 +342,17 @@ public:
     FDirCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     FDirCombo->setMinimumContentsLength(14);
     FDirCombo->setMaximumWidth(230);
-    FDirCombo->setToolTip("Current directory: its parent directories and the directories visited recently");
-    auto * openBtn = toolBtn("opendir", "Open directory / bookmark (Ctrl+O)");
-    FFilterBtn = toolBtn("filter", "Filter: show only the files matching a mask"); FFilterBtn->setCheckable(true);
-    FBackBtn = toolBtn("back", "Back (Alt+Left)");
-    FFwdBtn = toolBtn("forward", "Forward (Alt+Right)");
-    auto * upBtn = toolBtn("parent", "Parent directory (Backspace)");
-    auto * rootBtn = toolBtn("root", "Root directory (Ctrl+\\)");
-    auto * homeBtn = toolBtn("home", "Home directory");
-    auto * rfBtn = toolBtn("refresh", "Refresh (Ctrl+R)");
-    FFindBtn = toolBtn("find", "Find files (Ctrl+Alt+F)", "Find Files");
-    FTreeBtn = toolBtn("tree", "Directory tree"); FTreeBtn->setCheckable(true);
+    FDirCombo->setToolTip(T("Current directory: its parent directories and the directories visited recently"));
+    auto * openBtn = toolBtn("opendir", T("Open directory / bookmark (Ctrl+O)"));
+    FFilterBtn = toolBtn("filter", T("Filter: show only the files matching a mask")); FFilterBtn->setCheckable(true);
+    FBackBtn = toolBtn("back", T("Back (Alt+Left)"));
+    FFwdBtn = toolBtn("forward", T("Forward (Alt+Right)"));
+    auto * upBtn = toolBtn("parent", T("Parent directory (Backspace)"));
+    auto * rootBtn = toolBtn("root", T("Root directory (Ctrl+\\)"));
+    auto * homeBtn = toolBtn("home", T("Home directory"));
+    auto * rfBtn = toolBtn("refresh", T("Refresh (Ctrl+R)"));
+    FFindBtn = toolBtn("find", T("Find files (Ctrl+Alt+F)"), T("Find Files"));
+    FTreeBtn = toolBtn("tree", T("Directory tree")); FTreeBtn->setCheckable(true);
     navLay->addWidget(FDirCombo, 1); navLay->addWidget(openBtn); navLay->addWidget(FFilterBtn); navLay->addWidget(sep());
     navLay->addWidget(FBackBtn); navLay->addWidget(FFwdBtn); navLay->addWidget(sep());
     navLay->addWidget(upBtn); navLay->addWidget(rootBtn); navLay->addWidget(homeBtn); navLay->addWidget(rfBtn); navLay->addWidget(sep());
@@ -363,31 +363,31 @@ public:
     auto * opsLay = new QHBoxLayout(ops);
     opsLay->setContentsMargins(2, 0, 2, 2); opsLay->setSpacing(1);
     ops->setStyleSheet(kFlatButtons);
-    FTransferBtn = toolBtn("upload", "Copy the selected files to the other panel (F5)", "Upload");
-    auto * editBtn = toolBtn("edit", "Edit the selected file (F4)", "Edit");
-    auto * delBtn = toolBtn("delete", "Delete the selected files (F8)");
-    auto * renBtn = toolBtn("rename", "Rename the selected file (F2)");
-    auto * propsBtn = toolBtn("properties", "Properties of the selected files (F9)", "Properties");
-    auto * newBtn = toolBtn("newfile", "Create a file, a directory or a link", "New \xE2\x96\xBE");
+    FTransferBtn = toolBtn("upload", T("Copy the selected files to the other panel (F5)"), T("Upload"));
+    auto * editBtn = toolBtn("edit", T("Edit the selected file (F4)"), T("Edit"));
+    auto * delBtn = toolBtn("delete", T("Delete the selected files (F8)"));
+    auto * renBtn = toolBtn("rename", T("Rename the selected file (F2)"));
+    auto * propsBtn = toolBtn("properties", T("Properties of the selected files (F9)"), T("Properties"));
+    auto * newBtn = toolBtn("newfile", T("Create a file, a directory or a link"), T("New \xE2\x96\xBE"));
     newBtn->setPopupMode(QToolButton::InstantPopup);
     auto * newMenu = new QMenu(newBtn);
     newMenu->addAction(appIcon("newfile"), "File\xE2\x80\xA6\tShift+F4", [this] { activateSelf(); if (onCommand) onCommand("newfile"); });
     newMenu->addAction(appIcon("newdir"), "Directory\xE2\x80\xA6\tF7", [this] { activateSelf(); if (onCommand) onCommand("newdir"); });
     FNewLinkAct = newMenu->addAction(appIcon("link"), "Link\xE2\x80\xA6\tCtrl+Alt+F6", [this] { activateSelf(); if (onCommand) onCommand("newlink"); });
     newBtn->setMenu(newMenu);
-    auto * selBtn = toolBtn("select", "Select files by mask (Ctrl++)");
-    auto * unselBtn = toolBtn("unselect", "Unselect files by mask (Ctrl+-)");
-    auto * allBtn = toolBtn("selectall", "Select all (Ctrl+A)");
+    auto * selBtn = toolBtn("select", T("Select files by mask (Ctrl++)"));
+    auto * unselBtn = toolBtn("unselect", T("Unselect files by mask (Ctrl+-)"));
+    auto * allBtn = toolBtn("selectall", T("Select all (Ctrl+A)"));
     opsLay->addWidget(FTransferBtn); opsLay->addWidget(editBtn); opsLay->addWidget(delBtn); opsLay->addWidget(renBtn); opsLay->addWidget(propsBtn);
     command(renBtn, "rename");
     opsLay->addWidget(newBtn); opsLay->addWidget(sep());
     opsLay->addWidget(selBtn); opsLay->addWidget(unselBtn); opsLay->addWidget(allBtn); opsLay->addStretch(1);
-    FTools = { { "path", "OpenDirectory", "Open Directory/Bookmark", openBtn }, { "path", "Filter", "Filter", FFilterBtn }, { "", "", "", FSeparators[0] },
-               { "history", "Back", "Back", FBackBtn }, { "history", "Forward", "Forward", FFwdBtn }, { "", "", "", FSeparators[1] },
-               { "navigation", "ParentDirectory", "Parent Directory", upBtn }, { "navigation", "RootDirectory", "Root Directory", rootBtn }, { "navigation", "HomeDirectory", "Home Directory", homeBtn }, { "navigation", "Refresh", "Refresh", rfBtn },
-               { "", "", "", FSeparators[2] }, { "navigation", "FindFiles", "Find Files", FFindBtn }, { "navigation", "Tree", "Tree", FTreeBtn } };
-    FFileTools = { { "file", "Transfer", "", FTransferBtn }, { "file", "Edit", "Edit", editBtn }, { "file", "Delete", "Delete", delBtn }, { "file", "Rename", "Rename", renBtn }, { "file", "Properties", "Properties", propsBtn }, { "file", "New", "New", newBtn },
-                   { "", "", "", FSeparators[3] }, { "selection", "Select", "Select Files", selBtn }, { "selection", "Unselect", "Unselect Files", unselBtn }, { "selection", "SelectAll", "Select All", allBtn } };
+    FTools = { { "path", "OpenDirectory", T("Open Directory/Bookmark"), openBtn }, { "path", "Filter", T("Filter"), FFilterBtn }, { "", "", "", FSeparators[0] },
+               { "history", "Back", T("Back"), FBackBtn }, { "history", "Forward", T("Forward"), FFwdBtn }, { "", "", "", FSeparators[1] },
+               { "navigation", "ParentDirectory", T("Parent Directory"), upBtn }, { "navigation", "RootDirectory", T("Root Directory"), rootBtn }, { "navigation", "HomeDirectory", T("Home Directory"), homeBtn }, { "navigation", "Refresh", T("Refresh"), rfBtn },
+               { "", "", "", FSeparators[2] }, { "navigation", "FindFiles", T("Find Files"), FFindBtn }, { "navigation", "Tree", T("Tree"), FTreeBtn } };
+    FFileTools = { { "file", "Transfer", "", FTransferBtn }, { "file", "Edit", T("Edit"), editBtn }, { "file", "Delete", T("Delete"), delBtn }, { "file", "Rename", T("Rename"), renBtn }, { "file", "Properties", T("Properties"), propsBtn }, { "file", "New", T("New"), newBtn },
+                   { "", "", "", FSeparators[3] }, { "selection", "Select", T("Select Files"), selBtn }, { "selection", "Unselect", T("Unselect Files"), unselBtn }, { "selection", "SelectAll", T("Select All"), allBtn } };
     for (QWidget * w : { nav, ops })
     {
       w->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -550,7 +550,7 @@ public:
     FNav1->layout()->removeWidget(FDirCombo);        // it is the address bar's
     FDirCombo->setEditable(true); FDirCombo->setInsertPolicy(QComboBox::NoInsert); FDirCombo->setCompleter(nullptr);
     FDirCombo->setMaximumWidth(QWIDGETSIZE_MAX); FDirCombo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); FDirCombo->setFocusPolicy(Qt::ClickFocus);
-    FDirCombo->setToolTip("Current directory: type another one, or choose one of its parent directories or of those visited recently");
+    FDirCombo->setToolTip(T("Current directory: type another one, or choose one of its parent directories or of those visited recently"));
     FDirCombo->lineEdit()->installEventFilter(this);
     QObject::connect(FDirCombo->lineEdit(), &QLineEdit::returnPressed, [this] {
       const QString p = FDirCombo->lineEdit()->text().trimmed();
@@ -654,16 +654,16 @@ public:
   {
     const bool changed = FRemote;
     FRemote = false; FLabel.clear();
-    FTransferBtn->setText("Upload"); FTransferBtn->setIcon(appIcon("upload"));
-    FTransferBtn->setToolTip("Upload / copy the selected files to the other panel (F5)");
+    FTransferBtn->setText(T("Upload")); FTransferBtn->setIcon(appIcon("upload"));
+    FTransferBtn->setToolTip(T("Upload / copy the selected files to the other panel (F5)"));
     if (changed) { configureColumns(); loadRecent(); resetTree(); }
   }
   void setRemote(const QString & label)
   {
     const bool changed = !FRemote || FLabel != label;
     FRemote = true; FLabel = label;
-    FTransferBtn->setText("Download"); FTransferBtn->setIcon(appIcon("download"));
-    FTransferBtn->setToolTip("Download the selected files to the other panel (F5)");
+    FTransferBtn->setText(T("Download")); FTransferBtn->setIcon(appIcon("download"));
+    FTransferBtn->setToolTip(T("Download the selected files to the other panel (F5)"));
     if (changed) { configureColumns(); loadRecent(); resetTree(); }
   }
   // A session that is not connected: nothing to show, `path` is where it will open.
@@ -773,7 +773,7 @@ public:
     if (!mask.isEmpty() && !engine::validateFileMask(s8(mask), &err)) { if (error) *error = u8(err); FFilterBtn->setChecked(!FFilter.isEmpty()); return false; }
     FFilter = mask.trimmed();
     FFilterBtn->setChecked(!FFilter.isEmpty());
-    FFilterBtn->setToolTip(FFilter.isEmpty() ? "Filter: show only the files matching a mask"
+    FFilterBtn->setToolTip(FFilter.isEmpty() ? T("Filter: show only the files matching a mask")
                                              : "Filter: " + FFilter + " (click to show all files)");
     applyFilters();
     updateStatus();
@@ -959,7 +959,7 @@ public:
   // Settings "panel/search" (WinSCP's PanelSearch): 0 = beginning of name only, 1 = any part of name, 2 = all columns, 3 = off.
   bool searching() const { return FSearching; }
   QString searchText() const
-  { return "Search: " + (FSearch.isEmpty() ? QString("(start typing)") : FSearch) + (FSearchNext && !FSearch.isEmpty() ? " (press Tab for next)" : ""); }
+  { return "Search: " + (FSearch.isEmpty() ? T("(start typing)") : FSearch) + (FSearchNext && !FSearch.isEmpty() ? T(" (press Tab for next)") : ""); }
   void startSearch() { FView->setFocus(); if (!FSearching) { FSearching = true; FSearchNext = false; updateStatus(); } }
   void endSearch() { if (!FSearching) return; FSearching = FSearchNext = false; FSearch.clear(); updateStatus(); }
   void search(const QString & text, bool skipCurrent, bool backwards)
@@ -1126,21 +1126,21 @@ public:
   }
   // The "Type" column: what kind of file this is, from its name.
   static QString typeOf(const engine::DirEntry & e) {
-    if (e.isParent) return "Parent directory";
-    if (e.isLink) return e.isDir ? "Link to folder" : "Symbolic link";
-    if (e.isDir) return "File folder";
+    if (e.isParent) return T("Parent directory");
+    if (e.isLink) return e.isDir ? T("Link to folder") : T("Symbolic link");
+    if (e.isDir) return T("File folder");
     static QMimeDatabase db;
     static QHash<QString, QString> byExt;
     const QString n = u8(e.name); const int dot = n.lastIndexOf('.');
     const QString ext = (dot > 0) ? n.mid(dot + 1).toLower() : QString();
-    if (ext.isEmpty()) return "File";
+    if (ext.isEmpty()) return T("File");
     auto it = byExt.find(ext);
     if (it != byExt.end()) return it.value();
     const QMimeType mt = db.mimeTypeForFile("x." + ext, QMimeDatabase::MatchExtension);
     QString t = (mt.isValid() && !mt.isDefault()) ? mt.comment() : QString();
     // no description on this system (the comment is then just the MIME name): "TXT File", as Windows
     // shows a type it has no name for
-    if (t.isEmpty() || t.contains('/')) t = (ext == "txt") ? QString("Text Document") : ext.toUpper() + " File";
+    if (t.isEmpty() || t.contains('/')) t = (ext == "txt") ? T("Text Document") : ext.toUpper() + " File";
     else t[0] = t[0].toUpper();
     byExt.insert(ext, t);
     return t;
@@ -1396,9 +1396,9 @@ private:
 
   static QString columnTitle(Column c)
   {
-    switch (c) { case ColName: return "Name"; case ColSize: return "Size"; case ColType: return "Type";
-                 case ColChanged: return "Date modified"; case ColRights: return "Rights"; case ColOwner: return "Owner"; case ColGroup: return "Group";
-                 case ColExt: return "Ext"; case ColLinkTarget: return "Link target"; }
+    switch (c) { case ColName: return T("Name"); case ColSize: return T("Size"); case ColType: return T("Type");
+                 case ColChanged: return T("Date modified"); case ColRights: return T("Rights"); case ColOwner: return T("Owner"); case ColGroup: return T("Group");
+                 case ColExt: return T("Ext"); case ColLinkTarget: return T("Link target"); }
     return QString();
   }
   static int defaultWidth(Column c)

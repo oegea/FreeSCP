@@ -4,6 +4,14 @@
 // Texts are looked up by their English original in i18n/<LANG>.json (WinSCP's translations, native/tools/gentranslations.py) and
 // i18n/own_<LANG>.json (texts only FreeSCP has). What is not found stays English. A text is found without its mnemonic, a trailing
 // "...", ":" and a keyboard shortcut after a tab; these are put back as the English text has them.
+//
+//   T("Queue")                                            a text
+//   T("Copied %1 of %2 item(s) to '%3'", ok, all, dir)    a sentence: never put together from pieces, another language orders them differently
+//   n == 1 ? T("%1 file", n) : T("%1 files", n)           plurals: two whole sentences
+//   TN("Upload")                                          only marks a text of a table; whoever shows it calls T(table[i])
+//
+// Never decide by a translated text (item->text() == "Upload"): keep an id beside it. native/tools/checktexts.py looks for texts that
+// are not marked, and for those without a Spanish translation.
 //---------------------------------------------------------------------------
 #ifndef WINSCP_UIQT_TRANSLATE_H
 #define WINSCP_UIQT_TRANSLATE_H
@@ -11,6 +19,8 @@
 #include <QList>
 #include <QPair>
 #include <QString>
+#include <initializer_list>
+#include <type_traits>
 
 namespace translate {
 
@@ -22,10 +32,27 @@ QList<QPair<QString, QString>> languages();   // code, its own name
 QString choose(const QStringList & locales);
 QString text(const QString & english);
 QString key(const QString & english);         // what is looked up (as key() in gentranslations.py)
+// Qt's own texts: standard buttons, menus of edit boxes, macOS's application menu. After setup(), once.
+void installForQt();
+
+// What a sentence is filled in with. In one pass: a file named "%2" stays "%2" (QString::arg() after arg() would replace it).
+struct Arg
+{
+  QString plain, grouped;                     // %1, %L1 (digits grouped as in the system's settings)
+  Arg(const QString & s) : plain(s), grouped(s) {}
+  Arg(const char * s) : plain(QString::fromUtf8(s)), grouped(plain) {}
+  Arg(QChar c) : plain(c), grouped(c) {}
+  template <class N, class = std::enable_if_t<std::is_integral_v<N>>> Arg(N n) : plain(QString::number(n)), grouped(number(static_cast<long long>(n))) {}
+private:
+  static QString number(long long n);
+};
+QString format(const QString & text, std::initializer_list<Arg> args);
 
 }
 
 inline QString T(const char * english) { return translate::text(QString::fromUtf8(english)); }
 inline QString T(const QString & english) { return translate::text(english); }
+template <class... A> QString T(const char * english, const A &... args) { return translate::format(T(english), { translate::Arg(args)... }); }
+#define TN(english) english
 
 #endif

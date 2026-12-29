@@ -52,23 +52,23 @@ const int kMaxShown = 50000;   // rows the table will hold; the search itself co
 void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & autoMask)
 {
   QDialog d(parent);
-  d.setWindowTitle(ctx.remote ? "Find Files \xE2\x80\x94 remote" : "Find Files \xE2\x80\x94 local");
+  d.setWindowTitle(ctx.remote ? T("Find Files \xE2\x80\x94 remote") : T("Find Files \xE2\x80\x94 local"));
   d.resize(760, 480);
   auto * lay = new QVBoxLayout(&d);
 
   // WinSCP's arrangement: the filter, the results, the buttons in a column on the right, the state at the bottom
   auto * body = new QGridLayout; lay->addLayout(body, 1); body->setColumnStretch(0, 1); body->setRowStretch(1, 1);
-  auto * filterBox = new QGroupBox("Filter"); auto * form = new QGridLayout(filterBox);
+  auto * filterBox = new QGroupBox(T("Filter")); auto * form = new QGridLayout(filterBox);
   auto * mask = new QLineEdit(autoMask.isEmpty() ? QStringLiteral("*") : autoMask);
-  mask->setToolTip("File mask, for example:  *.txt    *.log; *.tmp    *.jpg | thumb*    *>1M");
+  mask->setToolTip(T("File mask, for example:  *.txt    *.log; *.tmp    *.jpg | thumb*    *>1M"));
   auto * dirEdit = new QLineEdit(ctx.startDir);
-  auto * lMask = new QLabel("File &mask:"); lMask->setBuddy(mask); auto * lDir = new QLabel("Sear&ch in:"); lDir->setBuddy(dirEdit);
+  auto * lMask = new QLabel(T("File &mask:")); lMask->setBuddy(mask); auto * lDir = new QLabel(T("Sear&ch in:")); lDir->setBuddy(dirEdit);
   form->addWidget(lMask, 0, 0); { mask->setObjectName("mask"); auto * row = new QHBoxLayout; row->addWidget(mask, 1); row->addWidget(editMaskButton(mask)); form->addLayout(row, 1, 0); } form->addWidget(lDir, 2, 0); form->addWidget(dirEdit, 3, 0);
   body->addWidget(filterBox, 0, 0);
 
   auto * table = new QTableView;
   auto * model = new QStandardItemModel(0, 4, &d);
-  model->setHorizontalHeaderLabels({ "Name", "Directory", "Size", "Date modified" });
+  model->setHorizontalHeaderLabels({ T("Name"), T("Directory"), T("Size"), T("Date modified") });
   table->setModel(model);
   table->setSelectionBehavior(QAbstractItemView::SelectRows);
   table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -80,16 +80,16 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
   body->addWidget(table, 1, 0);
   table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
-  auto * status = new QLabel("Enter a file mask and press Start.");
+  auto * status = new QLabel(T("Enter a file mask and press Start."));
   status->setTextFormat(Qt::PlainText);
   lay->addWidget(status);
 
-  auto * startBtn = new QPushButton("&Start"); startBtn->setDefault(true);
-  auto * focusBtn = new QPushButton("&Focus"); focusBtn->setEnabled(false);
-  focusBtn->setToolTip("Show the selected file in the panel");
-  auto * editBtn = new QPushButton("&Edit"); auto * downBtn = new QPushButton("&Download\xE2\x80\xA6"); auto * delBtn = new QPushButton("De&lete");
-  auto * copyBtn = new QPushButton("Copy &Results"); copyBtn->setEnabled(false);
-  auto * closeBtn = new QPushButton("Close");
+  auto * startBtn = new QPushButton(T("&Start")); startBtn->setDefault(true);
+  auto * focusBtn = new QPushButton(T("&Focus")); focusBtn->setEnabled(false);
+  focusBtn->setToolTip(T("Show the selected file in the panel"));
+  auto * editBtn = new QPushButton(T("&Edit")); auto * downBtn = new QPushButton(T("&Download\xE2\x80\xA6")); auto * delBtn = new QPushButton(T("De&lete"));
+  auto * copyBtn = new QPushButton(T("Copy &Results")); copyBtn->setEnabled(false);
+  auto * closeBtn = new QPushButton(T("Close"));
   auto * topBtns = new QVBoxLayout; topBtns->addSpacing(16); topBtns->addWidget(startBtn); topBtns->addWidget(closeBtn); topBtns->addStretch(1);
   auto * sideBtns = new QVBoxLayout;
   for (QPushButton * b : { focusBtn, editBtn, downBtn, delBtn }) sideBtns->addWidget(b);
@@ -111,7 +111,7 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
     if (worker.joinable()) worker.join();
     if (holding) { holding = false; if (ctx.release) ctx.release(); }
     running = false;
-    startBtn->setText("&Start");
+    startBtn->setText(T("&Start"));
     mask->setEnabled(true); if (auto * b = d.findChild<QPushButton *>("maskEdit")) b->setEnabled(true); dirEdit->setEnabled(true);
   };
 
@@ -151,7 +151,7 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
     poll.stop();
     const bool stopped = state->cancel.load();
     finishWorker();
-    QString msg = QString("%1 file(s) found%2").arg(total).arg(stopped ? " (search stopped)" : "");
+    QString msg = QString("%1 file(s) found%2").arg(total).arg(stopped ? T(" (search stopped)") : "");
     if ((int)shown.size() < total) msg += QString(" \xE2\x80\x94 showing the first %1").arg(shown.size());
     if (!err.empty()) msg += " \xE2\x80\x94 " + u8(err).section('\n', 0, 0);
     status->setText(msg);
@@ -179,7 +179,7 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
     if (!engine::validateFileMask(m, &why)) { status->setText("The file mask is not valid: " + u8(why).section('\n', 0, 0)); if (!autoMask.isEmpty()) { fprintf(stdout, "[find] invalid mask\n"); fflush(stdout); QTimer::singleShot(0, &d, &QDialog::reject); } return; }
     if (ctx.remote)
     {
-      if (ctx.acquire && !ctx.acquire()) { status->setText("The session is busy with a transfer \xE2\x80\x94 try again when it has finished."); return; }
+      if (ctx.acquire && !ctx.acquire()) { status->setText(T("The session is busy with a transfer \xE2\x80\x94 try again when it has finished.")); return; }
       holding = true;
     }
     model->removeRows(0, model->rowCount());
@@ -187,9 +187,9 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
     focusBtn->setEnabled(false); copyBtn->setEnabled(false);
     state = std::make_shared<SearchState>();
     running = true;
-    startBtn->setText("&Stop");
+    startBtn->setText(T("&Stop"));
     mask->setEnabled(false); if (auto * b = d.findChild<QPushButton *>("maskEdit")) b->setEnabled(false); dirEdit->setEnabled(false);
-    status->setText("Searching\xE2\x80\xA6");
+    status->setText(T("Searching\xE2\x80\xA6"));
     const std::string dir = s8(dirEdit->text().trimmed());
     const bool remote = ctx.remote;
     std::shared_ptr<SearchState> st = state;
@@ -208,7 +208,7 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
     });
     poll.start();
   };
-  auto stop = [&] { if (state) state->cancel.store(true); status->setText("Stopping\xE2\x80\xA6"); };
+  auto stop = [&] { if (state) state->cancel.store(true); status->setText(T("Stopping\xE2\x80\xA6")); };
 
   QObject::connect(startBtn, &QPushButton::clicked, &d, [&] { if (running) stop(); else start(); });
   QObject::connect(mask, &QLineEdit::returnPressed, &d, [&] { if (!running) start(); });

@@ -62,31 +62,31 @@ class KeepDialog : public QDialog
 public:
   KeepDialog(QWidget * parent, const KeepUpToDateContext & ctx) : QDialog(parent), FCtx(ctx)
   {
-    setWindowTitle("Keep remote directory up to date");
+    setWindowTitle(T("Keep remote directory up to date"));
     resize(620, 460);
     auto * lay = new QVBoxLayout(this);
 
-    auto * watchLabel = new QLabel("&Watch for changes in the local directory:");
+    auto * watchLabel = new QLabel(T("&Watch for changes in the local directory:"));
     lay->addWidget(watchLabel);
     auto * localRow = new QHBoxLayout;
     FLocal = new QLineEdit(ctx.localDir); FLocal->setObjectName("local"); watchLabel->setBuddy(FLocal);
-    auto * browse = new QPushButton("B&rowse\xE2\x80\xA6");
+    auto * browse = new QPushButton(T("B&rowse\xE2\x80\xA6"));
     localRow->addWidget(FLocal, 1); localRow->addWidget(browse);
     lay->addLayout(localRow);
     if (auto * l = qobject_cast<QLabel *>(lay->itemAt(0)->widget())) l->setBuddy(FLocal);
-    auto * remoteLabel = new QLabel("\xE2\x80\xA6" "and automatically reflect them on the &remote directory:");
+    auto * remoteLabel = new QLabel(T("\xE2\x80\xA6" "and automatically reflect them on the &remote directory:"));
     FRemote = new QLineEdit(ctx.remoteDir); FRemote->setObjectName("remote");
     remoteLabel->setBuddy(FRemote);
     lay->addWidget(remoteLabel); lay->addWidget(FRemote);
 
-    auto * opts = new QGroupBox("Synchronize options");
+    auto * opts = new QGroupBox(T("Synchronize options"));
     auto * ol = new QVBoxLayout(opts);
     QSettings s;
-    FDelete = new QCheckBox("&Delete files (a file removed locally is removed on the server)"); FDelete->setObjectName("delete");
+    FDelete = new QCheckBox(T("&Delete files (a file removed locally is removed on the server)")); FDelete->setObjectName("delete");
     FDelete->setChecked(s.value("keepuptodate/delete", false).toBool());
-    FSubdirs = new QCheckBox("Update &subdirectories"); FSubdirs->setObjectName("subdirs");
+    FSubdirs = new QCheckBox(T("Update &subdirectories")); FSubdirs->setObjectName("subdirs");
     FSubdirs->setChecked(s.value("keepuptodate/subdirs", true).toBool());
-    FInitial = new QCheckBox("Synchronize the whole directory when &starting"); FInitial->setObjectName("initial");
+    FInitial = new QCheckBox(T("Synchronize the whole directory when &starting")); FInitial->setObjectName("initial");
     FInitial->setChecked(s.value("keepuptodate/initial", false).toBool());
     ol->addWidget(FDelete); ol->addWidget(FSubdirs); ol->addWidget(FInitial);
     lay->addWidget(opts);
@@ -98,13 +98,13 @@ public:
     FLog = new QListWidget; FLog->setObjectName("log");
     FLog->setAlternatingRowColors(true);
     lay->addWidget(FLog, 1);
-    FStatus = new QLabel("Not watching."); FStatus->setStyleSheet("color: gray;");
+    FStatus = new QLabel(T("Not watching.")); FStatus->setStyleSheet("color: gray;");
     lay->addWidget(FStatus);
 
     auto * btns = new QHBoxLayout;
-    FStart = new QPushButton("&Start"); FStart->setDefault(true);
-    FStop = new QPushButton("S&top"); FStop->setEnabled(false);
-    FClose = new QPushButton("&Close");
+    FStart = new QPushButton(T("&Start")); FStart->setDefault(true);
+    FStop = new QPushButton(T("S&top")); FStop->setEnabled(false);
+    FClose = new QPushButton(T("&Close"));
     for (QPushButton * b : FTransfer->buttons()) btns->addWidget(b);
     btns->addStretch(1); btns->addWidget(FStart); btns->addWidget(FStop); btns->addWidget(FClose);
     lay->addLayout(btns);
@@ -115,7 +115,7 @@ public:
     connect(FStop, &QPushButton::clicked, this, [this] { stop(); });
     connect(FClose, &QPushButton::clicked, this, [this] { close(); });
     connect(browse, &QPushButton::clicked, this, [this] {
-      const QString d = QFileDialog::getExistingDirectory(this, "Local directory to watch", FLocal->text());
+      const QString d = QFileDialog::getExistingDirectory(this, T("Local directory to watch"), FLocal->text());
       if (!d.isEmpty()) FLocal->setText(d);
     });
   }
@@ -128,12 +128,12 @@ public:
     while (FRemoteRoot.size() > 1 && FRemoteRoot.endsWith('/')) FRemoteRoot.chop(1);
     if (FRoot.isEmpty() || !QFileInfo(FRoot).isDir())
     { appMessage(this, windowTitle(), QString("The local directory \"%1\" does not exist.").arg(FLocal->text())); return; }
-    if (FRemoteRoot.isEmpty()) { appMessage(this, windowTitle(), "Enter the remote directory."); return; }
+    if (FRemoteRoot.isEmpty()) { appMessage(this, windowTitle(), T("Enter the remote directory.")); return; }
     // the remote directory must exist and be readable before anything is deleted or uploaded on its account
-    if (!FCtx.acquire || !FCtx.acquire()) { appMessage(this, windowTitle(), "Another operation is running. Try again when it has finished."); return; }
+    if (!FCtx.acquire || !FCtx.acquire()) { appMessage(this, windowTitle(), T("Another operation is running. Try again when it has finished.")); return; }
     std::string err;
     for (const engine::DirEntry & e : engine::listRemoteDir(s8(FRemoteRoot), &err))
-      if (e.undecryptable && err.empty()) err = "There are names in it that cannot be decrypted with the encryption key of this session.";
+      if (e.undecryptable && err.empty()) err = s8(T("There are names in it that cannot be decrypted with the encryption key of this session."));
     if (FCtx.release) FCtx.release();
     if (!err.empty()) { appMessage(this, windowTitle(), QString("The remote directory \"%1\" cannot be opened:\n\n%2").arg(FRemoteRoot, u8(err))); return; }
 
@@ -156,11 +156,11 @@ public:
   {
     if (!FWatching) return;
     FTimer->stop();
-    if (FBusy) { FStopping = true; FStatus->setText("Stopping after the current synchronization\xE2\x80\xA6"); FStop->setEnabled(false); return; }
+    if (FBusy) { FStopping = true; FStatus->setText(T("Stopping after the current synchronization\xE2\x80\xA6")); FStop->setEnabled(false); return; }
     FWatching = false; FStopping = false;
     for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FSubdirs, FInitial, FStart, FTransfer->box(), FTransfer->buttons()[0], FTransfer->buttons()[1] }) w->setEnabled(true);
     FStop->setEnabled(false);
-    line("Stopped.");
+    line(T("Stopped."));
     setStatus();
     if (FCloseWhenStopped) accept();
   }
@@ -191,14 +191,14 @@ private:
   }
   void setStatus()
   {
-    FStatus->setText(!FWatching ? QString("Not watching.")
+    FStatus->setText(!FWatching ? T("Not watching.")
                      : QString("Watching for changes\xE2\x80\xA6  %1 change(s) synchronized, %2 error(s).").arg(FDone).arg(FErrors));
   }
 
   void poll()
   {
     if (!FWatching || FBusy) return;
-    if (!QFileInfo(FRoot).isDir()) { line("The local directory is gone."); ++FErrors; stop(); return; }
+    if (!QFileInfo(FRoot).isDir()) { line(T("The local directory is gone.")); ++FErrors; stop(); return; }
     QElapsedTimer t; t.start();
     keeplogic::Snapshot now = takeSnapshot(FRoot, FSubdirs->isChecked(), nullptr);
     FTimer->setInterval(qBound(1000, int(t.elapsed()) * 20, 30000));     // a big tree is scanned less often
@@ -239,9 +239,9 @@ private:
 
   void synchronize(const std::vector<std::string> & roots)
   {
-    if (!FCtx.acquire || !FCtx.acquire()) { line("Another operation is running: will retry."); FRetry = roots; FRetryTimer.start(); return; }
+    if (!FCtx.acquire || !FCtx.acquire()) { line(T("Another operation is running: will retry.")); FRetry = roots; FRetryTimer.start(); return; }
     FBusy = true;
-    FStatus->setText("Synchronizing\xE2\x80\xA6");
+    FStatus->setText(T("Synchronizing\xE2\x80\xA6"));
     const std::string local = s8(FRoot), remote = s8(FRemoteRoot);
     const bool del = FDelete->isChecked(), subdirs = FSubdirs->isChecked();
     // TSynchronizeDialog::GetCopyParams: files that do not keep their time would look changed for ever
@@ -282,7 +282,7 @@ private:
           }
         }
         const std::vector<engine::SyncItem> items = engine::synchronizeCollect(l, r, 0, del, &err, subdirs, &xfer);
-        if (!err.empty()) { result->lines << "Error in " + (where.isEmpty() ? QString("the directory") : where) + ": " + u8(err).section('\n', 0, 0); ++result->errors; result->failed.push_back(rel); engine::synchronizeRelease(); continue; }
+        if (!err.empty()) { result->lines << "Error in " + (where.isEmpty() ? T("the directory") : where) + ": " + u8(err).section('\n', 0, 0); ++result->errors; result->failed.push_back(rel); engine::synchronizeRelease(); continue; }
         if (!items.empty())
         {
           std::string applyErr;

@@ -79,6 +79,24 @@ QString text(const QString & english)
   return t + shortcut;
 }
 
+QString Arg::number(long long n) { return QLocale().toString(static_cast<qlonglong>(n)); }
+
+QString format(const QString & text, std::initializer_list<Arg> args)
+{
+  QString out; out.reserve(text.size() + 32);
+  for (qsizetype i = 0; i < text.size(); ++i)
+  {
+    if (text[i] == '%')
+    {
+      const bool grouped = i + 1 < text.size() && text[i + 1] == 'L';
+      const qsizetype at = i + (grouped ? 2 : 1); const int n = at < text.size() ? text[at].digitValue() : -1;
+      if (n >= 1 && n <= static_cast<int>(args.size())) { const Arg & a = *(args.begin() + (n - 1)); out += grouped ? a.grouped : a.plain; i = at; continue; }
+    }
+    out += text[i];
+  }
+  return out;
+}
+
 QString choose(const QStringList & locales)
 {
   for (const QString & l : locales)

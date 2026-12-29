@@ -228,32 +228,32 @@ int main(int argc, char ** argv)
 
   // Main toolbar, in the order of WinSCP's Commander: session, synchronization, tools, queue,
   // transfer settings. File operations live on each panel's own toolbar (see filepanel.h).
-  auto * tb = explorer ? new QToolBar(&window) : window.addToolBar("Main");       // (the Explorer's are made below, from the same actions)
+  auto * tb = explorer ? new QToolBar(&window) : window.addToolBar(T("Main"));       // (the Explorer's are made below, from the same actions)
   if (explorer) tb->hide();
   tb->setMovable(false);
   // WinSCP's default: icons, with a text on a few of them only ("selective text labels")
   tb->setToolButtonStyle(Qt::ToolButtonIconOnly);
   tb->setIconSize(QSize(16, 16));   // WinSCP-style small toolbar icons
   auto withText = [tb](QAction * a) { if (auto * b = qobject_cast<QToolButton *>(tb->widgetForAction(a))) b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon); };
-  auto * actDisconnect = new QAction(appIcon("disconnect"), "Disconnect", &window); actDisconnect->setEnabled(false);
-  auto * tbCompare = tb->addAction(appIcon("compare"), "Compare"); tbCompare->setToolTip("Compare directories: mark the files that differ (Shift+F2)");
-  auto * tbKeep = tb->addAction(appIcon("upload"), "Keep Remote Directory up to Date"); tbKeep->setToolTip("Keep remote directory up to date (Ctrl+U)");
-  auto * tbSyncDirs = tb->addAction(appIcon("sync"), "Synchronize"); tbSyncDirs->setToolTip("Synchronize the local directory with the remote one (Ctrl+S)");
+  auto * actDisconnect = new QAction(appIcon("disconnect"), T("Disconnect"), &window); actDisconnect->setEnabled(false);
+  auto * tbCompare = tb->addAction(appIcon("compare"), T("Compare")); tbCompare->setToolTip(T("Compare directories: mark the files that differ (Shift+F2)"));
+  auto * tbKeep = tb->addAction(appIcon("upload"), T("Keep Remote Directory up to Date")); tbKeep->setToolTip(T("Keep remote directory up to date (Ctrl+U)"));
+  auto * tbSyncDirs = tb->addAction(appIcon("sync"), T("Synchronize")); tbSyncDirs->setToolTip(T("Synchronize the local directory with the remote one (Ctrl+S)"));
   withText(tbSyncDirs);
   tb->addSeparator();
-  auto * tbTerminal = tb->addAction(appIcon("terminal"), "Terminal"); tbTerminal->setToolTip("Open the server in a terminal (Ctrl+T)");
+  auto * tbTerminal = tb->addAction(appIcon("terminal"), T("Terminal")); tbTerminal->setToolTip(T("Open the server in a terminal (Ctrl+T)"));
   tb->addSeparator();
-  auto * actSync = new QAction(appIcon("syncbrowse"), "Sync browsing", &window); actSync->setCheckable(true);
-  auto * tbSync = tb->addAction(appIcon("syncbrowse"), "Synchronize Browsing"); tbSync->setCheckable(true);       // (hidden with its toolbar, not in the menu)
-  tbSync->setToolTip("Synchronized browsing: changing directory in one panel does the same in the other");
+  auto * actSync = new QAction(appIcon("syncbrowse"), T("Sync browsing"), &window); actSync->setCheckable(true);
+  auto * tbSync = tb->addAction(appIcon("syncbrowse"), T("Synchronize Browsing")); tbSync->setCheckable(true);       // (hidden with its toolbar, not in the menu)
+  tbSync->setToolTip(T("Synchronized browsing: changing directory in one panel does the same in the other"));
   QObject::connect(tbSync, &QAction::toggled, actSync, &QAction::setChecked); QObject::connect(actSync, &QAction::toggled, tbSync, &QAction::setChecked);
   tb->addSeparator();
-  auto * tbPrefs  = tb->addAction(appIcon("settings"), "Preferences"); tbPrefs->setToolTip("Preferences");
-  auto * tbQueue  = tb->addAction(appIcon("queue"), "Queue"); tbQueue->setCheckable(true); tbQueue->setToolTip("Transfer queue (Ctrl+Q)");
+  auto * tbPrefs  = tb->addAction(appIcon("settings"), T("Preferences")); tbPrefs->setToolTip(T("Preferences"));
+  auto * tbQueue  = tb->addAction(appIcon("queue"), T("Queue")); tbQueue->setCheckable(true); tbQueue->setToolTip(T("Transfer queue (Ctrl+Q)"));
   withText(tbQueue);
   tb->addSeparator();
   // the presets, as WinSCP's drop-down list: the one in use, and what it does under the list
-  auto * xferLabel = new QLabel(" Transfer Settings "); if (!explorer) tb->addWidget(xferLabel);
+  auto * xferLabel = new QLabel(T(" Transfer Settings ")); if (!explorer) tb->addWidget(xferLabel);
   struct PresetList : QComboBox
   {
     QMenu * menu = nullptr;
@@ -263,8 +263,8 @@ int main(int argc, char ** argv)
   auto * xferList = new PresetList; xferList->setObjectName("transferList"); xferList->setFixedWidth(170); xferList->setFocusPolicy(Qt::NoFocus);
   auto * xferMenu = new QMenu(xferList); xferList->menu = xferMenu; if (!explorer) tb->addWidget(xferList);
   QObject::connect(xferMenu, &QMenu::aboutToShow, xferMenu, [xferMenu] { presets::fillToolbarMenu(xferMenu); });
-  auto * tbLog    = new QAction(appIcon("log"), "Log", &window); tbLog->setCheckable(true);
-  auto * actTree = new QAction(appIcon("tree"), "Directory &tree", &window); actTree->setCheckable(true);
+  auto * tbLog    = new QAction(appIcon("log"), T("Log"), &window); tbLog->setCheckable(true);
+  auto * actTree = new QAction(appIcon("tree"), T("Directory &tree"), &window); actTree->setCheckable(true);
   // Keep every command reachable: size the window so the toolbar never collapses into Qt's
   // hard-to-hover overflow popup at normal sizes (WinSCP keeps its toolbar fully visible).
   if (!explorer) window.setMinimumWidth(qMax(960, tb->sizeHint().width() + 16));
@@ -331,9 +331,9 @@ int main(int argc, char ** argv)
   auto * tabRow = new QWidget;
   auto * tabRowLay = new QHBoxLayout(tabRow);
   tabRowLay->setContentsMargins(0, 0, 0, 0); tabRowLay->setSpacing(0);
-  auto * newTabBtn = new QToolButton; newTabBtn->setText("New Tab"); newTabBtn->setIcon(appIcon("newtab"));
+  auto * newTabBtn = new QToolButton; newTabBtn->setText(T("New Tab")); newTabBtn->setIcon(appIcon("newtab"));
   newTabBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon); newTabBtn->setIconSize(QSize(16, 16));
-  newTabBtn->setToolTip("New session (Ctrl+N)"); newTabBtn->setFocusPolicy(Qt::NoFocus);
+  newTabBtn->setToolTip(T("New session (Ctrl+N)")); newTabBtn->setFocusPolicy(Qt::NoFocus);
   newTabBtn->setAutoRaise(true);
   tabRow->setStyleSheet(kFlatButtons);
   tabRowLay->addWidget(tabBar); tabRowLay->addWidget(newTabBtn); tabRowLay->addStretch(1);   // tabs + "+" to the left
@@ -368,7 +368,7 @@ int main(int argc, char ** argv)
   auto showSessionStatus = [&] {
     const bool on = !sessProtocol.isEmpty();
     sbLock->setPixmap(on ? appIcon(sessEncrypted ? "lock" : "unlock").pixmap(16, 16) : QPixmap());
-    sbLock->setToolTip(!on ? QString() : sessEncrypted ? "The connection is encrypted" : "The connection is NOT encrypted");
+    sbLock->setToolTip(!on ? QString() : sessEncrypted ? T("The connection is encrypted") : T("The connection is NOT encrypted"));
     sbProto->setText(sessProtocol);
     sbTime->setText(on ? u8(panellogic::elapsedText(wallNow() - sessLoginWall)) : QString());
   };
@@ -407,7 +407,7 @@ int main(int argc, char ** argv)
     for (FilePanel * p : { left, right })
     {
       FilePanel * other = (p == left) ? right : left;
-      if (!p->isRemote()) p->setTransferCaption(other->isRemote() ? "Upload" : "Copy", other->isRemote() ? "upload" : "copy");
+      if (!p->isRemote()) p->setTransferCaption(other->isRemote() ? T("Upload") : T("Copy"), other->isRemote() ? "upload" : "copy");
       p->setLinkEnabled(!p->isRemote() || (!gTransferRunning.load() && engine::remoteCapable(engine::Capability::SymbolicLink)));
     }
   };
@@ -441,7 +441,7 @@ int main(int argc, char ** argv)
   right->onSwitchPanel = [&] { if (!explorer) left->view()->setFocus(); else if (right->treeVisible()) right->tree()->setFocus(); };
 
   // Session log dock (see what the engine does — invaluable for testing).
-  auto * logDock = new QDockWidget("Session log", &window);
+  auto * logDock = new QDockWidget(T("Session log"), &window);
   auto * logView = new QPlainTextEdit; logView->setReadOnly(true);
   logView->setMaximumBlockCount(2000);
   logDock->setWidget(logView);
@@ -451,32 +451,32 @@ int main(int argc, char ** argv)
 
   // Transfer queue dock (WinSCP-style): a list of transfers with live progress. Processed
   // sequentially on the UI thread (processEvents keeps it responsive) — visible like WinSCP's queue.
-  auto * queueDock = new QDockWidget("Queue", &window);
+  auto * queueDock = new QDockWidget(T("Queue"), &window);
   auto * queueWidget = new QWidget;
   auto * queueLay = new QVBoxLayout(queueWidget);
   queueLay->setContentsMargins(0, 0, 0, 0); queueLay->setSpacing(2);
   auto * queueBar = new QWidget; auto * queueBtns = new QHBoxLayout(queueBar); queueBtns->setContentsMargins(3, 2, 3, 0); queueBtns->setSpacing(2);
   // icons only, in WinSCP's order
-  auto queueButton = [&](const char * icon, const char * text) {
+  auto queueButton = [&](const char * icon, const QString & text) {
     auto * b = new QToolButton; b->setIcon(appIcon(icon)); b->setIconSize(QSize(16, 16)); b->setText(text); b->setToolTip(text);
     b->setAutoRaise(true); b->setFocusPolicy(Qt::NoFocus); queueBtns->addWidget(b); return b;
   };
   auto queueSep = [&] { auto * f = new QFrame; f->setFrameShape(QFrame::VLine); f->setFrameShadow(QFrame::Sunken); f->setFixedHeight(18); queueBtns->addWidget(f); };
-  auto * cbProcess = queueButton("queueon", "Process Queue: start waiting transfers automatically"); cbProcess->setCheckable(true); cbProcess->setChecked(true);
+  auto * cbProcess = queueButton("queueon", T("Process Queue: start waiting transfers automatically")); cbProcess->setCheckable(true); cbProcess->setChecked(true);
   queueSep();
-  auto * btnExecute = queueButton("play", "Execute Now"); auto * btnSuspend = queueButton("pause", "Suspend"); auto * btnResume = queueButton("goto", "Resume");
-  auto * btnCancel = queueButton("delete", "Cancel"); btnCancel->setEnabled(false);
+  auto * btnExecute = queueButton("play", T("Execute Now")); auto * btnSuspend = queueButton("pause", T("Suspend")); auto * btnResume = queueButton("goto", T("Resume"));
+  auto * btnCancel = queueButton("delete", T("Cancel")); btnCancel->setEnabled(false);
   queueSep();
-  auto * btnUp = queueButton("up", "Move Up"); auto * btnDown = queueButton("down", "Move Down");
+  auto * btnUp = queueButton("up", T("Move Up")); auto * btnDown = queueButton("down", T("Move Down"));
   queueSep();
-  auto * btnClear = queueButton("queueclear", "Delete All Completed");
+  auto * btnClear = queueButton("queueclear", T("Delete All Completed"));
   queueBtns->addStretch(1);
   queueWidget->setStyleSheet(kFlatButtons);
   auto * queueView = new QTableView;
   queueView->setSelectionBehavior(QAbstractItemView::SelectRows);
   queueView->setSelectionMode(QAbstractItemView::ExtendedSelection);
   auto * queueModel = new QStandardItemModel(0, 7, &window);
-  queueModel->setHorizontalHeaderLabels({ "Operation", "Source", "Destination", "Transferred", "Time", "Speed", "Progress" });
+  queueModel->setHorizontalHeaderLabels({ T("Operation"), T("Source"), T("Destination"), T("Transferred"), T("Time"), T("Speed"), T("Progress") });
   queueView->setModel(queueModel);
   queueView->verticalHeader()->setVisible(false);
   queueView->verticalHeader()->setDefaultSectionSize(20);   // compact rows (match the panels)
@@ -519,8 +519,8 @@ int main(int argc, char ** argv)
     const QString st = first->data(QStatusRole).toString();
     const qint64 size = first->data(QSizeRole).toLongLong();
     // WinSCP's words
-    const QString text = st == "queued" ? "Waiting\xE2\x80\xA6" : st == "connecting" ? "Connecting\xE2\x80\xA6" : st == "suspended" ? "Suspended" : st == "question" ? "Query" : st == "done" ? "Completed"
-                       : st.startsWith("failed") ? "Error" + st.mid(6) : st == "cancelled" ? "Cancelled" : st.startsWith("skipped") ? "Skipped" + st.mid(7) : QString("%1%").arg(pct);
+    const QString text = st == "queued" ? T("Waiting\xE2\x80\xA6") : st == "connecting" ? T("Connecting\xE2\x80\xA6") : st == "suspended" ? T("Suspended") : st == "question" ? T("Query") : st == "done" ? T("Completed")
+                       : st.startsWith("failed") ? "Error" + st.mid(6) : st == "cancelled" ? T("Cancelled") : st.startsWith("skipped") ? "Skipped" + st.mid(7) : QString("%1%").arg(pct);
     auto put = [&](int c, const QString & t) { if (QStandardItem * it = queueModel->item(row, c); it->text() != t) it->setText(t); };
     put(6, text); queueModel->item(row, 6)->setToolTip(st.startsWith("failed") || st.startsWith("skipped") ? text : QString());
     if (st == "done" || st.startsWith("failed") || st == "cancelled" || st.startsWith("skipped")) { put(4, QString()); put(5, QString()); }
@@ -534,12 +534,12 @@ int main(int argc, char ** argv)
     int n = 0;
     for (int r = 0; r < queueModel->rowCount(); ++r)
       if (const QString st = queueModel->item(r, 0)->data(QStatusRole).toString(); st != "done" && st != "cancelled" && !st.startsWith("failed") && !st.startsWith("skipped")) ++n;
-    const QString t = n > 0 ? QString("Queue (%1)").arg(n) : QString("Queue");
+    const QString t = n > 0 ? QString("Queue (%1)").arg(n) : T("Queue");
     if (queueDock->windowTitle() != t) queueDock->setWindowTitle(t);
   };
   auto queueAdd = [&](const QString & op, const QString & source, const QString & destination, qint64 size, int id = 0) -> int {
     QList<QStandardItem *> row;
-    row << new QStandardItem(appIcon(op == "Upload" ? "upload" : op == "Download" ? "download" : op == "Move" ? "move" : "copy"), op)
+    row << new QStandardItem(appIcon(op == "Upload" ? "upload" : op == "Download" ? "download" : op == "Move" ? "move" : "copy"), T(op))
         << new QStandardItem(source) << new QStandardItem(destination)
         << new QStandardItem() << new QStandardItem() << new QStandardItem() << new QStandardItem();
     for (int c = 3; c <= 5; ++c) row[c]->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -598,7 +598,7 @@ int main(int argc, char ** argv)
     const bool looking = testActive >= 0 ? testActive == 1 : uiScripted() || QGuiApplication::applicationState() == Qt::ApplicationActive;
     if (text.isEmpty() || looking || !gNotifications) return;
     if (uiScripted()) { fprintf(stdout, "[notification] Transfer queue is empty. | %s\n", text.toUtf8().constData()); fflush(stdout); }
-    if (!uiScripted() || !qEnvironmentVariableIsEmpty("FREESCP_TEST_DBUS")) desktopstatus::notify("Transfer queue is empty.", text);
+    if (!uiScripted() || !qEnvironmentVariableIsEmpty("FREESCP_TEST_DBUS")) desktopstatus::notify(T("Transfer queue is empty."), text);
   };
 
   // Single-file upload that shows in the transfer queue (used by editor save + edit-and-watch).
@@ -647,7 +647,7 @@ int main(int argc, char ** argv)
     for (int id : ids) engine::queueCancel(id);
     bool other = all; for (int id : ids) other = other || id < 0;
     if (other && *currentCancel) (*currentCancel)->store(true);
-    window.statusBar()->showMessage("Cancelling\xE2\x80\xA6");
+    window.statusBar()->showMessage(T("Cancelling\xE2\x80\xA6"));
   };
   QObject::connect(btnCancel, &QToolButton::clicked, &window, cancelTransfers);
   QObject::connect(btnSuspend, &QToolButton::clicked, &window, [&] { for (int id : queueSelection()) engine::queueSuspend(id); });
@@ -685,18 +685,18 @@ int main(int argc, char ** argv)
   queueView->setContextMenuPolicy(Qt::CustomContextMenu);
   auto fillQueueCommands = [&, cancelTransfers](QMenu & menu) {
     typedef engine::QueueItem Q;
-    auto add = [&](const char * text, QToolButton * b) { menu.addAction(text, [b] { b->click(); })->setEnabled(b->isEnabled()); };
+    auto add = [&](const QString & text, QToolButton * b) { menu.addAction(text, [b] { b->click(); })->setEnabled(b->isEnabled()); };
     for (int id : queueSelection()) if (queueState.value(id).state == Q::Question)
-    { menu.addAction("&Show Query", [id] { if (showQuery) showQuery(id); }); menu.addSeparator(); break; }
-    add("&Execute Now", btnExecute); add("&Suspend", btnSuspend); add("&Resume", btnResume);
-    menu.addAction("&Cancel", cancelTransfers)->setEnabled(anySelected({ Q::Waiting, Q::Connecting, Q::Active, Q::Suspended, Q::Question }));
-    menu.addSeparator(); add("Move &Up", btnUp); add("Move &Down", btnDown); menu.addSeparator();
-    auto * process = menu.addAction("&Process Queue"); process->setCheckable(true); process->setChecked(cbProcess->isChecked());
+    { menu.addAction(T("&Show Query"), [id] { if (showQuery) showQuery(id); }); menu.addSeparator(); break; }
+    add(T("&Execute Now"), btnExecute); add(T("&Suspend"), btnSuspend); add(T("&Resume"), btnResume);
+    menu.addAction(T("&Cancel"), cancelTransfers)->setEnabled(anySelected({ Q::Waiting, Q::Connecting, Q::Active, Q::Suspended, Q::Question }));
+    menu.addSeparator(); add(T("Move &Up"), btnUp); add(T("Move &Down"), btnDown); menu.addSeparator();
+    auto * process = menu.addAction(T("&Process Queue")); process->setCheckable(true); process->setChecked(cbProcess->isChecked());
     QObject::connect(process, &QAction::toggled, cbProcess, &QToolButton::setChecked);
     auto each = [](Q::State s, bool (*f)(int)) { for (const Q & q : queueState) if (q.state == s) f(q.id); };
-    menu.addAction("Suspend &All", [each] { each(Q::Active, engine::queueSuspend); });
-    menu.addAction("Resume A&ll", [each] { each(Q::Suspended, engine::queueResume); });
-    menu.addAction("Delete All C&ompleted", [&] { btnClear->click(); });
+    menu.addAction(T("Suspend &All"), [each] { each(Q::Active, engine::queueSuspend); });
+    menu.addAction(T("Resume A&ll"), [each] { each(Q::Suspended, engine::queueResume); });
+    menu.addAction(T("Delete All C&ompleted"), [&] { btnClear->click(); });
   };
   QObject::connect(queueView, &QWidget::customContextMenuRequested, &window, [&, fillQueueCommands](const QPoint & pos) {
     QMenu menu; fillQueueCommands(menu);
@@ -746,11 +746,11 @@ int main(int argc, char ** argv)
       waitWhile(localnetwork::Access::Unknown, 1000);
       if (probe.access() == localnetwork::Access::Denied)
       {
-        cw.addStep("Waiting for macOS to allow access to the local network\xE2\x80\xA6");
+        cw.addStep(T("Waiting for macOS to allow access to the local network\xE2\x80\xA6"));
         waitWhile(localnetwork::Access::Denied, qEnvironmentVariableIsEmpty("FREESCP_LOCALNET_WAIT") ? 30000 : qEnvironmentVariableIntValue("FREESCP_LOCALNET_WAIT"));
         if (!cw.cancelled() && probe.access() == localnetwork::Access::Allowed) r = reopen ? engine::reconnect() : engine::connect(o);
-        else if (!cw.cancelled()) r.error += "\n\nmacOS does not let FreeSCP access the local network. Turn it on in System Settings > "
-                                             "Privacy & Security > Local Network, then connect again.";
+        else if (!cw.cancelled()) r.error += s8("\n\n" + T("macOS does not let FreeSCP access the local network. Turn it on in System Settings > "
+                                             "Privacy & Security > Local Network, then connect again."));
       }
       if (!r.ok && cw.cancelled()) r.cancelled = true;
     }
@@ -758,7 +758,7 @@ int main(int argc, char ** argv)
     if (!r.newPassword.empty())                  // it had expired
     {
       const QString note = passwordChanged(o, r.newPassword);
-      if (!note.isEmpty()) appMessage(&cw, "New password", note);
+      if (!note.isEmpty()) appMessage(&cw, T("New password"), note);
     }
     const QString shots = qEnvironmentVariable("WINSCP_DIALOG_SHOTS");
     if (!shots.isEmpty()) cw.grab().save(shots + "/connecting.png");
@@ -784,17 +784,17 @@ int main(int argc, char ** argv)
     for (;;)
     {
       QueryView q;
-      q.title = "Error";
-      q.mainInstruction = "The connection to the server was lost.";
+      q.title = T("Error");
+      q.mainInstruction = T("The connection to the server was lost.");
       q.message = why;
-      q.buttons = QStringList{ "Reconnect", "OK" };
+      q.buttons = QStringList{ T("Reconnect"), "OK" };
       q.cancelIndex = 1;
       const bool keepTrying = (gReopenTimeoutMs == 0) || (since.elapsed() < gReopenTimeoutMs);
       if (gReopenAutoIdleMs > 0 && keepTrying) { q.timeoutMs = gReopenAutoIdleMs; q.timeoutIndex = 0; }
       else q.defaultIndex = 1;   // no countdown: Enter leaves the session disconnected
       const int answer = askQuery(&window, q);   // -3: the countdown ran out = "Reconnect" pressed by itself
-      if ((answer != 0) && !(answer == -3 && q.timeoutIndex == 0)) { window.statusBar()->showMessage("Disconnected"); break; }
-      window.statusBar()->showMessage("Reconnecting\xE2\x80\xA6");
+      if ((answer != 0) && !(answer == -3 && q.timeoutIndex == 0)) { window.statusBar()->showMessage(T("Disconnected")); break; }
+      window.statusBar()->showMessage(T("Reconnecting\xE2\x80\xA6"));
       const engine::ConnectResult cr = connectShowing(connOpts, true);
       if (cr.ok)
       {
@@ -803,12 +803,12 @@ int main(int argc, char ** argv)
         readSessionStatus(); refreshPanelRoles();
         if (dir.isEmpty() && !where.isEmpty()) right->refresh();      // the same listing: what is selected stays selected
         else right->navigate(where.isEmpty() ? u8(cr.currentDir) : where);
-        window.statusBar()->showMessage("Reconnected");
+        window.statusBar()->showMessage(T("Reconnected"));
         ok = true;
         break;
       }
       log("Reconnect FAILED: " + u8(cr.error));
-      if (cr.cancelled) { window.statusBar()->showMessage("Disconnected"); break; }
+      if (cr.cancelled) { window.statusBar()->showMessage(T("Disconnected")); break; }
       why = u8(cr.error);
     }
     reconnecting = false;
@@ -836,7 +836,7 @@ int main(int argc, char ** argv)
   idleTimer->start(qEnvironmentVariableIsEmpty("WINSCP_IDLE_MS") ? 1000 : qMax(50, qEnvironmentVariableIntValue("WINSCP_IDLE_MS")));
 
   auto busy = [&]() -> bool {
-    if (gTransferRunning.load()) { window.statusBar()->showMessage("Transfer in progress\xE2\x80\xA6 please wait"); return true; }
+    if (gTransferRunning.load()) { window.statusBar()->showMessage(T("Transfer in progress\xE2\x80\xA6 please wait")); return true; }
     return false;
   };
 
@@ -856,17 +856,17 @@ int main(int argc, char ** argv)
       std::string err;
       const std::vector<engine::DirEntry> l = dest->isRemote() ? engine::listRemoteDir(s8(dir), &err) : engine::listLocalDir(s8(dir));
       if (dest->isRemote()) { std::string back; engine::listRemoteDir(s8(dest->path()), &back); }     // the session's directory stays the panel's
-      if (!err.empty()) { appMessage(&window, "Transfer", "The folder cannot be read, nothing was transferred.\n\n" + u8(err)); return QStringList(); }
+      if (!err.empty()) { appMessage(&window, T("Transfer"), "The folder cannot be read, nothing was transferred.\n\n" + u8(err)); return QStringList(); }
       for (const engine::DirEntry & e : l) there.insert(u8(e.name));
     }
     auto contains = [&](const QString & f) { return elsewhere ? there.contains(f) : dest->contains(f); };
     QStringList existing; for (const QString & f : files) if (contains(f)) existing << f;
     if (existing.isEmpty()) return files;
-    QMessageBox box(&window); box.setIcon(QMessageBox::Question); box.setWindowTitle("Confirm overwrite");
+    QMessageBox box(&window); box.setIcon(QMessageBox::Question); box.setWindowTitle(T("Confirm overwrite"));
     box.setText(QString("%1 of %2 item(s) already exist in %3.").arg(existing.size()).arg(files.size()).arg(elsewhere ? dir : dest->path()));
     if (existing.size() <= 10) box.setInformativeText(existing.join("\n"));
-    auto * over = box.addButton("Overwrite", QMessageBox::AcceptRole);
-    auto * skip = box.addButton("Skip existing", QMessageBox::ActionRole);
+    auto * over = box.addButton(T("Overwrite"), QMessageBox::AcceptRole);
+    auto * skip = box.addButton(T("Skip existing"), QMessageBox::ActionRole);
     box.addButton(QMessageBox::Cancel);
     box.exec();
     if (box.clickedButton() == over) return files;
@@ -911,7 +911,7 @@ int main(int argc, char ** argv)
     const std::string got = dragfiles::arrived(s8(x.staging)), dir = s8(x.dir);
     std::string why;
     bool placed = false;
-    if (ok && got.empty()) error = "Nothing was transferred: it is a link to a directory, or the transfer settings exclude it.";
+    if (ok && got.empty()) error = T("Nothing was transferred: it is a link to a directory, or the transfer settings exclude it.");
     else if (ok)
     {
       const QString as = u8(dragfiles::place(got, dir, s8(x.as), why));
@@ -947,7 +947,7 @@ int main(int argc, char ** argv)
     for (size_t i = 0; i < ids.size(); ++i)
     {
       const qint64 size = from != nullptr && from->path() == fromDir ? from->sizeOf(names[(int)i]) : (QFileInfo(u8(sources[i])).isDir() ? 0 : QFileInfo(u8(sources[i])).size());
-      queueAdd(move ? "Move" : upload ? "Upload" : "Download",
+      queueAdd(move ? TN("Move") : upload ? TN("Upload") : TN("Download"),
                u8(upload ? sources[i] : s8(fromDir) + (fromDir.endsWith('/') ? "" : "/") + sources[i]), b->toDir, size, ids[i]);
       batchOf.insert(ids[i], b);
     }
@@ -965,13 +965,13 @@ int main(int argc, char ** argv)
       for (size_t i = 0; i < sources.size(); ++i)
         if (std::find(conflicts.begin(), conflicts.end(), i) != conflicts.end()) busyNames << names[(int)i];
         else { freeNames << names[(int)i]; freeSources.push_back(sources[i]); }
-      appMessage(&window, "Transfer", QString("Not added to the queue, because an unfinished transfer is using the same file or folder:\n\n%1\n\nTry again when it has finished.")
+      appMessage(&window, T("Transfer"), QString("Not added to the queue, because an unfinished transfer is using the same file or folder:\n\n%1\n\nTry again when it has finished.")
                  .arg(busyNames.mid(0, 10).join("\n") + (busyNames.size() > 10 ? "\n\xE2\x80\xA6" : "")));
       return freeNames.isEmpty() ? false : queueTransfer(from, to, freeNames, freeSources, fromDir, upload, move, toDir, xfer);
     }
     std::string err;
     const std::vector<int> ids = engine::queueAdd(upload, sources, s8(toDir), move, &err, &xfer, 0, confirmHere(upload));
-    if (ids.empty()) { appMessage(&window, "Transfer", "The transfer could not be started.\n\n" + u8(err)); return false; }
+    if (ids.empty()) { appMessage(&window, T("Transfer"), "The transfer could not be started.\n\n" + u8(err)); return false; }
     showQueued(ids, from, to, names, sources, fromDir, upload, move, toDir, engine::shownSessionId());
     return true;
   };
@@ -980,12 +980,12 @@ int main(int argc, char ** argv)
     std::vector<std::string> sources; for (const QString & n : names) sources.push_back(s8(n));
     std::string err;
     const std::vector<int> ids = engine::queueAdd(false, sources, s8(toDir), false, &err, &xfer, *r.held, gConfirmOverwrite);
-    if (ids.empty()) { appMessage(&window, "Transfer", "The transfer could not be started.\n\n" + u8(err)); return false; }
+    if (ids.empty()) { appMessage(&window, T("Transfer"), "The transfer could not be started.\n\n" + u8(err)); return false; }
     showQueued(ids, right, to, names, sources, r.dir, false, false, toDir, r.session);
     return true;
   };
   // what the transfer settings left out: no error, but it was not transferred (or not moved) and stays selected
-  auto leftOutText = [](bool folder, bool kept = false) { return QString("skipped: ") + (kept ? (folder ? "some of the existing files were kept" : "the existing file was kept") : folder ? "all or some of it is left out by the transfer settings" : "left out by the transfer settings"); };
+  auto leftOutText = [](bool folder, bool kept = false) { return QString("skipped: ") + (kept ? (folder ? T("some of the existing files were kept") : T("the existing file was kept")) : folder ? T("all or some of it is left out by the transfer settings") : T("left out by the transfer settings")); };
   auto leftOutNote = [](int n) { return n > 0 ? QString(", %1 left out by the transfer settings").arg(n) : QString(); };
   auto pollQueue = [&, leftOutText, leftOutNote] {
     typedef engine::QueueItem Q;
@@ -1057,7 +1057,7 @@ int main(int argc, char ** argv)
       window.statusBar()->showMessage(QString("Transferred %1/%2 item(s)").arg(b->ok).arg(b->total) + leftOutNote(b->skipped));
       log(QString("Transferred %1/%2 item(s) to %3").arg(b->ok).arg(b->total).arg(b->toDir) + leftOutNote(b->skipped));
       if (!b->error.isEmpty())
-        QTimer::singleShot(0, &window, [&, b] { appMessage(&window, "Transfer",
+        QTimer::singleShot(0, &window, [&, b] { appMessage(&window, T("Transfer"),
           QString("%1 of %2 item(s) failed. See the Transfer queue for the error.").arg(b->total - b->ok - b->skipped).arg(b->total)); });
     }
   };
@@ -1149,7 +1149,7 @@ int main(int argc, char ** argv)
     const bool remote = dest->isRemote(), shown = toDir == dest->path() && !dest->isStandIn();
     const std::vector<engine::DirEntry> list = shown ? dest->allEntries() : remote ? engine::listRemoteDir(s8(toDir), &err) : engine::listLocalDir(s8(toDir));
     if (remote && !shown) engine::listRemoteDir(s8(dest->path()), &back);
-    if (!err.empty()) { appMessage(&window, "Transfer", "The folder cannot be read, nothing was transferred.\n\n" + u8(err)); return QStringList(); }
+    if (!err.empty()) { appMessage(&window, T("Transfer"), "The folder cannot be read, nothing was transferred.\n\n" + u8(err)); return QStringList(); }
     return askExisting(list, remote, names, source);
   };
   // Many files can fail for one reason at the same moment: one message
@@ -1163,18 +1163,18 @@ int main(int argc, char ** argv)
       QStringList names, reasons;
       for (const auto & f : all) { if (names.size() < 10) names << f.first; if (!reasons.contains(f.second) && reasons.size() < 3) reasons << f.second; }
       if (all.size() > names.size()) names << "\xE2\x80\xA6";
-      appMessage(&window, "Transfer", QString("%1 item(s) could not be transferred:\n\n%2\n\n%3").arg(all.size()).arg(names.join("\n"), reasons.join("\n")));
+      appMessage(&window, T("Transfer"), QString("%1 item(s) could not be transferred:\n\n%2\n\n%3").arg(all.size()).arg(names.join("\n"), reasons.join("\n")));
     });
   };
   // On the session itself, one after the other
   auto pumpExports = [&, endExport, exportFailed, leftOutText] {
     if (exportsWaiting.isEmpty() || gTransferRunning.load() || engine::insideEngine() || reconnecting) return;
     const std::shared_ptr<DragExport> x = exportsWaiting.takeFirst();
-    const int row = queueAdd("Download", x->remoteDir + (x->remoteDir.endsWith('/') ? "" : "/") + x->name, x->dir, right->path() == x->remoteDir ? right->sizeOf(x->name) : 0);
+    const int row = queueAdd(TN("Download"), x->remoteDir + (x->remoteDir.endsWith('/') ? "" : "/") + x->name, x->dir, right->path() == x->remoteDir ? right->sizeOf(x->name) : 0);
     showQueue();
     if (engine::shownSessionId() != x->session || right->path() != x->remoteDir)
     {
-      const QString e = endExport(*x, false, false, "The panel does not show this directory anymore.");
+      const QString e = endExport(*x, false, false, T("The panel does not show this directory anymore."));
       queueStatus(row, "failed: " + e); exportFailed(x->name, e);
       return;
     }
@@ -1231,7 +1231,7 @@ int main(int argc, char ** argv)
     ++b->total;
     batchOf.insert(id, b);
     showQueue();
-    queueAdd("Download", x->remoteDir + (x->remoteDir.endsWith('/') ? "" : "/") + x->name, x->dir,
+    queueAdd(TN("Download"), x->remoteDir + (x->remoteDir.endsWith('/') ? "" : "/") + x->name, x->dir,
              engine::shownSessionId() == x->session && right->path() == x->remoteDir ? right->sizeOf(x->name) : 0, id);
     return id;
   };
@@ -1319,7 +1319,7 @@ int main(int argc, char ** argv)
           ++h->ended; if (ok) h->files << h->dir + "/" + f;
           if (h->ended < h->total || handover != h) return;
           if (!h->ready()) { handover.reset(); dragfiles::discard(s8(h->dir)); }        // the error has its own message
-          else if (h->wanted) QTimer::singleShot(0, &window, [&] { window.statusBar()->showMessage("The files are ready: drag them again to drop them."); });
+          else if (h->wanted) QTimer::singleShot(0, &window, [&] { window.statusBar()->showMessage(T("The files are ready: drag them again to drop them.")); });
         };
         if (const int id = exportFile(x)) h->ids << id;
       }
@@ -1342,7 +1342,7 @@ int main(int argc, char ** argv)
     else
     {
       handover->wanted = true;
-      window.statusBar()->showMessage("The files are being downloaded. When that is finished, drag them again to drop them.");
+      window.statusBar()->showMessage(T("The files are being downloaded. When that is finished, drag them again to drop them."));
     }
   };
 
@@ -1357,15 +1357,15 @@ int main(int argc, char ** argv)
     from->saveSelection();
     const engine::TransferSettings xfer = own != nullptr ? *own : engine::transferSettings();
     const QString toDir = dir.isEmpty() ? to->path() : dir;
-    if (files.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
+    if (files.isEmpty()) { window.statusBar()->showMessage(T("No files selected")); return; }
     if (from->isRemote() && to->isRemote())
-    { appMessage(&window, "Transfer", "Remote-to-remote is not supported yet."); return; }
+    { appMessage(&window, T("Transfer"), T("Remote-to-remote is not supported yet.")); return; }
     if (busy()) return;
     const bool srcRemote = from->isRemote(), dstRemote = to->isRemote();
     if ((!srcRemote && !dstRemote) || (dstRemote && connOpts.protocol == engine::Protocol::Scp))
       files = askUpfront(to, toDir, files, [from](const QString & n) {
         ExistingFile f; if (const engine::DirEntry * e = from->entryNamed(n)) { f.folder = e->isDir; f.newSize = e->size; f.newTime = e->mtimeSecs; f.newSeconds = e->mtimeHasSeconds; } return f; });
-    if (files.isEmpty()) { window.statusBar()->showMessage("Transfer cancelled"); return; }
+    if (files.isEmpty()) { window.statusBar()->showMessage(T("Transfer cancelled")); return; }
     const std::string srcDir = s8(from->path()), dstDir = s8(toDir);
     if (srcRemote != dstRemote && engine::queueSupported())
     {
@@ -1376,10 +1376,10 @@ int main(int argc, char ** argv)
     }
     // A copy on this computer, or a session whose login cannot be repeated for a second connection
     // (one-time codes): one after the other, on the session itself.
-    const QString op = srcRemote ? "Download" : (dstRemote ? "Upload" : "Copy");
+    const QString op = srcRemote ? TN("Download") : (dstRemote ? TN("Upload") : TN("Copy"));
     showQueue();
     std::vector<int> rows; std::vector<std::string> names;
-    for (const QString & f : files) { rows.push_back(queueAdd(isMove ? "Move" : op, u8(engine::joinPath(s8(from->path()), s8(f))), toDir, from->sizeOf(f))); names.push_back(s8(f)); }
+    for (const QString & f : files) { rows.push_back(queueAdd(isMove ? TN("Move") : op, u8(engine::joinPath(s8(from->path()), s8(f))), toDir, from->sizeOf(f))); names.push_back(s8(f)); }
     gTransferRunning = true;
     btnCancel->setEnabled(true);
     auto cancel = std::make_shared<std::atomic<bool>>(false);
@@ -1439,7 +1439,7 @@ int main(int argc, char ** argv)
         to->refresh(); if (isMove) from->refresh();
         window.statusBar()->showMessage(QString("Transferred %1/%2 item(s)").arg(ok).arg(total) + leftOutNote(left));
         if (ok + left < total && engine::sessionLost()) offerReconnect(QString());     // the reason they failed
-        else if (ok + left < total) appMessage(&window, "Transfer",
+        else if (ok + left < total) appMessage(&window, T("Transfer"),
           QString("%1 of %2 item(s) failed. See the Transfer queue for the error.").arg(total - ok - left).arg(total));
       }); }, Qt::QueuedConnection);
     }).detach();
@@ -1476,7 +1476,7 @@ int main(int argc, char ** argv)
       const QString real = f.isDir() ? f.canonicalFilePath() : QString();
       if (toRemote || (QFileInfo(f.absolutePath()).canonicalFilePath() != here && (real.isEmpty() || (here != real && !here.startsWith(real + "/"))))) absPathsFrom << p;
     }
-    if (absPathsFrom.isEmpty()) { if (!absPathsIn.isEmpty()) appMessage(&window, "Copy", "The source and the target are the same."); return; }
+    if (absPathsFrom.isEmpty()) { if (!absPathsIn.isEmpty()) appMessage(&window, T("Copy"), T("The source and the target are the same.")); return; }
     // overwrite confirmation by basename
     QStringList baseNames; for (const QString & p : absPathsFrom) baseNames << QFileInfo(p).fileName();
     QStringList keepNames = baseNames;
@@ -1486,7 +1486,7 @@ int main(int argc, char ** argv)
         for (const QString & p : absPathsFrom) if (QFileInfo(p).fileName() == n)
           for (const engine::DirEntry & e : engine::listLocalDir(s8(QFileInfo(p).absolutePath()))) if (u8(e.name) == n) { f.folder = e.isDir; f.newSize = e.size; f.newTime = e.mtimeSecs; f.newSeconds = e.mtimeHasSeconds; }
         return f; });
-    if (keepNames.isEmpty()) { window.statusBar()->showMessage("Import cancelled"); return; }
+    if (keepNames.isEmpty()) { window.statusBar()->showMessage(T("Import cancelled")); return; }
     QStringList absPaths; for (const QString & p : absPathsFrom) if (keepNames.contains(QFileInfo(p).fileName())) absPaths << p;
     if (toRemote && engine::queueSupported() && !absPaths.isEmpty())
     {
@@ -1499,7 +1499,7 @@ int main(int argc, char ** argv)
     std::vector<int> rows; std::vector<std::string> srcs, nm;
     for (const QString & p : absPaths) {
       QFileInfo fi(p);                                    // files AND folders (engine recurses dirs)
-      rows.push_back(queueAdd(toRemote ? "Upload" : "Copy", fi.absoluteFilePath(), toDir, fi.isDir() ? 0 : fi.size()));
+      rows.push_back(queueAdd(toRemote ? TN("Upload") : TN("Copy"), fi.absoluteFilePath(), toDir, fi.isDir() ? 0 : fi.size()));
       srcs.push_back(s8(p)); nm.push_back(s8(fi.fileName()));
     }
     if (rows.empty()) return;
@@ -1531,7 +1531,7 @@ int main(int argc, char ** argv)
         engine::setProgressSink(nullptr); engine::setTransferQuestions(nullptr); gTransferRunning = false; btnCancel->setEnabled(false);
         dest->refresh(); window.statusBar()->showMessage(QString("Imported %1/%2 item(s)").arg(ok).arg(total) + leftOutNote(leftOut));
         if (ok + leftOut < total && engine::sessionLost()) offerReconnect(QString());
-        else if (ok + leftOut < total) appMessage(&window, "Import",
+        else if (ok + leftOut < total) appMessage(&window, T("Import"),
           QString("%1 of %2 item(s) failed. See the Transfer queue for the error.").arg(total - ok - leftOut).arg(total));
       }); }, Qt::QueuedConnection);
     }).detach();
@@ -1542,12 +1542,12 @@ int main(int argc, char ** argv)
   // A remote directory that cannot be opened is an error the user sees (WinSCP does the same),
   // not an empty panel.
   auto listError = [&](const QString & msg) {
-    window.statusBar()->showMessage("Error listing directory");
+    window.statusBar()->showMessage(T("Error listing directory"));
     log("Error listing directory: " + msg);
     // not from inside the panel's own navigation: it would overwrite the listing we come back with
     if (engine::sessionLost() && !reconnecting) { QTimer::singleShot(0, &window, [&, msg]{ afterEngine(&window, [&, msg]{ offerReconnect(msg); }); }); return; }
     if (engine::sessionDormant() && right->isRemote()) { if (openDormant) openDormant(); return; }   // refresh connects it
-    appMessage(&window, "Error", msg);
+    appMessage(&window, T("Error"), msg);
   };
   left->onListError = listError; right->onListError = listError;
   // File encryption has no check of its own: names that make no sense are all there is to tell a wrong key by.
@@ -1559,7 +1559,7 @@ int main(int argc, char ** argv)
     if (told.contains(session)) return;
     told.insert(session);
     QTimer::singleShot(0, &window, [&, n] { afterEngine(&window, [&, n] {
-      appMessage(&window, "Encryption", QString("The names of %1 file(s) or directories here cannot be decrypted with the encryption key of this site.\n\n"
+      appMessage(&window, T("Encryption"), QString("The names of %1 file(s) or directories here cannot be decrypted with the encryption key of this site.\n\n"
         "Either the key is not the right one, or they were encrypted with another key. They are shown with the names they have on the server, and "
         "they are downloaded as they are there: still encrypted.\n\nIf the key is wrong, do not upload anything: it would be encrypted with the wrong key.").arg(n));
     }); });
@@ -1580,7 +1580,7 @@ int main(int argc, char ** argv)
       if (QFileInfo::exists(localPath) && !watcher->files().contains(localPath)) watcher->addPath(localPath);
       return;
     }
-    enqueueUpload(localPath, it.value(), "Edit-upload");   // shows in the transfer queue
+    enqueueUpload(localPath, it.value(), TN("Edit-upload"));   // shows in the transfer queue
     if (QFileInfo::exists(localPath) && !watcher->files().contains(localPath)) watcher->addPath(localPath);  // editors that save-by-rename drop the watch
   };
   QObject::connect(watcher, &QFileSystemWatcher::fileChanged, &window, [&window, reupload](const QString & p) { afterEngine(&window, [reupload, p] { reupload(p); }); });
@@ -1715,11 +1715,11 @@ int main(int argc, char ** argv)
     presetNote = a.title + "\n\n" + a.details;
     if (!waiting) QTimer::singleShot(0, &window, [&] { afterEngine(&window, [&] {
       const QString text = presetNote; presetNote.clear();
-      if (uiScripted()) { appMessage(&window, "Information", text); return; }
-      QMessageBox box(&window); ownMessageBox(box); box.setWindowTitle("Information"); box.setIcon(QMessageBox::Information); box.setTextFormat(Qt::PlainText);
+      if (uiScripted()) { appMessage(&window, T("Information"), text); return; }
+      QMessageBox box(&window); ownMessageBox(box); box.setWindowTitle(T("Information")); box.setIcon(QMessageBox::Information); box.setTextFormat(Qt::PlainText);
       box.setText(text.section("\n\n", 0, 0)); box.setInformativeText(text.section("\n\n", 1));
-      auto * never = new QCheckBox("Never show this message a&gain"); box.setCheckBox(never);
-      box.addButton(QMessageBox::Ok); auto * conf = box.addButton("&Configure\xE2\x80\xA6", QMessageBox::ActionRole);
+      auto * never = new QCheckBox(T("Never show this message a&gain")); box.setCheckBox(never);
+      box.addButton(QMessageBox::Ok); auto * conf = box.addButton(T("&Configure\xE2\x80\xA6"), QMessageBox::ActionRole);
       box.exec();
       if (never->isChecked()) { presets::Store s = presets::store(); s.announce = false; presets::setStore(s); }
       if (box.clickedButton() == conf) presets::configure(&window);
@@ -1737,7 +1737,7 @@ int main(int argc, char ** argv)
       opening = false;
       if (!engine::sessionDormant() || gTransferRunning.load() || reconnecting) return;
       const QString remote = tabInfo.value(curId).remote;
-      window.statusBar()->showMessage("Connecting\xE2\x80\xA6");
+      window.statusBar()->showMessage(T("Connecting\xE2\x80\xA6"));
       log("Connecting to " + u8(engine::sessionLabel(engine::activeSession())) + " \xE2\x80\xA6");
       reconnecting = true;
       const engine::ConnectResult r = connectShowing(engine::sessionOptions(), true);
@@ -1745,8 +1745,8 @@ int main(int argc, char ** argv)
       if (!r.ok)
       {
         log(r.cancelled ? QString("Connection cancelled.") : "FAILED: " + u8(r.error));
-        window.statusBar()->showMessage(r.cancelled ? "Not connected" : "Connection failed");
-        if (!r.cancelled) appMessage(&window, "Login", u8(r.error));
+        window.statusBar()->showMessage(r.cancelled ? T("Not connected") : T("Connection failed"));
+        if (!r.cancelled) appMessage(&window, T("Login"), u8(r.error));
         updateTabs();
         return;
       }
@@ -1807,7 +1807,7 @@ int main(int argc, char ** argv)
     if (gTransferRunning.load() && curTab >= 0 && curTab < tabBar->count() && i != curTab)
     {
       tabSwitching = true; tabBar->setCurrentIndex(curTab); tabSwitching = false;
-      window.statusBar()->showMessage("Transfer in progress\xE2\x80\xA6 the tab can be changed when it has finished");
+      window.statusBar()->showMessage(T("Transfer in progress\xE2\x80\xA6 the tab can be changed when it has finished"));
       return;
     }
     keepPaths();
@@ -1831,12 +1831,12 @@ int main(int argc, char ** argv)
   auto mayEndTransfers = [&](int session) -> bool {
     if (session == 0 && gTransferRunning.load())
     {
-      if (appMessage(&window, "Confirm", "A transfer is running. Do you want to close FreeSCP anyway?\n\nWarning: Pressing 'OK' will terminate it immediately.",
+      if (appMessage(&window, T("Confirm"), T("A transfer is running. Do you want to close FreeSCP anyway?\n\nWarning: Pressing 'OK' will terminate it immediately."),
                      QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return false;
     }
     if (!engine::queueBusy(session)) return true;
-    return appMessage(&window, "Confirm", "There are still some background transfers in queue. Do you want to disconnect anyway?\n\n"
-                      "Warning: Pressing 'OK' will terminate all transfers immediately.", QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Ok;
+    return appMessage(&window, T("Confirm"), T("There are still some background transfers in queue. Do you want to disconnect anyway?\n\n"
+                      "Warning: Pressing 'OK' will terminate all transfers immediately."), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Ok;
   };
   auto closeTab = [&](int i) {
     if (busy() || i < 0 || i >= tabBar->count()) return;
@@ -1888,7 +1888,7 @@ int main(int argc, char ** argv)
     readSessionStatus(); refreshPanelRoles();
   };
   auto connectWith = [&](const engine::ConnectOptions & o) -> bool {
-    window.statusBar()->showMessage("Connecting\xE2\x80\xA6");
+    window.statusBar()->showMessage(T("Connecting\xE2\x80\xA6"));
     QString route = routeSummary(o);
     log(QString("Connecting to %1:%2%3 \xE2\x80\xA6").arg(u8(o.host)).arg(o.port).arg(route.isEmpty() ? QString() : " via " + route));
     QApplication::processEvents();
@@ -1899,15 +1899,15 @@ int main(int argc, char ** argv)
     if (r.cancelled)
     {
       log("Connection cancelled.");
-      window.statusBar()->showMessage("Connection cancelled");
+      window.statusBar()->showMessage(T("Connection cancelled"));
       return false;
     }
     if (!r.ok)
     {
       log("FAILED: " + u8(r.error));
       logDock->show();
-      appMessage(&window, "Login", u8(r.error));
-      window.statusBar()->showMessage("Connection failed");
+      appMessage(&window, T("Login"), u8(r.error));
+      window.statusBar()->showMessage(T("Connection failed"));
       return false;
     }
     sessionOpened(o, r);
@@ -1938,7 +1938,7 @@ int main(int argc, char ** argv)
   auto openWorkspace = [&](const QString & name) {
     secrets::askAgain();
     const QList<WorkspaceTab> tabs = loadWorkspace(name);
-    if (tabs.isEmpty()) { appMessage(&window, "Workspace", QString("There is nothing to open in the workspace '%1': its sites do not exist anymore.").arg(name)); return; }
+    if (tabs.isEmpty()) { appMessage(&window, T("Workspace"), QString("There is nothing to open in the workspace '%1': its sites do not exist anymore.").arg(name)); return; }
     QSettings().setValue("workspace/last", name);
     openTabs(tabs);
   };
@@ -1959,18 +1959,18 @@ int main(int argc, char ** argv)
   auto workspaceName = [] {                   // WinSCP: the last one, the automatic one, "My Workspace"
     QSettings st;
     const QString last = st.value("workspace/last").toString(), automatic = st.value("workspace/autoName").toString();
-    return !last.isEmpty() ? last : !automatic.isEmpty() ? automatic : QString("My Workspace");
+    return !last.isEmpty() ? last : !automatic.isEmpty() ? automatic : T("My Workspace");
   };
   auto doSaveWorkspace = [&] {
     if (busy() || tabBar->count() == 0) return;
-    QDialog d(&window); d.setWindowTitle("Save workspace as"); d.setMinimumWidth(360);
+    QDialog d(&window); d.setWindowTitle(T("Save workspace as")); d.setMinimumWidth(360);
     auto * lay = new QVBoxLayout(&d);
     auto * name = new QComboBox; name->setObjectName("workspaceName"); name->setEditable(true);
     name->addItems(workspaceNames()); name->setCurrentText(workspaceName());
-    auto * l = new QLabel("&Save workspace as:"); l->setBuddy(name);
-    auto * automatic = new QCheckBox("Enable &automatic saving of this workspace"); automatic->setObjectName("workspaceAuto");
+    auto * l = new QLabel(T("&Save workspace as:")); l->setBuddy(name);
+    auto * automatic = new QCheckBox(T("Enable &automatic saving of this workspace")); automatic->setObjectName("workspaceAuto");
     automatic->setChecked(QSettings().value("workspace/auto", false).toBool());
-    auto * hint = new QLabel("The passwords of sessions that are not saved sites are not stored: they are asked for.");
+    auto * hint = new QLabel(T("The passwords of sessions that are not saved sites are not stored: they are asked for."));
     hint->setWordWrap(true); hint->setStyleSheet("color: gray;");
     auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     bb->button(QDialogButtonBox::Ok)->setObjectName("dialogOk");
@@ -1979,8 +1979,8 @@ int main(int argc, char ** argv)
     QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
       const QString n = name->currentText().trimmed();
       if (n.isEmpty()) return;
-      if (n.contains('/')) { appMessage(&d, "Workspace", "A workspace name cannot contain '/'."); return; }
-      if (siteFolders().contains(n)) { appMessage(&d, "Workspace", QString("'%1' is site folder, not workspace.").arg(n)); return; }
+      if (n.contains('/')) { appMessage(&d, T("Workspace"), T("A workspace name cannot contain '/'.")); return; }
+      if (siteFolders().contains(n)) { appMessage(&d, T("Workspace"), QString("'%1' is site folder, not workspace.").arg(n)); return; }
       d.accept();
     });
     if (execDialog(d, "workspace") != QDialog::Accepted) return;
@@ -2021,7 +2021,7 @@ int main(int argc, char ** argv)
   //--- Once Empty: what happens when the last transfer has ended (for this time only, as in WinSCP) ---
   enum { OnceIdle = 0, OnceDisconnect, OnceSleep, OnceShutDown };
   static int onceEmpty = OnceIdle;
-  static const char * const onceNames[] = { "&Stay Idle", "&Disconnect Session", "Slee&p Computer", "&Shut Down Computer" };
+  static const char * const onceNames[] = { TN("&Stay Idle"), TN("&Disconnect Session"), TN("Slee&p Computer"), TN("&Shut Down Computer") };
   auto anythingQueued = [] { return engine::queueBusy() || gTransferRunning.load() || !exportsWaiting.isEmpty() || !batches.isEmpty(); };
   std::function<void()> disconnectNow;           // set below
   auto checkOnceEmpty = [&, anythingQueued] {
@@ -2033,62 +2033,62 @@ int main(int argc, char ** argv)
       struct Done { ~Done() { deciding = false; } } done;
       if (what == OnceSleep || what == OnceShutDown)
       {
-        QueryView q; q.title = "Confirm";
-        q.mainInstruction = what == OnceSleep ? "The computer is going to sleep." : "The computer is going to be shut down.";
-        q.message = "All background transfers were finished.";
-        q.buttons = QStringList{ what == OnceSleep ? "Sleep" : "Shut Down", "Cancel" }; q.cancelIndex = 1;
+        QueryView q; q.title = T("Confirm");
+        q.mainInstruction = what == OnceSleep ? T("The computer is going to sleep.") : T("The computer is going to be shut down.");
+        q.message = T("All background transfers were finished.");
+        q.buttons = QStringList{ what == OnceSleep ? T("Sleep") : T("Shut Down"), T("Cancel") }; q.cancelIndex = 1;
         q.timeoutMs = uiScripted() && !qEnvironmentVariableIsEmpty("FREESCP_COUNTDOWN_MS") ? qEnvironmentVariableIntValue("FREESCP_COUNTDOWN_MS") : 60000; q.timeoutIndex = 0;
         q.poll = anythingQueued; q.pollMs = 500;             // something was dragged out or saved in an editor meanwhile
         const int answer = askQuery(&window, q);
         if (answer == -2) { onceEmpty = what; return; }      // ...then once that has ended
-        if (answer != 0 && answer != -3) { window.statusBar()->showMessage("Cancelled"); return; }
+        if (answer != 0 && answer != -3) { window.statusBar()->showMessage(T("Cancelled")); return; }
       }
       if (disconnectNow) disconnectNow();
       log("All background transfers were finished. Connection was closed.");
-      window.statusBar()->showMessage("All background transfers were finished. Connection was closed.");
+      window.statusBar()->showMessage(T("All background transfers were finished. Connection was closed."));
       QString error;
-      if (what == OnceSleep && !power::sleep(&error)) appMessage(&window, "Sleep Computer", "The computer could not be put to sleep.\n\n" + error);
+      if (what == OnceSleep && !power::sleep(&error)) appMessage(&window, T("Sleep Computer"), "The computer could not be put to sleep.\n\n" + error);
       if (what == OnceShutDown)
       {
         if (uiScripted()) { power::shutDown(&error); return; }
         if (!window.close()) return;                          // an editor with changes, for example
-        if (!power::shutDown(&error)) appMessage(nullptr, "Shut Down Computer", "The computer could not be shut down.\n\n" + error);
+        if (!power::shutDown(&error)) appMessage(nullptr, T("Shut Down Computer"), "The computer could not be shut down.\n\n" + error);
       }
     }); });
   };
   auto fillOnceEmpty = [anythingQueued](QMenu * m) {
     m->clear();
     for (int i = OnceIdle; i <= OnceShutDown; ++i)
-    { QAction * a = m->addAction(onceNames[i], [i] { onceEmpty = i; }); a->setCheckable(true); a->setChecked(onceEmpty == i); a->setEnabled(anythingQueued()); }
+    { QAction * a = m->addAction(T(onceNames[i]), [i] { onceEmpty = i; }); a->setCheckable(true); a->setChecked(onceEmpty == i); a->setEnabled(anythingQueued()); }
   };
   auto fillQueueOptions = [&, resetQueueColumns, queueBar, queueFiles, setQueueFiles, fillOnceEmpty](QMenu * m, bool once) {
     m->clear();
-    static const char * const modes[] = { "&Show", "Hide when &Empty", "&Hide" };
+    static const char * const modes[] = { TN("&Show"), TN("Hide when &Empty"), TN("&Hide") };
     for (int i = 0; i < 3; ++i)
     {
-      QAction * a = m->addAction(modes[i], [&, i] {
+      QAction * a = m->addAction(T(modes[i]), [&, i] {
         gUi.queueView = i; QSettings().setValue("queue/view", i);
         queueDock->setVisible(i == UiOptions::QueueShow || (i == UiOptions::QueueHideWhenEmpty && queueModel->rowCount() > 0)); });
       a->setCheckable(true); a->setChecked(gUi.queueView == i);
     }
     m->addSeparator();
-    QAction * t = m->addAction("&Toolbar", [queueBar] { const bool on = queueBar->isHidden(); queueBar->setVisible(on); QSettings().setValue("queue/toolbar", on); }); t->setCheckable(true); t->setChecked(!queueBar->isHidden());
-    QAction * f = m->addAction("&File List", [setQueueFiles, queueFiles] { setQueueFiles(queueFiles->isHidden()); }); f->setCheckable(true); f->setChecked(!queueFiles->isHidden());
-    m->addSeparator(); m->addAction("&Reset Columns Layout", resetQueueColumns);
+    QAction * t = m->addAction(T("&Toolbar"), [queueBar] { const bool on = queueBar->isHidden(); queueBar->setVisible(on); QSettings().setValue("queue/toolbar", on); }); t->setCheckable(true); t->setChecked(!queueBar->isHidden());
+    QAction * f = m->addAction(T("&File List"), [setQueueFiles, queueFiles] { setQueueFiles(queueFiles->isHidden()); }); f->setCheckable(true); f->setChecked(!queueFiles->isHidden());
+    m->addSeparator(); m->addAction(T("&Reset Columns Layout"), resetQueueColumns);
     if (!once) return;
     m->addSeparator();
-    QMenu * o = m->addMenu("Once &Empty"); fillOnceEmpty(o); o->setEnabled(o->actions().value(0)->isEnabled());
+    QMenu * o = m->addMenu(T("Once &Empty")); fillOnceEmpty(o); o->setEnabled(o->actions().value(0)->isEnabled());
   };
   queuePolled = [showQueueFiles, checkOnceEmpty] { showQueueFiles(); checkOnceEmpty(); };
   fillQueueMenu = [&, fillOnceEmpty, fillQueueOptions](QMenu * m) {
-    QMenu * o = m->addMenu("Once &Empty"); fillOnceEmpty(o); o->setEnabled(o->actions().value(0)->isEnabled());
-    fillQueueOptions(m->addMenu("&Options"), false);
+    QMenu * o = m->addMenu(T("Once &Empty")); fillOnceEmpty(o); o->setEnabled(o->actions().value(0)->isEnabled());
+    fillQueueOptions(m->addMenu(T("&Options")), false);
   };
 
   //--- what can be done with the current tab (WinSCP's tab menu) ----------------
   auto doRenameTab = [&](const QString & typed) {
     if (curTab < 0) return;
-    if (typed.contains('/')) { appMessage(&window, "Rename tab", "A tab name cannot contain '/'."); return; }
+    if (typed.contains('/')) { appMessage(&window, T("Rename tab"), T("A tab name cannot contain '/'.")); return; }
     TabInfo & t = tabInfo[curId];
     t.name = typed.trimmed().isEmpty() ? u8(engine::sessionOptions().siteName) : typed.trimmed();
     updateTabs();
@@ -2096,7 +2096,7 @@ int main(int argc, char ** argv)
   auto askRenameTab = [&] {
     if (busy() || curTab < 0) return;
     bool okIn = false;
-    const QString name = QInputDialog::getText(&window, "Rename tab", "&New tab name:", QLineEdit::Normal, tabName(curTab), &okIn);
+    const QString name = QInputDialog::getText(&window, T("Rename tab"), T("&New tab name:"), QLineEdit::Normal, tabName(curTab), &okIn);
     if (okIn && name != tabName(curTab)) doRenameTab(name);
   };
   auto setTabColor = [&](int color) { if (curTab < 0) return; tabInfo[curId].color = color; updateTabs(); };
@@ -2121,7 +2121,7 @@ int main(int argc, char ** argv)
     lostTabs.remove(curId);
     right->showNothing(tabInfo.value(curId).remote);
     readSessionStatus(); refreshPanelRoles(); updateTabs();
-    window.statusBar()->showMessage("Disconnected"); log("Disconnected.");
+    window.statusBar()->showMessage(T("Disconnected")); log("Disconnected.");
   };
   disconnectNow = [&, doDisconnectSession] { if (engine::remoteConnected()) doDisconnectSession(); };
   auto doReconnectSession = [&] {
@@ -2138,7 +2138,7 @@ int main(int argc, char ** argv)
     bool savePassword = true;
     if (!askSiteName(&window, from, name, any ? &savePassword : nullptr)) return;
     if (!savePassword) { o.password.clear(); o.proxyPassword.clear(); o.tunnelPassword.clear(); o.s3Token.clear(); }
-    if (!saveSite(name, o)) { appMessage(&window, "Save session as site", "The site was not saved: its password could not be stored (master password / keychain)."); return; }
+    if (!saveSite(name, o)) { appMessage(&window, T("Save session as site"), T("The site was not saved: its password could not be stored (master password / keychain).")); return; }
     engine::setSiteName(s8(name));
     tabInfo[curId].name = name; updateTabs();
     window.statusBar()->showMessage("Site saved: " + name);
@@ -2146,14 +2146,14 @@ int main(int argc, char ** argv)
   auto doChangePassword = [&] {
     if (busy() || curTab < 0 || !engine::remoteCapable(engine::Capability::ChangePassword)) return;
     std::string now, error;
-    window.statusBar()->showMessage("Changing password\xE2\x80\xA6");
+    window.statusBar()->showMessage(T("Changing password\xE2\x80\xA6"));
     const engine::ConnectOptions before = engine::sessionOptions();
     const bool ok = engine::changePassword(now, &error);
     window.statusBar()->clearMessage();
-    if (!ok) { if (!error.empty()) appMessage(&window, "Change password", u8(error)); return; }       // (cancelled: nothing to say)
+    if (!ok) { if (!error.empty()) appMessage(&window, T("Change password"), u8(error)); return; }       // (cancelled: nothing to say)
     takeSession();
     const QString note = passwordChanged(before, now);
-    appMessage(&window, "Change password", "Password has been changed." + (note.isEmpty() ? QString() : "\n\n" + note));
+    appMessage(&window, T("Change password"), "Password has been changed." + (note.isEmpty() ? QString() : "\n\n" + note));
   };
   auto doInstallKey = [&] {
     if (busy() || curTab < 0 || !engine::remoteConnected()) return;
@@ -2172,17 +2172,17 @@ int main(int argc, char ** argv)
     if (!lp.ok) return;
     if (!lp.folder.isEmpty()) { openSiteFolder(lp.folder); return; }
     if (!lp.workspace.isEmpty()) { openWorkspace(lp.workspace); return; }
-    if (lp.o.host.empty()) { appMessage(&window, "Login", "Please enter a host name."); return; }
+    if (lp.o.host.empty()) { appMessage(&window, T("Login"), T("Please enter a host name.")); return; }
     connectWith(lp.o);
   };
   auto doDisconnect = [&] {
     if (busy()) return;
-    if (tabBar->count() > 0) { closeTab(tabBar->currentIndex()); window.statusBar()->showMessage("Disconnected"); log("Disconnected."); return; }
+    if (tabBar->count() > 0) { closeTab(tabBar->currentIndex()); window.statusBar()->showMessage(T("Disconnected")); log("Disconnected."); return; }
     engine::disconnectSftp();
     showNoSession();
     actDisconnect->setEnabled(false);
     window.setWindowTitle("FreeSCP");
-    window.statusBar()->showMessage("Disconnected");
+    window.statusBar()->showMessage(T("Disconnected"));
     log("Disconnected.");
     readSessionStatus(); refreshPanelRoles();
   };
@@ -2191,7 +2191,7 @@ int main(int argc, char ** argv)
   // logging in the way the session did: same host, port, user, private key and jump host.
   auto doOpenTerminal = [&] {
     if (!engine::remoteConnected() || !connSsh)
-    { window.statusBar()->showMessage("Open Terminal needs an active SFTP/SCP session"); return; }
+    { window.statusBar()->showMessage(T("Open Terminal needs an active SFTP/SCP session")); return; }
     auto sq = [](const QString & v) { return u8(terminallogic::shellQuote(s8(v))); };
     QStringList temps;          // converted .ppk keys, removed when the terminal's ssh ends
     // OpenSSH cannot read .ppk keys: convert them (asking for the passphrase if the session's is not known).
@@ -2202,12 +2202,12 @@ int main(int argc, char ** argv)
       if (k.wrongPassphrase)
       {
         bool ok = false;
-        QString p = QInputDialog::getText(&window, "Open Terminal",
+        QString p = QInputDialog::getText(&window, T("Open Terminal"),
           QString("Passphrase for the %1 key \"%2\":").arg(what, u8(keyFile)), QLineEdit::Password, QString(), &ok);
         if (!ok) return false;
         k = engine::terminalKeyFile(keyFile, s8(p));
       }
-      if (!k.error.empty()) { appMessage(&window, "Open Terminal", u8(k.error)); return false; }
+      if (!k.error.empty()) { appMessage(&window, T("Open Terminal"), u8(k.error)); return false; }
       out = u8(k.path);
       if (k.temporary) temps << out;
       return true;
@@ -2231,15 +2231,15 @@ int main(int argc, char ** argv)
     if (sshCmd.isEmpty())   // a name that would be an ssh option or a shell command (the site may not be the user's own)
     {
       for (const QString & t : temps) QFile::remove(t);
-      appMessage(&window, "Open Terminal", "The host or user name of this session contains characters that "
-                 "cannot be passed safely to ssh, so no terminal was opened.");
+      appMessage(&window, T("Open Terminal"), T("The host or user name of this session contains characters that "
+                 "cannot be passed safely to ssh, so no terminal was opened."));
       return;
     }
     // A throwaway script: it removes itself and, once ssh ends (or the window closes), any converted key.
     QTemporaryFile script(QDir::tempPath() + "/freescp-ssh-XXXXXX.command");
     script.setAutoRemove(false);
-    if (!script.open()) { for (const QString & t : temps) QFile::remove(t); appMessage(&window, "Open Terminal", "Cannot create the terminal script."); return; }
-    QString body = "#!/bin/bash\nrm -f \"$0\"\n";
+    if (!script.open()) { for (const QString & t : temps) QFile::remove(t); appMessage(&window, T("Open Terminal"), T("Cannot create the terminal script.")); return; }
+    QString body = T("#!/bin/bash\nrm -f \"$0\"\n");
     if (!temps.isEmpty())
     {
       QStringList q; for (const QString & t : temps) q << sq(t);
@@ -2254,7 +2254,7 @@ int main(int argc, char ** argv)
 #ifdef Q_OS_MACOS
     // Opening the .command file runs it in exactly one new Terminal window (a "do script" sent to a
     // Terminal that was not running opened two: its default window and the ssh one).
-    QProcess::startDetached("open", { "-a", "Terminal", script.fileName() });
+    QProcess::startDetached("open", { "-a", T("Terminal"), script.fileName() });
 #else
     // Linux: try the common terminal emulators.
     for (const QString & term : { QString("x-terminal-emulator"), QString("gnome-terminal"), QString("konsole"), QString("xterm") })
@@ -2270,7 +2270,7 @@ int main(int argc, char ** argv)
   // The Explorer without a session has no panel to work on (WinSCP: the commands are disabled)
   auto noPanel = [&]() -> bool {
     if (!right->isOff() || !explorer) return false;
-    window.statusBar()->showMessage("Connect a remote session first.");
+    window.statusBar()->showMessage(T("Connect a remote session first."));
     return true;
   };
   // Explorer: where files were downloaded to or synchronized with last
@@ -2283,8 +2283,8 @@ int main(int argc, char ** argv)
   auto localTarget = [&](const QString & dir) -> bool {
     if (!QFileInfo(dir).isDir())
     {
-      if (appMessage(&window, "Confirm", QString("Directory '%1' doesn't exist. Create?").arg(dir), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return false;
-      if (!QDir().mkpath(dir)) { appMessage(&window, "Error", QString("Can't create folder '%1'.").arg(dir)); return false; }
+      if (appMessage(&window, T("Confirm"), QString("Directory '%1' doesn't exist. Create?").arg(dir), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return false;
+      if (!QDir().mkpath(dir)) { appMessage(&window, T("Error"), QString("Can't create folder '%1'.").arg(dir)); return false; }
     }
     rememberLocal(dir);
     return left->path() == dir;
@@ -2304,7 +2304,7 @@ int main(int argc, char ** argv)
     const bool lostTarget = to->isStandIn() && QSettings().value("explorer/lastLocal").toString() != to->path();
     // always: what is to be transferred was not chosen by the user (a URL)
     if (!drop && !always && !lostTarget && !QSettings().value("prefs/confirmTransfer", true).toBool()) return to->path();
-    const QString op = to->isRemote() ? "Upload" : from->isRemote() ? "Download" : move ? "Move" : "Copy";
+    const QString op = to->isRemote() ? T("Upload") : from->isRemote() ? T("Download") : move ? T("Move") : T("Copy");
     const bool deletes = move && (to->isRemote() || from->isRemote());
     QDialog d(&window); d.setWindowTitle(deletes ? op + " and Delete" : op); d.setMinimumWidth(520);
     auto * lay = new QVBoxLayout(&d);
@@ -2316,8 +2316,8 @@ int main(int argc, char ** argv)
     else
     {
       label->setBuddy(edit);
-      auto * browse = new QPushButton("B&rowse\xE2\x80\xA6"); browse->setAutoDefault(false);
-      QObject::connect(browse, &QPushButton::clicked, &d, [&d, edit] { const QString f = QFileDialog::getExistingDirectory(&d, "Select local directory", edit->text()); if (!f.isEmpty()) edit->setText(f); });
+      auto * browse = new QPushButton(T("B&rowse\xE2\x80\xA6")); browse->setAutoDefault(false);
+      QObject::connect(browse, &QPushButton::clicked, &d, [&d, edit] { const QString f = QFileDialog::getExistingDirectory(&d, T("Select local directory"), edit->text()); if (!f.isEmpty()) edit->setText(f); });
       auto * row = new QHBoxLayout; row->addWidget(edit, 1); row->addWidget(browse); lay->addLayout(row);
     }
     // How the files will be transferred, and a way to change it right here (as in WinSCP).
@@ -2327,7 +2327,7 @@ int main(int argc, char ** argv)
     auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     if (choice != nullptr) { lay->addWidget(choice->box()); for (QPushButton * b : choice->buttons()) bb->addButton(b, QDialogButtonBox::ResetRole); }
     lay->addWidget(bb);
-    auto * never = new QCheckBox("Do not &show this dialog box again"); never->setToolTip("Preferences > Environment > Confirmations shows it again");
+    auto * never = new QCheckBox(T("Do not &show this dialog box again")); never->setToolTip(T("Preferences > Environment > Confirmations shows it again"));
     lay->addWidget(never); never->setVisible(!always);
     QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
     QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
@@ -2359,7 +2359,7 @@ int main(int argc, char ** argv)
         t.sessions << RemoteTransfer::Session{ id, tabBar->tabText(i).replace("&&", "&"), dir.isEmpty() ? QString("/") : dir };
         if (id == target) t.directory = t.sessions.last().dir;
       }
-    if (t.directory.isEmpty()) { appMessage(&window, title, "The target session is not connected."); return; }
+    if (t.directory.isEmpty()) { appMessage(&window, title, T("The target session is not connected.")); return; }
     t.mask = names.size() == 1 ? u8(engine::nameAsMask(s8(names.first()))) : QString("*.*");
     bool anyDirectory = false;
     for (const QString & n : names) if (engine::DirEntry e; engine::heldEntry(*held, s8(n), e)) anyDirectory = anyDirectory || e.isDir;
@@ -2372,14 +2372,14 @@ int main(int argc, char ** argv)
       else if (ssh && engine::shellPossible()) t.direct = engine::shellAvailable() ? RemoteTransfer::Allow : can ? RemoteTransfer::ConfirmShellDirectories : RemoteTransfer::ConfirmShellFiles;
     }
     t.directoryExists = [](int session, const QString & dir) { return engine::sessionDirectoryExists(session, s8(dir)); };
-    if (!showRemoteTransferDialog(&window, t)) { window.statusBar()->showMessage("Transfer cancelled"); return; }
+    if (!showRemoteTransferDialog(&window, t)) { window.statusBar()->showMessage(T("Transfer cancelled")); return; }
 
     if (!t.viaTemporaryCopy)
     {
       std::string err;
       if (t.direct != RemoteTransfer::Allow)
       {
-        window.statusBar()->showMessage("Opening a separate shell session\xE2\x80\xA6");
+        window.statusBar()->showMessage(T("Opening a separate shell session\xE2\x80\xA6"));
         const bool open = engine::openShellSession(&err);
         window.statusBar()->clearMessage();
         if (!open) { appMessage(&window, title, "The shell session could not be opened.\n\n" + u8(err)); return; }
@@ -2406,7 +2406,7 @@ int main(int argc, char ** argv)
       files = askExisting(list, true, names, [&](const QString & n) {
         ExistingFile f; if (engine::DirEntry e; engine::heldEntry(*held, s8(n), e)) { f.folder = e.isDir; f.newSize = e.size; f.newTime = e.mtimeSecs; f.newSeconds = e.mtimeHasSeconds; } return f; },
         [&](const QString & n) { const QString as = u8(engine::maskedName(s8(n), s8(t.mask))); return xfer.fileNameCase == 1 ? as.toUpper() : xfer.fileNameCase == 2 ? as.toLower() : as; });
-      if (files.isEmpty()) { window.statusBar()->showMessage("Transfer cancelled"); return; }
+      if (files.isEmpty()) { window.statusBar()->showMessage(T("Transfer cancelled")); return; }
     }
     QString fromName; for (const RemoteTransfer::Session & s : t.sessions) if (s.id == source) fromName = s.name;
     QString toName; for (const RemoteTransfer::Session & s : t.sessions) if (s.id == t.target) toName = s.name;
@@ -2423,13 +2423,13 @@ int main(int argc, char ** argv)
       b->to = right; b->toDir = t.directory; b->upload = true; b->session = t.target; b->total = (int)ids.size();
       batches << b;
       showQueue();
-      for (size_t i = 0; i < ids.size(); ++i) { queueAdd("Copy", shownAs[(int)i], destination, sizes[i], ids[i]); batchOf.insert(ids[i], b); }
+      for (size_t i = 0; i < ids.size(); ++i) { queueAdd(TN("Copy"), shownAs[(int)i], destination, sizes[i], ids[i]); batchOf.insert(ids[i], b); }
       window.statusBar()->showMessage(QString("%1 item(s) added to the transfer queue").arg(ids.size()));
       return;
     }
     // A login that cannot be repeated (one-time codes): one after the other, on the sessions themselves
     showQueue();
-    std::vector<int> rows; for (size_t i = 0; i < list.size(); ++i) rows.push_back(queueAdd("Copy", shownAs[(int)i], destination, sizes[i]));
+    std::vector<int> rows; for (size_t i = 0; i < list.size(); ++i) rows.push_back(queueAdd(TN("Copy"), shownAs[(int)i], destination, sizes[i]));
     gTransferRunning = true; btnCancel->setEnabled(true);
     auto cancel = std::make_shared<std::atomic<bool>>(false); *currentCancel = cancel;
     if (!scp) directQuestions(cancel, t.target == engine::shownSessionId() ? t.directory : QString(), true);
@@ -2465,7 +2465,7 @@ int main(int argc, char ** argv)
   auto droppedOnTab = [&, draggedFiles, copyRemoteFiles](const QStringList & names, int session) {
     if (busy()) return;
     const Dragged d = draggedFiles(names);
-    if (d.drag) copyRemoteFiles(d.drag, names, engine::shownSessionId(), right->path(), session, "Duplicate");
+    if (d.drag) copyRemoteFiles(d.drag, names, engine::shownSessionId(), right->path(), session, T("Duplicate"));
   };
   struct TabDrop : QObject
   {
@@ -2503,21 +2503,21 @@ int main(int argc, char ** argv)
     if (src->isRemote() && dest->isRemote()) { startTransfer(src, dest, files, false, dir); return; }      // says that it cannot
     engine::TransferSettings xfer;
     const QString target = showCopyDialog(false, files, src, dest, xfer, dir);
-    if (target.isEmpty()) { window.statusBar()->showMessage("Transfer cancelled"); return; }
+    if (target.isEmpty()) { window.statusBar()->showMessage(T("Transfer cancelled")); return; }
     startTransfer(src, dest, files, false, resolveTarget(dest, target), &xfer);
   };
   auto copyActive = [&](bool always) {
     FilePanel * dst = (active == left) ? right : left;
     QStringList files = active->operandItems();
-    if (files.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
+    if (files.isEmpty()) { window.statusBar()->showMessage(T("No files selected")); return; }
     if (active->isRemote() && dst->isRemote())
-    { appMessage(&window, "Copy", "Remote-to-remote copy is not supported yet."); return; }
+    { appMessage(&window, T("Copy"), T("Remote-to-remote copy is not supported yet.")); return; }
     if (busy()) return;
     engine::TransferSettings xfer;
     QString target = showCopyDialog(false, files, active, dst, xfer, QString(), always);
     if (target.isEmpty()) return;
     target = resolveTarget(dst, target);
-    if (dst->isStandIn()) { if (!localTarget(target)) { window.statusBar()->showMessage("Copy cancelled"); return; } }
+    if (dst->isStandIn()) { if (!localTarget(target)) { window.statusBar()->showMessage(T("Copy cancelled")); return; } }
     else if (target != dst->path())
     {
       dst->navigate(target);
@@ -2535,7 +2535,7 @@ int main(int argc, char ** argv)
     const std::string why = urllogic::problem(s8(url), pasted);
     engine::ConnectOptions o; std::string file;
     if (!why.empty() || !engine::parseSessionUrl(s8(url), o, &file))
-    { appMessage(&window, "Login", "The address cannot be opened. " + u8(why.empty() ? std::string("It cannot be understood.") : why)); return; }
+    { appMessage(&window, T("Login"), T("The address cannot be opened. %1", why.empty() ? T("It cannot be understood.") : T(u8(why)))); return; }
     const LoginParams lp = showLoginDialog(&window, &o);
     if (!lp.ok) return;
     if (!lp.folder.isEmpty()) { openSiteFolder(lp.folder); return; }
@@ -2545,7 +2545,7 @@ int main(int argc, char ** argv)
     if (!right->isRemote() || right->path() != u8(panellogic::normalizePath(o.remoteDir.empty() ? s8(remoteHome) : o.remoteDir))) return;    // (the error has been shown)
     const QString name = u8(file);
     const engine::DirEntry * e = right->entryNamed(name);
-    if (e == nullptr) { appMessage(&window, "Login", QString("File or folder '%1' does not exist.").arg(name)); return; }
+    if (e == nullptr) { appMessage(&window, T("Login"), QString("File or folder '%1' does not exist.").arg(name)); return; }
     if (e->isDir) { right->navigate(u8(engine::joinPath(s8(right->path()), file))); return; }
     right->selectNames({ name }); right->onActivated();
     copyActive(true);
@@ -2571,15 +2571,15 @@ int main(int argc, char ** argv)
   auto doMove = [&] {
     FilePanel * dst = (active == left) ? right : left;
     QStringList files = active->operandItems();
-    if (files.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
+    if (files.isEmpty()) { window.statusBar()->showMessage(T("No files selected")); return; }
     if (active->isRemote() && dst->isRemote())
-    { appMessage(&window, "Move", "Remote-to-remote move is not supported yet."); return; }
+    { appMessage(&window, T("Move"), T("Remote-to-remote move is not supported yet.")); return; }
     if (busy()) return;
     engine::TransferSettings xfer;
     QString target = showCopyDialog(true, files, active, dst, xfer);
     if (target.isEmpty()) return;
     target = resolveTarget(dst, target);
-    if (dst->isStandIn()) { if (!localTarget(target)) { window.statusBar()->showMessage("Move cancelled"); return; } }
+    if (dst->isStandIn()) { if (!localTarget(target)) { window.statusBar()->showMessage(T("Move cancelled")); return; } }
     else if (target != dst->path())
     {
       dst->navigate(target);
@@ -2593,7 +2593,7 @@ int main(int argc, char ** argv)
     if (noPanel()) return;
     if (busy()) return;
     bool okIn = false;
-    QString name = QInputDialog::getText(&window, "Create folder", "New folder name:", QLineEdit::Normal, "", &okIn);
+    QString name = QInputDialog::getText(&window, T("Create folder"), T("New folder name:"), QLineEdit::Normal, "", &okIn);
     if (!okIn || name.isEmpty()) return;
     std::string err;
     bool ok = active->isRemote() ? engine::remoteMakeDir(s8(name), &err)
@@ -2603,10 +2603,10 @@ int main(int argc, char ** argv)
     // WinSCP surfaces a failed folder creation as an error dialog (e.g. permission denied),
     // not a silent status-bar line.
     QString detail = u8(err).trimmed();
-    window.statusBar()->showMessage("Create folder failed");
-    appMessage(&window, "Create folder",
+    window.statusBar()->showMessage(T("Create folder failed"));
+    appMessage(&window, T("Create folder"),
                QString("Error creating folder \"%1\".\n\n%2")
-                   .arg(name, detail.isEmpty() ? QStringLiteral("The operation failed.") : detail),
+                   .arg(name, detail.isEmpty() ? T("The operation failed.") : detail),
                QMessageBox::Ok);
   };
 
@@ -2617,7 +2617,7 @@ int main(int argc, char ** argv)
     QString mask = lastMask; bool dirs = applyToDirs;
     if (!showSelectDialog(&window, sel, mask, dirs)) return;
     lastMask = mask; applyToDirs = dirs;
-    if (!active->selectByMask(mask, sel, dirs)) appMessage(&window, sel ? "Select files" : "Unselect files", "The file mask is not valid.");
+    if (!active->selectByMask(mask, sel, dirs)) appMessage(&window, sel ? T("Select files") : T("Unselect files"), T("The file mask is not valid."));
   };
 
   // Show only the files matching a mask in the active panel (empty mask = everything).
@@ -2626,8 +2626,8 @@ int main(int argc, char ** argv)
     QString mask = active->filter();
     if (!showFilterDialog(&window, mask)) return;
     QString err;
-    if (!active->setFilter(mask, &err)) appMessage(&window, "Filter", "The file mask is not valid:\n" + err);
-    else window.statusBar()->showMessage(mask.isEmpty() ? "Filter removed" : "Filter: " + mask);
+    if (!active->setFilter(mask, &err)) appMessage(&window, T("Filter"), "The file mask is not valid:\n" + err);
+    else window.statusBar()->showMessage(mask.isEmpty() ? T("Filter removed") : "Filter: " + mask);
   };
 
   // Open Directory (Ctrl+O): type a path or pick a bookmark / recent directory, or a location profile, which opens both panels.
@@ -2651,18 +2651,18 @@ int main(int argc, char ** argv)
     if (noPanel()) return;
     if (active->isRemote() && busy()) return;
     bool okIn = false;
-    QString name = QInputDialog::getText(&window, "Create file", "New file name:", QLineEdit::Normal, "", &okIn);
+    QString name = QInputDialog::getText(&window, T("Create file"), T("New file name:"), QLineEdit::Normal, "", &okIn);
     if (!okIn || name.isEmpty()) return;
-    if (name.contains('/')) { appMessage(&window, "Create file", "The file name cannot contain \"/\"."); return; }
+    if (name.contains('/')) { appMessage(&window, T("Create file"), T("The file name cannot contain \"/\".")); return; }
     // creating it would empty the existing file
-    if (active->contains(name)) { appMessage(&window, "Create file", QString("\"%1\" already exists.").arg(name)); return; }
+    if (active->contains(name)) { appMessage(&window, T("Create file"), QString("\"%1\" already exists.").arg(name)); return; }
     bool ok; std::string err;
     if (active->isRemote()) {
       QString tmp = privateTempDir("new") + "/" + name;
       { QFile f(tmp); f.open(QIODevice::WriteOnly); f.close(); }
       ok = engine::uploadToRemote(s8(tmp), s8(active->path()), &err, true);
     } else {
-      QFile f(active->path() + "/" + name); ok = !f.exists() && f.open(QIODevice::WriteOnly | QIODevice::NewOnly); if (ok) f.close(); else err = "cannot create";
+      QFile f(active->path() + "/" + name); ok = !f.exists() && f.open(QIODevice::WriteOnly | QIODevice::NewOnly); if (ok) f.close(); else err = s8(T("The file cannot be created."));
     }
     active->refresh();
     window.statusBar()->showMessage(ok ? "Created " + name : "Create file failed — " + u8(err));
@@ -2689,7 +2689,7 @@ int main(int argc, char ** argv)
   //--- files on the clipboard (fileclipboard.h) ---
   auto doCopyFiles = [&, draggedFiles] {
     const QStringList names = active->operandItems();
-    if (names.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
+    if (names.isEmpty()) { window.statusBar()->showMessage(T("No files selected")); return; }
     active->saveSelection();
     QString how;
     if (!active->isRemote())
@@ -2705,7 +2705,7 @@ int main(int argc, char ** argv)
       fileclipboard::copyRemote(r, [&, d](const QString & dir) {       // pasted in Finder: as if they had been dropped there
         for (const dragout::Item & i : d.items) d.write(i.name, dir + "/" + i.name, [](bool) {}); });
 #ifndef Q_OS_MACOS
-      how = ". Paste them in a panel; drag them to copy them to another application";
+      how = T(". Paste them in a panel; drag them to copy them to another application");
 #endif
     }
     window.statusBar()->showMessage(QString("Copied %1 item(s) to clipboard").arg(names.size()) + how);
@@ -2719,10 +2719,10 @@ int main(int argc, char ** argv)
     {
       const fileclipboard::Remote r = *on;
       bool open = false; for (int i = 0; i < engine::sessionCount(); ++i) open = open || engine::sessionIdAt(i) == r.session;
-      if (!open) { appMessage(&window, "Paste", "The session the files were copied from has been closed."); return; }
+      if (!open) { appMessage(&window, T("Paste"), T("The session the files were copied from has been closed.")); return; }
       if (panel->isRemote())
       {
-        copyRemoteFiles(r.held, r.names, r.session, r.dir, engine::shownSessionId(), "Paste");
+        copyRemoteFiles(r.held, r.names, r.session, r.dir, engine::shownSessionId(), T("Paste"));
         return;
       }
       engine::TransferSettings xfer;
@@ -2739,7 +2739,7 @@ int main(int argc, char ** argv)
       if (r.session == engine::shownSessionId() && !engine::queueSupported())
       {
         if (right->path() == r.dir) startTransfer(right, panel, names, false, QString(), &xfer);
-        else appMessage(&window, "Paste", QString("Open the directory %1 again first: this session has a single connection.").arg(r.dir));
+        else appMessage(&window, T("Paste"), QString("Open the directory %1 again first: this session has a single connection.").arg(r.dir));
         return;
       }
       queueHeld(r, names, panel, panel->path(), xfer);
@@ -2748,7 +2748,7 @@ int main(int argc, char ** argv)
     if (const QStringList files = fileclipboard::local(); !files.isEmpty())
     {
       QStringList there, gone; for (const QString & f : files) (QFileInfo(f).exists() || QFileInfo(f).isSymLink() ? there : gone) << f;
-      if (!gone.isEmpty()) appMessage(&window, "Paste", "These files do not exist anymore:\n\n" + gone.mid(0, 10).join("\n"));
+      if (!gone.isEmpty()) appMessage(&window, T("Paste"), "These files do not exist anymore:\n\n" + gone.mid(0, 10).join("\n"));
       if (!there.isEmpty() && panel->onDropExternal) panel->onDropExternal(panel, there, QString());
       return;
     }
@@ -2762,9 +2762,9 @@ int main(int argc, char ** argv)
   auto doRename = [&] {
     if (busy()) return;
     QStringList sel = active->operandItems();
-    if (sel.size() != 1) { window.statusBar()->showMessage("Select exactly one item to rename"); return; }
+    if (sel.size() != 1) { window.statusBar()->showMessage(T("Select exactly one item to rename")); return; }
     bool okIn = !scriptedRename.isEmpty();
-    QString nn = okIn ? scriptedRename : QInputDialog::getText(&window, "Rename", "New name:", QLineEdit::Normal, sel.first(), &okIn);
+    QString nn = okIn ? scriptedRename : QInputDialog::getText(&window, T("Rename"), T("New name:"), QLineEdit::Normal, sel.first(), &okIn);
     scriptedRename.clear();
     if (!okIn || nn.isEmpty() || nn == sel.first()) return;
     std::string err;
@@ -2777,13 +2777,13 @@ int main(int argc, char ** argv)
   auto deleteFiles = [&](bool alternative) {
     if (busy()) return;
     QStringList sel = active->operandItems();
-    if (sel.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
+    if (sel.isEmpty()) { window.statusBar()->showMessage(T("No files selected")); return; }
     alternative = alternative && active->isRemote();
     const bool recycle = active->isRemote() && engine::deleteRecycles(alternative);
     const QString question = sel.size() == 1
-      ? QString(recycle ? "Are you sure you want to move file '%1' to recycle bin?" : "Are you sure you want to delete file '%1'?").arg(sel.first())
-      : QString(recycle ? "Are you sure you want to move %1 selected files to recycle bin?" : "Are you sure you want to delete %1 selected files?").arg(sel.size());
-    if (gConfirmDelete && appMessage(&window, "Delete", question,
+      ? QString(recycle ? T("Are you sure you want to move file '%1' to recycle bin?") : T("Are you sure you want to delete file '%1'?")).arg(sel.first())
+      : QString(recycle ? T("Are you sure you want to move %1 selected files to recycle bin?") : T("Are you sure you want to delete %1 selected files?")).arg(sel.size());
+    if (gConfirmDelete && appMessage(&window, T("Delete"), question,
                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
     active->saveSelection();
     engine::logLine("[ui] doDelete: " + std::to_string(sel.size()) + " item(s) remote=" + (active->isRemote() ? "1" : "0") + " in '" + s8(active->path()) + "'");
@@ -2795,10 +2795,10 @@ int main(int argc, char ** argv)
     }
     engine::logLine("[ui] doDelete done: " + std::to_string(ok) + "/" + std::to_string(sel.size()) + (lastErr.empty() ? "" : (" lastErr=" + lastErr)));
     active->refresh();
-    window.statusBar()->showMessage(QString(recycle ? "Moved %1/%2 item(s) to recycle bin" : "Deleted %1/%2 item(s)").arg(ok).arg(sel.size()));
+    window.statusBar()->showMessage(QString(recycle ? T("Moved %1/%2 item(s) to recycle bin") : T("Deleted %1/%2 item(s)")).arg(ok).arg(sel.size()));
     operationComplete(clock.elapsed());
-    if (ok < sel.size()) appMessage(&window, "Delete", (recycle ? "Some items could not be moved to the recycle bin, they were not deleted:\n"
-                                                                : "Some items could not be deleted:\n") + u8(lastErr));
+    if (ok < sel.size()) appMessage(&window, T("Delete"), (recycle ? T("Some items could not be moved to the recycle bin, they were not deleted:\n")
+                                                                : T("Some items could not be deleted:\n")) + u8(lastErr));
   };
   auto doDelete = [&] { deleteFiles(false); };
   // Properties (F9) of the selected entries: permissions, and on servers that allow it owner and group.
@@ -2806,7 +2806,7 @@ int main(int argc, char ** argv)
     if (active->isRemote() && busy()) return;
     FilePanel * panel = active;
     const QStringList sel = panel->operandItems();
-    if (sel.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
+    if (sel.isEmpty()) { window.statusBar()->showMessage(T("No files selected")); return; }
     PropsRequest rq;
     rq.names = sel; rq.location = panel->path(); rq.remote = panel->isRemote();
     qint64 bytes = 0; bool sizeKnown = true;
@@ -2874,7 +2874,7 @@ int main(int argc, char ** argv)
     panel->selectNames(sel);
     window.statusBar()->showMessage(QString("Properties changed for %1 of %2 item(s)").arg(ok).arg(sel.size()));
     if (ok < sel.size())
-      appMessage(&window, "Properties", QString("The properties of %1 of %2 item(s) could not be changed.\n\n%3").arg(sel.size() - ok).arg(sel.size()).arg(lastErr.trimmed()));
+      appMessage(&window, T("Properties"), QString("The properties of %1 of %2 item(s) could not be changed.\n\n%3").arg(sel.size() - ok).arg(sel.size()).arg(lastErr.trimmed()));
   };
 
   // New > Link (Ctrl+Alt+F6): a symbolic (or hard) link in the active panel's directory.
@@ -2887,8 +2887,8 @@ int main(int argc, char ** argv)
     if (ok) { panel->selectNames(QStringList(name)); window.statusBar()->showMessage("Created link " + name); }
     else
     {
-      window.statusBar()->showMessage("Create link failed");
-      appMessage(&window, "Add Link", QString("Error creating link \"%1\".\n\n%2").arg(name, error.trimmed().isEmpty() ? QString("The operation failed.") : error.trimmed()));
+      window.statusBar()->showMessage(T("Create link failed"));
+      appMessage(&window, T("Add Link"), QString("Error creating link \"%1\".\n\n%2").arg(name, error.trimmed().isEmpty() ? T("The operation failed.") : error.trimmed()));
     }
     return ok;
   };
@@ -2899,7 +2899,7 @@ int main(int argc, char ** argv)
     using C = engine::Capability;
     const bool canSym = !panel->isRemote() || engine::remoteCapable(C::SymbolicLink);
     const bool canHard = !panel->isRemote() || engine::remoteCapable(C::HardLink);
-    if (!canSym && !canHard) { appMessage(&window, "Add Link", "The server does not support links."); return; }
+    if (!canSym && !canHard) { appMessage(&window, T("Add Link"), T("The server does not support links.")); return; }
     QString name, target; bool symbolic = canSym;
     const QStringList sel = panel->operandItems();
     if (sel.size() == 1) target = sel.first();     // WinSCP: the link points to the selected file
@@ -2916,16 +2916,16 @@ int main(int argc, char ** argv)
     if (active->isRemote() && busy()) return;
     FilePanel * panel = active;
     const engine::DirEntry * e = oneLink(panel);
-    if (e == nullptr) { window.statusBar()->showMessage("Select one symbolic link"); return; }
+    if (e == nullptr) { window.statusBar()->showMessage(T("Select one symbolic link")); return; }
     QString name = u8(e->name), target = u8(e->linkTarget); bool symbolic = true;
     if (!showLinkDialog(&window, name, target, symbolic, true, false, true) || target == u8(e->linkTarget)) return;
     QString error; bool ok;
     if (panel->isRemote()) { std::string err; ok = engine::remoteEditLink(s8(name), s8(target), &err); error = u8(err).trimmed(); }
     else ok = localEditLink(panel->path() + "/" + name, target, &error);
     panel->refresh(); panel->selectNames(QStringList(name));
-    window.statusBar()->showMessage(ok ? QString("Changed link %1").arg(name) : QString("The link was not changed"));
-    if (!ok) appMessage(&window, "Edit Link", QString("Error changing link \"%1\".\n\n%2").arg(name, error.isEmpty() ? QString("The operation failed.") : error));
-    else if (!error.isEmpty()) appMessage(&window, "Edit Link", error);
+    window.statusBar()->showMessage(ok ? QString("Changed link %1").arg(name) : T("The link was not changed"));
+    if (!ok) appMessage(&window, T("Edit Link"), QString("Error changing link \"%1\".\n\n%2").arg(name, error.isEmpty() ? T("The operation failed.") : error));
+    else if (!error.isEmpty()) appMessage(&window, T("Edit Link"), error);
   };
 
   // Duplicate (Shift+F5) / Move To (Shift+F6): copy or move within the same side - on the server for
@@ -2950,17 +2950,17 @@ int main(int argc, char ** argv)
       }
     }
     left->refresh(); right->refresh();
-    const QString verb = move ? "Moved" : "Duplicated";
+    const QString verb = move ? T("Moved") : T("Duplicated");
     window.statusBar()->showMessage(QString("%1 %2 of %3 item(s)").arg(verb).arg(ok).arg(names.size()));
     if (ok < names.size())
-      appMessage(&window, move ? "Move" : "Duplicate",
+      appMessage(&window, move ? T("Move") : T("Duplicate"),
                  QString("%1 of %2 item(s) could not be %3.\n\n%4").arg(names.size() - ok).arg(names.size()).arg(move ? "moved" : "duplicated", lastErr.trimmed()));
     return ok == names.size();
   };
   moveIntoFolder = [&](FilePanel * panel, const QStringList & names, const QString & dir) {
     if (panel->isRemote() && busy()) return;
-    if (panel->isRemote() && !engine::remoteCapable(engine::Capability::RemoteMove)) { appMessage(&window, "Move", "The server does not support moving files."); return; }
-    if (appMessage(&window, "Move", QString("Move %1 to '%2'?").arg(names.size() == 1 ? "'" + names.first() + "'" : QString("%1 items").arg(names.size()), dir),
+    if (panel->isRemote() && !engine::remoteCapable(engine::Capability::RemoteMove)) { appMessage(&window, T("Move"), T("The server does not support moving files.")); return; }
+    if (appMessage(&window, T("Move"), QString("Move %1 to '%2'?").arg(names.size() == 1 ? "'" + names.first() + "'" : QString("%1 items").arg(names.size()), dir),
                    QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok) != QMessageBox::Ok) return;
     const QStringList free = confirmOverwrite(panel, names, dir);
     if (!free.isEmpty()) copyOrMoveWithin(panel, true, free, dir, QString());
@@ -2969,13 +2969,13 @@ int main(int argc, char ** argv)
     if (busy()) return;
     FilePanel * panel = active;
     const QStringList sel = panel->operandItems();
-    if (sel.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
+    if (sel.isEmpty()) { window.statusBar()->showMessage(T("No files selected")); return; }
     if (panel->isRemote() && !move)
     {
-      if (const Dragged d = draggedFiles(sel); d.drag) copyRemoteFiles(d.drag, sel, engine::shownSessionId(), panel->path(), engine::shownSessionId(), "Duplicate");
+      if (const Dragged d = draggedFiles(sel); d.drag) copyRemoteFiles(d.drag, sel, engine::shownSessionId(), panel->path(), engine::shownSessionId(), T("Duplicate"));
       return;
     }
-    if (panel->isRemote() && !engine::remoteCapable(engine::Capability::RemoteMove)) { appMessage(&window, "Move", "The server does not support moving files."); return; }
+    if (panel->isRemote() && !engine::remoteCapable(engine::Capability::RemoteMove)) { appMessage(&window, T("Move"), T("The server does not support moving files.")); return; }
     QString targetDir = panel->path(), newName = sel.size() == 1 ? sel.first() : QString();
     if (!showRemoteCopyDialog(&window, move, sel, targetDir, newName)) return;
     copyOrMoveWithin(panel, move, sel, targetDir, newName);
@@ -2983,7 +2983,7 @@ int main(int argc, char ** argv)
 
   // Server and Protocol Information (the session's protocol, encryption, capabilities, free space).
   auto doSessionInfo = [&] {
-    if (!engine::remoteConnected()) { appMessage(&window, "Server and Protocol Information", "Connect a remote session first."); return; }
+    if (!engine::remoteConnected()) { appMessage(&window, T("Server and Protocol Information"), T("Connect a remote session first.")); return; }
     if (busy()) return;
     FilePanel * rp = right->isRemote() ? right : left;
     showSessionInfoDialog(&window, engine::sessionInformation(), rp->path(),
@@ -3015,9 +3015,9 @@ int main(int argc, char ** argv)
   auto doOpen = [&] {
     if (active->isRemote() && busy()) return;
     QStringList sel = active->operandFiles();
-    if (sel.size() != 1) { window.statusBar()->showMessage("Select one file to open"); return; }
+    if (sel.size() != 1) { window.statusBar()->showMessage(T("Select one file to open")); return; }
     QString f = sel.first();
-    const QString localPath = fileForOutside(f, "Open");
+    const QString localPath = fileForOutside(f, T("Open"));
     if (localPath.isEmpty()) return;
     if (uiScripted()) { fprintf(stdout, "[open] %s\n", localPath.toUtf8().constData()); fflush(stdout); }
     else QDesktopServices::openUrl(QUrl::fromLocalFile(localPath));
@@ -3025,9 +3025,9 @@ int main(int argc, char ** argv)
   };
   // F4 with an external editor or the associated application (Preferences > Editors).
   auto editOutside = [&](const QString & f, const exteditor::Editor & e) {
-    const QString localPath = fileForOutside(f, "Edit");
+    const QString localPath = fileForOutside(f, T("Edit"));
     if (localPath.isEmpty()) return;
-    const QString how = active->isRemote() ? " (uploaded again on every save)" : QString();
+    const QString how = active->isRemote() ? T(" (uploaded again on every save)") : QString();
     if (e.kind == exteditor::Associated)
     {
       if (uiScripted()) { fprintf(stderr, "[exteditor] associated %s\n", localPath.toUtf8().constData()); fflush(stderr); }
@@ -3041,12 +3041,12 @@ int main(int argc, char ** argv)
     const bool mac = false;
 #endif
     std::string program, err; std::vector<std::string> args;
-    if (!exteditor::commandFor(e.command, s8(localPath), mac, program, args, &err)) { appMessage(&window, "Edit", u8(err)); return; }
+    if (!exteditor::commandFor(e.command, s8(localPath), mac, program, args, &err)) { appMessage(&window, T("Edit"), u8(err)); return; }
     QStringList qargs; for (const std::string & a : args) qargs << u8(a);
     if (uiScripted()) { fprintf(stderr, "[exteditor] external %s [%s]\n", program.c_str(), qargs.join("|").toUtf8().constData()); fflush(stderr); }
     if (!QProcess::startDetached(u8(program), qargs))
     {
-      appMessage(&window, "Edit", "The editor could not be started:\n\n" + u8(e.command) + "\n\nCheck it in Preferences > Editors.");
+      appMessage(&window, T("Edit"), "The editor could not be started:\n\n" + u8(e.command) + "\n\nCheck it in Preferences > Editors.");
       return;
     }
     log("Editing " + f + " in " + u8(e.command) + how);
@@ -3058,7 +3058,7 @@ int main(int argc, char ** argv)
   auto editFile = [&](const exteditor::Editor * own) {       // null: Preferences > Editors decides
     if (active->isRemote() && busy()) return;
     QStringList sel = active->operandFiles();
-    if (sel.size() != 1) { window.statusBar()->showMessage("Select one file to edit"); return; }
+    if (sel.size() != 1) { window.statusBar()->showMessage(T("Select one file to edit")); return; }
     QString f = sel.first();
     // Preferences > Editors: the first editor whose mask matches (none: the internal one)
     if (const exteditor::Editor * e = own != nullptr ? own : exteditor::forFile(gEditors, s8(f)); e != nullptr && e->kind != exteditor::Internal)
@@ -3073,34 +3073,34 @@ int main(int argc, char ** argv)
       QString tmp = privateTempDir(QString("edit/%1").arg(++editSeq));
       std::string err;
       if (!engine::downloadFromRemote(engine::joinPath(s8(remoteDir), s8(f)), s8(tmp), &err, true))
-      { appMessage(&window, "Edit", "Could not download: " + u8(err)); return; }
+      { appMessage(&window, T("Edit"), "Could not download: " + u8(err)); return; }
       localPath = tmp + "/" + f;
     }
     else localPath = active->path() + "/" + f;
 
     QFile file(localPath);
-    if (!file.open(QIODevice::ReadOnly)) { appMessage(&window, "Edit", "Cannot open the file:\n" + file.errorString()); return; }
-    if (file.size() > 64 * 1024 * 1024) { appMessage(&window, "Edit", "The file is too large for the internal editor (over 64 MB). Open it with F3 instead."); return; }
+    if (!file.open(QIODevice::ReadOnly)) { appMessage(&window, T("Edit"), "Cannot open the file:\n" + file.errorString()); return; }
+    if (file.size() > 64 * 1024 * 1024) { appMessage(&window, T("Edit"), T("The file is too large for the internal editor (over 64 MB). Open it with F3 instead.")); return; }
     const QByteArray bytes = file.readAll(); file.close();
 
     QString refusal;
     auto * ed = EditorWindow::create(&window, f + (remote ? "  \xE2\x80\x94  " + remoteDir + " (remote)" : "  \xE2\x80\x94  " + active->path()), bytes, &refusal);
-    if (ed == nullptr) { appMessage(&window, "Edit", f + "\n\n" + refusal); return; }
+    if (ed == nullptr) { appMessage(&window, T("Edit"), f + "\n\n" + refusal); return; }
     const int sessionId = remote ? engine::activeSessionId() : 0;      // the tab the file came from
     auto sameSession = [sessionId, &window](const QString & what) -> bool {
       if (engine::activeSessionId() == sessionId) return true;
-      appMessage(&window, what, "This file belongs to another session. Switch to its tab first:\nthe same path may exist on the server of the tab that is open now.");
+      appMessage(&window, what, T("This file belongs to another session. Switch to its tab first:\nthe same path may exist on the server of the tab that is open now."));
       return false;
     };
     ed->onSave = [=, &window, &left, &right](const QByteArray & out) -> bool {
-      if (remote && gTransferRunning.load()) { appMessage(&window, "Save", "A transfer is running. Save again when it has finished."); return false; }
-      if (remote && !sameSession("Save")) return false;
+      if (remote && gTransferRunning.load()) { appMessage(&window, T("Save"), T("A transfer is running. Save again when it has finished.")); return false; }
+      if (remote && !sameSession(T("Save"))) return false;
       // a local file is replaced in one step (a full disk must not leave half a file); the copy of a
       // remote file is ours alone
       QSaveFile o(localPath);
       o.setDirectWriteFallback(true);       // a file in a directory we cannot create files in
       if (!o.open(QIODevice::WriteOnly) || o.write(out) != out.size() || !o.commit())
-      { appMessage(&window, "Save", "Cannot write the file:\n" + o.errorString()); return false; }
+      { appMessage(&window, T("Save"), "Cannot write the file:\n" + o.errorString()); return false; }
       if (!remote)
       {
         window.statusBar()->showMessage("Saved " + f);
@@ -3116,7 +3116,7 @@ int main(int argc, char ** argv)
       if (!ok)
       {
         window.statusBar()->showMessage("Upload failed: " + f);
-        appMessage(&window, "Save", QString("The file was not uploaded:\n\n%1").arg(u8(err).trimmed()));
+        appMessage(&window, T("Save"), QString("The file was not uploaded:\n\n%1").arg(u8(err).trimmed()));
         if (engine::sessionLost()) offerReconnect(u8(err));
         return false;
       }
@@ -3127,8 +3127,8 @@ int main(int argc, char ** argv)
     ed->onReload = [=, &right, &left](QByteArray & out, QString * error) -> bool {
       if (remote)
       {
-        if (gTransferRunning.load()) { if (error) *error = "A transfer is running; try again when it has finished."; return false; }
-        if (engine::activeSessionId() != sessionId) { if (error) *error = "This file belongs to another session. Switch to its tab first."; return false; }
+        if (gTransferRunning.load()) { if (error) *error = T("A transfer is running; try again when it has finished."); return false; }
+        if (engine::activeSessionId() != sessionId) { if (error) *error = T("This file belongs to another session. Switch to its tab first."); return false; }
         std::string err;
         // the session may be showing another directory by now: list the file's own directory first...
         engine::listRemoteDir(s8(remoteDir), &err);
@@ -3149,7 +3149,7 @@ int main(int argc, char ** argv)
   auto doEdit = [&] { editFile(nullptr); };
   auto doEditInternal = [&] { const exteditor::Editor e; editFile(&e); };
   auto doEditWith = [&] {
-    if (active->operandFiles().size() != 1) { window.statusBar()->showMessage("Select one file to edit"); return; }
+    if (active->operandFiles().size() != 1) { window.statusBar()->showMessage(T("Select one file to edit")); return; }
     exteditor::Editor e; bool remember = false;
     if (!showEditWithDialog(&window, e, remember)) return;
     if (remember && std::none_of(gEditors.begin(), gEditors.end(), [&](const exteditor::Editor & x) { return x.kind == exteditor::External && x.command == e.command; }))
@@ -3160,7 +3160,7 @@ int main(int argc, char ** argv)
   // WinSCP's list below its Edit command
   auto fillEditWith = [&, doEditInternal, doEditWith](QMenu * m) {
     m->clear();
-    m->addAction(explorer ? "&Internal editor" : "&Internal editor\tCtrl+Alt+F4", doEditInternal);
+    m->addAction(explorer ? T("&Internal editor") : T("&Internal editor\tCtrl+Alt+F4"), doEditInternal);
     m->addSeparator();
     QStringList seen;
     for (const exteditor::Editor & e : gEditors)
@@ -3169,9 +3169,9 @@ int main(int argc, char ** argv)
       seen << u8(e.command);
       m->addAction(QString(u8(e.command)).replace("&", "&&"), [&, e] { editFile(&e); });
     }
-    m->addAction("Edit &With\xE2\x80\xA6", doEditWith);
+    m->addAction(T("Edit &With\xE2\x80\xA6"), doEditWith);
     m->addSeparator();
-    m->addAction("&Configure\xE2\x80\xA6", [] { if (configureEditors) configureEditors(); });
+    m->addAction(T("&Configure\xE2\x80\xA6"), [] { if (configureEditors) configureEditors(); });
   };
   auto doQuit = [&] { window.close(); };
 
@@ -3180,7 +3180,7 @@ int main(int argc, char ** argv)
     if (noPanel()) return;
     FilePanel * lp = left->isRemote() ? right : left;
     FilePanel * rp = left->isRemote() ? left : right;
-    if (!rp->isRemote()) { appMessage(&window, "Synchronize", "Connect a remote session first."); return; }
+    if (!rp->isRemote()) { appMessage(&window, T("Synchronize"), T("Connect a remote session first.")); return; }
     if (busy()) return;
     SyncRequest rq; rq.local = lp->path(); rq.remote = rp->path();
     loadSyncOptions(rq);
@@ -3197,7 +3197,7 @@ int main(int argc, char ** argv)
       auto * v = new QVBoxLayout(&w); auto * text = new QLabel(title + "\xE2\x80\xA6"); text->setTextFormat(Qt::PlainText); text->setWordWrap(true);
       auto * bar = new QProgressBar; bar->setRange(0, 0); auto * bb = new QDialogButtonBox(QDialogButtonBox::Cancel);
       v->addWidget(text); v->addWidget(bar); v->addWidget(bb);
-      QObject::connect(bb, &QDialogButtonBox::rejected, &w, [&, stop] { stop->store(true); text->setText("Cancelling\xE2\x80\xA6"); bb->setEnabled(false); });
+      QObject::connect(bb, &QDialogButtonBox::rejected, &w, [&, stop] { stop->store(true); text->setText(T("Cancelling\xE2\x80\xA6")); bb->setEnabled(false); });
       QObject::connect(&w, &QDialog::rejected, &w, [stop] { stop->store(true); });
       gTransferRunning = true;
       QElapsedTimer clock; clock.start();
@@ -3214,17 +3214,17 @@ int main(int argc, char ** argv)
       return !stop->load();
     };
     std::string err; std::vector<engine::SyncItem> items;
-    const bool compared = work("Comparing", [&](const std::function<bool(const QString &)> & step) {
+    const bool compared = work(T("Comparing"), [&](const std::function<bool(const QString &)> & step) {
       items = engine::synchronizeCompare(s8(rq.local), s8(rq.remote), rq.options, [&](const std::string & dir) { return step(u8(dir)); }, &err, &rq.transfer); });
     struct Release { ~Release() { engine::synchronizeRelease(); } } release;
     auto shown = [&] { lp->refresh(); rp->refresh(); };      // (the comparison may have moved the session to another directory)
-    if (!compared) { shown(); window.statusBar()->showMessage("Synchronize cancelled"); return; }
-    if (!err.empty()) { shown(); if (engine::sessionLost()) offerReconnect(u8(err)); else appMessage(&window, "Synchronize", u8(err)); return; }
+    if (!compared) { shown(); window.statusBar()->showMessage(T("Synchronize cancelled")); return; }
+    if (!err.empty()) { shown(); if (engine::sessionLost()) offerReconnect(u8(err)); else appMessage(&window, T("Synchronize"), u8(err)); return; }
     if (items.empty() || (!rq.preview && std::none_of(items.begin(), items.end(), [](const engine::SyncItem & i) { return i.checked; })))
-    { shown(); appMessage(&window, "Synchronize", "The directories are already synchronized. No differences were found."); return; }
-    if (rq.preview && !showSynchronizeChecklist(&window, items)) { shown(); window.statusBar()->showMessage("Synchronize cancelled"); return; }
+    { shown(); appMessage(&window, T("Synchronize"), T("The directories are already synchronized. No differences were found.")); return; }
+    if (rq.preview && !showSynchronizeChecklist(&window, items)) { shown(); window.statusBar()->showMessage(T("Synchronize cancelled")); return; }
     engine::SyncStatistics st; bool ok = false; err.clear();
-    const bool finished = work("Synchronizing", [&](const std::function<bool(const QString &)> & step) {
+    const bool finished = work(T("Synchronizing"), [&](const std::function<bool(const QString &)> & step) {
       engine::setProgressSink([&](const engine::TransferProgress & tp) { return !step(u8(tp.file) + (tp.total > 0 ? QString("   %1%").arg(tp.transferred * 100 / tp.total) : QString())); });
       ok = engine::synchronizeApply(&err, &st);
       engine::setProgressSink(nullptr);
@@ -3233,10 +3233,10 @@ int main(int argc, char ** argv)
     const QString done = QString("Files uploaded: %L1 (%2)\nFiles downloaded: %L3 (%4)\nLocal files deleted: %L5\nRemote files deleted: %L6")
       .arg(st.uploaded).arg(u8(engine::formatSize(st.uploadedBytes))).arg(st.downloaded).arg(u8(engine::formatSize(st.downloadedBytes))).arg(st.deletedLocal).arg(st.deletedRemote);
     log("Synchronize: " + QString(done).replace('\n', ", "));
-    if (!finished) appMessage(&window, "Synchronize", "Synchronization was cancelled.\n\n" + done);
-    else if (!ok) { if (engine::sessionLost()) offerReconnect(u8(err)); else appMessage(&window, "Synchronize", "Not everything was synchronized.\n\n" + u8(err) + "\n\n" + done); }
-    else if (gUi.syncSummary) { operationComplete(took); appMessage(&window, "Synchronize", "Synchronization was completed.\n\n" + done); }
-    else { operationComplete(took); window.statusBar()->showMessage("Synchronization was completed."); }
+    if (!finished) appMessage(&window, T("Synchronize"), "Synchronization was cancelled.\n\n" + done);
+    else if (!ok) { if (engine::sessionLost()) offerReconnect(u8(err)); else appMessage(&window, T("Synchronize"), "Not everything was synchronized.\n\n" + u8(err) + "\n\n" + done); }
+    else if (gUi.syncSummary) { operationComplete(took); appMessage(&window, T("Synchronize"), "Synchronization was completed.\n\n" + done); }
+    else { operationComplete(took); window.statusBar()->showMessage(T("Synchronization was completed.")); }
   };
 
   //--- Keep Remote Directory up to Date -------------------------------------------
@@ -3245,7 +3245,7 @@ int main(int argc, char ** argv)
     if (noPanel()) return;
     FilePanel * lp = left->isRemote() ? right : left;
     FilePanel * rp = left->isRemote() ? left : right;
-    if (!rp->isRemote()) { appMessage(&window, "Keep remote directory up to date", "Connect a remote session first."); return; }
+    if (!rp->isRemote()) { appMessage(&window, T("Keep remote directory up to date"), T("Connect a remote session first.")); return; }
     if (busy()) return;
     KeepUpToDateContext ctx;
     ctx.localDir = lp->path(); ctx.remoteDir = rp->path();
@@ -3295,7 +3295,7 @@ int main(int argc, char ** argv)
     for (const QString & n : panel->selectedItems()) { const engine::DirEntry * e = panel->entryNamed(n); if (e && e->isDir) dirs << n; }
     if (dirs.isEmpty())
       for (const engine::DirEntry & e : panel->entries()) if (e.isDir && !e.isParent) dirs << u8(e.name);
-    if (dirs.isEmpty()) { window.statusBar()->showMessage("No directories here"); return; }
+    if (dirs.isEmpty()) { window.statusBar()->showMessage(T("No directories here")); return; }
     if (busy()) return;
     gTransferRunning = true;
     btnCancel->setEnabled(true);
@@ -3328,7 +3328,7 @@ int main(int argc, char ** argv)
         btnCancel->setEnabled(false);
         window.statusBar()->showMessage(QString("%1 director%2: %3 in %4 file(s)%5")
           .arg(done).arg(done == 1 ? "y" : "ies").arg(u8(engine::formatSize(total))).arg(files).arg(wasCancelled ? " (cancelled)" : ""));
-        if (!lastErr.empty()) appMessage(&window, "Calculate Directory Sizes", "Some directories could not be read:\n" + u8(lastErr));
+        if (!lastErr.empty()) appMessage(&window, T("Calculate Directory Sizes"), "Some directories could not be read:\n" + u8(lastErr));
       }); }, Qt::QueuedConnection);
     }).detach();
   };
@@ -3343,11 +3343,11 @@ int main(int argc, char ** argv)
     for (const std::string & n : r.left) l << u8(n);
     for (const std::string & n : r.right) rr << u8(n);
     left->selectNames(l); right->selectNames(rr);
-    const QString how = c.byTime && c.bySize ? "time and size" : c.byTime ? "time" : c.bySize ? "size" : "existence only";
+    const QString how = c.byTime && c.bySize ? T("time and size") : c.byTime ? "time" : c.bySize ? "size" : T("existence only");
     if (l.isEmpty() && rr.isEmpty())
     {
       window.statusBar()->showMessage("Compare directories: no differences (by " + how + ")");
-      appMessage(&window, "Compare Directories", "No differences found (compared by " + how + ").");
+      appMessage(&window, T("Compare Directories"), "No differences found (compared by " + how + ").");
     }
     else
       window.statusBar()->showMessage(QString("Compare directories (by %1): %2 file(s) marked on the left, %3 on the right")
@@ -3361,7 +3361,7 @@ int main(int argc, char ** argv)
   auto doCompareFiles = [&]() -> QString {
     FilePanel * other = (active == left) ? right : left;
     QStringList sel = active->operandFiles();
-    if (sel.size() != 1) { QString m = "Select one file to compare."; window.statusBar()->showMessage(m); return m; }
+    if (sel.size() != 1) { QString m = T("Select one file to compare."); window.statusBar()->showMessage(m); return m; }
     QString mine = sel.first(), theirs;
     const engine::DirEntry * same = other->entryNamed(mine);
     if (same != nullptr && !same->isDir) theirs = mine;
@@ -3370,7 +3370,7 @@ int main(int argc, char ** argv)
     {
       QString m = QString("\"%1\" has no counterpart in the other panel. Open the directory that holds the other copy, "
                           "or select the file to compare it with there.").arg(mine);
-      appMessage(&window, "Compare Files", m);
+      appMessage(&window, T("Compare Files"), m);
       return m;
     }
     if ((active->isRemote() || other->isRemote()) && busy()) return QString();
@@ -3386,7 +3386,7 @@ int main(int argc, char ** argv)
       // downloadFromRemote looks the file up in the session's current listing = this panel's
       std::string err;
       if (!engine::downloadFromRemote(engine::joinPath(s8(pn->path()), s8(name)), s8(tmp), &err, true))
-      { appMessage(&window, "Compare Files", "Could not download " + name + ":\n" + u8(err)); return false; }
+      { appMessage(&window, T("Compare Files"), "Could not download " + name + ":\n" + u8(err)); return false; }
       side.path = tmp + "/" + name;
       return true;
     };
@@ -3407,28 +3407,28 @@ int main(int argc, char ** argv)
   // A remote command over SFTP needs a shell session of its own: ask first, as WinSCP does.
   auto ensureShell = [&]() -> bool {
     if (engine::shellAvailable()) return true;
-    if (!engine::shellPossible()) { appMessage(&window, "Custom Command", "The server does not support this operation."); return false; }
+    if (!engine::shellPossible()) { appMessage(&window, T("Custom Command"), T("The server does not support this operation.")); return false; }
     if (QSettings().value("prefs/confirmCommandSession", true).toBool())
     {
       const QString proto = sessProtocol.section('-', 0, 0);
-      const QString main = "Do you want to open a separate shell session?";
+      const QString main = T("Do you want to open a separate shell session?");
       const QString text = QString("Current %1 session does not support command you request. A separate shell session may be opened to process the command.\n\n"
                                    "Note: The server must provide Unix-like shell and the shell must use same path syntax as current %1 session.").arg(proto);
       if (uiScripted()) fprintf(stderr, "[dialog] %s\n", main.toUtf8().constData());
       else
       {
-        QMessageBox box(QMessageBox::Question, "Confirm", main, QMessageBox::Ok | QMessageBox::Cancel, &window);
+        QMessageBox box(QMessageBox::Question, T("Confirm"), main, QMessageBox::Ok | QMessageBox::Cancel, &window);
         box.setTextFormat(Qt::PlainText); box.setInformativeText(text);
-        auto * never = new QCheckBox("&Never ask me again"); box.setCheckBox(never);
+        auto * never = new QCheckBox(T("&Never ask me again")); box.setCheckBox(never);
         if (box.exec() != QMessageBox::Ok) return false;
         if (never->isChecked()) QSettings().setValue("prefs/confirmCommandSession", false);
       }
     }
-    window.statusBar()->showMessage("Opening a separate shell session\xE2\x80\xA6");
+    window.statusBar()->showMessage(T("Opening a separate shell session\xE2\x80\xA6"));
     std::string err;
     if (engine::openShellSession(&err)) { window.statusBar()->clearMessage(); return true; }
     window.statusBar()->clearMessage();
-    appMessage(&window, "Custom Command", "The shell session could not be opened.\n\n" + u8(err));
+    appMessage(&window, T("Custom Command"), "The shell session could not be opened.\n\n" + u8(err));
     return false;
   };
   // TCustomScpExplorerForm::CustomCommandState: -1 = not in this menu, 0 = disabled, 1 = enabled.
@@ -3451,10 +3451,10 @@ int main(int argc, char ** argv)
   auto runCustomCommand = [&](const customcommands::Command & c) {
     const QString title = QString(c.name).remove('&');
     const engine::CommandTraits t = engine::commandTraits(s8(c.command), c.local);
-    if (!t.error.empty()) { appMessage(&window, "Custom Command", u8(t.error)); return; }
+    if (!t.error.empty()) { appMessage(&window, T("Custom Command"), u8(t.error)); return; }
     if (qMax(commandState(c, true), commandState(c, false)) <= 0)
     {
-      appMessage(&window, "Custom Command", QString("Custom command '%1' cannot be executed right now.\n\nYou may need to select files for the "
+      appMessage(&window, T("Custom Command"), QString("Custom command '%1' cannot be executed right now.\n\nYou may need to select files for the "
                                                     "command or open a session first.").arg(title));
       return;
     }
@@ -3467,7 +3467,7 @@ int main(int argc, char ** argv)
     if (t.file) panel->saveSelection();
     const QString localDir = left->path();
     QString error, command;
-    auto failed = [&](const QString & e) { if (!e.isEmpty()) appMessage(&window, title.isEmpty() ? QString("Custom Command") : title, e); };
+    auto failed = [&](const QString & e) { if (!e.isEmpty()) appMessage(&window, title.isEmpty() ? T("Custom Command") : title, e); };
 
     if (!c.local)
     {
@@ -3521,7 +3521,7 @@ int main(int argc, char ** argv)
     if (download)
     {
       if (!temp.isValid()) { failed("The files could not be downloaded: " + temp.errorString()); return; }
-      window.statusBar()->showMessage("Downloading\xE2\x80\xA6");
+      window.statusBar()->showMessage(T("Downloading\xE2\x80\xA6"));
       for (const QString & n : names)
       {
         std::string err;
@@ -3552,15 +3552,15 @@ int main(int argc, char ** argv)
     bool ok = true;
     if (t.fileList)
     {
-      if (t.localFile && locals.size() != 1) { failed("To use selected custom command only one file must be selected in local panel."); return; }
+      if (t.localFile && locals.size() != 1) { failed(T("To use selected custom command only one file must be selected in local panel.")); return; }
       ok = run(QString(), locals.value(0), files);
     }
     else if (t.localFile)
     {
       if (locals.size() != 1 && files.size() != 1 && locals.size() != files.size())
       {
-        failed("To use selected custom command only one file must be selected in one panel to execute the command with the file for each selected "
-               "file in an opposite panel. Alternatively same number of files can be selected in both panels to execute the command for file pairs.");
+        failed(T("To use selected custom command only one file must be selected in one panel to execute the command with the file for each selected "
+               "file in an opposite panel. Alternatively same number of files can be selected in both panels to execute the command for file pairs."));
         return;
       }
       for (int i = 0; ok && i < qMax(locals.size(), files.size()); ++i)
@@ -3596,7 +3596,7 @@ int main(int argc, char ** argv)
   auto enterCommand = [&] {
     customcommands::Command c = lastCommand;
     if (!customcommands::editDialog(&window, c, customcommands::Mode::AdHoc, gCommands, QStringList())) return;
-    c.name = "Ad Hoc"; lastCommand = c;
+    c.name = T("Ad Hoc"); lastCommand = c;
     runCustomCommand(c);
   };
   static std::function<void()> customizeCommands;       // Preferences on the Commands page; set below
@@ -3615,15 +3615,15 @@ int main(int argc, char ** argv)
       return n;
     };
     list(m, files);
-    m->addAction("&Enter\xE2\x80\xA6", enterCommand);
-    QAction * last = m->addAction(lastCommand.command.isEmpty() ? QString("&Last") : "&Last: " + QString(lastCommand.name == "Ad Hoc" ? lastCommand.command : lastCommand.name).remove('&'),
+    m->addAction(T("&Enter\xE2\x80\xA6"), enterCommand);
+    QAction * last = m->addAction(lastCommand.command.isEmpty() ? T("&Last") : "&Last: " + QString(lastCommand.name == "Ad Hoc" ? lastCommand.command : lastCommand.name).remove('&'),
                                   [&] { runCustomCommand(customcommands::Command(lastCommand)); });
     last->setEnabled(!lastCommand.command.isEmpty() && qMax(commandState(lastCommand, true), commandState(lastCommand, false)) > 0);
     m->addSeparator();
-    QMenu * other = m->addMenu(files ? "Static &Custom Commands" : "File &Custom Commands");
+    QMenu * other = m->addMenu(files ? T("Static &Custom Commands") : T("File &Custom Commands"));
     other->setEnabled(list(other, !files) > 0);
     m->addSeparator();
-    m->addAction(appIcon("settings"), "&Customize\xE2\x80\xA6", [&] { if (customizeCommands) customizeCommands(); });
+    m->addAction(appIcon("settings"), T("&Customize\xE2\x80\xA6"), [&] { if (customizeCommands) customizeCommands(); });
   };
 
   //--- panels: sorting, columns, directories (WinSCP's Local / Remote menus) ---
@@ -3635,16 +3635,16 @@ int main(int argc, char ** argv)
   auto doExplore = [&](FilePanel * panel) {
     if (panel->isRemote()) return;
     if (uiScripted()) { fprintf(stdout, "[explore] %s\n", panel->path().toUtf8().constData()); fflush(stdout); return; }
-    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(panel->path()))) appMessage(&window, "Explore Directory", "The directory could not be opened.");
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(panel->path()))) appMessage(&window, T("Explore Directory"), T("The directory could not be opened."));
   };
-  auto doClearCaches = [&] { if (busy() || !engine::remoteConnected()) return; engine::clearCaches(); window.statusBar()->showMessage("Caches cleared"); };
+  auto doClearCaches = [&] { if (busy() || !engine::remoteConnected()) return; engine::clearCaches(); window.statusBar()->showMessage(T("Caches cleared")); };
   auto columnText = [](FilePanel::Column c, bool sorting) -> QString {
     switch (c)
     {
-      case FilePanel::ColName: return "&Name"; case FilePanel::ColExt: return "&Extension"; case FilePanel::ColSize: return "&Size";
-      case FilePanel::ColType: return "&Type"; case FilePanel::ColChanged: return sorting ? "Date &modified" : "&Date modified";
-      case FilePanel::ColRights: return "&Permissions"; case FilePanel::ColOwner: return "&Owner"; case FilePanel::ColGroup: return "&Group";
-      case FilePanel::ColLinkTarget: return "&Link Target";
+      case FilePanel::ColName: return T("&Name"); case FilePanel::ColExt: return T("&Extension"); case FilePanel::ColSize: return T("&Size");
+      case FilePanel::ColType: return T("&Type"); case FilePanel::ColChanged: return sorting ? T("Date &modified") : T("&Date modified");
+      case FilePanel::ColRights: return T("&Permissions"); case FilePanel::ColOwner: return T("&Owner"); case FilePanel::ColGroup: return T("&Group");
+      case FilePanel::ColLinkTarget: return T("&Link Target");
     }
     return QString();
   };
@@ -3653,7 +3653,7 @@ int main(int argc, char ** argv)
                                           { FilePanel::ColRights, Qt::Key_F7 }, { FilePanel::ColOwner, Qt::Key_F8 }, { FilePanel::ColGroup, Qt::Key_F9 } };
   auto fillSortMenu = [&, columnText](QMenu * m, FilePanel * panel) {
     m->clear();
-    QAction * up = m->addAction("&Ascending", [panel] { panel->setSort(panel->sortKey(), !panel->sortAscending()); }); up->setCheckable(true); up->setChecked(panel->sortAscending());
+    QAction * up = m->addAction(T("&Ascending"), [panel] { panel->setSort(panel->sortKey(), !panel->sortAscending()); }); up->setCheckable(true); up->setChecked(panel->sortAscending());
     m->addSeparator();
     for (FilePanel::Column c : panel->availableColumns())
     {
@@ -3667,22 +3667,22 @@ int main(int argc, char ** argv)
     for (FilePanel::Column c : panel->availableColumns())
     { QAction * a = m->addAction(columnText(c, false), [panel, c] { panel->showColumn(c, !panel->columnShown(c)); }); a->setCheckable(true); a->setChecked(panel->columnShown(c)); }
     m->addSeparator();
-    m->addAction("Size &Automatically", [panel] { panel->autoSizeColumns(); });
-    m->addAction("&Reset Layout", [panel] { panel->resetColumns(); });
+    m->addAction(T("Size &Automatically"), [panel] { panel->autoSizeColumns(); });
+    m->addAction(T("&Reset Layout"), [panel] { panel->resetColumns(); });
   };
   // The menu of a column's header
   auto fillHeaderMenu = [&, columnText, fillColumnsMenu](QMenu * m, FilePanel * panel, int column) {
     if (column >= 0)
     {
       const FilePanel::Column c = panel->columnAt(column);
-      QAction * a = m->addAction("Sort &Ascending", [panel, c] { panel->setSort(c, true); }); a->setCheckable(true); a->setChecked(panel->sortKey() == c && panel->sortAscending());
-      a = m->addAction("Sort &Descending", [panel, c] { panel->setSort(c, false); }); a->setCheckable(true); a->setChecked(panel->sortKey() == c && !panel->sortAscending());
-      if (c == FilePanel::ColName) { a = m->addAction("By &Extension", [panel] { panel->sortBy(FilePanel::ColExt); }); a->setCheckable(true); a->setChecked(panel->sortKey() == FilePanel::ColExt); }
-      m->addAction("&Hide Column", [panel, c] { panel->showColumn(c, false); })->setEnabled(panel->columnCount() > 1);
+      QAction * a = m->addAction(T("Sort &Ascending"), [panel, c] { panel->setSort(c, true); }); a->setCheckable(true); a->setChecked(panel->sortKey() == c && panel->sortAscending());
+      a = m->addAction(T("Sort &Descending"), [panel, c] { panel->setSort(c, false); }); a->setCheckable(true); a->setChecked(panel->sortKey() == c && !panel->sortAscending());
+      if (c == FilePanel::ColName) { a = m->addAction(T("By &Extension"), [panel] { panel->sortBy(FilePanel::ColExt); }); a->setCheckable(true); a->setChecked(panel->sortKey() == FilePanel::ColExt); }
+      m->addAction(T("&Hide Column"), [panel, c] { panel->showColumn(c, false); })->setEnabled(panel->columnCount() > 1);
       m->addSeparator();
-      if (c == FilePanel::ColSize) m->addAction("&Calculate Directory Sizes", doCalcSizes);
+      if (c == FilePanel::ColSize) m->addAction(T("&Calculate Directory Sizes"), doCalcSizes);
     }
-    fillColumnsMenu(m->addMenu("&Columns"), panel);
+    fillColumnsMenu(m->addMenu(T("&Columns")), panel);
   };
   for (FilePanel * p : { left, right })
     p->onHeaderMenu = [&, p, fillHeaderMenu](int column, const QPoint & at) { QMenu m; fillHeaderMenu(&m, p, column); m.exec(at); };
@@ -3696,9 +3696,9 @@ int main(int argc, char ** argv)
 #endif
   std::function<void()> ctxOpen, ctxEdit, ctxMove, ctxNewFile;   // set below, once those operations exist
   auto fillFileNames = [&, doCopyNames](QMenu * m) {
-    m->addAction("Copy to &Clipboard\tCtrl+Shift+C", [doCopyNames]{ doCopyNames(false); });
-    m->addAction("Copy to Clipboard (Include &Paths)\tCtrl+Alt+C", [doCopyNames]{ doCopyNames(true); });
-    m->addAction("Generate File &URL\xE2\x80\xA6", doFileUrl)->setEnabled(active->isRemote());
+    m->addAction(T("Copy to &Clipboard\tCtrl+Shift+C"), [doCopyNames]{ doCopyNames(false); });
+    m->addAction(T("Copy to Clipboard (Include &Paths)\tCtrl+Alt+C"), [doCopyNames]{ doCopyNames(true); });
+    m->addAction(T("Generate File &URL\xE2\x80\xA6"), doFileUrl)->setEnabled(active->isRemote());
   };
   std::function<void(QMenu *, FilePanel *)> fillPlaceMenu;       // the empty part of a list
   auto installContextMenu = [&](FilePanel * panel) {
@@ -3712,31 +3712,31 @@ int main(int argc, char ** argv)
       auto add = [&](const QString & icon, const QString & text, const std::function<void()> & fn, bool enabled = true) {
         QAction * a = menu.addAction(appIcon(icon), text, fn); a->setEnabled(enabled); return a;
       };
-      if (oneLink(panel) != nullptr) { add("link", "Edit &Link\xE2\x80\xA6" + K("Alt+F6", "Ctrl+Alt+L"), doEditLink, !panel->isRemote() || engine::remoteCapable(engine::Capability::SymbolicLink)); menu.addSeparator(); }
-      add("open", "&Open" + K("F3", ""), ctxOpen, panel->operandFiles().size() == 1);
-      add("edit", "&Edit" + K("F4", "Ctrl+E"), ctxEdit, panel->operandFiles().size() == 1);
-      QMenu * mWith = menu.addMenu("Edit &With"); fillEditWith(mWith); mWith->setEnabled(panel->operandFiles().size() == 1);
+      if (oneLink(panel) != nullptr) { add("link", T("Edit &Link\xE2\x80\xA6") + K("Alt+F6", "Ctrl+Alt+L"), doEditLink, !panel->isRemote() || engine::remoteCapable(engine::Capability::SymbolicLink)); menu.addSeparator(); }
+      add("open", T("&Open") + K("F3", ""), ctxOpen, panel->operandFiles().size() == 1);
+      add("edit", T("&Edit") + K("F4", "Ctrl+E"), ctxEdit, panel->operandFiles().size() == 1);
+      QMenu * mWith = menu.addMenu(T("Edit &With")); fillEditWith(mWith); mWith->setEnabled(panel->operandFiles().size() == 1);
       menu.addSeparator();
       add(panel->isRemote() ? "download" : (other->isRemote() ? "upload" : "copy"),
-          panel->isRemote() ? "Download\xE2\x80\xA6" + K("F5", "Ctrl+T") : QString(other->isRemote() ? "Upload\xE2\x80\xA6\tF5" : "Copy\xE2\x80\xA6\tF5"), doCopy, any);
-      if (panel->isRemote() || other->isRemote()) add("move", panel->isRemote() ? "Download and Dele&te\xE2\x80\xA6" + K("F6", kMoveKey) : QString("Upload and Dele&te\xE2\x80\xA6\tF6"), ctxMove, any);
-      add("duplicate", "Duplicate\xE2\x80\xA6" + K("Shift+F5", ""), [&]{ doCopyOrMoveWithin(false); }, any);
-      add("move", "Move To\xE2\x80\xA6" + K("Shift+F6", "Ctrl+Alt+M"), [&]{ doCopyOrMoveWithin(true); }, any);
-      add("delete", "Delete" + K("F8", "Del"), doDelete, any);
+          panel->isRemote() ? T("Download\xE2\x80\xA6") + K("F5", "Ctrl+T") : QString(other->isRemote() ? "Upload\xE2\x80\xA6\tF5" : "Copy\xE2\x80\xA6\tF5"), doCopy, any);
+      if (panel->isRemote() || other->isRemote()) add("move", panel->isRemote() ? T("Download and Dele&te\xE2\x80\xA6") + K("F6", kMoveKey) : T("Upload and Dele&te\xE2\x80\xA6\tF6"), ctxMove, any);
+      add("duplicate", T("Duplicate\xE2\x80\xA6") + K("Shift+F5", ""), [&]{ doCopyOrMoveWithin(false); }, any);
+      add("move", T("Move To\xE2\x80\xA6") + K("Shift+F6", "Ctrl+Alt+M"), [&]{ doCopyOrMoveWithin(true); }, any);
+      add("delete", T("Delete") + K("F8", "Del"), doDelete, any);
       add("rename", "Rename\tF2", doRename, panel->operandItems().size() == 1);
       menu.addSeparator();
-      QMenu * mNew = menu.addMenu(appIcon("newfile"), "New");
-      mNew->addAction(appIcon("newfile"), "File\xE2\x80\xA6" + K("Shift+F4", "Ctrl+Shift+E"), ctxNewFile);
-      mNew->addAction(appIcon("newdir"), "Directory\xE2\x80\xA6" + K("F7", "Ctrl+D"), doMkdir);
-      mNew->addAction(appIcon("link"), "Link\xE2\x80\xA6" + K("Ctrl+Alt+F6", ""), doNewLink);
+      QMenu * mNew = menu.addMenu(appIcon("newfile"), T("New"));
+      mNew->addAction(appIcon("newfile"), T("File\xE2\x80\xA6") + K("Shift+F4", "Ctrl+Shift+E"), ctxNewFile);
+      mNew->addAction(appIcon("newdir"), T("Directory\xE2\x80\xA6") + K("F7", "Ctrl+D"), doMkdir);
+      mNew->addAction(appIcon("link"), T("Link\xE2\x80\xA6") + K("Ctrl+Alt+F6", ""), doNewLink);
       menu.addSeparator();
-      add("copy", "&Copy to Clipboard\tCtrl+C", doCopyFiles, any);
-      QMenu * mNames = menu.addMenu("&File Names"); mNames->setEnabled(any); fillFileNames(mNames);
-      if (!explorer) add("compare", "Compare Files", [&]{ doCompareFiles(); }, panel->operandFiles().size() == 1);
-      add("find", "Calculate Directory Sizes", doCalcSizes);
-      fillCommandMenu(menu.addMenu("File &Custom Commands"), any);
+      add("copy", T("&Copy to Clipboard\tCtrl+C"), doCopyFiles, any);
+      QMenu * mNames = menu.addMenu(T("&File Names")); mNames->setEnabled(any); fillFileNames(mNames);
+      if (!explorer) add("compare", T("Compare Files"), [&]{ doCompareFiles(); }, panel->operandFiles().size() == 1);
+      add("find", T("Calculate Directory Sizes"), doCalcSizes);
+      fillCommandMenu(menu.addMenu(T("File &Custom Commands")), any);
       menu.addSeparator();
-      add("properties", "Properties" + K("F9", "Alt+Enter"), doProps, any);
+      add("properties", T("Properties") + K("F9", "Alt+Enter"), doProps, any);
       menu.exec(panel->view()->viewport()->mapToGlobal(pos));
     });
   };
@@ -3751,32 +3751,26 @@ int main(int argc, char ** argv)
   // The Ko-fi page opens in the browser, on click.
   static const char * const kKofiUrl = "https://ko-fi.com/oriolegea";
   auto showWelcome = [&](bool firstRun){
-    QDialog d(&window); d.setWindowTitle(firstRun ? "Welcome to FreeSCP" : "Support FreeSCP");
+    QDialog d(&window); d.setWindowTitle(firstRun ? T("Welcome to FreeSCP") : T("Support FreeSCP"));
     auto * lay = new QVBoxLayout(&d); lay->setContentsMargins(26, 22, 26, 18); lay->setSpacing(12);
     auto * icon = new QLabel; icon->setAlignment(Qt::AlignHCenter);
     icon->setPixmap(QPixmap(":/winscp.png").scaled(84, 84, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     lay->addWidget(icon);
-    auto * body = new QLabel(
-      "<div align='center'>"
-      "<h2 style='margin:4px'>FreeSCP is 100% free</h2>"
-      "<p style='margin:2px;color:gray'>No paid tier, no ads, no account.</p>"
-      "</div>"
-      "<table cellspacing='8' style='margin-top:6px'>"
-      "<tr><td><b>Free&nbsp;forever</b></td><td>Every feature, for everyone. There is nothing to unlock.</td></tr>"
-      "<tr><td><b>Open&nbsp;source</b></td><td>GPLv3 &mdash; the code is at "
-      "<a href='https://github.com/oegea/FreeSCP'>github.com/oegea/FreeSCP</a>.</td></tr>"
-      "<tr><td><b>No&nbsp;telemetry</b></td><td>No tracking, no usage data, no account. FreeSCP only talks "
-      "to the servers you connect to, plus a check for a newer version (it sends nothing about you, and "
-      "Preferences can turn it off).</td></tr>"
-      "</table>"
-      "<p style='margin:10px 2px 0'>FreeSCP is built in spare time. If it is useful to you and you would "
-      "like to help its development, you can buy me a coffee &mdash; entirely optional.</p>");
+    auto * body = new QLabel(QString("<div align='center'><h2 style='margin:4px'>%1</h2><p style='margin:2px;color:gray'>%2</p></div>"
+      "<table cellspacing='8' style='margin-top:6px'><tr><td><b>%3</b></td><td>%4</td></tr><tr><td><b>%5</b></td><td>%6</td></tr><tr><td><b>%7</b></td><td>%8</td></tr></table>"
+      "<p style='margin:10px 2px 0'>%9</p>")
+      .arg(T("FreeSCP is 100% free"), T("No paid tier, no ads, no account."),
+           T("Free forever").replace(' ', "&nbsp;"), T("Every feature, for everyone. There is nothing to unlock."),
+           T("Open source").replace(' ', "&nbsp;"), T("GPLv3 &mdash; the code is at <a href='https://github.com/oegea/FreeSCP'>github.com/oegea/FreeSCP</a>."),
+           T("No telemetry").replace(' ', "&nbsp;"), T("No tracking, no usage data, no account. FreeSCP only talks to the servers you connect to, plus a check for a newer version "
+             "(it sends nothing about you, and Preferences can turn it off)."),
+           T("FreeSCP is built in spare time. If it is useful to you and you would like to help its development, you can buy me a coffee &mdash; entirely optional.")));
     body->setTextFormat(Qt::RichText); body->setOpenExternalLinks(true); body->setWordWrap(true);
     body->setMinimumWidth(430); body->setMaximumWidth(470);
     lay->addWidget(body);
     auto * bb = new QDialogButtonBox;
-    auto * coffee = bb->addButton(QString::fromUtf8("\xE2\x98\x95  Buy me a coffee (Ko-fi)"), QDialogButtonBox::ActionRole);
-    auto * go = bb->addButton(firstRun ? "Start using FreeSCP" : "Close", QDialogButtonBox::AcceptRole);
+    auto * coffee = bb->addButton(T("\xE2\x98\x95  Buy me a coffee (Ko-fi)"), QDialogButtonBox::ActionRole);
+    auto * go = bb->addButton(firstRun ? T("Start using FreeSCP") : T("Close"), QDialogButtonBox::AcceptRole);
     go->setDefault(true);
     lay->addWidget(bb);
     QObject::connect(coffee, &QPushButton::clicked, [&]{ QDesktopServices::openUrl(QUrl(kKofiUrl)); });
@@ -3787,26 +3781,19 @@ int main(int argc, char ** argv)
   };
 
   auto showAbout = [&]{
-    QDialog d(&window); d.setWindowTitle("About FreeSCP");
+    QDialog d(&window); d.setWindowTitle(T("About FreeSCP"));
     auto * lay = new QVBoxLayout(&d);
     auto * icon = new QLabel; icon->setAlignment(Qt::AlignHCenter);
     icon->setPixmap(QPixmap(":/winscp.png").scaled(96, 96, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     lay->addWidget(icon);
-    auto * body = new QLabel(
-      "<div align='center'>"
-      "<h2 style='margin:4px'>FreeSCP</h2>"
-      "<p style='margin:2px;color:gray'>Version " FREESCP_VERSION "</p>"
-      "<p style='margin:2px'>A native macOS &amp; Linux port of WinSCP.</p>"
+    auto * body = new QLabel(QString("<div align='center'><h2 style='margin:4px'>FreeSCP</h2><p style='margin:2px;color:gray'>%1</p><p style='margin:2px'>%2</p>"
       "<p style='margin:2px'>SFTP · SCP · FTP · WebDAV · S3</p>"
       "<p style='margin:8px 2px 2px'><a href='https://github.com/oegea/FreeSCP'>github.com/oegea/FreeSCP</a></p>"
-      "<p style='margin:2px;color:gray'>Free software under the GPLv3 — project started by Oriol Egea.</p>"
-      "<p style='margin:8px 2px 2px'><b>100% free &middot; open source &middot; no telemetry.</b><br>"
-      "Want to support development? <a href='https://ko-fi.com/oriolegea'>Buy me a coffee on Ko-fi</a>.</p>"
-      "<p style='margin:10px 8px 2px;color:gray'>With gratitude to Martin Přikryl and the WinSCP "
-      "contributors. WinSCP has been a fantastic tool on Windows for many years; FreeSCP simply "
-      "brings it to other platforms, using AI to help with the port. No ownership of their work is "
-      "claimed.</p>"
-      "</div>");
+      "<p style='margin:2px;color:gray'>%3</p><p style='margin:8px 2px 2px'><b>%4</b><br>%5</p><p style='margin:10px 8px 2px;color:gray'>%6</p></div>")
+      .arg(T("Version %1", FREESCP_VERSION), T("A native macOS &amp; Linux port of WinSCP."), T("Free software under the GPLv3 — project started by Oriol Egea."),
+           T("100% free &middot; open source &middot; no telemetry."), T("Want to support development? <a href='https://ko-fi.com/oriolegea'>Buy me a coffee on Ko-fi</a>."),
+           T("With gratitude to Martin Přikryl and the WinSCP contributors. WinSCP has been a fantastic tool on Windows for many years; FreeSCP simply "
+             "brings it to other platforms, using AI to help with the port. No ownership of their work is claimed.")));
     body->setTextFormat(Qt::RichText); body->setOpenExternalLinks(true); body->setWordWrap(true);
     body->setMaximumWidth(420);
     lay->addWidget(body);
@@ -3816,7 +3803,7 @@ int main(int argc, char ** argv)
   };
 
   // The Options > "Show hidden files" toggle (also in Preferences).
-  auto * actHidden = new QAction("Show &hidden files", &window); actHidden->setCheckable(true); actHidden->setChecked(gShowHidden);
+  auto * actHidden = new QAction(T("Show &hidden files"), &window); actHidden->setCheckable(true); actHidden->setChecked(gShowHidden);
   actHidden->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_H));
   QObject::connect(actHidden, &QAction::toggled, [&](bool on){ gShowHidden = on; left->refresh(); right->refresh();
     QSettings().setValue("prefs/showHidden", on); });
@@ -3851,7 +3838,7 @@ int main(int argc, char ** argv)
       if (told) return;
       told = true;
       log(u8(why));
-      afterEngine(&window, [&, why] { appMessage(&window, "Logging", u8(why) + "\n\nThe session goes on without it. The log is set up in Preferences > Logging."); told = false; });
+      afterEngine(&window, [&, why] { appMessage(&window, T("Logging"), u8(why) + "\n\nThe session goes on without it. The log is set up in Preferences > Logging."); told = false; });
     }, Qt::QueuedConnection);
   });
   preferences::applyLogging();
@@ -3868,9 +3855,9 @@ int main(int argc, char ** argv)
     QString site = siteKey();
     if (!site.isEmpty())
     {
-      QDialog d(&window); d.setWindowTitle("Confirm"); d.setMinimumWidth(360); auto * lay = new QVBoxLayout(&d);
+      QDialog d(&window); d.setWindowTitle(T("Confirm")); d.setMinimumWidth(360); auto * lay = new QVBoxLayout(&d);
       auto * l = new QLabel(QString("Add directory '%1' to bookmarks?").arg(p)); l->setTextFormat(Qt::PlainText); l->setWordWrap(true);
-      auto * shared = new QCheckBox("Add to &shared bookmarks"); shared->setObjectName("shared"); shared->setChecked(locations::sharedFirst());
+      auto * shared = new QCheckBox(T("Add to &shared bookmarks")); shared->setObjectName("shared"); shared->setChecked(locations::sharedFirst());
       auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
       QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept); QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
       lay->addWidget(l); lay->addWidget(shared); lay->addWidget(bb);
@@ -3899,7 +3886,7 @@ int main(int argc, char ** argv)
         m->addAction(sessionIcon(siteColor(n)), siteBaseName(n).replace("&", "&&"),
                      [&, n]{ if (busy()) return; secrets::askAgain(); engine::ConnectOptions o; if (loadSite(n, o)) connectWith(o); });
       }
-    if (!folder.isEmpty()) { m->addSeparator(); m->addAction("&Open All in This Folder", [&, folder]{ openSiteFolder(folder); }); }
+    if (!folder.isEmpty()) { m->addSeparator(); m->addAction(T("&Open All in This Folder"), [&, folder]{ openSiteFolder(folder); }); }
   };
 
   // WinSCP's tab menu: on a tab (right click), and in the Tabs menu.
@@ -3909,26 +3896,26 @@ int main(int argc, char ** argv)
       auto * a = icon.isEmpty() ? m->addAction(text) : m->addAction(appIcon(icon), text);
       QObject::connect(a, &QAction::triggered, f); a->setEnabled(on);
     };
-    add("disconnect", "&Close Tab\tCtrl+Shift+W", doDisconnect, any);
-    add("duplicate", "Du&plicate Tab", doDuplicateTab, any);
-    add("rename", "&Rename Tab", askRenameTab, any);
+    add("disconnect", T("&Close Tab\tCtrl+Shift+W"), doDisconnect, any);
+    add("duplicate", T("Du&plicate Tab"), doDuplicateTab, any);
+    add("rename", T("&Rename Tab"), askRenameTab, any);
     m->addSeparator();
-    auto * co = m->addMenu("C&olor"); co->setEnabled(any);
+    auto * co = m->addMenu(T("C&olor")); co->setEnabled(any);
     fillColorMenu(co, &window, any ? tabInfo.value(curId).color : 0, setTabColor);
     m->addSeparator();
-    if (!any || (!dormant && !engine::sessionLost())) add("", "&Disconnect Session", doDisconnectSession, any && !dormant && !engine::sessionLost());
-    else add("", "&Reconnect Session\tCtrl+Shift+R", doReconnectSession, true);
-    add("", "&Save Session as Site\xE2\x80\xA6", doSaveAsSite, any);
+    if (!any || (!dormant && !engine::sessionLost())) add("", T("&Disconnect Session"), doDisconnectSession, any && !dormant && !engine::sessionLost());
+    else add("", T("&Reconnect Session\tCtrl+Shift+R"), doReconnectSession, true);
+    add("", T("&Save Session as Site\xE2\x80\xA6"), doSaveAsSite, any);
     m->addSeparator();
-    add("info", "Server/Protocol &Information\tCtrl+I", doSessionInfo, any);
-    add("", "Generate Session &URL/Code\xE2\x80\xA6", doSessionUrl, any && !dormant && !engine::sessionLost());
+    add("info", T("Server/Protocol &Information\tCtrl+I"), doSessionInfo, any);
+    add("", T("Generate Session &URL/Code\xE2\x80\xA6"), doSessionUrl, any && !dormant && !engine::sessionLost());
     if (!menuBar) return;                       // (WinSCP has the rest in its Tabs menu only)
     const bool open = any && !dormant && engine::engineFree() && engine::remoteConnected();
-    add("", "Chan&ge Password\xE2\x80\xA6", doChangePassword, open && engine::remoteCapable(engine::Capability::ChangePassword));
-    add("", "Install Public Key into Ser&ver\xE2\x80\xA6", doInstallKey, open && connOpts.protocol == engine::Protocol::Sftp);
+    add("", T("Chan&ge Password\xE2\x80\xA6"), doChangePassword, open && engine::remoteCapable(engine::Capability::ChangePassword));
+    add("", T("Install Public Key into Ser&ver\xE2\x80\xA6"), doInstallKey, open && connOpts.protocol == engine::Protocol::Sftp);
   };
   // WinSCP's Options / View > Tabs and Status Bar
-  auto * actTabs = new QAction("T&abs", &window), * actStatusBar = new QAction("Status &Bar", &window);
+  auto * actTabs = new QAction(T("T&abs"), &window), * actStatusBar = new QAction(T("Status &Bar"), &window);
   for (const auto & x : { std::make_pair(actTabs, static_cast<QWidget *>(tabRow)), std::make_pair(actStatusBar, static_cast<QWidget *>(window.statusBar())) })
   {
     const QString key = QString(explorer ? "view/explorer/" : "view/commander/") + (x.first == actTabs ? "tabs" : "statusBar");
@@ -3940,17 +3927,17 @@ int main(int argc, char ** argv)
     const QString side = pn == left ? "left/" : "right/";
     bars.fillMenu(m, { side + "history", side + "navigation", side + "file", side + "selection" }, false);
     m->addSeparator();
-    QAction * a = m->addAction("&Tree", [pn] { pn->setTreeVisible(!pn->treeVisible()); }); a->setCheckable(true); a->setChecked(pn->treeVisible());
+    QAction * a = m->addAction(T("&Tree"), [pn] { pn->setTreeVisible(!pn->treeVisible()); }); a->setCheckable(true); a->setChecked(pn->treeVisible());
     m->addSeparator();
-    a = m->addAction("Status &Bar", [pn, side] { const bool on = pn->statusRow()->isHidden(); pn->statusRow()->setVisible(on); QSettings().setValue("view/commander/" + side + "statusBar", on); });
+    a = m->addAction(T("Status &Bar"), [pn, side] { const bool on = pn->statusRow()->isHidden(); pn->statusRow()->setVisible(on); QSettings().setValue("view/commander/" + side + "statusBar", on); });
     a->setCheckable(true); a->setChecked(!pn->statusRow()->isHidden());
   };
   // WinSCP's SessionsPopup: the menu of a tab
   auto fillTabPopup = [&](QMenu * m) {
     fillTabMenu(m, false);
     m->addSeparator();
-    m->addAction(appIcon("newtab"), "&New Tab\xE2\x80\xA6\tCtrl+N", doConnect);
-    auto * sites = m->addMenu(appIcon("folder"), "Si&tes"); fillSitesMenu(sites, QString()); sites->setEnabled(!sites->isEmpty());
+    m->addAction(appIcon("newtab"), T("&New Tab\xE2\x80\xA6\tCtrl+N"), doConnect);
+    auto * sites = m->addMenu(appIcon("folder"), T("Si&tes")); fillSitesMenu(sites, QString()); sites->setEnabled(!sites->isEmpty());
     m->addSeparator(); m->addAction(actTabs);
   };
   tabBar->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -3974,13 +3961,13 @@ int main(int argc, char ** argv)
       go->clear();
       const bool local = !pn->isRemote(), off = pn->isOff();
       FilePanel * other = (pn == left) ? right : left;
-      go->addAction(appIcon("opendir"), "&Open Directory/Bookmark\xE2\x80\xA6\tCtrl+O", on(pn, doOpenDir))->setEnabled(!off);
-      if (!explorer) go->addAction("&Explore Directory\tCtrl+Alt+E", on(pn, [&, pn]{ doExplore(pn); }))->setEnabled(local);
+      go->addAction(appIcon("opendir"), T("&Open Directory/Bookmark\xE2\x80\xA6\tCtrl+O"), on(pn, doOpenDir))->setEnabled(!off);
+      if (!explorer) go->addAction(T("&Explore Directory\tCtrl+Alt+E"), on(pn, [&, pn]{ doExplore(pn); }))->setEnabled(local);
       go->addSeparator();
-      go->addAction(appIcon("parent"), "&Parent Directory\tBackspace", on(pn, [&]{ active->goUp(); }))->setEnabled(!off && pn->path() != "/");
-      go->addAction(appIcon("root"), "&Root Directory\tCtrl+\\", on(pn, [&]{ active->navigate("/"); }))->setEnabled(!off && pn->path() != "/");
-      go->addAction(appIcon("home"), "&Home Directory" + K(kHomeKey, kHomeKey), on(pn, [&]{ if (active->onHome) active->onHome(); }))->setEnabled(!off);
-      if (!explorer) go->addAction("Path fro&m Other Panel\tCtrl+.", on(pn, [&, pn]{ doOtherPath(pn); }))->setEnabled(local && !other->isRemote() && pn->path() != other->path());
+      go->addAction(appIcon("parent"), T("&Parent Directory\tBackspace"), on(pn, [&]{ active->goUp(); }))->setEnabled(!off && pn->path() != "/");
+      go->addAction(appIcon("root"), T("&Root Directory\tCtrl+\\"), on(pn, [&]{ active->navigate("/"); }))->setEnabled(!off && pn->path() != "/");
+      go->addAction(appIcon("home"), T("&Home Directory") + K(kHomeKey, kHomeKey), on(pn, [&]{ if (active->onHome) active->onHome(); }))->setEnabled(!off);
+      if (!explorer) go->addAction(T("Path fro&m Other Panel\tCtrl+."), on(pn, [&, pn]{ doOtherPath(pn); }))->setEnabled(local && !other->isRemote() && pn->path() != other->path());
       go->addSeparator();
       auto * back = go->addAction(appIcon("back"), "&Back\tAlt+Left", on(pn, [&]{ active->goBack(); }));
       auto * forward = go->addAction(appIcon("forward"), "&Forward\tAlt+Right", on(pn, [&]{ active->goForward(); }));
@@ -4007,108 +3994,108 @@ int main(int argc, char ** argv)
           }
           if (!of.isEmpty()) bm->addSeparator();
         }
-        if (bm->actions().size() < 2) bm->addAction("(no location profiles)")->setEnabled(false);
+        if (bm->actions().size() < 2) bm->addAction(T("(no location profiles)"))->setEnabled(false);
         return;
       }
       const QStringList own = site.isEmpty() ? QStringList() : locations::bookmarks(site), shared = locations::bookmarks();
       for (const QString & p : own) bm->addAction(appIcon("bookmark"), QString(p).replace("&", "&&"), [&, pn, p]{ pn->onActivated(); pn->navigate(p); });
       if (!own.isEmpty() && !shared.isEmpty()) bm->addSeparator();
       for (const QString & p : shared) bm->addAction(appIcon("bookmark"), QString(p).replace("&", "&&"), [&, pn, p]{ pn->onActivated(); pn->navigate(p); });
-      if (own.isEmpty() && shared.isEmpty()) { bm->addAction("(no bookmarks)")->setEnabled(false); return; }
+      if (own.isEmpty() && shared.isEmpty()) { bm->addAction(T("(no bookmarks)"))->setEnabled(false); return; }
       bm->addSeparator();
-      bm->addAction("&Remove current directory", [&, pn, site]{
+      bm->addAction(T("&Remove current directory"), [&, pn, site]{
         for (const QString & of : { site, QString() }) { QStringList b = locations::bookmarks(of); if (b.removeAll(pn->path()) > 0) locations::setBookmarks(of, b); } })
         ->setEnabled(own.contains(pn->path()) || shared.contains(pn->path()));
     };
     auto sideMenu = [&, on, fillGoTo, copyPanelPath, fillSortMenu, fillColumnsMenu, fillBookmarks](const QString & title, FilePanel * pn) {
       auto * m = mb->addMenu(title);
-      auto * go = m->addMenu("&Go To");
+      auto * go = m->addMenu(T("&Go To"));
       fillGoTo(go, pn); QObject::connect(go, &QMenu::aboutToShow, [go, pn, fillGoTo]{ fillGoTo(go, pn); });
       m->addAction(appIcon("refresh"), "&Refresh\tCtrl+R", on(pn, [&]{ active->refresh(); }));
-      m->addAction(appIcon("bookmark"), "&Add Path to Bookmarks\tCtrl+B", on(pn, addBookmark));
+      m->addAction(appIcon("bookmark"), T("&Add Path to Bookmarks\tCtrl+B"), on(pn, addBookmark));
       m->addAction(QString("Copy &Path to Clipboard\tCtrl+%1").arg(pn == left ? "[" : "]"), [&, pn, copyPanelPath]{ copyPanelPath(pn); });
-      auto * bm = m->addMenu("Boo&kmarks");
+      auto * bm = m->addMenu(T("Boo&kmarks"));
       QObject::connect(bm, &QMenu::aboutToShow, [bm, pn, fillBookmarks]{ fillBookmarks(bm, pn); });
       m->addSeparator();
-      auto * sort = m->addMenu("&Sort");
+      auto * sort = m->addMenu(T("&Sort"));
       fillSortMenu(sort, pn); QObject::connect(sort, &QMenu::aboutToShow, [sort, pn, fillSortMenu]{ fillSortMenu(sort, pn); });
-      auto * cols = m->addMenu("&Columns");
+      auto * cols = m->addMenu(T("&Columns"));
       fillColumnsMenu(cols, pn); QObject::connect(cols, &QMenu::aboutToShow, [cols, pn, fillColumnsMenu]{ fillColumnsMenu(cols, pn); });
       auto * filter = m->addAction(appIcon("filter"), "&Filter\xE2\x80\xA6\tCtrl+Alt+I", on(pn, doFilter)); filter->setCheckable(true);
-      auto * tree = m->addAction(appIcon("tree"), "&Tree");
+      auto * tree = m->addAction(appIcon("tree"), T("&Tree"));
       tree->setCheckable(true);
       QObject::connect(tree, &QAction::triggered, [pn](bool v){ pn->setTreeVisible(v); });
       QObject::connect(m, &QMenu::aboutToShow, [tree, filter, pn]{ tree->setChecked(pn->treeVisible()); filter->setChecked(!pn->filter().isEmpty()); });
     };
     // the menu of the empty part of a list
     fillPlaceMenu = [&, on, fillGoTo, copyPanelPath, K](QMenu * m, FilePanel * pn) {
-      fillGoTo(m->addMenu("&Go To"), pn);
-      m->addAction(appIcon("refresh"), "&Refresh" + K("Ctrl+R", "F5"), on(pn, [&]{ active->refresh(); }));
-      m->addAction(appIcon("bookmark"), "&Add Path to Bookmarks\tCtrl+B", on(pn, addBookmark));
+      fillGoTo(m->addMenu(T("&Go To")), pn);
+      m->addAction(appIcon("refresh"), T("&Refresh") + K("Ctrl+R", "F5"), on(pn, [&]{ active->refresh(); }));
+      m->addAction(appIcon("bookmark"), T("&Add Path to Bookmarks\tCtrl+B"), on(pn, addBookmark));
       m->addAction(appIcon("filter"), "&Filter\xE2\x80\xA6\tCtrl+Alt+I", on(pn, doFilter));
-      m->addAction("Copy &Path to Clipboard" + K(pn == left ? "Ctrl+[" : "Ctrl+]", "Ctrl+Shift+P"), [&, pn, copyPanelPath]{ copyPanelPath(pn); });
+      m->addAction(T("Copy &Path to Clipboard") + K(pn == left ? "Ctrl+[" : "Ctrl+]", "Ctrl+Shift+P"), [&, pn, copyPanelPath]{ copyPanelPath(pn); });
       m->addSeparator();
-      QMenu * n = m->addMenu(appIcon("newfile"), "&New");
-      n->addAction(appIcon("newfile"), "&File\xE2\x80\xA6" + K("Shift+F4", "Ctrl+Shift+E"), on(pn, doNewFile));
-      n->addAction(appIcon("newdir"), "&Directory\xE2\x80\xA6" + K("F7", "Ctrl+D"), on(pn, doMkdir));
-      n->addAction(appIcon("link"), "&Link\xE2\x80\xA6" + K("Ctrl+Alt+F6", ""), on(pn, doNewLink));
-      m->addAction("&Paste from Clipboard\tCtrl+V", on(pn, doPaste))->setEnabled(fileclipboard::remote() != nullptr || !fileclipboard::local().isEmpty() || !fileclipboard::text().isEmpty());
+      QMenu * n = m->addMenu(appIcon("newfile"), T("&New"));
+      n->addAction(appIcon("newfile"), T("&File\xE2\x80\xA6") + K("Shift+F4", "Ctrl+Shift+E"), on(pn, doNewFile));
+      n->addAction(appIcon("newdir"), T("&Directory\xE2\x80\xA6") + K("F7", "Ctrl+D"), on(pn, doMkdir));
+      n->addAction(appIcon("link"), T("&Link\xE2\x80\xA6") + K("Ctrl+Alt+F6", ""), on(pn, doNewLink));
+      m->addAction(T("&Paste from Clipboard\tCtrl+V"), on(pn, doPaste))->setEnabled(fileclipboard::remote() != nullptr || !fileclipboard::local().isEmpty() || !fileclipboard::text().isEmpty());
       m->addSeparator();
-      fillCommandMenu(m->addMenu("Static &Custom Commands"), false);
+      fillCommandMenu(m->addMenu(T("Static &Custom Commands")), false);
     };
 
     auto markMenu = [&] {
-      auto * mMark = mb->addMenu("&Mark");
-      mMark->addAction(explorer ? "&Select/Unselect" : "&Select/Unselect\tIns", [&]{ active->toggleSelectAndAdvance(); });
-      mMark->addAction(appIcon("select"), "Sele&ct Files\xE2\x80\xA6\tCtrl++", [&]{ doSelectMask(true); });
-      mMark->addAction(appIcon("unselect"), "&Unselect Files\xE2\x80\xA6\tCtrl+-", [&]{ doSelectMask(false); });
-      mMark->addAction(appIcon("selectall"), "Select &All\tCtrl+A", [&]{ active->selectAll(); });
+      auto * mMark = mb->addMenu(T("&Mark"));
+      mMark->addAction(explorer ? T("&Select/Unselect") : T("&Select/Unselect\tIns"), [&]{ active->toggleSelectAndAdvance(); });
+      mMark->addAction(appIcon("select"), T("Sele&ct Files\xE2\x80\xA6\tCtrl++"), [&]{ doSelectMask(true); });
+      mMark->addAction(appIcon("unselect"), T("&Unselect Files\xE2\x80\xA6\tCtrl+-"), [&]{ doSelectMask(false); });
+      mMark->addAction(appIcon("selectall"), T("Select &All\tCtrl+A"), [&]{ active->selectAll(); });
       mMark->addSeparator();
-      mMark->addAction("&Invert Selection\tCtrl+*", [&]{ active->invertSelection(); });
-      mMark->addAction("C&lear Selection\tCtrl+Shift+L", [&]{ active->clearSelection(); });
-      auto * mRestore = mMark->addAction("&Restore Selection\tCtrl+Shift+S", [&]{ active->restoreSelection(); active->view()->setFocus(); });
+      mMark->addAction(T("&Invert Selection\tCtrl+*"), [&]{ active->invertSelection(); });
+      mMark->addAction(T("C&lear Selection\tCtrl+Shift+L"), [&]{ active->clearSelection(); });
+      auto * mRestore = mMark->addAction(T("&Restore Selection\tCtrl+Shift+S"), [&]{ active->restoreSelection(); active->view()->setFocus(); });
       mMark->addSeparator();
-      auto * mSameOn = mMark->addAction("Select Files with Same &Extension\tAlt++", [&]{ active->selectSameExtension(true); });
-      auto * mSameOff = mMark->addAction("Unselect Files with Same E&xtension\tAlt+-", [&]{ active->selectSameExtension(false); });
+      auto * mSameOn = mMark->addAction(T("Select Files with Same &Extension\tAlt++"), [&]{ active->selectSameExtension(true); });
+      auto * mSameOff = mMark->addAction(T("Unselect Files with Same E&xtension\tAlt+-"), [&]{ active->selectSameExtension(false); });
       QObject::connect(mMark, &QMenu::aboutToShow, [&, mRestore, mSameOn, mSameOff] {
         mRestore->setEnabled(active->selectionSaved()); mSameOn->setEnabled(active->focusedIsFile()); mSameOff->setEnabled(active->focusedIsFile()); });
     };
     auto filesMenu = [&] {
-      auto * mFiles = mb->addMenu("&Files");
-      auto * mNew = mFiles->addMenu(appIcon("newfile"), "&New");
+      auto * mFiles = mb->addMenu(T("&Files"));
+      auto * mNew = mFiles->addMenu(appIcon("newfile"), T("&New"));
       mNew->addAction(appIcon("newfile"), "&File\xE2\x80\xA6\tShift+F4", doNewFile);
       mNew->addAction(appIcon("newdir"), "&Directory\xE2\x80\xA6\tF7", doMkdir);
       mNew->addAction(appIcon("link"), "&Link\xE2\x80\xA6\tCtrl+Alt+F6", doNewLink);
       mFiles->addSeparator();
       mFiles->addAction(appIcon("open"), "&Open\tF3", doOpen);
       mFiles->addAction(appIcon("edit"), "&Edit\tF4", doEdit);
-      auto * mWith = mFiles->addMenu("Edit &With"); fillEditWith(mWith); QObject::connect(mWith, &QMenu::aboutToShow, [mWith, fillEditWith]{ fillEditWith(mWith); });
-      auto * mEditLink = mFiles->addAction(appIcon("link"), "Edit &Link\xE2\x80\xA6\tAlt+F6", doEditLink);
+      auto * mWith = mFiles->addMenu(T("Edit &With")); fillEditWith(mWith); QObject::connect(mWith, &QMenu::aboutToShow, [mWith, fillEditWith]{ fillEditWith(mWith); });
+      auto * mEditLink = mFiles->addAction(appIcon("link"), T("Edit &Link\xE2\x80\xA6\tAlt+F6"), doEditLink);
       mFiles->addSeparator();
       auto * mCopy = mFiles->addAction(appIcon("copy"), "&Copy\xE2\x80\xA6\tF5", doCopy);
       auto * mMove = mFiles->addAction(appIcon("move"), "&Move\xE2\x80\xA6\tF6", doMove);
       mFiles->addAction(appIcon("duplicate"), "Du&plicate\xE2\x80\xA6\tShift+F5", [&]{ doCopyOrMoveWithin(false); });
-      mFiles->addAction(appIcon("move"), "Mo&ve To\xE2\x80\xA6\tShift+F6", [&]{ doCopyOrMoveWithin(true); });
+      mFiles->addAction(appIcon("move"), T("Mo&ve To\xE2\x80\xA6\tShift+F6"), [&]{ doCopyOrMoveWithin(true); });
       mFiles->addAction(appIcon("delete"), "&Delete\tF8", doDelete);
       mFiles->addAction(appIcon("rename"), "&Rename\tF2", doRename);
       mFiles->addSeparator();
-      auto * mToClip = mFiles->addAction("&Copy to Clipboard\tCtrl+C", doCopyFiles);
-      auto * mPaste = mFiles->addAction("&Paste from Clipboard\tCtrl+V", doPaste);
+      auto * mToClip = mFiles->addAction(T("&Copy to Clipboard\tCtrl+C"), doCopyFiles);
+      auto * mPaste = mFiles->addAction(T("&Paste from Clipboard\tCtrl+V"), doPaste);
       mFiles->addSeparator();
-      auto * mCustom = mFiles->addMenu("File &Custom Commands");
+      auto * mCustom = mFiles->addMenu(T("File &Custom Commands"));
       QObject::connect(mCustom, &QMenu::aboutToShow, [&, mCustom]{ fillCommandMenu(mCustom, true); });
-      auto * mNames = mFiles->addMenu("&File Names"); fillFileNames(mNames); QObject::connect(mNames, &QMenu::aboutToShow, [mNames, fillFileNames]{ mNames->clear(); fillFileNames(mNames); });
-      mFiles->addAction(appIcon("compare"), "Compare F&iles\tCtrl+Shift+D", [&]{ doCompareFiles(); });
+      auto * mNames = mFiles->addMenu(T("&File Names")); fillFileNames(mNames); QObject::connect(mNames, &QMenu::aboutToShow, [mNames, fillFileNames]{ mNames->clear(); fillFileNames(mNames); });
+      mFiles->addAction(appIcon("compare"), T("Compare F&iles\tCtrl+Shift+D"), [&]{ doCompareFiles(); });
       mFiles->addSeparator();
       mFiles->addAction(appIcon("properties"), "&Properties\tF9", doProps);
-      mFiles->addAction("&Calculate Directory Sizes\tShift+Alt+Enter", doCalcSizes);
+      mFiles->addAction(T("&Calculate Directory Sizes\tShift+Alt+Enter"), doCalcSizes);
       // what F5 and F6 are depends on the panels
       QObject::connect(mFiles, &QMenu::aboutToShow, [&, oneLink, mWith, mEditLink, mCopy, mMove, mNames, mToClip, mPaste] {
         FilePanel * other = (active == left) ? right : left;
         const bool any = !active->operandItems().isEmpty();
         mCopy->setText(active->isRemote() ? "Down&load\xE2\x80\xA6\tF5" : other->isRemote() ? "Up&load\xE2\x80\xA6\tF5" : "&Copy\xE2\x80\xA6\tF5");
         mCopy->setIcon(appIcon(active->isRemote() ? "download" : other->isRemote() ? "upload" : "copy"));
-        mMove->setText(active->isRemote() ? "Download and Dele&te\xE2\x80\xA6\tF6" : other->isRemote() ? "Upload and Dele&te\xE2\x80\xA6\tF6" : "&Move\xE2\x80\xA6\tF6");
+        mMove->setText(active->isRemote() ? T("Download and Dele&te\xE2\x80\xA6\tF6") : other->isRemote() ? T("Upload and Dele&te\xE2\x80\xA6\tF6") : "&Move\xE2\x80\xA6\tF6");
         mWith->setEnabled(active->operandFiles().size() == 1);
         mEditLink->setEnabled(oneLink(active) != nullptr && (!active->isRemote() || (engine::engineFree() && engine::remoteCapable(engine::Capability::SymbolicLink))));
         mNames->setEnabled(any); mToClip->setEnabled(any);
@@ -4116,63 +4103,63 @@ int main(int argc, char ** argv)
       });
     };
     auto commandsMenu = [&] {
-      auto * mCommands = mb->addMenu("&Commands");
-      mCommands->addAction(appIcon("compare"), "&Compare Directories\tShift+F2", doCompareDirs);
+      auto * mCommands = mb->addMenu(T("&Commands"));
+      mCommands->addAction(appIcon("compare"), T("&Compare Directories\tShift+F2"), doCompareDirs);
       mCommands->addAction(appIcon("sync"), "&Synchronize\xE2\x80\xA6\tCtrl+S", doSync);
-      mCommands->addAction(appIcon("upload"), "&Keep Remote Directory up to Date\xE2\x80\xA6\tCtrl+U", doKeepUpToDate);
-      actSync->setText("Synchronize &Browsing"); actSync->setIconText("Sync browsing");
+      mCommands->addAction(appIcon("upload"), T("&Keep Remote Directory up to Date\xE2\x80\xA6\tCtrl+U"), doKeepUpToDate);
+      actSync->setText(T("Synchronize &Browsing")); actSync->setIconText(T("Sync browsing"));
       mCommands->addAction(actSync);
-      mCommands->addAction(appIcon("find"), "&Find Files\xE2\x80\xA6\tCtrl+Alt+F", [&]{ doFind(QString()); });
+      mCommands->addAction(appIcon("find"), T("&Find Files\xE2\x80\xA6\tCtrl+Alt+F"), [&]{ doFind(QString()); });
       mCommands->addSeparator();
-      mCommands->addAction(appIcon("terminal"), "Open &Terminal\tCtrl+T", doOpenTerminal);
-      auto * mStatic = mCommands->addMenu("Static &Custom Commands");
+      mCommands->addAction(appIcon("terminal"), T("Open &Terminal\tCtrl+T"), doOpenTerminal);
+      auto * mStatic = mCommands->addMenu(T("Static &Custom Commands"));
       QObject::connect(mStatic, &QMenu::aboutToShow, [&, mStatic]{ fillCommandMenu(mStatic, false); });
       mCommands->addSeparator();
-      auto * mCaches = mCommands->addAction("Clea&r Caches", doClearCaches);
+      auto * mCaches = mCommands->addAction(T("Clea&r Caches"), doClearCaches);
       QObject::connect(mCommands, &QMenu::aboutToShow, [mCaches]{ mCaches->setEnabled(engine::engineFree() && !engine::cachesEmpty()); });
       mCommands->addSeparator();
       mCommands->addAction(appIcon("quit"), "&Quit\tF10", doQuit);
     };
     auto tabsMenu = [&] {
-      auto * mTabs = mb->addMenu("&Tabs");
+      auto * mTabs = mb->addMenu(T("&Tabs"));
       // in WinSCP's order
       auto fillTabs = [&, mTabs] {
         mTabs->clear();
-        mTabs->addAction(appIcon("newtab"), "&New Tab\xE2\x80\xA6\tCtrl+N", doConnect);
+        mTabs->addAction(appIcon("newtab"), T("&New Tab\xE2\x80\xA6\tCtrl+N"), doConnect);
         mTabs->addSeparator();
         fillTabMenu(mTabs, true);
         mTabs->addSeparator();
-        auto * opened = mTabs->addMenu("&Opened Tabs"); opened->setEnabled(tabBar->count() > 0);
+        auto * opened = mTabs->addMenu(T("&Opened Tabs")); opened->setEnabled(tabBar->count() > 0);
         for (int i = 0; i < tabBar->count(); ++i)
         {
           auto * t = opened->addAction(tabBar->tabIcon(i), tabBar->tabText(i), [&, i]{ tabBar->setCurrentIndex(i); });
           t->setCheckable(true); t->setChecked(i == tabBar->currentIndex());
         }
-        auto * work = mTabs->addMenu(appIcon("workspace"), "&Workspaces");
+        auto * work = mTabs->addMenu(appIcon("workspace"), T("&Workspaces"));
         const QStringList names = workspaceNames(); work->setEnabled(!names.isEmpty());
         for (const QString & n : names) work->addAction(appIcon("workspace"), QString(n).replace("&", "&&"), [&, n]{ openWorkspace(n); });
-        mTabs->addAction("Save Wor&kspace\xE2\x80\xA6", doSaveWorkspace)->setEnabled(tabBar->count() > 0);
+        mTabs->addAction(T("Save Wor&kspace\xE2\x80\xA6"), doSaveWorkspace)->setEnabled(tabBar->count() > 0);
         mTabs->addSeparator();
-        auto * sites = mTabs->addMenu(appIcon("folder"), "Si&tes");
+        auto * sites = mTabs->addMenu(appIcon("folder"), T("Si&tes"));
         fillSitesMenu(sites, QString());
-        if (sites->isEmpty()) sites->addAction("(no saved sites)")->setEnabled(false);
+        if (sites->isEmpty()) sites->addAction(T("(no saved sites)"))->setEnabled(false);
         sites->addSeparator();
-        sites->addAction("Site &Manager\xE2\x80\xA6", doConnect);
+        sites->addAction(T("Site &Manager\xE2\x80\xA6"), doConnect);
       };
       fillTabs();
       QObject::connect(mTabs, &QMenu::aboutToShow, fillTabs);
     };
     auto queueMenu = [&, fillQueueOptions](QMenu * in) {
-      auto * mQueue = in->addMenu(appIcon("queue"), "&Queue");
+      auto * mQueue = in->addMenu(appIcon("queue"), T("&Queue"));
       auto fillQueue = [&, mQueue, fillQueueOptions] {
         fillQueueOptions(mQueue, true); mQueue->addSeparator();
-        mQueue->addAction("&Go To\tCtrl+Q", [&]{ queueDock->setVisible(!queueDock->isVisible()); if (queueDock->isVisible()) queueView->setFocus(); });
+        mQueue->addAction(T("&Go To\tCtrl+Q"), [&]{ queueDock->setVisible(!queueDock->isVisible()); if (queueDock->isVisible()) queueView->setFocus(); });
       };
       fillQueue(); QObject::connect(mQueue, &QMenu::aboutToShow, fillQueue);
     };
     auto logMenu = [&](QMenu * in) {
-      in->addAction(appIcon("log"), "Session L&og\tCtrl+L", [&]{ logDock->setVisible(!logDock->isVisible()); });
-      in->addAction("Open &Diagnostics Log File", [&]{
+      in->addAction(appIcon("log"), T("Session L&og\tCtrl+L"), [&]{ logDock->setVisible(!logDock->isVisible()); });
+      in->addAction(T("Open &Diagnostics Log File"), [&]{
         const QString p = u8(engine::logPath());
         window.statusBar()->showMessage("Diagnostics log: " + p);
 #ifdef Q_OS_MACOS
@@ -4183,70 +4170,70 @@ int main(int argc, char ** argv)
       });
     };
     auto optionsMenu = [&] {
-      auto * mOptions = mb->addMenu("&Options");
+      auto * mOptions = mb->addMenu(T("&Options"));
       // (WinSCP's Toolbars, Left Panel, Right Panel)
-      auto * mBars = mOptions->addMenu("&Toolbars");
+      auto * mBars = mOptions->addMenu(T("&Toolbars"));
       auto fillBars = [&, mBars] { mBars->clear(); bars.fillMenu(mBars, { "commands", "session", "preferences", "sort", "updates", "transfer", "custom", "", "hotkeys" }); };
       fillBars(); QObject::connect(mBars, &QMenu::aboutToShow, fillBars);
       for (FilePanel * pn : { left, right })
       {
-        auto * m = mOptions->addMenu(pn == left ? "&Left Panel" : "&Right Panel");
+        auto * m = mOptions->addMenu(pn == left ? T("&Left Panel") : T("&Right Panel"));
         auto fill = [&, m, pn] { m->clear(); fillPanelBars(m, pn); };
         fill(); QObject::connect(m, &QMenu::aboutToShow, fill);
       }
       mOptions->addSeparator();
       mOptions->addAction(actTabs); mOptions->addAction(actStatusBar);
       mOptions->addAction(actHidden);
-      actTree->setText("Directory Tre&e in Both Panels\tCtrl+Alt+T");
+      actTree->setText(T("Directory Tre&e in Both Panels\tCtrl+Alt+T"));
       mOptions->addAction(actTree);
       mOptions->addSeparator();
       queueMenu(mOptions);
       logMenu(mOptions);
       mOptions->addSeparator();
-      auto * mXfer = mOptions->addMenu(appIcon("transfer"), "Transfer &Settings");
+      auto * mXfer = mOptions->addMenu(appIcon("transfer"), T("Transfer &Settings"));
       QObject::connect(mXfer, &QMenu::aboutToShow, mXfer, [mXfer] { presets::fillToolbarMenu(mXfer); });
-      actPrefs = mOptions->addAction(appIcon("settings"), "&Preferences\xE2\x80\xA6", showPreferences);
+      actPrefs = mOptions->addAction(appIcon("settings"), T("&Preferences\xE2\x80\xA6"), showPreferences);
     };
     auto helpMenu = [&] {
-      auto * mHelp = mb->addMenu("&Help");
-      mHelp->addAction("&Support FreeSCP (free, open source, no telemetry)\xE2\x80\xA6", [&]{ showWelcome(false); });
-      mHelp->addAction("Check for &Updates\xE2\x80\xA6", [&]{ updates::check(&window, true); });
-      mHelp->addAction("&About FreeSCP", showAbout);
+      auto * mHelp = mb->addMenu(T("&Help"));
+      mHelp->addAction(T("&Support FreeSCP (free, open source, no telemetry)\xE2\x80\xA6"), [&]{ showWelcome(false); });
+      mHelp->addAction(T("Check for &Updates\xE2\x80\xA6"), [&]{ updates::check(&window, true); });
+      mHelp->addAction(T("&About FreeSCP"), showAbout);
     };
 
     //--- the menus of the Explorer, in the order of ScpExplorer.dfm ---
     auto explorerMenus = [&, on, fillGoTo, copyPanelPath, fillSortMenu, fillColumnsMenu, fillFileNames, fillEditWith, fillQueueCommands, oneLink, pastesUrl, K, kMoveKey] {
       auto each = [](QMenu * m, const std::function<bool(QAction *)> & can) { for (QAction * a : m->actions()) if (!a->isSeparator()) a->setEnabled(can(a)); };
-      auto * f = mb->addMenu("&Files");
-      auto * mNew = f->addMenu(appIcon("newfile"), "&New");
-      mNew->addAction(appIcon("newfile"), "&File\xE2\x80\xA6" + K("", "Ctrl+Shift+E"), doNewFile);
-      mNew->addAction(appIcon("newdir"), "&Directory\xE2\x80\xA6" + K("", "Ctrl+D"), doMkdir);
-      mNew->addAction(appIcon("link"), "&Link\xE2\x80\xA6", doNewLink);
+      auto * f = mb->addMenu(T("&Files"));
+      auto * mNew = f->addMenu(appIcon("newfile"), T("&New"));
+      mNew->addAction(appIcon("newfile"), T("&File\xE2\x80\xA6") + K("", "Ctrl+Shift+E"), doNewFile);
+      mNew->addAction(appIcon("newdir"), T("&Directory\xE2\x80\xA6") + K("", "Ctrl+D"), doMkdir);
+      mNew->addAction(appIcon("link"), T("&Link\xE2\x80\xA6"), doNewLink);
       f->addSeparator();
-      auto * open = f->addAction(appIcon("open"), "&Open", doOpen);
+      auto * open = f->addAction(appIcon("open"), T("&Open"), doOpen);
       auto * edit = f->addAction(appIcon("edit"), "&Edit\tCtrl+E", doEdit);
-      auto * with = f->addMenu("Edit &With"); fillEditWith(with); QObject::connect(with, &QMenu::aboutToShow, [with, fillEditWith]{ fillEditWith(with); });
-      auto * link = f->addAction(appIcon("link"), "Edit L&ink\xE2\x80\xA6\tCtrl+Alt+L", doEditLink);
+      auto * with = f->addMenu(T("Edit &With")); fillEditWith(with); QObject::connect(with, &QMenu::aboutToShow, [with, fillEditWith]{ fillEditWith(with); });
+      auto * link = f->addAction(appIcon("link"), T("Edit L&ink\xE2\x80\xA6\tCtrl+Alt+L"), doEditLink);
       f->addSeparator();
       auto * del = f->addAction(appIcon("delete"), "&Delete\tDel", doDelete);
       auto * ren = f->addAction(appIcon("rename"), "&Rename\tF2", doRename);
       auto * props = f->addAction(appIcon("properties"), "&Properties\tAlt+Enter", doProps);
-      f->addAction("C&alculate Directory Sizes\tShift+Alt+Enter", doCalcSizes);
+      f->addAction(T("C&alculate Directory Sizes\tShift+Alt+Enter"), doCalcSizes);
       f->addSeparator();
       auto * down = f->addAction(appIcon("download"), "Down&load\xE2\x80\xA6\tCtrl+T", doCopy);
-      auto * move = f->addAction(appIcon("move"), "Download and Dele&te\xE2\x80\xA6" + K("", kMoveKey), doMove);
-      auto * dup = f->addAction(appIcon("duplicate"), "D&uplicate\xE2\x80\xA6", [&]{ doCopyOrMoveWithin(false); });
-      auto * to = f->addAction(appIcon("move"), "Mo&ve To\xE2\x80\xA6\tCtrl+Alt+M", [&]{ doCopyOrMoveWithin(true); });
+      auto * move = f->addAction(appIcon("move"), T("Download and Dele&te\xE2\x80\xA6") + K("", kMoveKey), doMove);
+      auto * dup = f->addAction(appIcon("duplicate"), T("D&uplicate\xE2\x80\xA6"), [&]{ doCopyOrMoveWithin(false); });
+      auto * to = f->addAction(appIcon("move"), T("Mo&ve To\xE2\x80\xA6\tCtrl+Alt+M"), [&]{ doCopyOrMoveWithin(true); });
       f->addSeparator();
-      auto * clip = f->addAction("&Copy to Clipboard\tCtrl+C", doCopyFiles);
-      auto * paste = f->addAction("Pa&ste from Clipboard\tCtrl+V", doPaste);
+      auto * clip = f->addAction(T("&Copy to Clipboard\tCtrl+C"), doCopyFiles);
+      auto * paste = f->addAction(T("Pa&ste from Clipboard\tCtrl+V"), doPaste);
       f->addSeparator();
-      auto * custom = f->addMenu("File Custom Co&mmands");
+      auto * custom = f->addMenu(T("File Custom Co&mmands"));
       QObject::connect(custom, &QMenu::aboutToShow, [&, custom]{ fillCommandMenu(custom, true); });
-      auto * names = f->addMenu("&File Names"); fillFileNames(names); QObject::connect(names, &QMenu::aboutToShow, [names, fillFileNames]{ names->clear(); fillFileNames(names); });
+      auto * names = f->addMenu(T("&File Names")); fillFileNames(names); QObject::connect(names, &QMenu::aboutToShow, [names, fillFileNames]{ names->clear(); fillFileNames(names); });
       f->addSeparator();
-      auto * close = f->addAction(appIcon("disconnect"), "Close Ta&b\tCtrl+Shift+W", doDisconnect);
-      auto * quit = f->addAction(appIcon("quit"), "&Quit", doQuit);
+      auto * close = f->addAction(appIcon("disconnect"), T("Close Ta&b\tCtrl+Shift+W"), doDisconnect);
+      auto * quit = f->addAction(appIcon("quit"), T("&Quit"), doQuit);
       auto showFiles = [&, each, oneLink, pastesUrl, f, open, edit, with, link, del, ren, props, down, move, dup, to, clip, paste, custom, names, close, quit] {
         const bool panel = !right->isOff(), any = panel && !right->operandItems().isEmpty(), one = right->operandItems().size() == 1, file = panel && right->operandFiles().size() == 1;
         each(f, [&](QAction * a) {
@@ -4261,40 +4248,40 @@ int main(int argc, char ** argv)
       };
       showFiles(); QObject::connect(f, &QMenu::aboutToShow, showFiles);
 
-      auto * c = mb->addMenu("&Commands");
-      c->addAction(appIcon("upload"), "&Keep Remote Directory up to Date\xE2\x80\xA6\tCtrl+U", doKeepUpToDate);
+      auto * c = mb->addMenu(T("&Commands"));
+      c->addAction(appIcon("upload"), T("&Keep Remote Directory up to Date\xE2\x80\xA6\tCtrl+U"), doKeepUpToDate);
       c->addAction(appIcon("sync"), "&Synchronize\xE2\x80\xA6\tCtrl+S", doSync);
-      c->addAction(appIcon("find"), "&Find Files\xE2\x80\xA6\tF3", [&]{ doFind(QString()); });
-      auto * queue = c->addMenu(appIcon("queue"), "Q&ueue");
+      c->addAction(appIcon("find"), T("&Find Files\xE2\x80\xA6\tF3"), [&]{ doFind(QString()); });
+      auto * queue = c->addMenu(appIcon("queue"), T("Q&ueue"));
       auto showQueueMenu = [queue, fillQueueCommands]{ queue->clear(); fillQueueCommands(*queue); };
       showQueueMenu(); QObject::connect(queue, &QMenu::aboutToShow, showQueueMenu);
-      auto * fixed = c->addMenu("Static &Custom Commands");
+      auto * fixed = c->addMenu(T("Static &Custom Commands"));
       QObject::connect(fixed, &QMenu::aboutToShow, [&, fixed]{ fillCommandMenu(fixed, false); });
       c->addSeparator();
-      c->addAction(appIcon("bookmark"), "&Add Path to Bookmarks\tCtrl+B", addBookmark);
-      c->addAction("Copy &Path to Clipboard\tCtrl+Shift+P", [&, copyPanelPath]{ copyPanelPath(right); });
+      c->addAction(appIcon("bookmark"), T("&Add Path to Bookmarks\tCtrl+B"), addBookmark);
+      c->addAction(T("Copy &Path to Clipboard\tCtrl+Shift+P"), [&, copyPanelPath]{ copyPanelPath(right); });
       c->addSeparator();
-      auto * term = c->addAction(appIcon("terminal"), "Open &Terminal\tCtrl+Shift+T", doOpenTerminal);
+      auto * term = c->addAction(appIcon("terminal"), T("Open &Terminal\tCtrl+Shift+T"), doOpenTerminal);
       c->addSeparator();
-      auto * caches = c->addAction("Clea&r Caches", doClearCaches);
+      auto * caches = c->addAction(T("Clea&r Caches"), doClearCaches);
       auto showCommands = [&, each, c, queue, fixed, term, caches] {
         each(c, [&](QAction * a) { return a == queue->menuAction() || a == fixed->menuAction() || (a == caches ? engine::engineFree() && !engine::cachesEmpty() : a == term ? connSsh && !right->isOff() : !right->isOff()); }); };
       showCommands(); QObject::connect(c, &QMenu::aboutToShow, showCommands);
 
       markMenu(); tabsMenu();
 
-      auto * v = mb->addMenu("&View");
-      auto * mBars = v->addMenu("&Toolbars");
+      auto * v = mb->addMenu(T("&View"));
+      auto * mBars = v->addMenu(T("&Toolbars"));
       auto fillBars = [&, mBars] { mBars->clear(); bars.fillMenu(mBars, { "address", "standard", "selection", "session", "preferences", "sort", "updates", "transfer", "custom" }); };
       fillBars(); QObject::connect(mBars, &QMenu::aboutToShow, fillBars);
       v->addAction(actTabs); v->addAction(actStatusBar);
       queueMenu(v);
       auto * tree = v->addAction(appIcon("tree"), "Tr&ee\tCtrl+Alt+T", [&]{ right->setTreeVisible(!right->treeVisible()); }); tree->setCheckable(true);
       v->addSeparator();
-      auto * go = v->addMenu("&Go To"); fillGoTo(go, right); QObject::connect(go, &QMenu::aboutToShow, [&, go, fillGoTo]{ fillGoTo(go, right); });
+      auto * go = v->addMenu(T("&Go To")); fillGoTo(go, right); QObject::connect(go, &QMenu::aboutToShow, [&, go, fillGoTo]{ fillGoTo(go, right); });
       auto * refresh = v->addAction(appIcon("refresh"), "&Refresh\tF5", [&]{ right->refresh(); });
-      auto * sort = v->addMenu("&Sort"); fillSortMenu(sort, right); QObject::connect(sort, &QMenu::aboutToShow, [&, sort, fillSortMenu]{ fillSortMenu(sort, right); });
-      auto * cols = v->addMenu("&Columns"); fillColumnsMenu(cols, right); QObject::connect(cols, &QMenu::aboutToShow, [&, cols, fillColumnsMenu]{ fillColumnsMenu(cols, right); });
+      auto * sort = v->addMenu(T("&Sort")); fillSortMenu(sort, right); QObject::connect(sort, &QMenu::aboutToShow, [&, sort, fillSortMenu]{ fillSortMenu(sort, right); });
+      auto * cols = v->addMenu(T("&Columns")); fillColumnsMenu(cols, right); QObject::connect(cols, &QMenu::aboutToShow, [&, cols, fillColumnsMenu]{ fillColumnsMenu(cols, right); });
       auto * filter = v->addAction(appIcon("filter"), "&Filter\xE2\x80\xA6\tCtrl+Alt+I", doFilter); filter->setCheckable(true);
       v->addAction(actHidden);
       v->addSeparator();
@@ -4309,9 +4296,9 @@ int main(int argc, char ** argv)
     if (explorer) explorerMenus();
     else
     {
-      sideMenu("&Local", left);
+      sideMenu(T("&Local"), left);
       markMenu(); filesMenu(); commandsMenu(); tabsMenu(); optionsMenu();
-      sideMenu("&Remote", right);
+      sideMenu(T("&Remote"), right);
       helpMenu();
     }
   }
@@ -4349,7 +4336,7 @@ int main(int argc, char ** argv)
   addFKey("edit", "F4 Edit", doEdit);
   addFKey("copy", "F5 Copy", doCopy);
   addFKey("move", "F6 Move", doMove);
-  addFKey("newdir", "F7 Create Directory", doMkdir);
+  addFKey("newdir", T("F7 Create Directory"), doMkdir);
   addFKey("delete", "F8 Delete", doDelete);
   addFKey("properties", "F9 Properties", doProps);
   addFKey("quit", "F10 Quit", doQuit);
@@ -4377,34 +4364,34 @@ int main(int argc, char ** argv)
   QToolBar * customBar = nullptr;
   auto hasTab = [&] { return tabBar->count() > 0; };
   auto sessionBar = [&] {
-    auto * t = newRow("Sessions and Tabs");
-    button(t, "session", "NewTab", "newtab", "New Tab", "New session (Ctrl+N)", doConnect, true);
-    usable << std::make_pair(button(t, "session", "SaveCurrentSession", "save", "Save Session as Site", "Save current session as site", doSaveAsSite), hasTab);
+    auto * t = newRow(T("Sessions and Tabs"));
+    button(t, "session", "NewTab", "newtab", T("New Tab"), T("New session (Ctrl+N)"), doConnect, true);
+    usable << std::make_pair(button(t, "session", "SaveCurrentSession", "save", T("Save Session as Site"), T("Save current session as site"), doSaveAsSite), hasTab);
     separator(t);
-    usable << std::make_pair(button(t, "session", "DuplicateTab", "duplicate", "Duplicate Tab", "Duplicate current tab", doDuplicateTab), hasTab);
-    usable << std::make_pair(button(t, "session", "CloseTab", "disconnect", "Close Tab", "Close current tab (Ctrl+Shift+W)", doDisconnect), hasTab);
+    usable << std::make_pair(button(t, "session", "DuplicateTab", "duplicate", T("Duplicate Tab"), T("Duplicate current tab"), doDuplicateTab), hasTab);
+    usable << std::make_pair(button(t, "session", "CloseTab", "disconnect", T("Close Tab"), T("Close current tab (Ctrl+Shift+W)"), doDisconnect), hasTab);
     separator(t);
-    menuButton(t, button(t, "session", "SavedSessions", "folder", "Sites", "Open site", [] {}, true), [&](QMenu * m) { fillSitesMenu(m, QString()); if (m->isEmpty()) m->addAction("(no saved sites)")->setEnabled(false); }, true);
+    menuButton(t, button(t, "session", "SavedSessions", "folder", T("Sites"), T("Open site"), [] {}, true), [&](QMenu * m) { fillSitesMenu(m, QString()); if (m->isEmpty()) m->addAction(T("(no saved sites)"))->setEnabled(false); }, true);
   };
   auto sortBar = [&] {
-    auto * t = newRow("Sort");
-    sortUp = button(t, "sort", "SortAscending", "up", "Ascending", "Ascending/Descending", [&] { active->setSort(active->sortKey(), !active->sortAscending()); }); sortUp->setCheckable(true);
+    auto * t = newRow(T("Sort"));
+    sortUp = button(t, "sort", "SortAscending", "up", T("Ascending"), T("Ascending/Descending"), [&] { active->setSort(active->sortKey(), !active->sortAscending()); }); sortUp->setCheckable(true);
     separator(t);
-    static const struct { FilePanel::Column c; const char * name, * text; } by[] = { { FilePanel::ColName, "SortByName", "By Name" }, { FilePanel::ColExt, "SortByExt", "By Extension" }, { FilePanel::ColSize, "SortBySize", "By Size" },
-      { FilePanel::ColType, "SortByType", "By Type" }, { FilePanel::ColChanged, "SortByChanged", "By Date modified" }, { FilePanel::ColRights, "SortByRights", "By Permissions" }, { FilePanel::ColOwner, "SortByOwner", "By Owner" }, { FilePanel::ColGroup, "SortByGroup", "By Group" } };
+    static const struct { FilePanel::Column c; const char * name, * text; } by[] = { { FilePanel::ColName, "SortByName", TN("By Name") }, { FilePanel::ColExt, "SortByExt", TN("By Extension") }, { FilePanel::ColSize, "SortBySize", TN("By Size") },
+      { FilePanel::ColType, "SortByType", TN("By Type") }, { FilePanel::ColChanged, "SortByChanged", TN("By Date modified") }, { FilePanel::ColRights, "SortByRights", TN("By Permissions") }, { FilePanel::ColOwner, "SortByOwner", TN("By Owner") }, { FilePanel::ColGroup, "SortByGroup", TN("By Group") } };
     for (const auto & x : by)
     {
-      QAction * a = button(t, "sort", x.name, QString(), x.text, x.text, [&, c = x.c] { active->sortBy(c); }, true);
+      QAction * a = button(t, "sort", x.name, QString(), T(x.text), T(x.text), [&, c = x.c] { active->sortBy(c); }, true);
       a->setCheckable(true); sortButtons << std::make_pair(a, x.c);
     }
   };
   auto updateButton = [&](QToolBar * t) {
-    menuButton(t, button(t, "updates", "CheckForUpdates", "update", "Check for Updates", "Check for application updates", [&] { updates::check(&window, true); }), [&](QMenu * m) {
-      m->addAction("Check for &Updates\xE2\x80\xA6", [&] { updates::check(&window, true); }); m->addSeparator();
-      m->addAction("&About FreeSCP", showAbout); });
+    menuButton(t, button(t, "updates", "CheckForUpdates", "update", T("Check for Updates"), T("Check for application updates"), [&] { updates::check(&window, true); }), [&](QMenu * m) {
+      m->addAction(T("Check for &Updates\xE2\x80\xA6"), [&] { updates::check(&window, true); }); m->addSeparator();
+      m->addAction(T("&About FreeSCP"), showAbout); });
   };
   auto customCommandsBar = [&] {
-    customBar = newRow("Custom Commands"); customBar->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    customBar = newRow(T("Custom Commands")); customBar->setToolButtonStyle(Qt::ToolButtonTextOnly);
     bars.add("custom", QString(), QString(), static_cast<QWidget *>(nullptr));          // (its buttons are the list of the commands)
   };
   auto fillCustomBar = [&] {
@@ -4413,14 +4400,14 @@ int main(int argc, char ** argv)
     for (const customcommands::Command & c : gCommands)
     { QAction * a = customBar->addAction(QString(c.name).remove('&').remove(QChar(0x2026)), [&, c] { lastCommand = c; runCustomCommand(c); }); a->setToolTip(c.command); }
   };
-  bars.define(explorer ? "address" : "commands", explorer ? "&Address" : "&Commands Buttons", true);
-  if (explorer) { bars.define("standard", "&Standard Buttons", true); bars.define("selection", "Se&lection Buttons", false); }
-  bars.define("session", "Sessio&ns and Tabs Buttons", false);
-  bars.define("preferences", "&Preferences Buttons", true);
-  bars.define("sort", "So&rt Buttons", false);
-  bars.define("updates", "&Update Button", explorer);          // (WinSCP's Commander has it, too: here it is off, as it has always been)
-  bars.define("transfer", "&Transfer Settings", true);
-  bars.define("custom", "Custom Co&mmand Buttons", false);
+  bars.define(explorer ? "address" : "commands", explorer ? T("&Address") : T("&Commands Buttons"), true);
+  if (explorer) { bars.define("standard", T("&Standard Buttons"), true); bars.define("selection", T("Se&lection Buttons"), false); }
+  bars.define("session", T("Sessio&ns and Tabs Buttons"), false);
+  bars.define("preferences", T("&Preferences Buttons"), true);
+  bars.define("sort", T("So&rt Buttons"), false);
+  bars.define("updates", T("&Update Button"), explorer);          // (WinSCP's Commander has it, too: here it is off, as it has always been)
+  bars.define("transfer", T("&Transfer Settings"), true);
+  bars.define("custom", T("Custom Co&mmand Buttons"), false);
   if (!explorer)
   {
     // the main toolbar holds three of WinSCP's
@@ -4431,19 +4418,19 @@ int main(int argc, char ** argv)
     Q_ASSERT(a.size() == (qsizetype)(sizeof(what) / sizeof(*what)));
     for (int i = 0; i < a.size(); ++i) { const QString w(what[i]); bars.add(w.section('.', 0, 0), w.section('.', 1), caption(a[i]), a[i]); }
     sessionBar(); sortBar();
-    updateButton(newRow("Updates")); customCommandsBar();
-    bars.define("hotkeys", "&Hot Keys Toolbar", QSettings().value("view/hotKeys", false).toBool());
+    updateButton(newRow(T("Updates"))); customCommandsBar();
+    bars.define("hotkeys", T("&Hot Keys Toolbar"), QSettings().value("view/hotKeys", false).toBool());
     bars.addRow(fkeys);
     for (QToolButton * b : fkeys->findChildren<QToolButton *>()) bars.add("hotkeys", b->text().section(' ', 1).remove(' '), b->text().section(' ', 1), b);
     for (FilePanel * pn : { left, right })
     {
       const QString side = pn == left ? "left/" : "right/";
-      bars.define(side + "history", "&History Buttons", true); bars.define(side + "navigation", "&Navigation Buttons", true);
-      bars.define(side + "file", "&File Buttons", true); bars.define(side + "selection", "Se&lection Buttons", true);
+      bars.define(side + "history", T("&History Buttons"), true); bars.define(side + "navigation", T("&Navigation Buttons"), true);
+      bars.define(side + "file", T("&File Buttons"), true); bars.define(side + "selection", T("Se&lection Buttons"), true);
       for (QWidget * row : { pn->navigationRow(), pn->fileRow() })
       {
         bars.addRow(row);
-        if (row == pn->navigationRow()) bars.add(side + "path", "Directory", QString(), pn->addressBox());
+        if (row == pn->navigationRow()) bars.add(side + "path", T("Directory"), QString(), pn->addressBox());
         for (const FilePanel::Tool & t : row == pn->navigationRow() ? pn->navigationTools() : pn->fileTools())
           if (!(t.name == "FindFiles" && pn == left)) bars.add(t.bar.isEmpty() ? QString() : side + t.bar, t.name, t.caption, t.widget);         // WinSCP has it on the remote panel only
       }
@@ -4453,65 +4440,65 @@ int main(int argc, char ** argv)
   else
   {
     // ScpExplorer.dfm, in its order: Address; the buttons; Preferences, Transfer Settings and Updates in one row
-    auto * t = newRow("Address");
-    auto * word = new QLabel(" Address "); QAction * wa = t->addWidget(word); bars.add("address", "Label", QString(), wa);
-    bars.add("address", "Path", QString(), t->addWidget(right->addressBox())); word->setBuddy(right->addressBox());
+    auto * t = newRow(T("Address"));
+    auto * word = new QLabel(T(" Address ")); QAction * wa = t->addWidget(word); bars.add("address", T("Label"), QString(), wa);
+    bars.add("address", T("Path"), QString(), t->addWidget(right->addressBox())); word->setBuddy(right->addressBox());
     auto panel = [&] { return !right->isOff(); };
     auto any = [&] { return !right->isOff() && !right->operandItems().isEmpty(); };
     auto file = [&] { return !right->isOff() && right->operandFiles().size() == 1; };
     auto need = [&](QAction * a, const std::function<bool()> & f) { usable << std::make_pair(a, f); return a; };
-    menuButton(t, need(button(t, "address", "RemoteOpenDir", "opendir", "Open Directory/Bookmark", "Open directory / bookmark (Ctrl+O)", doOpenDir), panel), [&](QMenu * m) { fillBookmarks(m, right); });
-    QAction * filter = need(button(t, "address", "RemoteFilter", "filter", "Filter", "Filter: show only the files matching a mask", [&] { if (right->filter().isEmpty()) doFilter(); else right->setFilter(QString()); }), panel);
+    menuButton(t, need(button(t, "address", "RemoteOpenDir", "opendir", T("Open Directory/Bookmark"), T("Open directory / bookmark (Ctrl+O)"), doOpenDir), panel), [&](QMenu * m) { fillBookmarks(m, right); });
+    QAction * filter = need(button(t, "address", "RemoteFilter", "filter", T("Filter"), T("Filter: show only the files matching a mask"), [&] { if (right->filter().isEmpty()) doFilter(); else right->setFilter(QString()); }), panel);
     filter->setCheckable(true); filter->setObjectName("filterButton");
 
-    t = newRow("Commands");
-    need(button(t, "standard", "RemoteBack", "back", "Back", "Back (Alt+Left)", [&] { right->goBack(); }), [&] { return !right->isOff() && right->canGoBack(); });
-    need(button(t, "standard", "RemoteForward", "forward", "Forward", "Forward (Alt+Right)", [&] { right->goForward(); }), [&] { return !right->isOff() && right->canGoForward(); });
+    t = newRow(T("Commands"));
+    need(button(t, "standard", "RemoteBack", "back", T("Back"), T("Back (Alt+Left)"), [&] { right->goBack(); }), [&] { return !right->isOff() && right->canGoBack(); });
+    need(button(t, "standard", "RemoteForward", "forward", T("Forward"), T("Forward (Alt+Right)"), [&] { right->goForward(); }), [&] { return !right->isOff() && right->canGoForward(); });
     separator(t);
     auto below = [&] { return !right->isOff() && right->path() != "/"; };
-    need(button(t, "standard", "RemoteParentDir", "parent", "Parent Directory", "Parent directory (Backspace)", [&] { right->goUp(); }), below);
-    need(button(t, "standard", "RemoteRootDir", "root", "Root Directory", "Root directory (Ctrl+\\)", [&] { right->navigate("/"); }), below);
-    need(button(t, "standard", "RemoteHomeDir", "home", "Home Directory", "Home directory", [&] { right->onHome(); }), panel);
-    need(button(t, "standard", "RemoteRefresh", "refresh", "Refresh", "Refresh (F5)", [&] { right->refresh(); }), panel);
+    need(button(t, "standard", "RemoteParentDir", "parent", T("Parent Directory"), T("Parent directory (Backspace)"), [&] { right->goUp(); }), below);
+    need(button(t, "standard", "RemoteRootDir", "root", T("Root Directory"), T("Root directory (Ctrl+\\)"), [&] { right->navigate("/"); }), below);
+    need(button(t, "standard", "RemoteHomeDir", "home", T("Home Directory"), T("Home directory"), [&] { right->onHome(); }), panel);
+    need(button(t, "standard", "RemoteRefresh", "refresh", T("Refresh"), T("Refresh (F5)"), [&] { right->refresh(); }), panel);
     separator(t);
-    need(button(t, "standard", "RemoteFindFiles", "find", "Find Files", "Find files (F3)", [&] { doFind(QString()); }, true), panel);
+    need(button(t, "standard", "RemoteFindFiles", "find", T("Find Files"), T("Find files (F3)"), [&] { doFind(QString()); }, true), panel);
     separator(t);
-    menuButton(t, need(button(t, "standard", "RemoteCopy", "download", "Download", "Download the selected files (Ctrl+T)", doCopy, true), any), [&](QMenu * m) {
-      m->addAction(appIcon("download"), "Down&load\xE2\x80\xA6", doCopy); m->addSeparator(); m->addAction(appIcon("move"), "Download and Dele&te\xE2\x80\xA6", doMove); });
+    menuButton(t, need(button(t, "standard", "RemoteCopy", "download", T("Download"), T("Download the selected files (Ctrl+T)"), doCopy, true), any), [&](QMenu * m) {
+      m->addAction(appIcon("download"), T("Down&load\xE2\x80\xA6"), doCopy); m->addSeparator(); m->addAction(appIcon("move"), T("Download and Dele&te\xE2\x80\xA6"), doMove); });
     separator(t);
-    menuButton(t, need(button(t, "standard", "RemoteEdit", "edit", "Edit", "Edit the selected file (Ctrl+E)", doEdit, true), file), [fillEditWith](QMenu * m) { fillEditWith(m); });
-    need(button(t, "standard", "CurrentOpen", "open", "Open", "Open the selected file", doOpen), file);
-    need(button(t, "standard", "RemoteDelete", "delete", "Delete", "Delete the selected files (Del)", doDelete), any);
-    menuButton(t, need(button(t, "standard", "RemoteProperties", "properties", "Properties", "Properties of the selected files (Alt+Enter)", doProps, true), any), [&](QMenu * m) {
-      m->addAction(appIcon("properties"), "&Properties", doProps); m->addSeparator(); m->addAction("&Calculate Directory Sizes", doCalcSizes); });
-    need(button(t, "standard", "RemoteRename", "rename", "Rename", "Rename the selected file (F2)", doRename), [&] { return !right->isOff() && right->operandItems().size() == 1; });
+    menuButton(t, need(button(t, "standard", "RemoteEdit", "edit", T("Edit"), T("Edit the selected file (Ctrl+E)"), doEdit, true), file), [fillEditWith](QMenu * m) { fillEditWith(m); });
+    need(button(t, "standard", "CurrentOpen", "open", T("Open"), T("Open the selected file"), doOpen), file);
+    need(button(t, "standard", "RemoteDelete", "delete", T("Delete"), T("Delete the selected files (Del)"), doDelete), any);
+    menuButton(t, need(button(t, "standard", "RemoteProperties", "properties", T("Properties"), T("Properties of the selected files (Alt+Enter)"), doProps, true), any), [&](QMenu * m) {
+      m->addAction(appIcon("properties"), T("&Properties"), doProps); m->addSeparator(); m->addAction(T("&Calculate Directory Sizes"), doCalcSizes); });
+    need(button(t, "standard", "RemoteRename", "rename", T("Rename"), T("Rename the selected file (F2)"), doRename), [&] { return !right->isOff() && right->operandItems().size() == 1; });
     separator(t);
-    menuButton(t, need(button(t, "standard", "New", "newfile", "New", "Create a file, a directory or a link", [] {}, true), panel), [&](QMenu * m) {
-      m->addAction(appIcon("newfile"), "&File\xE2\x80\xA6", doNewFile); m->addAction(appIcon("newdir"), "&Directory\xE2\x80\xA6", doMkdir);
-      m->addAction(appIcon("link"), "&Link\xE2\x80\xA6", doNewLink)->setEnabled(engine::engineFree() && engine::remoteCapable(engine::Capability::SymbolicLink)); }, true);
-    need(button(t, "standard", "Console", "terminal", "Open Terminal", "Open the server in a terminal (Ctrl+Shift+T)", doOpenTerminal), [&] { return !right->isOff() && connSsh; });
+    menuButton(t, need(button(t, "standard", T("New"), "newfile", T("New"), T("Create a file, a directory or a link"), [] {}, true), panel), [&](QMenu * m) {
+      m->addAction(appIcon("newfile"), T("&File\xE2\x80\xA6"), doNewFile); m->addAction(appIcon("newdir"), T("&Directory\xE2\x80\xA6"), doMkdir);
+      m->addAction(appIcon("link"), T("&Link\xE2\x80\xA6"), doNewLink)->setEnabled(engine::engineFree() && engine::remoteCapable(engine::Capability::SymbolicLink)); }, true);
+    need(button(t, "standard", T("Console"), "terminal", T("Open Terminal"), T("Open the server in a terminal (Ctrl+Shift+T)"), doOpenTerminal), [&] { return !right->isOff() && connSsh; });
     separator(t);
-    need(button(t, "standard", "Synchronize", "upload", "Keep Remote Directory up to Date", "Keep remote directory up to date (Ctrl+U)", doKeepUpToDate), panel);
-    need(button(t, "standard", "FullSynchronize", "sync", "Synchronize", "Synchronize a local directory with the remote one (Ctrl+S)", doSync, true), panel);
+    need(button(t, "standard", T("Synchronize"), "upload", T("Keep Remote Directory up to Date"), T("Keep remote directory up to date (Ctrl+U)"), doKeepUpToDate), panel);
+    need(button(t, "standard", "FullSynchronize", "sync", T("Synchronize"), T("Synchronize a local directory with the remote one (Ctrl+S)"), doSync, true), panel);
 
-    t = newRow("Selection");
-    need(button(t, "selection", "Select", "select", "Select Files", "Select files by mask (Ctrl++)", [&] { doSelectMask(true); }), panel);
-    need(button(t, "selection", "Unselect", "unselect", "Unselect Files", "Unselect files by mask (Ctrl+-)", [&] { doSelectMask(false); }), panel);
+    t = newRow(T("Selection"));
+    need(button(t, "selection", T("Select"), "select", T("Select Files"), T("Select files by mask (Ctrl++)"), [&] { doSelectMask(true); }), panel);
+    need(button(t, "selection", T("Unselect"), "unselect", T("Unselect Files"), T("Unselect files by mask (Ctrl+-)"), [&] { doSelectMask(false); }), panel);
     separator(t);
-    need(button(t, "selection", "SelectAll", "selectall", "Select All", "Select all (Ctrl+A)", [&] { right->selectAll(); }), panel);
-    need(button(t, "selection", "InvertSelection", "selectinvert", "Invert Selection", "Invert selection (Ctrl+*)", [&] { right->invertSelection(); }), panel);
-    need(button(t, "selection", "ClearSelection", "selectnone", "Clear Selection", "Clear selection (Ctrl+Shift+L)", [&] { right->clearSelection(); }), panel);
-    need(button(t, "selection", "RestoreSelection", "undo", "Restore Selection", "Restore previous selection (Ctrl+Shift+S)", [&] { right->restoreSelection(); }), [&] { return !right->isOff() && right->selectionSaved(); });
+    need(button(t, "selection", "SelectAll", "selectall", T("Select All"), T("Select all (Ctrl+A)"), [&] { right->selectAll(); }), panel);
+    need(button(t, "selection", "InvertSelection", "selectinvert", T("Invert Selection"), T("Invert selection (Ctrl+*)"), [&] { right->invertSelection(); }), panel);
+    need(button(t, "selection", "ClearSelection", "selectnone", T("Clear Selection"), T("Clear selection (Ctrl+Shift+L)"), [&] { right->clearSelection(); }), panel);
+    need(button(t, "selection", "RestoreSelection", "undo", T("Restore Selection"), T("Restore previous selection (Ctrl+Shift+S)"), [&] { right->restoreSelection(); }), [&] { return !right->isOff() && right->selectionSaved(); });
 
-    t = newRow("Preferences");
-    t->addAction(tbPrefs); bars.add("preferences", "Preferences", "Preferences", tbPrefs);
+    t = newRow(T("Preferences"));
+    t->addAction(tbPrefs); bars.add("preferences", T("Preferences"), T("Preferences"), tbPrefs);
     separator(t);
-    t->addAction(tbQueue); qobject_cast<QToolButton *>(t->widgetForAction(tbQueue))->setToolButtonStyle(Qt::ToolButtonTextBesideIcon); bars.add("preferences", "QueueToggleShow", "Queue", tbQueue);
-    auto * treeButton = button(t, "preferences", "RemoteTree", "tree", "Tree", "Directory tree (Ctrl+Alt+T)", [&] { right->setTreeVisible(!right->treeVisible()); }); treeButton->setCheckable(true); treeButton->setChecked(right->treeVisible());
+    t->addAction(tbQueue); qobject_cast<QToolButton *>(t->widgetForAction(tbQueue))->setToolButtonStyle(Qt::ToolButtonTextBesideIcon); bars.add("preferences", "QueueToggleShow", T("Queue"), tbQueue);
+    auto * treeButton = button(t, "preferences", "RemoteTree", "tree", T("Tree"), T("Directory tree (Ctrl+Alt+T)"), [&] { right->setTreeVisible(!right->treeVisible()); }); treeButton->setCheckable(true); treeButton->setChecked(right->treeVisible());
     const auto stored = right->onTreeVisible;
     right->onTreeVisible = [stored, treeButton](bool on) { stored(on); treeButton->setChecked(on); };
     separator(t);
-    bars.add("transfer", "Label", QString(), t->addWidget(xferLabel)); bars.add("transfer", "List", QString(), t->addWidget(xferList));
+    bars.add("transfer", T("Label"), QString(), t->addWidget(xferLabel)); bars.add("transfer", T("List"), QString(), t->addWidget(xferList));
     separator(t);
     updateButton(t);
     sortBar(); sessionBar(); customCommandsBar();
@@ -4520,7 +4507,7 @@ int main(int argc, char ** argv)
   bars.addSized(newTabBtn);
   for (QToolButton * b : queueWidget->findChildren<QToolButton *>()) bars.addSized(b);
   bars.moreMenu = [&](QMenu * m, QWidget * row) {
-    for (FilePanel * pn : { left, right }) if (!explorer && (row == pn->navigationRow() || row == pn->fileRow())) { m->clear(); fillPanelBars(m, pn); m->addSeparator(); bars.fillMenu(m, {}); bars.fillButtons(m->addMenu("&Customize Toolbar"), row); return; }
+    for (FilePanel * pn : { left, right }) if (!explorer && (row == pn->navigationRow() || row == pn->fileRow())) { m->clear(); fillPanelBars(m, pn); m->addSeparator(); bars.fillMenu(m, {}); bars.fillButtons(m->addMenu(T("&Customize Toolbar")), row); return; }
     m->addAction(actTabs); m->addAction(actStatusBar);
   };
   bars.onChanged = [&] {
@@ -4730,8 +4717,8 @@ int main(int argc, char ** argv)
     {
       int open = 0; QString name;
       for (int i = 0; i < tabBar->count(); ++i) if (!engine::sessionDormant(i)) { ++open; name = tabName(i); }
-      const QString without = QSettings().value("workspace/auto", false).toBool() ? QString() : QString(" without saving a workspace");
-      if (open > 0 && appMessage(&window, "Confirm", (open == 1 ? QString("Terminate session '%1' and close application").arg(name) : QString("Terminate all sessions and close application")) + without + "?",
+      const QString without = QSettings().value("workspace/auto", false).toBool() ? QString() : T(" without saving a workspace");
+      if (open > 0 && appMessage(&window, T("Confirm"), (open == 1 ? QString("Terminate session '%1' and close application").arg(name) : T("Terminate all sessions and close application")) + without + "?",
                                  QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok) != QMessageBox::Ok) return false;
     }
     // WinSCP: the automatic workspace, unless no tab is open
@@ -4764,13 +4751,13 @@ int main(int argc, char ** argv)
   });
 
   engine::logLine("[ui] " + engine::banner());
-  if (!explorer) window.statusBar()->showMessage("Ready");
+  if (!explorer) window.statusBar()->showMessage(T("Ready"));
   window.show();
   secrets::startup(&window);   // passwords saved as typed -> into the keychain
   if (!presetProblems.isEmpty())
   {
     for (const QString & p : presetProblems) log(p);
-    appMessage(&window, "Transfer settings", presetProblems.join("\n\n") + "\n\nCheck Preferences > Transfer before you transfer files.");
+    appMessage(&window, T("Transfer settings"), presetProblems.join("\n\n") + "\n\nCheck Preferences > Transfer before you transfer files.");
   }
 
   // Dev affordances (scripted runs).

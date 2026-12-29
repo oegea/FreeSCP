@@ -97,16 +97,16 @@ struct FontChoice
   FontChoice(const QString & title, const QString & object, const QString & current, int currentSize, const QFont & standard)
   {
     box = new QGroupBox(title); auto * v = new QVBoxLayout(box);
-    own = new QCheckBox("&Use custom font"); own->setObjectName(object + "Own"); own->setChecked(!current.isEmpty());
+    own = new QCheckBox(T("&Use custom font")); own->setObjectName(object + "Own"); own->setChecked(!current.isEmpty());
     name = new QFontComboBox; name->setObjectName(object); name->setEditable(false); name->setMaximumWidth(280);
     size = new QSpinBox; size->setObjectName(object + "Size"); size->setRange(4, 72); size->setSuffix(" pt");
     const QFont f = current.isEmpty() ? standard : QFont(current);
     // (the system's own font is not in the list on macOS: one that looks like it)
     const bool fixed = QFontInfo(standard).fixedPitch();
-    for (const QString & n : { QFontInfo(f).family(), QString(fixed ? "Menlo" : "Helvetica Neue"), QString(fixed ? "DejaVu Sans Mono" : "DejaVu Sans"), QString(fixed ? "Courier New" : "Arial") })
+    for (const QString & n : { QFontInfo(f).family(), QString(fixed ? T("Menlo") : T("Helvetica Neue")), QString(fixed ? T("DejaVu Sans Mono") : T("DejaVu Sans")), QString(fixed ? T("Courier New") : T("Arial")) })
       if (const int i = name->findText(n, Qt::MatchFixedString); i >= 0) { name->setCurrentIndex(i); break; }
     size->setValue(current.isEmpty() ? QFontInfo(standard).pointSize() : currentSize);
-    auto * example = new QLabel("AaBbCc 123  index.html"); example->setMargin(6); example->setAutoFillBackground(true); example->setBackgroundRole(QPalette::Base); example->setForegroundRole(QPalette::Text);
+    auto * example = new QLabel(T("AaBbCc 123  index.html")); example->setMargin(6); example->setAutoFillBackground(true); example->setBackgroundRole(QPalette::Base); example->setForegroundRole(QPalette::Text);
     auto * row = new QHBoxLayout; row->addWidget(name, 1); row->addWidget(size); row->addStretch(1);
     v->addWidget(own); v->addLayout(row); v->addWidget(example);
     // (not through `this`: the controls live longer than this structure)
@@ -125,27 +125,27 @@ struct FontChoice
 PrefPage interfacePage()
 {
   auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
-  auto * box = new QGroupBox("Theme"); auto * row = new QHBoxLayout(box);
-  auto * combo = new QComboBox; combo->setObjectName("theme"); combo->addItems({ "Automatic", "Light", "Dark" }); combo->setCurrentIndex(gUi.theme);
-  auto * label = new QLabel("Interface &theme:"); label->setBuddy(combo);
+  auto * box = new QGroupBox(T("Theme")); auto * row = new QHBoxLayout(box);
+  auto * combo = new QComboBox; combo->setObjectName("theme"); combo->addItems({ T("Automatic"), T("Light"), T("Dark") }); combo->setCurrentIndex(gUi.theme);
+  auto * label = new QLabel(T("Interface &theme:")); label->setBuddy(combo);
   row->addWidget(label); row->addStretch(1); row->addWidget(combo);
   lay->addWidget(box);
   // WinSCP's two interfaces
-  auto * ui = new QGroupBox("User Interface"); auto * g = new QGridLayout(ui);
-  auto * commander = new QRadioButton("&Commander"), * explorer = new QRadioButton("&Explorer");
+  auto * ui = new QGroupBox(T("User Interface")); auto * g = new QGridLayout(ui);
+  auto * commander = new QRadioButton(T("&Commander")), * explorer = new QRadioButton(T("&Explorer"));
   commander->setObjectName("commander"); explorer->setObjectName("explorer"); (gUi.explorer ? explorer : commander)->setChecked(true);
-  auto * about = new QLabel(QString::fromUtf8("\xE2\x80\xA2 two panels (left for local directory, right for remote directory)\n\xE2\x80\xA2 keyboard shortcuts like in Norton Commander (and other similar programs as Total Commander, Midnight Commander...)\n\xE2\x80\xA2 drag & drop to/from both panels"));
-  auto * aboutExplorer = new QLabel(QString::fromUtf8("\xE2\x80\xA2 only remote directory\n\xE2\x80\xA2 keyboard shortcuts like in Windows File Explorer\n\xE2\x80\xA2 drag & drop"));
-  auto * full = new QCheckBox("&Show full path on address bar"); full->setObjectName("explorerFullPath"); full->setChecked(gUi.explorerFullPath);      // (WinSCP: on a page of its own)
+  auto * about = new QLabel(T("\xE2\x80\xA2 two panels (left for local directory, right for remote directory)\n\xE2\x80\xA2 keyboard shortcuts like in Norton Commander (and other similar programs as Total Commander, Midnight Commander...)\n\xE2\x80\xA2 drag & drop to/from both panels"));
+  auto * aboutExplorer = new QLabel(T("\xE2\x80\xA2 only remote directory\n\xE2\x80\xA2 keyboard shortcuts like in Windows File Explorer\n\xE2\x80\xA2 drag & drop"));
+  auto * full = new QCheckBox(T("&Show full path on address bar")); full->setObjectName("explorerFullPath"); full->setChecked(gUi.explorerFullPath);      // (WinSCP: on a page of its own)
   for (QLabel * l : { about, aboutExplorer }) { l->setTextFormat(Qt::PlainText); l->setWordWrap(true); }
   g->addWidget(commander, 0, 0, Qt::AlignTop); g->addWidget(about, 0, 1); g->addWidget(explorer, 1, 0, Qt::AlignTop); g->addWidget(aboutExplorer, 1, 1); g->addWidget(full, 2, 1);
   g->setColumnStretch(1, 1); g->setHorizontalSpacing(24); g->setVerticalSpacing(14);
   static const bool running = gUi.explorer;               // the one of this start
-  auto * later = new QLabel("Changes will apply on the next start."); later->setObjectName("interfaceLater");
+  auto * later = new QLabel(T("Changes will apply on the next start.")); later->setObjectName("interfaceLater");
   auto sync = [=] { full->setEnabled(explorer->isChecked()); later->setVisible(explorer->isChecked() != running); };
   sync(); QObject::connect(explorer, &QRadioButton::toggled, page, sync);
   lay->addWidget(ui); lay->addWidget(later); lay->addStretch(1);
-  PrefPage p; p.name = "Interface"; p.widget = page;
+  PrefPage p; p.name = TN("Interface"); p.widget = page;
   p.apply = [=](QSettings & s) {
     s.setValue("interface/theme", combo->currentIndex());
     gUi.explorer = explorer->isChecked(); s.setValue("interface/explorer", gUi.explorer);
@@ -159,33 +159,33 @@ PrefPage interfacePage()
 PrefPage panelsPage(QDialog *)
 {
   auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
-  auto * common = new QGroupBox("Common"); auto * cl = new QVBoxLayout(common);
+  auto * common = new QGroupBox(T("Common")); auto * cl = new QVBoxLayout(common);
   auto * hidden = new QCheckBox("&Show hidden files (" + QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_H).toString(QKeySequence::NativeText) + ")"); hidden->setObjectName("showHidden"); hidden->setChecked(gShowHidden);
-  auto * alt = new QCheckBox("Alternating row colors"); alt->setObjectName("altColors"); alt->setChecked(gAltColors);
-  auto * size = new QComboBox; size->setObjectName("sizeFormat"); size->addItems({ "Bytes", "Kilobytes", "Short format" }); size->setCurrentIndex(gUi.sizeFormat);
-  auto * sizeLabel = new QLabel("Show file si&zes in:"); sizeLabel->setBuddy(size);
+  auto * alt = new QCheckBox(T("Alternating row colors")); alt->setObjectName("altColors"); alt->setChecked(gAltColors);
+  auto * size = new QComboBox; size->setObjectName("sizeFormat"); size->addItems({ T("Bytes"), T("Kilobytes"), T("Short format") }); size->setCurrentIndex(gUi.sizeFormat);
+  auto * sizeLabel = new QLabel(T("Show file si&zes in:")); sizeLabel->setBuddy(size);
   auto * sizeRow = new QHBoxLayout; sizeRow->addWidget(sizeLabel); sizeRow->addStretch(1); sizeRow->addWidget(size);
   cl->addWidget(hidden); cl->addWidget(alt); cl->addLayout(sizeRow);
-  auto * search = new QComboBox; search->setObjectName("panelSearch"); search->addItems({ "Beginning of name only", "Any part of name", "All columns" });
+  auto * search = new QComboBox; search->setObjectName("panelSearch"); search->addItems({ T("Beginning of name only"), T("Any part of name"), T("All columns") });
   search->setCurrentIndex(qBound(0, QSettings().value("panel/search", 0).toInt(), 2));
-  auto * searchLabel = new QLabel("&Incremental search:"); searchLabel->setBuddy(search);
+  auto * searchLabel = new QLabel(T("&Incremental search:")); searchLabel->setBuddy(search);
   auto * searchRow = new QHBoxLayout; searchRow->addWidget(searchLabel); searchRow->addStretch(1); searchRow->addWidget(search); cl->addLayout(searchRow);
   auto standard = [] { const QString own = gUi.panelFontName; gUi.panelFontName.clear(); const QFont f = denseFont(QApplication::font("QTableView")); gUi.panelFontName = own; return f; };
-  const FontChoice font("Panel font", "panelFont", gUi.panelFontName, gUi.panelFontSize, standard());
-  auto * cmp = new QGroupBox("Compare directory criteria"); auto * cmpLay = new QVBoxLayout(cmp);
-  auto * byTime = new QCheckBox("Compare by &time (mark the newer file)"); byTime->setChecked(gCompareByTime);
-  auto * bySize = new QCheckBox("Compare by &size (mark files whose sizes differ)"); bySize->setChecked(gCompareBySize);
-  auto * hint = new QLabel("Files that exist in one panel only are always marked."); hint->setForegroundRole(QPalette::PlaceholderText);
+  const FontChoice font(T("Panel font"), "panelFont", gUi.panelFontName, gUi.panelFontSize, standard());
+  auto * cmp = new QGroupBox(T("Compare directory criteria")); auto * cmpLay = new QVBoxLayout(cmp);
+  auto * byTime = new QCheckBox(T("Compare by &time (mark the newer file)")); byTime->setChecked(gCompareByTime);
+  auto * bySize = new QCheckBox(T("Compare by &size (mark files whose sizes differ)")); bySize->setChecked(gCompareBySize);
+  auto * hint = new QLabel(T("Files that exist in one panel only are always marked.")); hint->setForegroundRole(QPalette::PlaceholderText);
   cmpLay->addWidget(byTime); cmpLay->addWidget(bySize); cmpLay->addWidget(hint);
   auto * dbl = new QGroupBox("Double-click"); auto * dl = new QGridLayout(dbl);
-  auto * action = new QComboBox; action->setObjectName("doubleClick"); action->addItems({ "Open", "Copy", "Edit" }); action->setCurrentIndex(gUi.doubleClick);
-  auto * actionLabel = new QLabel("&Operation to perform on double-click:"); actionLabel->setBuddy(action);
-  auto * ask = new QCheckBox("&Confirm copy on double-click operation"); ask->setObjectName("confirmDoubleClickCopy"); ask->setChecked(gUi.confirmDoubleClickCopy);
+  auto * action = new QComboBox; action->setObjectName("doubleClick"); action->addItems({ T("Open"), T("Copy"), T("Edit") }); action->setCurrentIndex(gUi.doubleClick);
+  auto * actionLabel = new QLabel(T("&Operation to perform on double-click:")); actionLabel->setBuddy(action);
+  auto * ask = new QCheckBox(T("&Confirm copy on double-click operation")); ask->setObjectName("confirmDoubleClickCopy"); ask->setChecked(gUi.confirmDoubleClickCopy);
   dl->addWidget(actionLabel, 0, 0); dl->addWidget(action, 0, 1); dl->addWidget(ask, 1, 0, 1, 2); dl->setColumnStretch(0, 1);
   auto sync = [=] { ask->setEnabled(action->currentIndex() == UiOptions::DoubleClickCopy); };
   sync(); QObject::connect(action, &QComboBox::currentIndexChanged, page, sync);
   lay->addWidget(common); lay->addWidget(dbl); lay->addWidget(font.box); lay->addWidget(cmp); lay->addStretch(1);
-  PrefPage p; p.name = "Panels"; p.widget = page;
+  PrefPage p; p.name = TN("Panels"); p.widget = page;
   p.apply = [=](QSettings & s) {
     gShowHidden = hidden->isChecked(); gAltColors = alt->isChecked(); gCompareByTime = byTime->isChecked(); gCompareBySize = bySize->isChecked();
     s.setValue("panel/search", search->currentIndex());
@@ -203,14 +203,14 @@ PrefPage panelsPage(QDialog *)
 // WinSCP's "File color" dialog: a mask and a color, with an example.
 static bool editFileColor(QWidget * parent, FileColor & c)
 {
-  QDialog d(parent); d.setWindowTitle("File color"); d.setMinimumWidth(430);
+  QDialog d(parent); d.setWindowTitle(T("File color")); d.setMinimumWidth(430);
   auto * lay = new QVBoxLayout(&d);
   auto * mask = new QLineEdit(c.mask); mask->setObjectName("mask"); mask->selectAll();
-  auto * label = new QLabel("File &mask:"); label->setBuddy(mask);
+  auto * label = new QLabel(T("File &mask:")); label->setBuddy(mask);
   auto * hint = new QLabel("*.txt     *.jpg; *.png     *.php | config.php   (all but)     *>1M   (larger)     *<7D   (changed within a week)     node_modules/   (directory)     /var/log/*.log");
   hint->setWordWrap(true); hint->setForegroundRole(QPalette::PlaceholderText);
-  auto * color = new ColorButton("&Color", c.color, false, &d); color->setObjectName("color");
-  auto * example = new QLabel("index.html          11 KB\nphoto.jpg            270 KB"); example->setMargin(8); example->setAutoFillBackground(true); example->setBackgroundRole(QPalette::Base); example->setForegroundRole(QPalette::Text); example->setObjectName("example");
+  auto * color = new ColorButton(T("&Color"), c.color, false, &d); color->setObjectName("color");
+  auto * example = new QLabel(T("index.html          11 KB\nphoto.jpg            270 KB")); example->setMargin(8); example->setAutoFillBackground(true); example->setBackgroundRole(QPalette::Base); example->setForegroundRole(QPalette::Text); example->setObjectName("example");
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel); auto * ok = bb->button(QDialogButtonBox::Ok); ok->setObjectName("dialogOk");
   auto * row = new QHBoxLayout; row->addWidget(color); row->addWidget(example, 1);
   lay->addWidget(label); lay->addWidget(mask); lay->addWidget(hint); lay->addLayout(row); lay->addWidget(bb);
@@ -223,7 +223,7 @@ static bool editFileColor(QWidget * parent, FileColor & c)
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
     std::string why;
-    if (!engine::validateFileMask(s8(mask->text().trimmed()), &why)) { appMessage(&d, "File color", u8(why)); mask->setFocus(); return; }
+    if (!engine::validateFileMask(s8(mask->text().trimmed()), &why)) { appMessage(&d, T("File color"), u8(why)); mask->setFocus(); return; }
     d.accept();
   });
   if (execDialog(d, "filecolor") != QDialog::Accepted) return false;
@@ -234,13 +234,13 @@ static bool editFileColor(QWidget * parent, FileColor & c)
 PrefPage fileColorsPage(QDialog * dialog)
 {
   auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
-  auto * box = new QGroupBox("File colors"); auto * v = new QVBoxLayout(box);
+  auto * box = new QGroupBox(T("File colors")); auto * v = new QVBoxLayout(box);
   auto items = std::make_shared<QList<FileColor>>(gUi.fileColors);
   auto * list = new QTreeWidget; list->setObjectName("fileColorList"); list->setHeaderHidden(true); list->setRootIsDecorated(false);
-  auto * hint = new QLabel("The first mask that matches decides."); hint->setForegroundRole(QPalette::PlaceholderText);
-  auto button = [](const char * text, const char * name) { auto * b = new QPushButton(text); b->setObjectName(name); b->setAutoDefault(false); return b; };
-  auto * add = button("&Add\xE2\x80\xA6", "fileColorAdd"); auto * edit = button("&Edit\xE2\x80\xA6", "fileColorEdit"); auto * remove = button("&Remove", "fileColorRemove");
-  auto * up = button("&Up", "fileColorUp"); auto * down = button("&Down", "fileColorDown");
+  auto * hint = new QLabel(T("The first mask that matches decides.")); hint->setForegroundRole(QPalette::PlaceholderText);
+  auto button = [](const QString & text, const char * name) { auto * b = new QPushButton(text); b->setObjectName(name); b->setAutoDefault(false); return b; };
+  auto * add = button(T("&Add\xE2\x80\xA6"), "fileColorAdd"); auto * edit = button(T("&Edit\xE2\x80\xA6"), "fileColorEdit"); auto * remove = button(T("&Remove"), "fileColorRemove");
+  auto * up = button(T("&Up"), "fileColorUp"); auto * down = button(T("&Down"), "fileColorDown");
   auto * g = new QGridLayout; g->addWidget(add, 0, 0); g->addWidget(edit, 0, 1); g->addWidget(up, 0, 3); g->addWidget(remove, 1, 0); g->addWidget(down, 1, 3); g->setColumnStretch(2, 1);
   v->addWidget(list, 1); v->addWidget(hint); v->addLayout(g); lay->addWidget(box, 1);
   auto current = [list] { return list->indexOfTopLevelItem(list->currentItem()); };
@@ -272,7 +272,7 @@ PrefPage fileColorsPage(QDialog * dialog)
   QObject::connect(down, &QPushButton::clicked, page, [=] { const int i = current(); if (i >= 0 && i + 1 < items->size()) { items->swapItemsAt(i, i + 1); fill(i + 1); } });
   for (const auto & k : { std::make_pair(Qt::Key_Delete, 0), std::make_pair(Qt::Key_Insert, 1) })
   { auto * s = new QShortcut(QKeySequence(k.first), list); s->setContext(Qt::WidgetShortcut); if (k.second == 0) QObject::connect(s, &QShortcut::activated, page, doRemove); else QObject::connect(s, &QShortcut::activated, page, doAdd); }
-  PrefPage p; p.name = "File colors"; p.widget = page;
+  PrefPage p; p.name = TN("File colors"); p.widget = page;
   p.apply = [=](QSettings & s) {
     gUi.fileColors = *items;
     s.remove("fileColors"); s.beginWriteArray("fileColors", (int)items->size());
@@ -285,10 +285,10 @@ PrefPage fileColorsPage(QDialog * dialog)
 PrefPage remotePanelPage()
 {
   auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
-  auto * box = new QGroupBox("Remote panel"); auto * v = new QVBoxLayout(box);
-  auto * show = new QCheckBox("Show in&accessible directories"); show->setObjectName("showInaccessible"); show->setChecked(gUi.showInaccessible);
+  auto * box = new QGroupBox(T("Remote panel")); auto * v = new QVBoxLayout(box);
+  auto * show = new QCheckBox(T("Show in&accessible directories")); show->setObjectName("showInaccessible"); show->setChecked(gUi.showInaccessible);
   v->addWidget(show); lay->addWidget(box); lay->addStretch(1);
-  PrefPage p; p.name = "Remote"; p.widget = page;
+  PrefPage p; p.name = TN("Remote"); p.widget = page;
   p.apply = [=](QSettings & s) { gUi.showInaccessible = show->isChecked(); s.setValue("panels/showInaccessible", gUi.showInaccessible); };
   return p;
 }
@@ -296,23 +296,23 @@ PrefPage remotePanelPage()
 PrefPage backgroundPage()
 {
   auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
-  auto * box = new QGroupBox("Background transfers"); auto * g = new QGridLayout(box);
+  auto * box = new QGroupBox(T("Background transfers")); auto * g = new QGridLayout(box);
   auto * limit = new QSpinBox; limit->setObjectName("transferLimit"); limit->setRange(1, 9); limit->setValue(gParallelMax);
-  auto * limitLabel = new QLabel("&Maximal number of transfers at the same time:"); limitLabel->setBuddy(limit);
+  auto * limitLabel = new QLabel(T("&Maximal number of transfers at the same time:")); limitLabel->setBuddy(limit);
   static const int kKeep[] = { 0, 15, 60, 15 * 60, 60 * 60, -1 };
-  auto * keep = new QComboBox; keep->setObjectName("queueKeep"); keep->addItems({ "Never", "15 seconds", "1 minute", "15 minutes", "1 hour", "Forever" });
+  auto * keep = new QComboBox; keep->setObjectName("queueKeep"); keep->addItems({ T("Never"), "15 seconds", "1 minute", "15 minutes", "1 hour", T("Forever") });
   keep->setCurrentIndex(5); for (int i = 0; i < 6; ++i) if (kKeep[i] == gUi.queueKeep) keep->setCurrentIndex(i);
-  auto * keepLabel = new QLabel("Display &completed transfers in queue for:"); keepLabel->setBuddy(keep);
-  auto * keepHint = new QLabel("Failed ones stay until they are deleted from the queue."); keepHint->setForegroundRole(QPalette::PlaceholderText);
+  auto * keepLabel = new QLabel(T("Display &completed transfers in queue for:")); keepLabel->setBuddy(keep);
+  auto * keepHint = new QLabel(T("Failed ones stay until they are deleted from the queue.")); keepHint->setForegroundRole(QPalette::PlaceholderText);
   g->addWidget(limitLabel, 0, 0); g->addWidget(limit, 0, 1); g->addWidget(keepLabel, 1, 0); g->addWidget(keep, 1, 1); g->addWidget(keepHint, 2, 0, 1, 2); g->setColumnStretch(0, 1);
-  auto * view = new QGroupBox("Queue list"); auto * v = new QVBoxLayout(view);
-  QRadioButton * r[] = { new QRadioButton("&Show"), new QRadioButton("Hide &when empty"), new QRadioButton("&Hide") };
+  auto * view = new QGroupBox(T("Queue list")); auto * v = new QVBoxLayout(view);
+  QRadioButton * r[] = { new QRadioButton(T("&Show")), new QRadioButton(T("Hide &when empty")), new QRadioButton(T("&Hide")) };
   const char * const names[] = { "queueShow", "queueHideWhenEmpty", "queueHide" };
   for (int i = 0; i < 3; ++i) { r[i]->setObjectName(names[i]); r[i]->setChecked(i == gUi.queueView); v->addWidget(r[i]); }
-  auto * popup = new QCheckBox("&Automatically popup prompts of background transfers when idle"); popup->setObjectName("queueAutoPopup"); popup->setChecked(QSettings().value("queue/autoPopup", true).toBool());
+  auto * popup = new QCheckBox(T("&Automatically popup prompts of background transfers when idle")); popup->setObjectName("queueAutoPopup"); popup->setChecked(QSettings().value("queue/autoPopup", true).toBool());
   g->addWidget(popup, 3, 0, 1, 2);
   lay->addWidget(box); lay->addWidget(view); lay->addStretch(1);
-  PrefPage p; p.name = "Background"; p.widget = page;
+  PrefPage p; p.name = TN("Background"); p.widget = page;
   p.apply = [=, show = r[0], hide = r[2]](QSettings & s) {
     gParallelMax = limit->value(); s.setValue("prefs/parallelMax", gParallelMax); engine::setQueueLimit(gParallelMax);
     s.setValue("queue/autoPopup", popup->isChecked());
@@ -325,21 +325,21 @@ PrefPage backgroundPage()
 PrefPage internalEditorPage(QDialog * dialog)
 {
   auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
-  auto * box = new QGroupBox("Display"); auto * g = new QGridLayout(box);
-  auto * wrap = new QCheckBox("&Wrap long lines"); wrap->setObjectName("editorWrap"); wrap->setChecked(gUi.editorWordWrap);
+  auto * box = new QGroupBox(T("Display")); auto * g = new QGridLayout(box);
+  auto * wrap = new QCheckBox(T("&Wrap long lines")); wrap->setObjectName("editorWrap"); wrap->setChecked(gUi.editorWordWrap);
   auto * tab = new QSpinBox; tab->setObjectName("editorTabSize"); tab->setRange(1, 99); tab->setValue(gUi.editorTabSize);
-  auto * tabLabel = new QLabel("&Tabulator size:"); tabLabel->setBuddy(tab);
+  auto * tabLabel = new QLabel(T("&Tabulator size:")); tabLabel->setBuddy(tab);
   auto * enc = new QComboBox; enc->setObjectName("editorEncoding"); enc->addItems({ "UTF-8", "ISO-8859-1" }); enc->setCurrentIndex(gUi.editorEncoding);
-  auto * encLabel = new QLabel("Default en&coding:"); encLabel->setBuddy(enc);
-  auto * encHint = new QLabel("The encoding of a file is recognized. This one is for files that have nothing but ASCII characters, or are new."); encHint->setWordWrap(true); encHint->setForegroundRole(QPalette::PlaceholderText);
+  auto * encLabel = new QLabel(T("Default en&coding:")); encLabel->setBuddy(enc);
+  auto * encHint = new QLabel(T("The encoding of a file is recognized. This one is for files that have nothing but ASCII characters, or are new.")); encHint->setWordWrap(true); encHint->setForegroundRole(QPalette::PlaceholderText);
   g->addWidget(wrap, 0, 0, 1, 2); g->addWidget(tabLabel, 1, 0); g->addWidget(tab, 1, 1); g->addWidget(encLabel, 2, 0); g->addWidget(enc, 2, 1); g->addWidget(encHint, 3, 0, 1, 2); g->setColumnStretch(0, 1);
-  const FontChoice font("Font", "editorFont", gUi.editorFontName, gUi.editorFontSize, defaultEditorFont());
-  auto * text = new ColorButton("Text color", gUi.editorTextColor, true, dialog); text->setObjectName("editorTextColor");
-  auto * back = new ColorButton("Background color", gUi.editorBackground, true, dialog); back->setObjectName("editorBackground");
+  const FontChoice font(T("Font"), "editorFont", gUi.editorFontName, gUi.editorFontSize, defaultEditorFont());
+  auto * text = new ColorButton(T("Text color"), gUi.editorTextColor, true, dialog); text->setObjectName("editorTextColor");
+  auto * back = new ColorButton(T("Background color"), gUi.editorBackground, true, dialog); back->setObjectName("editorBackground");
   auto * colors = new QHBoxLayout; colors->addWidget(text); colors->addWidget(back); colors->addStretch(1);
   static_cast<QVBoxLayout *>(font.box->layout())->addLayout(colors);
   lay->addWidget(box); lay->addWidget(font.box); lay->addStretch(1);
-  PrefPage p; p.name = "Internal editor"; p.widget = page;
+  PrefPage p; p.name = TN("Internal editor"); p.widget = page;
   p.apply = [=](QSettings & s) {
     gUi.editorWordWrap = wrap->isChecked(); gUi.editorTabSize = tab->value(); gUi.editorEncoding = enc->currentIndex();
     gUi.editorFontName = font.family(); gUi.editorFontSize = font.size->value(); gUi.editorTextColor = text->color(); gUi.editorBackground = back->color();
@@ -375,10 +375,10 @@ PrefPage loggingPage(QDialog * dialog)
 {
   auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
   const engine::LogSettings & l = gLogging;
-  const QString patterns = "Patterns:\n!Y !M !D \xE2\x80\x94 year, month and day\n!T \xE2\x80\x94 time\n!P \xE2\x80\x94 process ID\n"
-                           "!@ \xE2\x80\x94 host name\n!S \xE2\x80\x94 session name\n!! \xE2\x80\x94 an exclamation mark\n%NAME% \xE2\x80\x94 an environment variable";
+  const QString patterns = T("Patterns:\n!Y !M !D \xE2\x80\x94 year, month and day\n!T \xE2\x80\x94 time\n!P \xE2\x80\x94 process ID\n"
+                           "!@ \xE2\x80\x94 host name\n!S \xE2\x80\x94 session name\n!! \xE2\x80\x94 an exclamation mark\n%NAME% \xE2\x80\x94 an environment variable");
   auto pathRow = [=](QLineEdit * edit, const QString & what) {
-    auto * row = new QHBoxLayout; auto * browse = new QPushButton("B&rowse\xE2\x80\xA6"); browse->setAutoDefault(false);
+    auto * row = new QHBoxLayout; auto * browse = new QPushButton(T("B&rowse\xE2\x80\xA6")); browse->setAutoDefault(false);
     edit->setToolTip(patterns);
     row->addWidget(edit, 1); row->addWidget(browse);
     QObject::connect(browse, &QPushButton::clicked, dialog, [=] {
@@ -389,24 +389,24 @@ PrefPage loggingPage(QDialog * dialog)
     QObject::connect(edit, &QLineEdit::textChanged, browse, [=] { browse->setEnabled(edit->isEnabled()); });
     return std::make_pair(row, browse);
   };
-  auto hint = [=] { auto * h = new QLabel("Patterns such as !S (session), !Y !M !D (date) and !T (time) can be used."); h->setToolTip(patterns); h->setWordWrap(true); h->setForegroundRole(QPalette::PlaceholderText); return h; };
+  auto hint = [=] { auto * h = new QLabel(T("Patterns such as !S (session), !Y !M !D (date) and !T (time) can be used.")); h->setToolTip(patterns); h->setWordWrap(true); h->setForegroundRole(QPalette::PlaceholderText); return h; };
 
-  auto * box = new QGroupBox("Session log"); auto * g = new QGridLayout(box);
-  auto * on = new QCheckBox("Enable &session logging on level:"); on->setObjectName("logEnabled"); on->setChecked(l.enabled);
-  auto * level = new QComboBox; level->setObjectName("logLevel"); level->addItems({ "Reduced", "Normal", "Debug 1", "Debug 2" }); level->setCurrentIndex(l.level + 1);
+  auto * box = new QGroupBox(T("Session log")); auto * g = new QGridLayout(box);
+  auto * on = new QCheckBox(T("Enable &session logging on level:")); on->setObjectName("logEnabled"); on->setChecked(l.enabled);
+  auto * level = new QComboBox; level->setObjectName("logLevel"); level->addItems({ T("Reduced"), T("Normal"), T("Debug 1"), T("Debug 2") }); level->setCurrentIndex(l.level + 1);
   auto * file = new QLineEdit(u8(l.file)); file->setObjectName("logFile");
-  auto * fileLabel = new QLabel("&Log path:"); fileLabel->setBuddy(file);
-  const auto fileRow = pathRow(file, "Select file for session log.");
-  auto * append = new QRadioButton("Appe&nd"); append->setObjectName("logAppend");
-  auto * overwrite = new QRadioButton("&Overwrite"); overwrite->setObjectName("logOverwrite");
+  auto * fileLabel = new QLabel(T("&Log path:")); fileLabel->setBuddy(file);
+  const auto fileRow = pathRow(file, T("Select file for session log."));
+  auto * append = new QRadioButton(T("Appe&nd")); append->setObjectName("logAppend");
+  auto * overwrite = new QRadioButton(T("&Overwrite")); overwrite->setObjectName("logOverwrite");
   auto * group = new QButtonGroup(box); group->addButton(append); group->addButton(overwrite);
   (l.append ? append : overwrite)->setChecked(true);
-  auto * rotate = new QCheckBox("&Rotate log files after reaching"); rotate->setObjectName("logRotate"); rotate->setChecked(l.maxSize > 0);
+  auto * rotate = new QCheckBox(T("&Rotate log files after reaching")); rotate->setObjectName("logRotate"); rotate->setChecked(l.maxSize > 0);
   auto * size = new QComboBox; size->setObjectName("logMaxSize"); size->setEditable(true); size->addItems({ "1M", "10M", "100M", "1G" });
   size->setCurrentText(sizeText(l.maxSize > 0 ? l.maxSize : 1024 * 1024));
-  auto * drop = new QCheckBox("&Delete old log files, keep"); drop->setObjectName("logDeleteOld"); drop->setChecked(l.maxCount > 0);
+  auto * drop = new QCheckBox(T("&Delete old log files, keep")); drop->setObjectName("logDeleteOld"); drop->setChecked(l.maxCount > 0);
   auto * count = new QSpinBox; count->setObjectName("logMaxCount"); count->setRange(1, 999); count->setValue(l.maxCount > 0 ? l.maxCount : 5); count->setSuffix(" files");
-  auto * sensitive = new QCheckBox("Log pass&words and other sensitive information"); sensitive->setObjectName("logSensitive"); sensitive->setChecked(l.sensitive);
+  auto * sensitive = new QCheckBox(T("Log pass&words and other sensitive information")); sensitive->setObjectName("logSensitive"); sensitive->setChecked(l.sensitive);
   auto * fileHint = hint();
   g->addWidget(on, 0, 0, 1, 2); g->addWidget(level, 0, 2);
   g->setColumnMinimumWidth(0, 16); g->setColumnStretch(1, 1);
@@ -416,16 +416,16 @@ PrefPage loggingPage(QDialog * dialog)
   auto * dropRow = new QHBoxLayout; dropRow->addSpacing(16); dropRow->addWidget(drop); dropRow->addStretch(1); g->addLayout(dropRow, 6, 1); g->addWidget(count, 6, 2);
   g->addWidget(sensitive, 7, 1, 1, 2);
 
-  auto * xmlBox = new QGroupBox("XML log"); auto * xg = new QGridLayout(xmlBox);
-  auto * xml = new QCheckBox("Enable &XML logging to file:"); xml->setObjectName("logXml"); xml->setChecked(l.xml);
+  auto * xmlBox = new QGroupBox(T("XML log")); auto * xg = new QGridLayout(xmlBox);
+  auto * xml = new QCheckBox(T("Enable &XML logging to file:")); xml->setObjectName("logXml"); xml->setChecked(l.xml);
   auto * xmlFile = new QLineEdit(u8(l.xmlFile)); xmlFile->setObjectName("logXmlFile");
-  const auto xmlRow = pathRow(xmlFile, "Select file for XML log.");
-  auto * xmlHint = new QLabel("What is changed on the servers: files deleted, renamed, directories created and so on. Transfers in the queue are not in it.");
+  const auto xmlRow = pathRow(xmlFile, T("Select file for XML log."));
+  auto * xmlHint = new QLabel(T("What is changed on the servers: files deleted, renamed, directories created and so on. Transfers in the queue are not in it."));
   xmlHint->setWordWrap(true); xmlHint->setForegroundRole(QPalette::PlaceholderText);
   xg->setColumnMinimumWidth(0, 16); xg->setColumnStretch(1, 1);
   xg->addWidget(xml, 0, 0, 1, 2); xg->addLayout(xmlRow.first, 1, 1); xg->addWidget(xmlHint, 2, 1);
 
-  auto * slow = new QLabel("The selected logging level severely degrades performance. Use it when troubleshooting only."); slow->setWordWrap(true);
+  auto * slow = new QLabel(T("The selected logging level severely degrades performance. Use it when troubleshooting only.")); slow->setWordWrap(true);
   lay->addWidget(box); lay->addWidget(xmlBox); lay->addWidget(slow); lay->addStretch(1);
   auto sync = [=] {
     const bool o = on->isChecked();
@@ -438,7 +438,7 @@ PrefPage loggingPage(QDialog * dialog)
   for (QCheckBox * c : { on, rotate, drop, xml }) QObject::connect(c, &QCheckBox::toggled, page, sync);
   QObject::connect(level, &QComboBox::currentIndexChanged, page, sync);
 
-  PrefPage p; p.name = "Logging"; p.widget = page;
+  PrefPage p; p.name = TN("Logging"); p.widget = page;
   p.check = [=] {
     if (on->isChecked() && rotate->isChecked() && parseSize(size->currentText()) < 0)
       return QString("'%1' is not a valid size. Enter for example 500K, 10M or 1G.").arg(size->currentText());

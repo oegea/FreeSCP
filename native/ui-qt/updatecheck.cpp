@@ -57,7 +57,7 @@ QWidget * dialogParent(QWidget * fallback)
 void showAvailable(QWidget * parent, const QString & latest, const QString & notes)
 {
   const QString cannot = updates::cannotInstall();
-  QDialog d(dialogParent(parent)); d.setWindowTitle("Update available");
+  QDialog d(dialogParent(parent)); d.setWindowTitle(T("Update available"));
   auto * lay = new QVBoxLayout(&d); lay->setContentsMargins(24, 20, 24, 16); lay->setSpacing(14);
   auto * row = new QHBoxLayout; row->setSpacing(18);
   auto * icon = new QLabel;
@@ -70,7 +70,7 @@ void showAvailable(QWidget * parent, const QString & latest, const QString & not
       "<p style='margin:10px 0 0 0;color:gray'>FreeSCP only asked for the latest version number; nothing "
       "about you or this computer was sent. You can turn this check off in Preferences.</p>")
       .arg(latest.toHtmlEscaped(), QStringLiteral(FREESCP_VERSION),
-           cannot.isEmpty() ? QString("It can be downloaded and installed now; you are asked before FreeSCP restarts.")
+           cannot.isEmpty() ? T("It can be downloaded and installed now; you are asked before FreeSCP restarts.")
                             : QString("It is a free download on the FreeSCP website. (It cannot be installed from here: %1)").arg(cannot.toHtmlEscaped())));
   body->setTextFormat(Qt::RichText); body->setWordWrap(true); body->setMinimumWidth(380); body->setMaximumWidth(440);
   row->addWidget(body, 1);
@@ -84,11 +84,11 @@ void showAvailable(QWidget * parent, const QString & latest, const QString & not
     lay->addWidget(n, 1); d.resize(560, 480);
   }
   auto * bb = new QDialogButtonBox;
-  auto * closeBtn = bb->addButton("Close", QDialogButtonBox::RejectRole);
-  auto * page = bb->addButton("Open &Download Page", QDialogButtonBox::HelpRole); page->setVisible(cannot.isEmpty());
+  auto * closeBtn = bb->addButton(T("Close"), QDialogButtonBox::RejectRole);
+  auto * page = bb->addButton(T("Open &Download Page"), QDialogButtonBox::HelpRole); page->setVisible(cannot.isEmpty());
   bool web = !cannot.isEmpty();
   QObject::connect(page, &QPushButton::clicked, &d, [&] { web = true; d.accept(); });
-  auto * update = bb->addButton(cannot.isEmpty() ? "&Install" : "Update\xE2\x80\xA6", QDialogButtonBox::AcceptRole);
+  auto * update = bb->addButton(cannot.isEmpty() ? T("&Install") : T("Update\xE2\x80\xA6"), QDialogButtonBox::AcceptRole);
   update->setDefault(true); (void)closeBtn;
   lay->addWidget(bb);
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
@@ -177,9 +177,9 @@ void check(QWidget * parent, bool manual)
     if (!guard) return;
     if (newer) showAvailable(guard, latest, notes);
     else if (manual)
-      appMessage(dialogParent(guard), "Check for Updates",
+      appMessage(dialogParent(guard), T("Check for Updates"),
                  known ? QString("You have the latest version of FreeSCP (%1).").arg(QStringLiteral(FREESCP_VERSION))
-                       : QString("Could not check for a new version right now.\n\nYou can see every release at freescp.com/releases.html."));
+                       : T("Could not check for a new version right now.\n\nYou can see every release at freescp.com/releases.html."));
   });
 }
 

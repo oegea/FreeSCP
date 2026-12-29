@@ -42,8 +42,8 @@ bool validateTransferSettings(const Settings & x, QString * error)
   if (!x.fileMask.empty() && !engine::validateFileMask(x.fileMask, &why))
   { if (error) *error = "The file mask is not valid.\n" + u8(why); return false; }
   if (x.setRights && !QRegularExpression("^[0-7]{3,4}$").match(u8(x.rightsOctal)).hasMatch())
-  { if (error) *error = "Permissions must be 3 or 4 octal digits, for example 644."; return false; }
-  if (x.resumeThresholdKB < 0) { if (error) *error = "The resume threshold cannot be negative."; return false; }
+  { if (error) *error = T("Permissions must be 3 or 4 octal digits, for example 644."); return false; }
+  if (x.resumeThresholdKB < 0) { if (error) *error = T("The resume threshold cannot be negative."); return false; }
   return true;
 }
 
@@ -56,51 +56,51 @@ public:
   SettingsFrame(const Settings & settings, int limits) : FRest(settings), FLimits(limits)
   {
     auto * outer = new QVBoxLayout(this); outer->setContentsMargins(0, 0, 0, 0);
-    auto check = [](const char * text, const char * name) { auto * c = new QCheckBox(text); c->setObjectName(name); return c; };
-    auto radio = [](const char * text, const char * name) { auto * r = new QRadioButton(text); r->setObjectName(name); return r; };
+    auto check = [](const QString & text, const char * name) { auto * c = new QCheckBox(text); c->setObjectName(name); return c; };
+    auto radio = [](const QString & text, const char * name) { auto * r = new QRadioButton(text); r->setObjectName(name); return r; };
     auto * top = new QHBoxLayout; outer->addLayout(top);
-    FModeBox = new QGroupBox("Transfer mode"); auto * modeLay = new QVBoxLayout(FModeBox); top->addWidget(FModeBox, 3);
-    FText = radio("&Text (plain text, html, scripts, ...)", "modeText");
-    FBinary = radio("&Binary (archives, doc, ...)", "modeBinary");
-    FAuto = radio("&Automatic", "modeAuto");
+    FModeBox = new QGroupBox(T("Transfer mode")); auto * modeLay = new QVBoxLayout(FModeBox); top->addWidget(FModeBox, 3);
+    FText = radio(T("&Text (plain text, html, scripts, ...)"), "modeText");
+    FBinary = radio(T("&Binary (archives, doc, ...)"), "modeBinary");
+    FAuto = radio(T("&Automatic"), "modeAuto");
     FTextMask = new QLineEdit; FTextMask->setObjectName("textMask"); FTextMask->setPlaceholderText(u8(engine::defaultTextMask()));
-    FTextMaskLabel = new QLabel("Transfer following &files in text mode:"); FTextMaskLabel->setBuddy(FTextMask);
+    FTextMaskLabel = new QLabel(T("Transfer following &files in text mode:")); FTextMaskLabel->setBuddy(FTextMask);
     for (QWidget * w : std::initializer_list<QWidget *>{ FText, FBinary, FAuto, FTextMaskLabel, FTextMask }) modeLay->addWidget(w);
-    FNameBox = new QGroupBox("Filename modification"); auto * nameLay = new QVBoxLayout(FNameBox); top->addWidget(FNameBox, 2);
-    FCase[0] = radio("No chan&ge", "caseNone"); FCase[1] = radio("&Upper case", "caseUpper");
-    FCase[2] = radio("Lo&wer case", "caseLower"); FCase[3] = radio("Lower case &8.3", "caseLower83");
+    FNameBox = new QGroupBox(T("Filename modification")); auto * nameLay = new QVBoxLayout(FNameBox); top->addWidget(FNameBox, 2);
+    FCase[0] = radio(T("No chan&ge"), "caseNone"); FCase[1] = radio(T("&Upper case"), "caseUpper");
+    FCase[2] = radio(T("Lo&wer case"), "caseLower"); FCase[3] = radio(T("Lower case &8.3"), "caseLower83");
     for (QRadioButton * b : FCase) nameLay->addWidget(b);
     nameLay->addStretch(1);
 
     auto * middle = new QHBoxLayout; outer->addLayout(middle);
-    FUploadBox = new QGroupBox("Upload options"); auto * upLay = new QGridLayout(FUploadBox); middle->addWidget(FUploadBox, 1);
-    FSetRights = check("Set pe&rmissions:", "setRights");
+    FUploadBox = new QGroupBox(T("Upload options")); auto * upLay = new QGridLayout(FUploadBox); middle->addWidget(FUploadBox, 1);
+    FSetRights = check(T("Set pe&rmissions:"), "setRights");
     FRights = new QLineEdit; FRights->setObjectName("rights"); FRights->setMaximumWidth(70); FRights->setMaxLength(4);
     FRights->setToolTip("Octal, e.g. 644.");
-    FAddX = check("Add &X to directories", "addX");
-    FIgnorePerm = check("Ign&ore permission errors", "ignorePermErrors");
-    FBom = check("Remo&ve BOM and EOF marks", "removeBom");
+    FAddX = check(T("Add &X to directories"), "addX");
+    FIgnorePerm = check(T("Ign&ore permission errors"), "ignorePermErrors");
+    FBom = check(T("Remo&ve BOM and EOF marks"), "removeBom");
     upLay->addWidget(FSetRights, 0, 0); upLay->addWidget(FRights, 0, 1); upLay->addWidget(FAddX, 1, 0, 1, 2);
-    FEncrypt = check("&Encrypt new files", "encryptNewFiles");
+    FEncrypt = check(T("&Encrypt new files"), "encryptNewFiles");
     upLay->addWidget(FIgnorePerm, 2, 0, 1, 2); upLay->addWidget(FBom, 3, 0, 1, 2); upLay->addWidget(FEncrypt, 4, 0, 1, 2); upLay->setRowStretch(5, 1); upLay->setColumnStretch(1, 1);
     upLay->setColumnMinimumWidth(0, 0);
     auto * right = new QVBoxLayout; middle->addLayout(right, 1);
-    FCommonBox = new QGroupBox("Common options"); auto * coLay = new QGridLayout(FCommonBox); right->addWidget(FCommonBox);
-    FTime = check("&Preserve timestamp", "preserveTime"); FTimeDirs = check("Including directories", "preserveTimeDirs");
-    FSize = check("&Calculate total size", "calculateSize");
-    FSpeed = new QSpinBox; FSpeed->setObjectName("speed"); FSpeed->setRange(0, 10000000); FSpeed->setSpecialValueText("Unlimited"); FSpeed->setSingleStep(128);
-    auto * speedLabel = new QLabel("&Speed (KB/s):"); speedLabel->setBuddy(FSpeed);
+    FCommonBox = new QGroupBox(T("Common options")); auto * coLay = new QGridLayout(FCommonBox); right->addWidget(FCommonBox);
+    FTime = check(T("&Preserve timestamp"), "preserveTime"); FTimeDirs = check(T("Including directories"), "preserveTimeDirs");
+    FSize = check(T("&Calculate total size"), "calculateSize");
+    FSpeed = new QSpinBox; FSpeed->setObjectName("speed"); FSpeed->setRange(0, 10000000); FSpeed->setSpecialValueText(T("Unlimited")); FSpeed->setSingleStep(128);
+    auto * speedLabel = new QLabel(T("&Speed (KB/s):")); speedLabel->setBuddy(FSpeed);
     auto * indent = new QHBoxLayout; indent->addSpacing(18); indent->addWidget(FTimeDirs); indent->addStretch(1);
     coLay->addWidget(FTime, 0, 0, 1, 2); coLay->addLayout(indent, 1, 0, 1, 2); coLay->addWidget(FSize, 2, 0, 1, 2);
     coLay->addWidget(speedLabel, 3, 0); coLay->addWidget(FSpeed, 3, 1);
-    FDownloadBox = new QGroupBox("Download options"); auto * doLay = new QVBoxLayout(FDownloadBox); right->addWidget(FDownloadBox);
-    FReadOnly = check("Preserve rea&d-only", "preserveReadOnly"); doLay->addWidget(FReadOnly);
+    FDownloadBox = new QGroupBox(T("Download options")); auto * doLay = new QVBoxLayout(FDownloadBox); right->addWidget(FDownloadBox);
+    FReadOnly = check(T("Preserve rea&d-only"), "preserveReadOnly"); doLay->addWidget(FReadOnly);
 
-    auto * otherBox = new QGroupBox("Other"); auto * otLay = new QGridLayout(otherBox); outer->addWidget(otherBox);
-    FMask = new QLineEdit; FMask->setObjectName("fileMask"); FMask->setPlaceholderText("all files   (example:  *.html; *.css | *.bak; temp/ )");
-    FMaskLabel = new QLabel("File &mask:"); FMaskLabel->setBuddy(FMask);
-    FNewer = check("&New and updated files only", "newerOnly"); FHidden = check("Exclude h&idden files", "excludeHidden");
-    FEmpty = check("E&xclude empty directories", "excludeEmptyDirs");
+    auto * otherBox = new QGroupBox(T("Other")); auto * otLay = new QGridLayout(otherBox); outer->addWidget(otherBox);
+    FMask = new QLineEdit; FMask->setObjectName("fileMask"); FMask->setPlaceholderText(T("all files   (example:  *.html; *.css | *.bak; temp/ )"));
+    FMaskLabel = new QLabel(T("File &mask:")); FMaskLabel->setBuddy(FMask);
+    FNewer = check(T("&New and updated files only"), "newerOnly"); FHidden = check(T("Exclude h&idden files"), "excludeHidden");
+    FEmpty = check(T("E&xclude empty directories"), "excludeEmptyDirs");
     otLay->addWidget(FMaskLabel, 0, 0, 1, 2); { auto * row = new QHBoxLayout; FMaskEdit = editMaskButton(FMask); row->addWidget(FMask, 1); row->addWidget(FMaskEdit); otLay->addLayout(row, 1, 0, 1, 2); }
     otLay->addWidget(FNewer, 2, 0); otLay->addWidget(FHidden, 2, 1); otLay->addWidget(FEmpty, 3, 0);
 
@@ -147,7 +147,7 @@ private:
     FRights->setEnabled(rights); FAddX->setEnabled(rights);
     FReadOnly->setEnabled(can(engine::tlNoReadOnly));
     const bool noEof = (FLimits & engine::tlNoEof) != 0, noBom = (FLimits & engine::tlNoBom) != 0;
-    FBom->setText(noEof && !noBom ? "Remo&ve BOM mark" : "Remo&ve BOM and EOF marks");
+    FBom->setText(noEof && !noBom ? T("Remo&ve BOM mark") : T("Remo&ve BOM and EOF marks"));
     FBom->setEnabled(!(noEof && noBom) && can(0) && !FBinary->isChecked());
     FTime->setEnabled(can(engine::tlNoTime)); FTimeDirs->setEnabled(can(engine::tlNoTimeDirs) && FTime->isChecked());
     FSize->setEnabled(can(engine::tlNoSize)); FEncrypt->setEnabled(can(engine::tlNoEncrypt));
@@ -169,7 +169,7 @@ private:
 bool showTransferSettingsDialog(QWidget * parent, Settings & settings, int limits)
 {
   QDialog d(parent);
-  d.setWindowTitle("Transfer settings");
+  d.setWindowTitle(T("Transfer settings"));
   auto * outer = new QVBoxLayout(&d);
   auto * frame = new SettingsFrame(settings, limits); outer->addWidget(frame);
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::RestoreDefaults);
@@ -180,7 +180,7 @@ bool showTransferSettingsDialog(QWidget * parent, Settings & settings, int limit
     Settings x; x.resume = settings.resume; x.resumeThresholdKB = settings.resumeThresholdKB; frame->set(x); });
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
     QString err;
-    if (!validateTransferSettings(frame->get(), &err)) { appMessage(&d, "Transfer settings", err); return; }
+    if (!validateTransferSettings(frame->get(), &err)) { appMessage(&d, T("Transfer settings"), err); return; }
     d.accept();
   });
   if (execDialog(d, "transfersettings") != QDialog::Accepted) return false;
@@ -260,7 +260,7 @@ bool validRule(const engine::TransferRule & r, QString * why)
   for (const std::string * m : { &r.hostName, &r.userName, &r.remoteDir, &r.localDir })
     if (!m->empty() && !engine::validateFileMask(*m, &err)) { *why = u8(err); return false; }
   if (r.hostName.empty() && r.userName.empty() && r.remoteDir.empty() && r.localDir.empty())
-  { *why = "You have not specified any autoselection rule mask."; return false; }
+  { *why = T("You have not specified any autoselection rule mask."); return false; }
   return true;
 }
 
@@ -323,7 +323,7 @@ bool newerVersion(QSettings & s) { bool ok = true; const int v = s.value("versio
 } // namespace
 
 bool same(const Store & a, const Store & b) { return a.standard == b.standard && a.announce == b.announce && samePresets(a.list, b.list); }
-QString plainName(QString name) { return name.isEmpty() ? QString("Default") : name.remove('&'); }
+QString plainName(QString name) { return name.isEmpty() ? T("Default") : name.remove('&'); }
 int indexOf(const Store & s, const QString & name)
 {
   if (!name.isEmpty()) for (size_t i = 0; i < s.list.size(); ++i) if (u8(s.list[i].name).compare(name, Qt::CaseInsensitive) == 0) return (int)i;
@@ -365,7 +365,7 @@ Store load(QStringList * problems)
   {
     Reader r{ s, {} };
     const bool newer = newerVersion(s);
-    if (newer) why = "They were saved by a newer version of FreeSCP.";
+    if (newer) why = T("They were saved by a newer version of FreeSCP.");
     if (newer || !readSettings(r, x.standard, &why))
     {
       x.standard = Settings(); gDefaultsUnreadable = true;
@@ -384,7 +384,7 @@ Store load(QStringList * problems)
   {
     gPresetsUnreadable = true;
     problems->append(QString("The transfer settings presets cannot be read. The predefined ones are used instead, and no preset is selected automatically.\n")
-                     + (newer ? "They were saved by a newer version of FreeSCP." : "The settings are damaged."));
+                     + (newer ? T("They were saved by a newer version of FreeSCP.") : T("The settings are damaged.")));
   }
   else if (stored)
   {
@@ -397,17 +397,17 @@ Store load(QStringList * problems)
       if (p.hasRule) { r.text("ruleHost", p.rule.hostName); r.text("ruleUser", p.rule.userName); r.text("ruleRemoteDir", p.rule.remoteDir); r.text("ruleLocalDir", p.rule.localDir); }
       why.clear();
       bool good = readSettings(r, p.settings, &why);
-      if (good && !s.contains("mode")) { good = false; why = "Its settings are missing."; }
-      if (good && p.name.empty()) { good = false; why = "It has no name."; }
+      if (good && !s.contains("mode")) { good = false; why = T("Its settings are missing."); }
+      if (good && p.name.empty()) { good = false; why = T("It has no name."); }
       if (good && !engine::validatePresetName(p.name, &err)) { good = false; why = u8(err); }
-      if (good && indexOf(x, u8(p.name)) >= 0) { good = false; why = "There is another one of the same name."; }
+      if (good && indexOf(x, u8(p.name)) >= 0) { good = false; why = T("There is another one of the same name."); }
       if (good && p.hasRule) good = validRule(p.rule, &why);
       s.endGroup();
       if (good) { x.list.push_back(p); continue; }
       gPresetsUnreadable = true;
       problems->append(QString("The transfer settings preset \"%1\" cannot be read and is not available%2.\n%3")
                        .arg(p.name.empty() ? QString("#%1").arg(i + 1) : plainName(u8(p.name)),
-                            p.hasRule ? QString(": it is not selected automatically either") : QString(), why));
+                            p.hasRule ? T(": it is not selected automatically either") : QString(), why));
     }
   }
   s.endGroup();
@@ -445,7 +445,7 @@ bool autoSelect(const engine::TransferRule & where, Announcement * message)
   if (message != nullptr)
   {
     message->title = i >= 0 ? QString("Transfer settings preset '%1' was automatically selected.").arg(plainName(gCurrent))
-                   : gCurrent.isEmpty() ? QString("Returned back to default transfer settings.")
+                   : gCurrent.isEmpty() ? T("Returned back to default transfer settings.")
                    : QString("Returned back to transfer settings preset '%1'.").arg(plainName(gCurrent));
     message->details = u8(engine::transferInfo(settingsOf(gStore, gCurrent), "\n", engine::transferLimits(engine::TransferSide::Any)));
     if (i >= 0) message->details += "\n\nAutoselection rule:\n" + u8(engine::transferRuleInfo(gStore.list[(size_t)i].rule, "\n"));
@@ -461,32 +461,32 @@ enum class Mode { Add, Edit, Duplicate };
 bool presetDialog(QWidget * parent, const Store & s, Mode mode, int index, engine::TransferPreset & p, const engine::TransferRule * here)
 {
   QDialog d(parent);
-  d.setWindowTitle(mode == Mode::Edit ? "Edit transfer settings preset" : "Add transfer settings preset");
+  d.setWindowTitle(mode == Mode::Edit ? T("Edit transfer settings preset") : T("Add transfer settings preset"));
   auto * lay = new QVBoxLayout(&d);
   auto * name = new QLineEdit(u8(p.name)); name->setObjectName("description");
-  auto * nameLabel = new QLabel("Preset &description:"); nameLabel->setBuddy(name);
+  auto * nameLabel = new QLabel(T("Preset &description:")); nameLabel->setBuddy(name);
   lay->addWidget(nameLabel); lay->addWidget(name);
   auto * two = new QHBoxLayout; lay->addLayout(two, 1);
   auto * frame = new SettingsFrame(p.settings, 0); two->addWidget(frame, 3);
   auto * side = new QVBoxLayout; two->addLayout(side, 2);
-  auto * hasRule = new QCheckBox("Automatically select this preset when"); hasRule->setObjectName("hasRule"); side->addWidget(hasRule);
-  auto * box = new QGroupBox("Autoselection rule"); auto * boxLay = new QVBoxLayout(box); side->addWidget(box, 1);
+  auto * hasRule = new QCheckBox(T("Automatically select this preset when")); hasRule->setObjectName("hasRule"); side->addWidget(hasRule);
+  auto * box = new QGroupBox(T("Autoselection rule")); auto * boxLay = new QVBoxLayout(box); side->addWidget(box, 1);
   QLineEdit * mask[4];
-  const char * const text[4] = { "Hostna&me mask:", "Us&ername mask:", "Remote director&y mask:", "&Local directory mask:" };
+  const char * const text[4] = { TN("Hostna&me mask:"), TN("Us&ername mask:"), TN("Remote director&y mask:"), TN("&Local directory mask:") };
   const char * const object[4] = { "ruleHost", "ruleUser", "ruleRemoteDir", "ruleLocalDir" };
   for (int i = 0; i < 4; ++i)
   {
     mask[i] = new QLineEdit; mask[i]->setObjectName(object[i]); mask[i]->setMinimumWidth(230);
-    auto * l = new QLabel(text[i]); l->setBuddy(mask[i]); boxLay->addWidget(l); boxLay->addWidget(mask[i]);
+    auto * l = new QLabel(T(text[i])); l->setBuddy(mask[i]); boxLay->addWidget(l); boxLay->addWidget(mask[i]);
   }
   auto setRule = [&](const engine::TransferRule & r) {
     mask[0]->setText(u8(r.hostName)); mask[1]->setText(u8(r.userName)); mask[2]->setText(u8(r.remoteDir)); mask[3]->setText(u8(r.localDir)); };
   auto rule = [&] { engine::TransferRule r; r.hostName = s8(mask[0]->text().trimmed()); r.userName = s8(mask[1]->text().trimmed());
                     r.remoteDir = s8(mask[2]->text().trimmed()); r.localDir = s8(mask[3]->text().trimmed()); return r; };
   auto * under = new QHBoxLayout; boxLay->addLayout(under); boxLay->addStretch(1);
-  auto * currentRule = new QPushButton("Current"); currentRule->setObjectName("currentRule"); currentRule->setAutoDefault(false); currentRule->setVisible(here != nullptr);
-  auto * hint = new QLabel("mask hints"); hint->setStyleSheet("color: gray;");
-  hint->setToolTip("Example: *.example.com; test*\nAll that is filled in has to match. A directory's mask matches its subdirectories only with *: /home/*");
+  auto * currentRule = new QPushButton(T("Current")); currentRule->setObjectName("currentRule"); currentRule->setAutoDefault(false); currentRule->setVisible(here != nullptr);
+  auto * hint = new QLabel(T("mask hints")); hint->setStyleSheet("color: gray;");
+  hint->setToolTip(T("Example: *.example.com; test*\nAll that is filled in has to match. A directory's mask matches its subdirectories only with *: /home/*"));
   under->addWidget(currentRule); under->addStretch(1); under->addWidget(hint);
   if (p.hasRule) setRule(p.rule);
   hasRule->setChecked(p.hasRule);
@@ -521,17 +521,17 @@ QWidget * preferencesPage(QDialog * dialog, std::shared_ptr<Store> s, const engi
 {
   auto here = hereIn != nullptr ? std::make_shared<engine::TransferRule>(*hereIn) : std::shared_ptr<engine::TransferRule>();
   auto * page = new QWidget; auto * outer = new QVBoxLayout(page);
-  auto * box = new QGroupBox("Transfer settings presets"); auto * lay = new QVBoxLayout(box); outer->addWidget(box, 1);
+  auto * box = new QGroupBox(T("Transfer settings presets")); auto * lay = new QVBoxLayout(box); outer->addWidget(box, 1);
   auto * list = new QTreeWidget; list->setObjectName("presetList");
-  list->setRootIsDecorated(false); list->setHeaderLabels({ "Preset description", "Auto" });
+  list->setRootIsDecorated(false); list->setHeaderLabels({ T("Preset description"), T("Auto") });
   list->header()->setStretchLastSection(false); list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
   auto * info = new QLabel; info->setWordWrap(true); info->setTextFormat(Qt::PlainText); info->setAlignment(Qt::AlignTop); info->setMinimumHeight(info->fontMetrics().height() * 4);
-  auto button = [&](const char * text, const char * name) { auto * b = new QPushButton(text); b->setObjectName(name); b->setAutoDefault(false); return b; };
-  auto * add = button("&Add\xE2\x80\xA6", "presetAdd"); auto * edit = button("&Edit\xE2\x80\xA6", "presetEdit"); auto * dup = button("Du&plicate\xE2\x80\xA6", "presetDuplicate");
-  auto * remove = button("&Remove", "presetRemove"); auto * up = button("&Up", "presetUp"); auto * down = button("&Down", "presetDown");
+  auto button = [&](const QString & text, const char * name) { auto * b = new QPushButton(text); b->setObjectName(name); b->setAutoDefault(false); return b; };
+  auto * add = button(T("&Add\xE2\x80\xA6"), "presetAdd"); auto * edit = button(T("&Edit\xE2\x80\xA6"), "presetEdit"); auto * dup = button(T("Du&plicate\xE2\x80\xA6"), "presetDuplicate");
+  auto * remove = button(T("&Remove"), "presetRemove"); auto * up = button(T("&Up"), "presetUp"); auto * down = button(T("&Down"), "presetDown");
   auto * grid = new QGridLayout; grid->setColumnStretch(2, 1);
   grid->addWidget(add, 0, 0); grid->addWidget(edit, 0, 1); grid->addWidget(up, 0, 3); grid->addWidget(remove, 1, 0); grid->addWidget(dup, 1, 1); grid->addWidget(down, 1, 3);
-  auto * announce = new QCheckBox("&Announce when transfer settings preset is autoselected"); announce->setObjectName("presetAnnounce"); announce->setChecked(s->announce);
+  auto * announce = new QCheckBox(T("&Announce when transfer settings preset is autoselected")); announce->setObjectName("presetAnnounce"); announce->setChecked(s->announce);
   lay->addWidget(list, 1); lay->addWidget(info); lay->addLayout(grid); lay->addWidget(announce);
   QObject::connect(announce, &QCheckBox::toggled, page, [s](bool on) { s->announce = on; });
 
@@ -549,7 +549,7 @@ QWidget * preferencesPage(QDialog * dialog, std::shared_ptr<Store> s, const engi
     { const QSignalBlocker block(list);
       list->clear();
       list->addTopLevelItem(new QTreeWidgetItem({ plainName(QString()), QString() }));
-      for (const engine::TransferPreset & p : s->list) list->addTopLevelItem(new QTreeWidgetItem({ plainName(u8(p.name)), p.hasRule ? "Yes" : "No" }));
+      for (const engine::TransferPreset & p : s->list) list->addTopLevelItem(new QTreeWidgetItem({ plainName(u8(p.name)), p.hasRule ? T("Yes") : T("No") }));
       list->setCurrentItem(list->topLevelItem(select)); }
     sync();
   };
@@ -588,7 +588,7 @@ void fillToolbarMenu(QMenu * menu)
   auto * text = new QLabel; text->setWordWrap(true); text->setTextFormat(Qt::PlainText); text->setMargin(6); text->setStyleSheet("color: gray;");
   text->setFixedWidth(350); text->setAlignment(Qt::AlignTop); text->setFixedHeight(text->fontMetrics().height() * 3 + 12);
   auto add = [&](const QString & name) {
-    QAction * a = menu->addAction(name.isEmpty() ? QString("&Default") : name); a->setObjectName("preset:" + plainName(name));
+    QAction * a = menu->addAction(name.isEmpty() ? T("&Default") : name); a->setObjectName("preset:" + plainName(name));
     a->setCheckable(true); a->setChecked(indexOf(gStore, name) == indexOf(gStore, gCurrent));
     QObject::connect(a, &QAction::triggered, menu, [name] { choose(name); });
     QObject::connect(a, &QAction::hovered, text, [text, name, limits] { text->setText(transferSummary(settingsOf(gStore, name), limits)); });
@@ -598,7 +598,7 @@ void fillToolbarMenu(QMenu * menu)
   text->setText(transferSummary(settingsOf(gStore, gCurrent), limits));
   auto * w = new QWidgetAction(menu); w->setDefaultWidget(text); menu->addAction(w);
   menu->addSeparator();
-  QObject::connect(menu->addAction("&Configure\xE2\x80\xA6"), &QAction::triggered, menu, [menu] { configure(menu->parentWidget() ? menu->parentWidget()->window() : nullptr); });
+  QObject::connect(menu->addAction(T("&Configure\xE2\x80\xA6")), &QAction::triggered, menu, [menu] { configure(menu->parentWidget() ? menu->parentWidget()->window() : nullptr); });
 }
 } // namespace presets
 
@@ -606,11 +606,11 @@ void fillToolbarMenu(QMenu * menu)
 TransferChoice::TransferChoice(QDialog * dialog, bool canSetDefault, const std::function<int()> & limits)
   : QObject(dialog), FDialog(dialog), FCanSetDefault(canSetDefault), FLimits(limits), FSettings(engine::transferSettings()), FPreset(presets::current())
 {
-  FBox = new QGroupBox("Transfer settings"); auto * lay = new QVBoxLayout(FBox);
+  FBox = new QGroupBox(T("Transfer settings")); auto * lay = new QVBoxLayout(FBox);
   FText = new QLabel; FText->setObjectName("transferInfo"); FText->setWordWrap(true); FText->setTextFormat(Qt::PlainText); lay->addWidget(FText);
-  FButton = new QPushButton("Transfer settin&gs\xE2\x80\xA6"); FButton->setObjectName("transferSettings"); FButton->setAutoDefault(false);
+  FButton = new QPushButton(T("Transfer settin&gs\xE2\x80\xA6")); FButton->setObjectName("transferSettings"); FButton->setAutoDefault(false);
   FList = new QPushButton(QString(QChar(0x25BE))); FList->setObjectName("transferList"); FList->setAutoDefault(false); FList->setFixedWidth(34);
-  FList->setToolTip("Select transfer settings preset"); FList->setAccessibleName(FList->toolTip());
+  FList->setToolTip(T("Select transfer settings preset")); FList->setAccessibleName(FList->toolTip());
   FMenu = new QMenu(FList);
   connect(FList, &QPushButton::clicked, this, [this] { if (!uiScripted()) FMenu->popup(FList->mapToGlobal(QPoint(0, FList->height()))); });
   connect(FButton, &QPushButton::clicked, this, [this] { custom(); });
@@ -631,24 +631,24 @@ void TransferChoice::fillMenu()                // CopyParamListPopup, CopyParamL
   const int limits = FLimits();
   auto add = [&](const QString & text, const QString & name, const std::function<void()> & f) {
     QAction * a = FMenu->addAction(text); a->setObjectName(name); connect(a, &QAction::triggered, this, f); return a; };
-  QAction * customize = add("Custo&m\xE2\x80\xA6", "custom", [this] { custom(); }); customize->setCheckable(true);
+  QAction * customize = add(T("Custo&m\xE2\x80\xA6"), "custom", [this] { custom(); }); customize->setCheckable(true);
   FMenu->setDefaultAction(customize);
   if (FCanSetDefault)
-  { QAction * a = add("&Set as Default", "setDefault", [this] { FSetDefault = !FSetDefault; }); a->setCheckable(true); a->setChecked(FSetDefault); }
-  add("Save as &Preset\xE2\x80\xA6", "savePreset", [this] {
+  { QAction * a = add(T("&Set as Default"), "setDefault", [this] { FSetDefault = !FSetDefault; }); a->setCheckable(true); a->setChecked(FSetDefault); }
+  add(T("Save as &Preset\xE2\x80\xA6"), "savePreset", [this] {
     presets::Store s = presets::store();
     engine::TransferPreset p; p.settings = FSettings;
     if (!presets::presetDialog(FDialog, s, presets::Mode::Add, -1, p, nullptr)) return;
     s.list.push_back(p); presets::setStore(s);
     if (presets::settingsOf(s, u8(p.name)) == FSettings) FPreset = u8(p.name);    // saved as it is: it is the one selected now
   });
-  FMenu->addSection("Presets");
+  FMenu->addSection(T("Presets"));
   bool any = false;
   auto entry = [&](const QString & name) {
     const Settings x = presets::settingsOf(presets::store(), name);
     // "Binary" is all defaults, and still means something where there is another mode
     if (!name.isEmpty() && !engine::transferUsable(x, limits) && !(x == presets::settingsOf(presets::Store(), QString()) && (limits & (engine::tlMaskOnly | engine::tlNoMode)) == 0)) return;
-    QAction * a = add(name.isEmpty() ? QString("&Default") : name, "preset:" + presets::plainName(name), [this, name] {
+    QAction * a = add(name.isEmpty() ? T("&Default") : name, "preset:" + presets::plainName(name), [this, name] {
       FPreset = name; FSettings = presets::settingsOf(presets::store(), name); refresh(); });
     a->setCheckable(true); a->setChecked(FPreset == name && x == FSettings); any = any || a->isChecked();
   };
@@ -656,7 +656,7 @@ void TransferChoice::fillMenu()                // CopyParamListPopup, CopyParamL
   for (const engine::TransferPreset & p : presets::store().list) entry(u8(p.name));
   customize->setChecked(!any);
   FMenu->addSeparator();
-  add("&Configure\xE2\x80\xA6", "configure", [this] {
+  add(T("&Configure\xE2\x80\xA6"), "configure", [this] {
     const bool matched = presets::settingsOf(presets::store(), FPreset) == FSettings;
     presets::configure(FDialog);
     if (matched && (FPreset.isEmpty() || presets::indexOf(presets::store(), FPreset) >= 0)) { FSettings = presets::settingsOf(presets::store(), FPreset); refresh(); }

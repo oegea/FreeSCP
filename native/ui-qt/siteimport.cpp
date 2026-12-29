@@ -19,7 +19,7 @@
 bool askSiteName(QWidget * parent, const QString & original, QString & name, bool * savePassword)
 {
   QDialog d(parent);
-  d.setWindowTitle("Save session as site");
+  d.setWindowTitle(T("Save session as site"));
   d.setMinimumWidth(380);
   auto * lay = new QVBoxLayout(&d);
   auto * form = new QFormLayout;
@@ -28,15 +28,15 @@ bool askSiteName(QWidget * parent, const QString & original, QString & name, boo
   cbFolder->addItem("<none>"); cbFolder->addItems(siteFolders());
   cbFolder->setCurrentText(siteFolder(name).isEmpty() ? "<none>" : siteFolder(name));
   form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
-  form->addRow("&Site name:", edName);
-  form->addRow("&Folder:", cbFolder);
+  form->addRow(T("&Site name:"), edName);
+  form->addRow(T("&Folder:"), cbFolder);
   lay->addLayout(form);
   QCheckBox * cbPass = nullptr;
   if (savePassword != nullptr)
   {
     // recommended where the password is protected (WinSCP: with a master password)
     const bool safe = secrets::masterEnabled() || secrets::keychainEnabled();
-    cbPass = new QCheckBox(safe ? "Save &password" : "Save &password (not recommended)");
+    cbPass = new QCheckBox(safe ? T("Save &password") : T("Save &password (not recommended)"));
     cbPass->setObjectName("savePassword"); cbPass->setChecked(safe);
     lay->addWidget(cbPass);
   }
@@ -49,12 +49,12 @@ bool askSiteName(QWidget * parent, const QString & original, QString & name, boo
     const QString folder = (cbFolder->currentText() == "<none>") ? QString() : cleanSiteName(cbFolder->currentText());
     const QString n = edName->text().trimmed();
     if (n.isEmpty()) return;
-    if (n.contains('/')) { appMessage(&d, "Save session as site", "A site name cannot contain '/'. Choose the folder below it."); return; }
+    if (n.contains('/')) { appMessage(&d, T("Save session as site"), T("A site name cannot contain '/'. Choose the folder below it.")); return; }
     result = u8(sitelogic::join(s8(folder), s8(n)));
     for (QString f = folder; !f.isEmpty(); f = siteFolder(f))
-      if (!f.contains('/') && workspaceNames().contains(f)) { appMessage(&d, "Save session as site", QString("'%1' is workspace, not site folder.").arg(f)); return; }
+      if (!f.contains('/') && workspaceNames().contains(f)) { appMessage(&d, T("Save session as site"), QString("'%1' is workspace, not site folder.").arg(f)); return; }
     if (result != original && savedSiteNames().contains(result)
-        && appMessage(&d, "Save session as site", QString("Site with name '%1' already exists. Overwrite?").arg(result),
+        && appMessage(&d, T("Save session as site"), QString("Site with name '%1' already exists. Overwrite?").arg(result),
                       QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
     d.accept();
   });
@@ -71,15 +71,15 @@ QStringList showImportSites(QWidget * parent)
   static const engine::SiteSource kSources[] = { engine::SiteSource::FileZilla, engine::SiteSource::Putty,
                                                  engine::SiteSource::OpenSsh, engine::SiteSource::WinScpIni };
   QDialog d(parent);
-  d.setWindowTitle("Import sites");
+  d.setWindowTitle(T("Import sites"));
   d.resize(470, 380);
   auto * lay = new QVBoxLayout(&d);
   auto * row = new QHBoxLayout;
   auto * source = new QComboBox; source->setObjectName("importSource");
-  source->addItems({ "FileZilla", "PuTTY", "OpenSSH", "WinSCP INI file" });
-  auto * file = new QLineEdit; file->setObjectName("importFile"); file->setPlaceholderText("(standard place)");
-  auto * browse = new QPushButton("B&rowse\xE2\x80\xA6");
-  auto * l = new QLabel("&Import from:"); l->setBuddy(source);
+  source->addItems({ "FileZilla", "PuTTY", "OpenSSH", T("WinSCP INI file") });
+  auto * file = new QLineEdit; file->setObjectName("importFile"); file->setPlaceholderText(T("(standard place)"));
+  auto * browse = new QPushButton(T("B&rowse\xE2\x80\xA6"));
+  auto * l = new QLabel(T("&Import from:")); l->setBuddy(source);
   row->addWidget(l); row->addWidget(source); row->addWidget(file, 1); row->addWidget(browse);
   lay->addLayout(row);
   auto * list = new QTreeWidget; list->setObjectName("importList");
@@ -88,7 +88,7 @@ QStringList showImportSites(QWidget * parent)
   auto * info = new QLabel; info->setWordWrap(true); info->setTextFormat(Qt::PlainText); info->setStyleSheet("color: gray;");
   lay->addWidget(info);
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-  auto * all = bb->addButton("Un/check &all", QDialogButtonBox::ActionRole);
+  auto * all = bb->addButton(T("Un/check &all"), QDialogButtonBox::ActionRole);
   auto * ok = bb->button(QDialogButtonBox::Ok);
   lay->addWidget(bb);
 
@@ -101,7 +101,7 @@ QStringList showImportSites(QWidget * parent)
     list->clear(); found.clear();
     file->setEnabled(s != engine::SiteSource::OpenSsh); browse->setEnabled(s != engine::SiteSource::OpenSsh);
     if (s == engine::SiteSource::WinScpIni && file->text().trimmed().isEmpty())
-      error = "Select the WinSCP.ini file. In WinSCP it is made with Login > Tools > Export/Backup Configuration.";
+      error = s8(T("Select the WinSCP.ini file. In WinSCP it is made with Login > Tools > Export/Backup Configuration."));
     else found = engine::importSites(s, s8(file->text().trimmed()), &error);
     for (const engine::ImportedSite & x : found)
     {
@@ -122,9 +122,9 @@ QStringList showImportSites(QWidget * parent)
   QObject::connect(browse, &QPushButton::clicked, &d, [&] {
     const engine::SiteSource s = kSources[source->currentIndex()];
     const QString f = (s == engine::SiteSource::Putty)
-      ? QFileDialog::getExistingDirectory(&d, "Select the directory with the PuTTY sessions", QDir::homePath())
-      : QFileDialog::getOpenFileName(&d, "Select file to import sites from", QDir::homePath(),
-                                     s == engine::SiteSource::FileZilla ? "FileZilla sites (*.xml);;All files (*)" : "WinSCP INI file (*.ini);;All files (*)");
+      ? QFileDialog::getExistingDirectory(&d, T("Select the directory with the PuTTY sessions"), QDir::homePath())
+      : QFileDialog::getOpenFileName(&d, T("Select file to import sites from"), QDir::homePath(),
+                                     s == engine::SiteSource::FileZilla ? T("FileZilla sites (*.xml);;All files (*)") : T("WinSCP INI file (*.ini);;All files (*)"));
     if (!f.isEmpty()) { file->setText(f); load(); }
   });
   QObject::connect(all, &QPushButton::clicked, &d, [&] {
@@ -156,9 +156,9 @@ QStringList showImportSites(QWidget * parent)
   if (kSources[source->currentIndex()] == engine::SiteSource::WinScpIni && !original.empty())
     engine::importHostKeys(s8(file->text().trimmed()), original);
   if (refused > 0)
-    appMessage(parent, "Import sites", QString("%1 site(s) were not imported: their passwords could not be stored (master password / keychain).").arg(refused));
+    appMessage(parent, T("Import sites"), QString("%1 site(s) were not imported: their passwords could not be stored (master password / keychain).").arg(refused));
   if (!warnings.isEmpty())
-    appMessage(parent, "Import sites", QString("%1 site(s) imported. Not everything could be taken over:\n\n").arg(added.size())
+    appMessage(parent, T("Import sites"), QString("%1 site(s) imported. Not everything could be taken over:\n\n").arg(added.size())
                + warnings.mid(0, 12).join("\n") + (warnings.size() > 12 ? QString("\n\xE2\x80\xA6 and %1 more").arg(warnings.size() - 12) : QString()));
   return added;
 }
