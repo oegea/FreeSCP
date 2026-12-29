@@ -1909,3 +1909,14 @@ The first CI run of 0.8.0 (Linux x86-64, native) then crashed in one check: Canc
 answer to its question ("host is not communicating"). The waiting thread took the question away while the
 interface was reading it; ThreadSanitizer shows it on macOS too. Fixed in `Queue.cpp` (UPSTREAM-PATCHES), new
 check: cancelled at eight different moments. (Note: the feature suite does not fail the CI job - read its log.)
+
+### Release v0.8.0 (2026-12-29)
+Same pipeline as 0.7.2 (workflows started by hand on `main`, then the tag).
+- After the crash fix the sections queue, selection, custom, endurance and review were run again on all four
+  platforms: all passed. CI on `main` and on the tag: Linux x86-64 (native) unit 5/5, `e2e-ssh` ALL OK, features
+  736 + 2 skipped (macOS only); aarch64 unit + `e2e-ssh`; macOS universal bundle.
+- macOS: CI bundle (0.8.0, x86_64 + arm64) signed + notarized with `release-macos.sh 0.8.0` (notary: Accepted;
+  stapled). Signed app, natively and under Rosetta: `e2e-ssh.sh` ALL OK; logged in with a private key: uploads,
+  browsing meanwhile, suspend / resume. The zip downloaded back from GitHub: identical to the signed one, 0.8.0,
+  `spctl` accepted (Notarized Developer ID), ticket validated, `codesign --verify --deep --strict` OK.
+- Website (`gh-pages`): version strings.
