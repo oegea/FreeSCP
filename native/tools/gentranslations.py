@@ -28,7 +28,7 @@ def read(path):
 
 def key(text):
     """What is compared: without the mnemonic and what follows the words. Same rule in translate.h."""
-    text = text.replace('&&', '\0').replace('&', '').replace('\0', '&')
+    text = re.sub(r'&(?=\S)', '', text.replace('&&', '\0')).replace('\0', '&')
     return re.sub(r'(\s*(\.\.\.|\u2026|:))+$', '', text).strip()
 
 

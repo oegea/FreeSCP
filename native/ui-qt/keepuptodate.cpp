@@ -185,7 +185,7 @@ private:
   // in the window in the user's language, in the log in English
   struct Line { QString shown, logged; };
   template <class... A> static Line said(const char * english, const A &... args)
-  { return { translate::format(T(english), { translate::Arg(args)... }), translate::format(QString::fromUtf8(english), { translate::Arg(args)... }) }; }
+  { return { T(english, args...), filled(english, args...) }; }
   void line(const Line & text)
   {
     const QString l = QDateTime::currentDateTime().toString("HH:mm:ss") + "  " + text.shown;

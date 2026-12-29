@@ -58,5 +58,7 @@ QString format(const QString & text, std::initializer_list<Arg> args);
 inline QString T(const char * english) { return translate::text(QString::fromUtf8(english)); }
 inline QString T(const QString & english) { return translate::text(english); }
 template <class... A> QString T(const char * english, const A &... args) { return translate::format(T(english), { translate::Arg(args)... }); }
+// The same without looking it up: markup, what is not for people
+template <class... A> QString filled(const char * text, const A &... args) { return translate::format(QString::fromUtf8(text), { translate::Arg(args)... }); }
 
 #endif

@@ -2204,7 +2204,7 @@ int main(int argc, char ** argv)
     auto sq = [](const QString & v) { return u8(terminallogic::shellQuote(s8(v))); };
     QStringList temps;          // converted .ppk keys, removed when the terminal's ssh ends
     // OpenSSH cannot read .ppk keys: convert them (asking for the passphrase if the session's is not known).
-    auto keyFor = [&](const std::string & keyFile, const std::string & pass, const QString & what, QString & out) -> bool {
+    auto keyFor = [&](const std::string & keyFile, const std::string & pass, bool tunnel, QString & out) -> bool {
       out.clear();
       if (keyFile.empty()) return true;
       engine::TerminalKey k = engine::terminalKeyFile(keyFile, pass);
@@ -2212,7 +2212,7 @@ int main(int argc, char ** argv)
       {
         bool ok = false;
         QString p = QInputDialog::getText(&window, T("Open Terminal"),
-          T("Passphrase for the %1 key \"%2\":", what, u8(keyFile)), QLineEdit::Password, QString(), &ok);
+          tunnel ? T("Passphrase for the tunnel key \"%1\":", u8(keyFile)) : T("Passphrase for the session key \"%1\":", u8(keyFile)), QLineEdit::Password, QString(), &ok);
         if (!ok) return false;
         k = engine::terminalKeyFile(keyFile, s8(p));
       }
@@ -2222,8 +2222,8 @@ int main(int argc, char ** argv)
       return true;
     };
     QString key, tunnelKey;
-    if (!keyFor(connOpts.keyFile, connOpts.password, "session", key) ||
-        (connOpts.tunnel && !keyFor(connOpts.tunnelKeyFile, connOpts.tunnelPassword, "tunnel", tunnelKey)))
+    if (!keyFor(connOpts.keyFile, connOpts.password, false, key) ||
+        (connOpts.tunnel && !keyFor(connOpts.tunnelKeyFile, connOpts.tunnelPassword, true, tunnelKey)))
     { for (const QString & t : temps) QFile::remove(t); return; }
     terminallogic::SshTarget tg;
     tg.host = s8(connHost); tg.user = s8(connUser); tg.port = connPort; tg.key = s8(key);
@@ -2248,7 +2248,7 @@ int main(int argc, char ** argv)
     QTemporaryFile script(QDir::tempPath() + "/freescp-ssh-XXXXXX.command");
     script.setAutoRemove(false);
     if (!script.open()) { for (const QString & t : temps) QFile::remove(t); appMessage(&window, T("Open Terminal"), T("Cannot create the terminal script.")); return; }
-    QString body = T("#!/bin/bash\nrm -f \"$0\"\n");
+    QString body = "#!/bin/bash\nrm -f \"$0\"\n";
     if (!temps.isEmpty())
     {
       QStringList q; for (const QString & t : temps) q << sq(t);
@@ -3777,10 +3777,10 @@ int main(int argc, char ** argv)
     auto * icon = new QLabel; icon->setAlignment(Qt::AlignHCenter);
     icon->setPixmap(QPixmap(":/winscp.png").scaled(84, 84, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     lay->addWidget(icon);
-    auto * body = new QLabel(T("<div align='center'><h2 style='margin:4px'>%1</h2><p style='margin:2px;color:gray'>%2</p></div>"
+    auto * body = new QLabel(filled("<div align='center'><h2 style='margin:4px'>%1</h2><p style='margin:2px;color:gray'>%2</p></div>"
       "<table cellspacing='8' style='margin-top:6px'><tr><td><b>%3</b></td><td>%4</td></tr><tr><td><b>%5</b></td><td>%6</td></tr><tr><td><b>%7</b></td><td>%8</td></tr></table>"
-      "<p style='margin:10px 2px 0'>%9</p>", T("FreeSCP is 100% free"), T("No paid tier, no ads, no account."), T("Free forever").replace(' ', "&nbsp;"), T("Every feature, for everyone. There is nothing to unlock."), T("Open source").replace(' ', "&nbsp;"), T("GPLv3 &mdash; the code is at <a href='https://github.com/oegea/FreeSCP'>github.com/oegea/FreeSCP</a>."), T("No telemetry").replace(' ', "&nbsp;"), T("No tracking, no usage data, no account. FreeSCP only talks to the servers you connect to, plus a check for a newer version "
-             "(it sends nothing about you, and Preferences can turn it off)."), T("FreeSCP is built in spare time. If it is useful to you and you would like to help its development, you can buy me a coffee &mdash; entirely optional.")));
+      "<p style='margin:10px 2px 0'>%9</p>", T("FreeSCP is 100% free"), T("No paid tier, no ads, no account."), T("Free forever").replace(' ', "&nbsp;"), T("Every feature, for everyone. There is nothing to unlock."), T("Open source").replace(' ', "&nbsp;"), T("GPLv3 — the code is at <a href='https://github.com/oegea/FreeSCP'>github.com/oegea/FreeSCP</a>."), T("No telemetry").replace(' ', "&nbsp;"), T("No tracking, no usage data, no account. FreeSCP only talks to the servers you connect to, plus a check for a newer version "
+             "(it sends nothing about you, and Preferences can turn it off)."), T("FreeSCP is built in spare time. If it is useful to you and you would like to help its development, you can buy me a coffee — entirely optional.")));
     body->setTextFormat(Qt::RichText); body->setOpenExternalLinks(true); body->setWordWrap(true);
     body->setMinimumWidth(430); body->setMaximumWidth(470);
     lay->addWidget(body);
@@ -3802,10 +3802,10 @@ int main(int argc, char ** argv)
     auto * icon = new QLabel; icon->setAlignment(Qt::AlignHCenter);
     icon->setPixmap(QPixmap(":/winscp.png").scaled(96, 96, Qt::KeepAspectRatio, Qt::SmoothTransformation));
     lay->addWidget(icon);
-    auto * body = new QLabel(T("<div align='center'><h2 style='margin:4px'>FreeSCP</h2><p style='margin:2px;color:gray'>%1</p><p style='margin:2px'>%2</p>"
+    auto * body = new QLabel(filled("<div align='center'><h2 style='margin:4px'>FreeSCP</h2><p style='margin:2px;color:gray'>%1</p><p style='margin:2px'>%2</p>"
       "<p style='margin:2px'>SFTP · SCP · FTP · WebDAV · S3</p>"
       "<p style='margin:8px 2px 2px'><a href='https://github.com/oegea/FreeSCP'>github.com/oegea/FreeSCP</a></p>"
-      "<p style='margin:2px;color:gray'>%3</p><p style='margin:8px 2px 2px'><b>%4</b><br>%5</p><p style='margin:10px 8px 2px;color:gray'>%6</p></div>", T("Version %1", FREESCP_VERSION), T("A native macOS &amp; Linux port of WinSCP."), T("Free software under the GPLv3 — project started by Oriol Egea."), T("100% free &middot; open source &middot; no telemetry."), T("Want to support development? <a href='https://ko-fi.com/oriolegea'>Buy me a coffee on Ko-fi</a>."), T("With gratitude to Martin Přikryl and the WinSCP contributors. WinSCP has been a fantastic tool on Windows for many years; FreeSCP simply "
+      "<p style='margin:2px;color:gray'>%3</p><p style='margin:8px 2px 2px'><b>%4</b><br>%5</p><p style='margin:10px 8px 2px;color:gray'>%6</p></div>", T("Version %1", FREESCP_VERSION), T("A native macOS & Linux port of WinSCP.").toHtmlEscaped(), T("Free software under the GPLv3 — project started by Oriol Egea."), T("100% free · open source · no telemetry."), T("Want to support development? <a href='https://ko-fi.com/oriolegea'>Buy me a coffee on Ko-fi</a>."), T("With gratitude to Martin Přikryl and the WinSCP contributors. WinSCP has been a fantastic tool on Windows for many years; FreeSCP simply "
              "brings it to other platforms, using AI to help with the port. No ownership of their work is claimed.")));
     body->setTextFormat(Qt::RichText); body->setOpenExternalLinks(true); body->setWordWrap(true);
     body->setMaximumWidth(420);
@@ -4444,7 +4444,7 @@ int main(int argc, char ** argv)
       for (QWidget * row : { pn->navigationRow(), pn->fileRow() })
       {
         bars.addRow(row);
-        if (row == pn->navigationRow()) bars.add(side + "path", T("Directory"), QString(), pn->addressBox());
+        if (row == pn->navigationRow()) bars.add(side + "path", "Directory", QString(), pn->addressBox());
         for (const FilePanel::Tool & t : row == pn->navigationRow() ? pn->navigationTools() : pn->fileTools())
           if (!(t.name == "FindFiles" && pn == left)) bars.add(t.bar.isEmpty() ? QString() : side + t.bar, t.name, t.caption, t.widget);         // WinSCP has it on the remote panel only
       }
@@ -4455,8 +4455,8 @@ int main(int argc, char ** argv)
   {
     // ScpExplorer.dfm, in its order: Address; the buttons; Preferences, Transfer Settings and Updates in one row
     auto * t = newRow(T("Address"));
-    auto * word = new QLabel(T(" Address ")); QAction * wa = t->addWidget(word); bars.add("address", T("Label"), QString(), wa);
-    bars.add("address", T("Path"), QString(), t->addWidget(right->addressBox())); word->setBuddy(right->addressBox());
+    auto * word = new QLabel(T(" Address ")); QAction * wa = t->addWidget(word); bars.add("address", "Label", QString(), wa);
+    bars.add("address", "Path", QString(), t->addWidget(right->addressBox())); word->setBuddy(right->addressBox());
     auto panel = [&] { return !right->isOff(); };
     auto any = [&] { return !right->isOff() && !right->operandItems().isEmpty(); };
     auto file = [&] { return !right->isOff() && right->operandFiles().size() == 1; };
@@ -4487,17 +4487,17 @@ int main(int argc, char ** argv)
       m->addAction(appIcon("properties"), T("&Properties"), doProps); m->addSeparator(); m->addAction(T("&Calculate Directory Sizes"), doCalcSizes); });
     need(button(t, "standard", "RemoteRename", "rename", T("Rename"), T("Rename the selected file (F2)"), doRename), [&] { return !right->isOff() && right->operandItems().size() == 1; });
     separator(t);
-    menuButton(t, need(button(t, "standard", T("New"), "newfile", T("New"), T("Create a file, a directory or a link"), [] {}, true), panel), [&](QMenu * m) {
+    menuButton(t, need(button(t, "standard", "New", "newfile", T("New"), T("Create a file, a directory or a link"), [] {}, true), panel), [&](QMenu * m) {
       m->addAction(appIcon("newfile"), T("&File\xE2\x80\xA6"), doNewFile); m->addAction(appIcon("newdir"), T("&Directory\xE2\x80\xA6"), doMkdir);
       m->addAction(appIcon("link"), T("&Link\xE2\x80\xA6"), doNewLink)->setEnabled(engine::engineFree() && engine::remoteCapable(engine::Capability::SymbolicLink)); }, true);
-    need(button(t, "standard", T("Console"), "terminal", T("Open Terminal"), T("Open the server in a terminal (Ctrl+Shift+T)"), doOpenTerminal), [&] { return !right->isOff() && connSsh; });
+    need(button(t, "standard", "Console", "terminal", T("Open Terminal"), T("Open the server in a terminal (Ctrl+Shift+T)"), doOpenTerminal), [&] { return !right->isOff() && connSsh; });
     separator(t);
-    need(button(t, "standard", T("Synchronize"), "upload", T("Keep Remote Directory up to Date"), T("Keep remote directory up to date (Ctrl+U)"), doKeepUpToDate), panel);
+    need(button(t, "standard", "Synchronize", "upload", T("Keep Remote Directory up to Date"), T("Keep remote directory up to date (Ctrl+U)"), doKeepUpToDate), panel);
     need(button(t, "standard", "FullSynchronize", "sync", T("Synchronize"), T("Synchronize a local directory with the remote one (Ctrl+S)"), doSync, true), panel);
 
     t = newRow(T("Selection"));
-    need(button(t, "selection", T("Select"), "select", T("Select Files"), T("Select files by mask (Ctrl++)"), [&] { doSelectMask(true); }), panel);
-    need(button(t, "selection", T("Unselect"), "unselect", T("Unselect Files"), T("Unselect files by mask (Ctrl+-)"), [&] { doSelectMask(false); }), panel);
+    need(button(t, "selection", "Select", "select", T("Select Files"), T("Select files by mask (Ctrl++)"), [&] { doSelectMask(true); }), panel);
+    need(button(t, "selection", "Unselect", "unselect", T("Unselect Files"), T("Unselect files by mask (Ctrl+-)"), [&] { doSelectMask(false); }), panel);
     separator(t);
     need(button(t, "selection", "SelectAll", "selectall", T("Select All"), T("Select all (Ctrl+A)"), [&] { right->selectAll(); }), panel);
     need(button(t, "selection", "InvertSelection", "selectinvert", T("Invert Selection"), T("Invert selection (Ctrl+*)"), [&] { right->invertSelection(); }), panel);
@@ -4505,14 +4505,14 @@ int main(int argc, char ** argv)
     need(button(t, "selection", "RestoreSelection", "undo", T("Restore Selection"), T("Restore previous selection (Ctrl+Shift+S)"), [&] { right->restoreSelection(); }), [&] { return !right->isOff() && right->selectionSaved(); });
 
     t = newRow(T("Preferences"));
-    t->addAction(tbPrefs); bars.add("preferences", T("Preferences"), T("Preferences"), tbPrefs);
+    t->addAction(tbPrefs); bars.add("preferences", "Preferences", T("Preferences"), tbPrefs);
     separator(t);
     t->addAction(tbQueue); qobject_cast<QToolButton *>(t->widgetForAction(tbQueue))->setToolButtonStyle(Qt::ToolButtonTextBesideIcon); bars.add("preferences", "QueueToggleShow", T("Queue"), tbQueue);
     auto * treeButton = button(t, "preferences", "RemoteTree", "tree", T("Tree"), T("Directory tree (Ctrl+Alt+T)"), [&] { right->setTreeVisible(!right->treeVisible()); }); treeButton->setCheckable(true); treeButton->setChecked(right->treeVisible());
     const auto stored = right->onTreeVisible;
     right->onTreeVisible = [stored, treeButton](bool on) { stored(on); treeButton->setChecked(on); };
     separator(t);
-    bars.add("transfer", T("Label"), QString(), t->addWidget(xferLabel)); bars.add("transfer", T("List"), QString(), t->addWidget(xferList));
+    bars.add("transfer", "Label", QString(), t->addWidget(xferLabel)); bars.add("transfer", "List", QString(), t->addWidget(xferList));
     separator(t);
     updateButton(t);
     sortBar(); sessionBar(); customCommandsBar();

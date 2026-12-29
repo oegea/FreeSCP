@@ -93,7 +93,8 @@ namespace translate {
 QString key(const QString & english)
 {
   QString k = english;
-  k.replace("&&", QChar(0)).remove('&').replace(QChar(0), "&");
+  static const QRegularExpression mark("&(?=\\S)");             // ("Privacy & Security": to be read)
+  k.replace("&&", QChar(0)).remove(mark).replace(QChar(0), "&");
   return k.remove(tail()).trimmed();
 }
 
@@ -101,7 +102,7 @@ QString text(const QString & english)
 {
   if (g_ui.isEmpty() || english.isEmpty()) return english;
   if (const auto exact = g_ui.constFind(english); exact != g_ui.constEnd()) { if (key(english) == english && !exact->contains('&') && !tail().match(*exact).hasMatch()) return *exact; }
-  const int tab = english.indexOf('\t');
+  const int tab = english.contains('\n') ? -1 : english.indexOf('\t');       // (a tab in a table is not a shortcut's)
   const QString words = tab < 0 ? english : english.left(tab), shortcut = tab < 0 ? QString() : english.mid(tab);
   const QString k = key(words);
   auto found = g_ui.constFind(k);
@@ -112,7 +113,8 @@ QString text(const QString & english)
   const auto wants = tail().match(words);
   if (wants.hasMatch()) t += wants.captured();
   // a mnemonic only where the English text has one: elsewhere '&' would be shown
-  const bool mnemonic = QString(words).remove("&&").contains('&');
+  static const QRegularExpression marked("&(?=[^\\s&])");
+  const bool mnemonic = QString(words).remove("&&").contains(marked);
   if (mnemonic && !QString(t).remove("&&").contains('&'))          // WinSCP lets Delphi choose one; which it is in the end: mnemonics.h
   {
     qsizetype i = 0; while (i < t.size() && !t[i].isLetter()) ++i;

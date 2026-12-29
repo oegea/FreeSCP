@@ -712,7 +712,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
       });
     }
     m->addSection(T("Search"));
-    m->addAction(appIcon("find"), T("&Find Site"), [&] { sites->setFocus(); searchLabel->setText(T("Search: ")); searchLabel->show(); });
+    m->addAction(appIcon("find"), T("&Find Site"), [&] { sites->setFocus(); searchLabel->setText(T("Search:") + " "); searchLabel->show(); });
     auto * op = m->addMenu(T("&Options"));
     static const char * const kinds[] = { TN("&Beginning of Site Name Only"), TN("&Any Part of Site Name"), TN("All &Major Site Fields") };
     for (int i = 0; i < 3; ++i)
@@ -754,7 +754,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
   QObject::connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
   QObject::connect(helpBtn, &QPushButton::clicked, &dlg, [] { QDesktopServices::openUrl(QUrl("https://winscp.net/eng/docs/ui_login")); });
   auto * findKey = new QAction(&dlg); findKey->setShortcut(QKeySequence::Find); dlg.addAction(findKey);
-  QObject::connect(findKey, &QAction::triggered, &dlg, [&] { if (!editing) { sites->setFocus(); searchLabel->setText(T("Search: ")); searchLabel->show(); } });
+  QObject::connect(findKey, &QAction::triggered, &dlg, [&] { if (!editing) { sites->setFocus(); searchLabel->setText(T("Search:") + " "); searchLabel->show(); } });
   // Another node while a site is being edited: save it? (WinSCP). The tree changes only after the answer.
   sites->mayChange = [&]() -> bool {
     if (!editing) return true;
@@ -872,7 +872,7 @@ bool showAuthPrompt(QWidget * parent, const engine::PromptRequest & rq, std::vec
   auto * lay = new QVBoxLayout(&d);
   if (rq.forTunnel)
   {
-    auto * tl = new QLabel(T("<b>SSH tunnel</b>")); lay->addWidget(tl);
+    auto * tl = new QLabel("<b>" + T("SSH tunnel") + "</b>"); lay->addWidget(tl);
   }
   if (!rq.instructions.empty())
   {

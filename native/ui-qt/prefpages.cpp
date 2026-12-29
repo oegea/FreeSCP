@@ -104,10 +104,10 @@ struct FontChoice
     const QFont f = current.isEmpty() ? standard : QFont(current);
     // (the system's own font is not in the list on macOS: one that looks like it)
     const bool fixed = QFontInfo(standard).fixedPitch();
-    for (const QString & n : { QFontInfo(f).family(), QString(fixed ? T("Menlo") : T("Helvetica Neue")), QString(fixed ? T("DejaVu Sans Mono") : T("DejaVu Sans")), QString(fixed ? T("Courier New") : T("Arial")) })
+    for (const QString & n : { QFontInfo(f).family(), QString(fixed ? "Menlo" : "Helvetica Neue"), QString(fixed ? "DejaVu Sans Mono" : "DejaVu Sans"), QString(fixed ? "Courier New" : "Arial") })
       if (const int i = name->findText(n, Qt::MatchFixedString); i >= 0) { name->setCurrentIndex(i); break; }
     size->setValue(current.isEmpty() ? QFontInfo(standard).pointSize() : currentSize);
-    auto * example = new QLabel(T("AaBbCc 123  index.html")); example->setMargin(6); example->setAutoFillBackground(true); example->setBackgroundRole(QPalette::Base); example->setForegroundRole(QPalette::Text);
+    auto * example = new QLabel("AaBbCc 123  index.html"); example->setMargin(6); example->setAutoFillBackground(true); example->setBackgroundRole(QPalette::Base); example->setForegroundRole(QPalette::Text);
     auto * row = new QHBoxLayout; row->addWidget(name, 1); row->addWidget(size); row->addStretch(1);
     v->addWidget(own); v->addLayout(row); v->addWidget(example);
     // (not through `this`: the controls live longer than this structure)
@@ -232,7 +232,7 @@ static bool editFileColor(QWidget * parent, FileColor & c)
   auto * hint = new QLabel(T("*.txt     *.jpg; *.png     *.php | config.php   (all but)     *>1M   (larger)     *<7D   (changed within a week)     node_modules/   (directory)     /var/log/*.log"));
   hint->setWordWrap(true); hint->setForegroundRole(QPalette::PlaceholderText);
   auto * color = new ColorButton(T("&Color"), c.color, false, &d); color->setObjectName("color");
-  auto * example = new QLabel(T("index.html          11 KB\nphoto.jpg            270 KB")); example->setMargin(8); example->setAutoFillBackground(true); example->setBackgroundRole(QPalette::Base); example->setForegroundRole(QPalette::Text); example->setObjectName("example");
+  auto * example = new QLabel("index.html          11 KB\nphoto.jpg            270 KB"); example->setMargin(8); example->setAutoFillBackground(true); example->setBackgroundRole(QPalette::Base); example->setForegroundRole(QPalette::Text); example->setObjectName("example");
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel); auto * ok = bb->button(QDialogButtonBox::Ok); ok->setObjectName("dialogOk");
   auto * row = new QHBoxLayout; row->addWidget(color); row->addWidget(example, 1);
   lay->addWidget(label); lay->addWidget(mask); lay->addWidget(hint); lay->addLayout(row); lay->addWidget(bb);

@@ -30,6 +30,9 @@ NOT_SHOWN = {
 }
 QUIET = {name for names in NOT_SHOWN.values() for name in names.split()}
 
+# (call, which argument): a name in the settings of the toolbars; what is shown is beside it
+IDENTIFIERS = {('bars.add', 1), ('button', 2)}
+
 # (file, pattern of the text, reason)
 EXCEPTIONS = [
     ('*', r'^(FreeSCP|WinSCP|PuTTY|OpenSSH|FileZilla|Amazon|Kerberos|Qt|Fusion|Terminal|Finder)$', 'names'),
@@ -45,6 +48,7 @@ EXCEPTIONS = [
     ('locations.cpp', r'^(Add|Remove|Rename|Move|Up|Down)$', 'parts of object names; what is shown is beside them'),
     ('siteadvanced.cpp', r'^((Environment|Connection|SSH)(/[A-Z].*)?|Note|Label)$', 'pages by their identifiers (NavPages::arrange), part of an object name'),
     ('transferdialog.cpp', r'^Default$', 'part of an object name'), ('overwrite.cpp', r'^Yes$', "a scripted run's answer"),
+    ('main.cpp', r'^<div align', 'markup, and the names of protocols'),
     ('customcommands.cpp', r'^(touch|lpr|grep|tar) |archive.tgz', 'commands'),
     ('editwith.cpp', r'^gedit ', 'a command'), ('preferences.cpp', r'^gedit ', 'a command'),
     ('siteadvanced.cpp', r'^(nc -X|sudo su|ls -)', 'commands'),
@@ -90,7 +94,7 @@ def value(token):
 
 
 def literals(source):
-    """(line, text, the calls it is an argument of, compared?); literals written one after the other are one text"""
+    """(line, text, the calls it is an argument of, compared?, looked up?, [innermost call, which argument]); literals written one after the other are one text"""
     tokens, line = [], 1
     for m in TOKEN.finditer(source):
         t = m.group(0)
@@ -108,12 +112,14 @@ def literals(source):
                 i += 1
             near = [x[0] for x in tokens[max(0, first - 2):first]], [x[0] for x in tokens[i:i + 2]]
             compared = near[0][-1:] == ['='] and near[0][:1] in (['='], ['!']) or near[1] in (['=', '='], ['!', '='])
-            yield line, text, [s for s in stack if s], compared
+            yield line, text, [s[0] for s in stack if s[0]], compared, bool(stack) and stack[-1][0] in ('T', 'TN', 'said') and stack[-1][1] == 0, (stack[-1] if stack else ['', 0])
             continue
         if t in '([{':
-            stack.append(before if t == '(' and re.match(r'[A-Za-z_]', before) else '')
+            stack.append([before if t == '(' and re.match(r'[A-Za-z_]', before) else '', 0])
         elif t in ')]}' and stack:
             stack.pop()
+        elif t == ',' and stack:
+            stack[-1][1] += 1
         i += 1
 
 
@@ -138,19 +144,25 @@ def scan():
         if name == 'main.cpp':              # the commands of scripted runs, up to the end
             scripted = source.count('\n', 0, source.index('// WINSCP_UITEST="cmd;cmd;..."')) + 1
         lines = source.split('\n')
-        for line, text, calls, compared in literals(source):
-            call = calls[-1] if calls else ''
-            if call in ('T', 'TN', 'said'):
+        for line, text, calls, compared, marked, place in literals(source):
+            if marked:
                 texts[text].append(f'{name}:{line}')
                 continue
             if scripted and line > scripted or not visible(text) or compared or lines[line - 1].lstrip().startswith('#'):
                 continue
             if any(re.split(r'::|\.|->', c)[-1] in QUIET or c in QUIET for c in calls):
                 continue
+            if tuple(place) in IDENTIFIERS:
+                continue
             if any(f in ('*', name) and re.search(p, text) for f, p, _ in EXCEPTIONS):
                 continue
             bare.append((name, line, text))
     return texts, bare
+
+
+def words(text):
+    """what is looked up: without the shortcut after a tab, as in translate.cpp"""
+    return gen.key(text if '\n' in text else text.split('\t')[0])
 
 
 def loose(key):
@@ -168,7 +180,7 @@ class Language:
         self.loose = {loose(k): v for k, v in self.ui.items()}
 
     def find(self, text):
-        k = gen.key(text.split('\t')[0])
+        k = words(text)
         return self.ui.get(k) or self.loose.get(loose(k))
 
 
@@ -188,7 +200,7 @@ def main():
         print('\n'.join(sorted(texts)))
         return
     if '--missing' in sys.argv:
-        print(json.dumps({gen.key(t.split('\t')[0]): '' for t in sorted(texts, key=lambda t: texts[t]) if not spanish.find(t)}, ensure_ascii=False, indent=0))
+        print(json.dumps({words(t): '' for t in sorted(texts, key=lambda t: texts[t]) if not spanish.find(t)}, ensure_ascii=False, indent=0))
         return
     if '--coverage' in sys.argv:
         for path in sorted(glob.glob(os.path.join(I18N, '*.json'))):
@@ -209,7 +221,7 @@ def main():
         for k, v in json.load(open(path, encoding='utf-8')).get('ui', {}).items():
             if slots(k) != slots(v):
                 wrong.append(f'{os.path.basename(path)}: other placeholders: {k!r} -> {v!r}')
-    used = {gen.key(t.split('\t')[0]) for t in texts}
+    used = {words(t) for t in texts}
     ids, english = gen.resource_ids()
     messages = {str(ids[n]): t for n, t in english.items() if n in ids}
     for k, v in spanish.own.get('ui', {}).items():
