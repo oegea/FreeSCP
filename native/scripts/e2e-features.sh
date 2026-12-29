@@ -4189,7 +4189,7 @@ if want encrypt; then
   # The master password is right, but this one value cannot be read (damaged; a keychain that refuses one item): the key is unique,
   # and saving anything else of the site wrote an empty one over it
   shown() { sed -n 's/^.showsetting. sites.e1.encryptKey=<\(.*\)>$/\1/p' "$GO" | tail -1; }
-  gui WINSCP_UITEST="showsetting|sites/e1/encryptKey"; EKS="$(shown)"; case "$EKS" in *A) EKD="${EKS%?}B";; *) EKD="${EKS%?}A";; esac
+  gui WINSCP_UITEST="showsetting|sites/e1/encryptKey"; EKS="$(shown)"; case "$EKS" in *[aA]) EKD="${EKS%?}B";; *) EKD="${EKS%?}A";; esac
   gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="setting|sites/e1/encryptKey|$EKD;siteopts|e1|sftpMaxVersion=4;showsetting|sites/e1/encryptKey;siteopts|e1"
   chk "a stored key that cannot be read stays as it is when the site is changed" "[ ${#EKS} -gt 60 ] && [ \"\$(shown)\" = '$EKD' ] && ghas '^.siteopts. e1 ok=1 .*encryptFiles=true' && ghas 'sftpMaxVersion=4' && ! ghas 'encryptKey=$EKU'"
   gui WINSCP_UITEST="setting|sites/e1/encryptKey|$EKS"
