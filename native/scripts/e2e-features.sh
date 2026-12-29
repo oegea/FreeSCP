@@ -1618,6 +1618,14 @@ if want review; then
   chk "upload over a read-only file in a read-only directory: a failure, not an endless loop; the session keeps working" \
       "[ $RC -eq 2 ] && [ \$(grep -c '^FAIL put' $OUT) = 2 ] && has '^OK   ls|/config' && [ \"\$(cat $HR/ro/x.txt)\" = old ]"
 
+  # two tabs: a login that fails leaves the tab shown as the active one, and what the window knows of the
+  # server (Open Terminal, Home) follows the tab. (Both went to the last tab: a folder made in the wrong server.)
+  gui WINSCP_UITEST="savesite|e2e-ta|127.0.0.1:2223:winscp:winscp123||||$RR/a|;savesite|e2e-tb|localhost:2223:winscp:winscp123||||$RR/b|;savesite|e2e-bad|127.0.0.1:1:x:y;connectsite|e2e-ta;connectsite|e2e-tb;tab|0;connectsite|e2e-bad;tabs;mkdir|right|made;terminal;deletesite|e2e-ta;deletesite|e2e-tb;deletesite|e2e-bad"
+  sc="$(sed -n 's/^\[terminal\] //p' "$GO")"
+  chk "two tabs, a third login fails: the next command goes to the server of the tab shown" "[ $RC -eq 0 ] && ghas 'count=2 current=0 engine-active=0' && [ -d $HR/a/made ] && [ ! -e $HR/b/made ]"
+  if [ -n "$sc" ]; then chk "Open Terminal goes to the server of the tab shown, not the one connected last" "grep -q 'winscp@127.0.0.1' '$sc'"; rm -f "$sc"; else skip "Open Terminal: no script"; fi
+  rm -rf "$HR/a/made"
+
   # the editor's Reload lists the file's own directory: the panel must get its directory back
   gui $AC WINSCP_UITEST="nav|right|$RR/a;select|right|same.txt;edit|right;nav|right|$RR/b;editreload;select|right|same.txt;delete|right;print|right;editclose"
   chk "after Reload in the editor, Delete in the panel deletes the panel's file, not the editor's" "ghas 'reloaded=1' && [ -f $HR/a/same.txt ] && [ ! -e $HR/b/same.txt ]"

@@ -899,10 +899,13 @@ ConnectResult connect(const ConnectOptions & o)
   if (o.host.empty()) { r.error = "Host name is empty."; LogLine("  connect: empty host"); return r; }   // engine produces a garbage message for an empty host
   if (o.tunnel && o.tunnelHost.empty()) { r.error = "SSH tunnel host name is empty."; return r; }
   if (o.proxyMethod != 0 && o.proxyHost.empty()) { r.error = "Proxy host name is empty."; return r; }
+  const int before = g_active;
   try
   {
     EnsureEngineInited();
     // Open a NEW session (tab). Each connect adds a tab; closing is via disconnectSftp/closeSession.
+    // If it fails, the session that was active is active again: it is the one the window shows.
+    // (It was the last one: what was done next in another tab went to that server.)
     g_sess.push_back(std::unique_ptr<Sess>(new Sess()));
     g_active = (int)g_sess.size() - 1;
     Sess * self = g_sess[g_active].get();   // stable: sessions are held by unique_ptr
@@ -1069,6 +1072,7 @@ ConnectResult connect(const ConnectOptions & o)
                  "(Advanced > Authentication).";
     if (g_active >= 0 && g_active < (int)g_sess.size()) RemoveTempKeys(g_sess[g_active]->tempKeys);
     DropActiveSession();   // remove the failed tab
+    if (before < (int)g_sess.size()) g_active = before;
     LogLine("  connect: FAILED: " + r.error);
   }
   catch (...)
@@ -1076,6 +1080,7 @@ ConnectResult connect(const ConnectOptions & o)
     g_connecting = false; r.error = "unknown error";
     if (g_active >= 0 && g_active < (int)g_sess.size()) RemoveTempKeys(g_sess[g_active]->tempKeys);
     DropActiveSession(); LogLine("  connect: unknown exception");
+    if (before < (int)g_sess.size()) g_active = before;
   }
   return r;
 }
@@ -2917,6 +2922,8 @@ bool engineFree()
 int sessionIdAt(int i) { ENGINE_LOCK; return (i >= 0 && i < (int)g_sess.size()) ? g_sess[i]->id : 0; }
 int activeSessionId() { ENGINE_LOCK; return (g_active >= 0 && g_active < (int)g_sess.size()) ? g_sess[g_active]->id : 0; }
 std::string sessionLabel(int i) { ENGINE_LOCK; return (i >= 0 && i < (int)g_sess.size()) ? g_sess[i]->label : std::string(); }
+ConnectOptions sessionOptions(int i)
+{ ENGINE_LOCK; if (i < 0) i = g_active; return (i >= 0 && i < (int)g_sess.size()) ? g_sess[i]->params.o : ConnectOptions(); }
 void switchSession(int i) { ENGINE_LOCK; if (i >= 0 && i < (int)g_sess.size()) g_active = i; }
 void closeSession(int i)
 {

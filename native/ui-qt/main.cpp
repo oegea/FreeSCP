@@ -1074,8 +1074,19 @@ int main(int argc, char ** argv)
     tabSwitching = false;
   };
   // Switch panels to reflect tab i (assumes engine session i is/should be active).
+  static QHash<int, QString> homes;           // by session: the home directory on its server
+  // What the window knows of the active session's server (Open Terminal, Copy Path, Home Directory). It
+  // was the server connected last, whatever tab was shown.
+  auto takeSession = [&] {
+    connOpts = engine::sessionOptions();
+    connHost = u8(connOpts.host); connUser = u8(connOpts.user); connPort = connOpts.port;
+    connSsh = (connOpts.protocol == engine::Protocol::Sftp || connOpts.protocol == engine::Protocol::Scp);
+    remoteHome = homes.value(engine::shownSessionId(), "/");
+  };
   auto activateTab = [&](int i) {
     engine::switchSession(i);
+    takeSession();
+    window.setWindowTitle(tabBar->tabText(i) + " \xE2\x80\x94 FreeSCP");
     right->setRemote(tabBar->tabText(i));
     QStringList st = tabBar->tabData(i).toStringList();
     if (engine::sessionLost())
@@ -1136,10 +1147,8 @@ int main(int argc, char ** argv)
   // After a successful connect (interactive or scripted): show the session in the remote panel.
   auto sessionOpened = [&](const engine::ConnectOptions & o, const engine::ConnectResult & r) {
     right->setRemote(QString("%1@%2").arg(u8(o.user), u8(o.host)));
-    remoteHome = u8(r.currentDir);
-    connOpts = o;
-    connHost = u8(o.host); connUser = u8(o.user); connPort = o.port;
-    connSsh = (o.protocol == engine::Protocol::Sftp || o.protocol == engine::Protocol::Scp);
+    homes[engine::shownSessionId()] = u8(r.currentDir);
+    takeSession();
     right->navigate(u8(r.currentDir));
     // The site's directories (Advanced > Directories). Like WinSCP, a remote directory that cannot
     // be opened is reported and the session stays in the home directory.

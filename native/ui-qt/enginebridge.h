@@ -442,6 +442,7 @@ int sessionIdAt(int i);             // the id of tab i
 std::string sessionLabel(int i);    // "user@host" for tab i
 void switchSession(int i);          // make session i active (subsequent remote calls target it)
 void closeSession(int i);           // close + remove session i
+ConnectOptions sessionOptions(int i = -1);   // what tab i (-1 = the active one) was opened with, a password typed at its prompt included
 
 //--- the transfer queue (WinSCP's TTerminalQueue, source/core/Queue.cpp) ---
 // Each session has a queue. Its transfers run in the background over connections of their own (up to

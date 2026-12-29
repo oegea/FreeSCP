@@ -1920,3 +1920,10 @@ Same pipeline as 0.7.2 (workflows started by hand on `main`, then the tag).
   browsing meanwhile, suspend / resume. The zip downloaded back from GitHub: identical to the signed one, 0.8.0,
   `spctl` accepted (Notarized Developer ID), ticket validated, `codesign --verify --deep --strict` OK.
 - Website (`gh-pages`): version strings.
+
+### Two tabs: commands went to the wrong server (found 2026-12-29, in every version with tabs up to 0.8.0)
+- With two tabs, a third login that failed left the engine on the **last** tab while the window showed another
+  one: the next command there (new folder, delete, ...) went to the last tab's server. `connect()` now puts the
+  session back that was active.
+- Open Terminal, Copy Path and Home Directory used the server connected last, not the tab shown.
+- Checks in the section `review`. Reproduced first with the released 0.8.0.
