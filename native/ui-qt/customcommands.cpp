@@ -184,9 +184,9 @@ bool editDialog(QWidget * parent, Command & c, Mode mode, const List & list, con
 QWidget * preferencesPage(QDialog * dialog, const std::shared_ptr<List> & items, const QStringList & taken)
 {
   auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
-  auto * box = new QGroupBox("Custom commands"); auto * boxLay = new QHBoxLayout(box);
+  auto * box = new QGroupBox("Custom commands"); auto * boxLay = new QVBoxLayout(box);
   auto * view = new QTreeWidget; view->setObjectName("customCommandList");
-  view->setRootIsDecorated(false); view->setHeaderLabels({ "Description", "Command", "R/L" });
+  view->setRootIsDecorated(false); view->setHeaderLabels({ "Description", "Command", "L/R" });
   view->setColumnWidth(0, 130); view->setColumnWidth(1, 230);
   auto fill = [view, items](int select) {
     view->clear();
@@ -195,11 +195,10 @@ QWidget * preferencesPage(QDialog * dialog, const std::shared_ptr<List> & items,
     if (select >= 0 && select < view->topLevelItemCount()) view->setCurrentItem(view->topLevelItem(select));
   };
   fill(0);
-  auto * btns = new QVBoxLayout;
+  auto * btns = new QGridLayout;
   auto * add = new QPushButton("&Add\xE2\x80\xA6"); auto * edit = new QPushButton("&Edit\xE2\x80\xA6"); auto * remove = new QPushButton("&Remove");
   auto * up = new QPushButton("&Up"); auto * down = new QPushButton("&Down");
-  for (QPushButton * b : { add, edit, remove, up, down }) btns->addWidget(b);
-  btns->addStretch(1);
+  btns->addWidget(add, 0, 0); btns->addWidget(edit, 0, 1); btns->addWidget(up, 0, 3); btns->addWidget(remove, 1, 0); btns->addWidget(down, 1, 3); btns->setColumnStretch(2, 1);
   boxLay->addWidget(view, 1); boxLay->addLayout(btns);
   auto current = [view] { return view->indexOfTopLevelItem(view->currentItem()); };
   auto sync = [=] {

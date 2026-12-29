@@ -6,6 +6,7 @@
 // floods the event loop nor blocks the worker.
 //---------------------------------------------------------------------------
 #include "finddialog.h"
+#include "filepanel.h"
 #include "uicommon.h"
 #include "enginebridge.h"
 
@@ -16,6 +17,8 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QGroupBox>
+#include <QGridLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -52,17 +55,19 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
   d.resize(760, 480);
   auto * lay = new QVBoxLayout(&d);
 
-  auto * form = new QFormLayout;
+  // WinSCP's arrangement: the filter, the results, the buttons in a column on the right, the state at the bottom
+  auto * body = new QGridLayout; lay->addLayout(body, 1); body->setColumnStretch(0, 1); body->setRowStretch(1, 1);
+  auto * filterBox = new QGroupBox("Filter"); auto * form = new QGridLayout(filterBox);
   auto * mask = new QLineEdit(autoMask.isEmpty() ? QStringLiteral("*") : autoMask);
   mask->setToolTip("File mask, for example:  *.txt    *.log; *.tmp    *.jpg | thumb*    *>1M");
   auto * dirEdit = new QLineEdit(ctx.startDir);
-  form->addRow("File &mask:", mask);
-  form->addRow("&Search in:", dirEdit);
-  lay->addLayout(form);
+  auto * lMask = new QLabel("File &mask:"); lMask->setBuddy(mask); auto * lDir = new QLabel("Sear&ch in:"); lDir->setBuddy(dirEdit);
+  form->addWidget(lMask, 0, 0); form->addWidget(mask, 1, 0); form->addWidget(lDir, 2, 0); form->addWidget(dirEdit, 3, 0);
+  body->addWidget(filterBox, 0, 0);
 
   auto * table = new QTableView;
   auto * model = new QStandardItemModel(0, 4, &d);
-  model->setHorizontalHeaderLabels({ "Name", "Directory", "Size", "Changed" });
+  model->setHorizontalHeaderLabels({ "Name", "Directory", "Size", "Date modified" });
   table->setModel(model);
   table->setSelectionBehavior(QAbstractItemView::SelectRows);
   table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -70,22 +75,28 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
   table->verticalHeader()->setDefaultSectionSize(20);
   table->setShowGrid(false);
   table->horizontalHeader()->setStretchLastSection(true);
-  table->setColumnWidth(0, 200); table->setColumnWidth(1, 300); table->setColumnWidth(2, 80);
-  lay->addWidget(table, 1);
+  table->setColumnWidth(0, 200); table->setColumnWidth(1, 180); table->setColumnWidth(2, 80);
+  body->addWidget(table, 1, 0);
+  table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
   auto * status = new QLabel("Enter a file mask and press Start.");
   status->setTextFormat(Qt::PlainText);
   lay->addWidget(status);
 
-  auto * buttons = new QHBoxLayout;
   auto * startBtn = new QPushButton("&Start"); startBtn->setDefault(true);
   auto * focusBtn = new QPushButton("&Focus"); focusBtn->setEnabled(false);
   focusBtn->setToolTip("Show the selected file in the panel");
-  auto * copyBtn = new QPushButton("&Copy paths"); copyBtn->setEnabled(false);
+  auto * editBtn = new QPushButton("&Edit"); auto * downBtn = new QPushButton("&Download\xE2\x80\xA6"); auto * delBtn = new QPushButton("De&lete");
+  auto * copyBtn = new QPushButton("Copy &Results"); copyBtn->setEnabled(false);
   auto * closeBtn = new QPushButton("Close");
-  buttons->addWidget(startBtn); buttons->addWidget(focusBtn); buttons->addWidget(copyBtn);
-  buttons->addStretch(1); buttons->addWidget(closeBtn);
-  lay->addLayout(buttons);
+  auto * topBtns = new QVBoxLayout; topBtns->addSpacing(16); topBtns->addWidget(startBtn); topBtns->addWidget(closeBtn); topBtns->addStretch(1);
+  auto * sideBtns = new QVBoxLayout;
+  for (QPushButton * b : { focusBtn, editBtn, downBtn, delBtn }) sideBtns->addWidget(b);
+  sideBtns->addStretch(1); sideBtns->addWidget(copyBtn);
+  body->addLayout(topBtns, 0, 1); body->addLayout(sideBtns, 1, 1);
+  for (QPushButton * b : { editBtn, downBtn, delBtn }) { b->setEnabled(false); b->setVisible(bool(ctx.act)); }
+  downBtn->setVisible(ctx.act && ctx.canDownload);
+  FindContext::Action action = FindContext::Edit; QString actDir, actName;
 
   std::shared_ptr<SearchState> state;
   std::thread worker;
@@ -116,10 +127,16 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
       if ((int)shown.size() >= kMaxShown) continue;
       QList<QStandardItem *> row;
       auto * nameItem = new QStandardItem(u8(f.name) + (f.isDir ? "/" : ""));
-      row << nameItem << new QStandardItem(u8(f.dir));
-      auto * sz = new QStandardItem(f.isDir ? QString() : u8(engine::formatSize(f.size)));
+      row << nameItem;
+      {
+        // relative to where the search started, as in WinSCP
+        const QString top = dirEdit->text().trimmed(), dir = u8(f.dir), base = top.endsWith('/') ? top : top + "/";
+        auto * where = new QStandardItem(dir == top || dir + "/" == base ? QString("./") : dir.startsWith(base) ? "./" + dir.mid(base.size()) + "/" : dir);
+        where->setToolTip(dir); row << where;
+      }
+      auto * sz = new QStandardItem(f.isDir ? QString() : u8(engine::formatPanelSize(f.size)));
       sz->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-      row << sz << new QStandardItem(u8(f.modified));
+      row << sz << new QStandardItem(formatPanelTime(f.mtimeSecs, f.mtimeHasSeconds));
       model->appendRow(row);
       shown.push_back(f);
     }
@@ -195,7 +212,21 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
   QObject::connect(startBtn, &QPushButton::clicked, &d, [&] { if (running) stop(); else start(); });
   QObject::connect(mask, &QLineEdit::returnPressed, &d, [&] { if (!running) start(); });
   QObject::connect(table->selectionModel(), &QItemSelectionModel::selectionChanged, &d,
-                   [&] { focusBtn->setEnabled(table->selectionModel()->selectedRows().size() == 1 && bool(ctx.focus)); });
+                   [&] {
+                     const auto rows = table->selectionModel()->selectedRows();
+                     const bool one = rows.size() == 1, file = one && !shown[(size_t)rows.first().row()].isDir;
+                     focusBtn->setEnabled(one && bool(ctx.focus)); editBtn->setEnabled(file); downBtn->setEnabled(one); delBtn->setEnabled(one); });
+  auto doAct = [&](FindContext::Action what) {
+    const auto rows = table->selectionModel()->selectedRows();
+    if (rows.size() != 1) return;
+    const engine::FoundFile f = shown[(size_t)rows.first().row()];
+    if (running) { stop(); while (running) { QApplication::processEvents(QEventLoop::AllEvents, 50); drain(); } }
+    action = what; actDir = u8(f.dir); actName = u8(f.name);
+    d.accept();
+  };
+  QObject::connect(editBtn, &QPushButton::clicked, &d, [&] { doAct(FindContext::Edit); });
+  QObject::connect(downBtn, &QPushButton::clicked, &d, [&] { doAct(FindContext::Download); });
+  QObject::connect(delBtn, &QPushButton::clicked, &d, [&] { doAct(FindContext::Delete); });
   auto doFocus = [&] {
     const auto rows = table->selectionModel()->selectedRows();
     if (rows.size() != 1 || !ctx.focus) return;
@@ -223,4 +254,11 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
   if (state) state->cancel.store(true);
   poll.stop();
   finishWorker();
+  if (!autoMask.isEmpty() && !shown.empty() && !qEnvironmentVariableIsEmpty("WINSCP_FIND_ACT"))      // scripted: edit | download | delete | delete! (confirmed)
+  {
+    const QString w = qEnvironmentVariable("WINSCP_FIND_ACT");
+    action = w.startsWith("delete") ? FindContext::Delete : w == "download" ? FindContext::Download : FindContext::Edit;
+    actDir = u8(shown[0].dir); actName = u8(shown[0].name);
+  }
+  if (!actName.isEmpty() && ctx.act) ctx.act(action, actDir, actName);
 }

@@ -148,6 +148,12 @@ const QHash<QString, Draw> & table()
     { "unselect", [](P & p) { p.setPen(pen(kGray, 1.0)); p.setBrush(kPaper); p.drawRect(QRectF(2, 2, 12, 12)); p.setPen(pen(kRedDark, 2.0)); p.drawLine(QPointF(4.8, 8), QPointF(11.2, 8)); } },
     { "selectall", [](P & p) { p.setPen(pen(kGray, 1.0)); p.setBrush(kPaper); p.drawRect(QRectF(2, 2, 12, 12)); p.setPen(pen(kBlueDark, 2.0)); p.drawPolyline(poly({ { 4.6, 8.2 }, { 7.1, 10.8 }, { 11.4, 5.2 } })); } },
     { "sync",    [](P & p) { arrow(p, 2, 5.4, 14, 5.4, kGreen, 2.4, 4.6); arrow(p, 14, 10.8, 2, 10.8, kBlue, 2.4, 4.6); } },
+    { "syncupnew",     [](P & p) { arrow(p, 1.4, 8, 14.6, 8, kGreen, 3.2, 6.0); } },
+    { "syncdownnew",   [](P & p) { arrow(p, 14.6, 8, 1.4, 8, kGreen, 3.2, 6.0); } },
+    { "syncup",        [](P & p) { arrow(p, 1.4, 8, 14.6, 8, kOrange, 3.2, 6.0); } },
+    { "syncdown",      [](P & p) { arrow(p, 14.6, 8, 1.4, 8, kOrange, 3.2, 6.0); } },
+    { "syncdelremote", [](P & p) { p.setPen(pen(kRed, 2.4)); p.drawLine(QPointF(5.6, 4), QPointF(13.6, 12)); p.drawLine(QPointF(13.6, 4), QPointF(5.6, 12)); } },
+    { "syncdellocal",  [](P & p) { p.setPen(pen(kRed, 2.4)); p.drawLine(QPointF(2.4, 4), QPointF(10.4, 12)); p.drawLine(QPointF(10.4, 4), QPointF(2.4, 12)); } },
     { "compare", [](P & p) { page(p, 1, 2.4, 6.2, 11.4); page(p, 8.8, 2.4, 6.2, 11.4); lines(p, 2.4, 5.4, { 8.2, 10.4 }, kGreenDark); lines(p, 10.2, 13.2, { 8.2 }, kRedDark); lines(p, 10.2, 13.2, { 10.4 }, kGreenDark); } },
     { "syncbrowse", [](P & p) { folder(p, 0.6, 1.6, 8.6, 7.2); folder(p, 6.8, 7.4, 8.6, 7.2); p.setPen(pen(kBlueDark, 1.3)); p.drawLine(QPointF(3.6, 9.6), QPointF(3.6, 12.4)); p.drawLine(QPointF(3.6, 12.4), QPointF(6.2, 12.4)); } },
     { "terminal", [](P & p) {

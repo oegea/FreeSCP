@@ -11,9 +11,13 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - Tabs can be renamed, moved, duplicated, colored, disconnected and reconnected, and saved as a site.
 - Import Sites from FileZilla, PuTTY, OpenSSH and WinSCP.ini.
 - Files can be dropped on a folder of a list.
+- Synchronize as in WinSCP: mirror and timestamp modes, comparison criteria, existing files only, and a **checklist** where each
+  change can be left out or turned round before anything is done.
+- Find: edit, download or delete what was found.
 
 ### Changed
 - Login, Advanced Site Settings, Preferences, the toolbar, the panels and the queue are laid out like WinSCP's.
+- The Upload / Download, Find, Synchronize and Transfer settings dialogs, too.
 - The private key file of a site is in Advanced > SSH > Authentication.
 - The F2-F10 bar is off by default (Options > Hot Keys Toolbar).
 - Qt 6.9.3 in the macOS app.

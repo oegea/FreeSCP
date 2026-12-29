@@ -26,20 +26,19 @@ QString transferSummary(const engine::TransferSettings & x)
 {
   const engine::TransferSettings d;
   QStringList parts;
-  if (x.mode == 1) parts << "Text mode";
-  else if (x.mode == 2) parts << "Automatic text/binary";
-  if (!x.preserveTime) parts << "no timestamp";
-  if (x.setRights) parts << "permissions " + u8(x.rightsOctal);
-  if (x.fileNameCase == 1) parts << "UPPER CASE names";
-  else if (x.fileNameCase == 2) parts << "lower case names";
-  if (!x.fileMask.empty()) parts << "mask: " + u8(x.fileMask);
-  if (x.excludeHidden) parts << "no hidden files";
-  if (x.newerOnly) parts << "newer only";
-  if (x.resume == 0) parts << "resume all files";
-  else if (x.resume == 2) parts << "no resume";
-  else if (x.resumeThresholdKB != d.resumeThresholdKB) parts << QString("resume above %1 KB").arg(x.resumeThresholdKB);
-  if (x.speedLimitKB > 0) parts << QString("%1 KB/s").arg(x.speedLimitKB);
-  return parts.isEmpty() ? QStringLiteral("Default transfer settings") : parts.join(" \xC2\xB7 ");
+  parts << (x.mode == 1 ? QString("Transfer type: Text") : x.mode == 2 ? QString("Transfer type: Automatic") : QString("Transfer type: Binary"));
+  if (x.fileNameCase == 1) parts << "Filename modification: Upper case";
+  else if (x.fileNameCase == 2) parts << "Filename modification: Lower case";
+  if (x.setRights) parts << "Set permissions: " + u8(x.rightsOctal);
+  if (!x.preserveTime) parts << "Do not preserve timestamp";
+  if (!x.fileMask.empty()) parts << "File mask: " + u8(x.fileMask);
+  if (x.speedLimitKB > 0) parts << QString("Transfer speed limit: %1 KB/s").arg(x.speedLimitKB);
+  if (x.newerOnly) parts << "New and updated files only";
+  if (x.excludeHidden) parts << "Exclude hidden files";
+  if (x.resume == 0) parts << "Resume: all files";
+  else if (x.resume == 2) parts << "Resume: disabled";
+  else if (x.resumeThresholdKB != d.resumeThresholdKB) parts << QString("Resume: files above %1 KB").arg(x.resumeThresholdKB);
+  return parts.join("; ");
 }
 
 engine::TransferSettings loadTransferSettings()
@@ -101,75 +100,58 @@ bool validateTransferSettings(const engine::TransferSettings & x, QString * erro
 bool showTransferSettingsDialog(QWidget * parent, engine::TransferSettings & settings)
 {
   QDialog d(parent);
-  d.setWindowTitle("Transfer Settings");
   auto * outer = new QVBoxLayout(&d);
 
+  d.setWindowTitle("Transfer settings");
+  auto * two = new QHBoxLayout; outer->addLayout(two);
+  auto * colL = new QVBoxLayout; auto * colR = new QVBoxLayout; two->addLayout(colL, 3); two->addLayout(colR, 2);
   //--- transfer mode ---
-  auto * modeBox = new QGroupBox("Transfer mode");
-  auto * modeLay = new QGridLayout(modeBox);
-  auto * rbBinary = new QRadioButton("&Binary");
+  auto * modeBox = new QGroupBox("Transfer mode"); auto * modeLay = new QVBoxLayout(modeBox);
   auto * rbText = new QRadioButton("&Text (plain text, html, scripts, ...)");
+  auto * rbBinary = new QRadioButton("&Binary (archives, doc, ...)");
   auto * rbAuto = new QRadioButton("&Automatic");
-  auto * textMask = new QLineEdit;
-  textMask->setPlaceholderText(u8(engine::defaultTextMask()));
-  textMask->setText(u8(settings.textMask));
-  textMask->setMinimumWidth(360);
-  auto * maskLabel = new QLabel("Transfer following files in text mode:");
-  modeLay->addWidget(rbBinary, 0, 0, 1, 2);
-  modeLay->addWidget(rbText, 1, 0, 1, 2);
-  modeLay->addWidget(rbAuto, 2, 0, 1, 2);
-  modeLay->addWidget(maskLabel, 3, 0); modeLay->addWidget(textMask, 3, 1);
-  auto * modeHint = new QLabel("Text mode converts line endings between this computer (LF) and the server.");
-  modeHint->setStyleSheet("color: gray;"); modeHint->setWordWrap(true);
-  modeLay->addWidget(modeHint, 4, 0, 1, 2);
+  auto * textMask = new QLineEdit; textMask->setPlaceholderText(u8(engine::defaultTextMask())); textMask->setText(u8(settings.textMask));
+  auto * maskLabel = new QLabel("Transfer &following files in text mode:"); maskLabel->setBuddy(textMask);
+  for (QWidget * w : { (QWidget *)rbText, (QWidget *)rbBinary, (QWidget *)rbAuto, (QWidget *)maskLabel, (QWidget *)textMask }) modeLay->addWidget(w);
   (settings.mode == 1 ? rbText : settings.mode == 2 ? rbAuto : rbBinary)->setChecked(true);
-  outer->addWidget(modeBox);
-
-  auto * row = new QHBoxLayout;
-  //--- common options ---
-  auto * commonBox = new QGroupBox("Common options");
-  auto * commonLay = new QFormLayout(commonBox);
-  auto * cbTime = new QCheckBox("&Preserve timestamp"); cbTime->setChecked(settings.preserveTime);
-  auto * nameCase = new QComboBox; nameCase->addItems({ "No change", "Upper case", "Lower case" });
-  nameCase->setCurrentIndex(qBound(0, settings.fileNameCase, 2));
-  commonLay->addRow(cbTime);
-  commonLay->addRow("File &name modification:", nameCase);
-  row->addWidget(commonBox, 1);
-
+  colL->addWidget(modeBox);
   //--- upload options ---
-  auto * upBox = new QGroupBox("Upload options");
-  auto * upLay = new QFormLayout(upBox);
-  auto * cbRights = new QCheckBox("Set pe&rmissions:"); cbRights->setChecked(settings.setRights);
+  auto * upBox = new QGroupBox("Upload options"); auto * upLay = new QHBoxLayout(upBox);
+  auto * cbRights = new QCheckBox("&Set permissions:"); cbRights->setChecked(settings.setRights);
   auto * rights = new QLineEdit(u8(settings.rightsOctal)); rights->setMaximumWidth(70); rights->setMaxLength(4);
-  upLay->addRow(cbRights, rights);
-  auto * upHint = new QLabel("Octal, e.g. 644. Directories also get x.");
-  upHint->setStyleSheet("color: gray;");
-  upLay->addRow(upHint);
-  row->addWidget(upBox, 1);
-  outer->addLayout(row);
-
+  rights->setToolTip("Octal, e.g. 644. Directories also get x.");
+  upLay->addWidget(cbRights); upLay->addWidget(rights); upLay->addStretch(1);
+  colL->addWidget(upBox); colL->addStretch(1);
+  //--- file name modification ---
+  auto * nameBox = new QGroupBox("Filename modification"); auto * nameLay = new QVBoxLayout(nameBox);
+  QRadioButton * nameCase[] = { new QRadioButton("&No change"), new QRadioButton("&Upper case"), new QRadioButton("&Lower case") };
+  for (QRadioButton * b : nameCase) nameLay->addWidget(b);
+  nameCase[qBound(0, settings.fileNameCase, 2)]->setChecked(true);
+  colR->addWidget(nameBox);
+  //--- common options ---
+  auto * commonBox = new QGroupBox("Common options"); auto * commonLay = new QGridLayout(commonBox);
+  auto * cbTime = new QCheckBox("&Preserve timestamp"); cbTime->setChecked(settings.preserveTime);
+  auto * speed = new QSpinBox; speed->setRange(0, 10000000); speed->setSpecialValueText("Unlimited");
+  speed->setSingleStep(128); speed->setValue(qMax(0, settings.speedLimitKB));
+  auto * speedLabel = new QLabel("Spee&d (KB/s):"); speedLabel->setBuddy(speed);
+  commonLay->addWidget(cbTime, 0, 0, 1, 2); commonLay->addWidget(speedLabel, 1, 0); commonLay->addWidget(speed, 1, 1);
+  colR->addWidget(commonBox); colR->addStretch(1);
   //--- other ---
-  auto * otherBox = new QGroupBox("Other");
-  auto * otherLay = new QFormLayout(otherBox);
-  auto * fileMask = new QLineEdit(u8(settings.fileMask));
-  fileMask->setPlaceholderText("all files   (example:  *.html; *.css | *.bak; temp/ )");
+  auto * otherBox = new QGroupBox("Other"); auto * otherLay = new QGridLayout(otherBox);
+  auto * fileMask = new QLineEdit(u8(settings.fileMask)); fileMask->setPlaceholderText("all files   (example:  *.html; *.css | *.bak; temp/ )");
+  auto * fileMaskLabel = new QLabel("File &mask:"); fileMaskLabel->setBuddy(fileMask);
   auto * cbHidden = new QCheckBox("E&xclude hidden files"); cbHidden->setChecked(settings.excludeHidden);
-  auto * cbNewer = new QCheckBox("Ne&w and updated files only"); cbNewer->setChecked(settings.newerOnly);
-  otherLay->addRow("File &mask:", fileMask);
-  otherLay->addRow(cbHidden);
-  otherLay->addRow(cbNewer);
-  auto * resume = new QComboBox;
-  resume->addItems({ "All files", "Files above the size below", "Disable" });
-  resume->setCurrentIndex(qBound(0, settings.resume, 2));
+  auto * cbNewer = new QCheckBox("New and updated files &only"); cbNewer->setChecked(settings.newerOnly);
+  otherLay->addWidget(fileMaskLabel, 0, 0, 1, 2); otherLay->addWidget(fileMask, 1, 0, 1, 2);
+  otherLay->addWidget(cbNewer, 2, 0); otherLay->addWidget(cbHidden, 2, 1);
+  outer->addWidget(otherBox);
+  //--- resume (in WinSCP on Preferences > Endurance) ---
+  auto * resumeBox = new QGroupBox("Enable transfer resume/transfer to temporary filename for"); auto * resumeLay = new QHBoxLayout(resumeBox);
+  auto * resume = new QComboBox; resume->addItems({ "All files", "Files above:", "Disable" }); resume->setCurrentIndex(qBound(0, settings.resume, 2));
   auto * threshold = new QSpinBox; threshold->setRange(0, 100000000); threshold->setSuffix(" KB");
   threshold->setValue((int)std::min<std::int64_t>(std::max<std::int64_t>(settings.resumeThresholdKB, 0), 100000000));
-  auto * resumeRow = new QWidget; auto * resumeLay = new QHBoxLayout(resumeRow); resumeLay->setContentsMargins(0, 0, 0, 0);
-  resumeLay->addWidget(resume, 1); resumeLay->addWidget(threshold);
-  otherLay->addRow("Transfer resume / to temporary file name for:", resumeRow);
-  auto * speed = new QSpinBox; speed->setRange(0, 10000000); speed->setSuffix(" KB/s"); speed->setSpecialValueText("Unlimited");
-  speed->setSingleStep(128); speed->setValue(qMax(0, settings.speedLimitKB));
-  otherLay->addRow("&Speed limit:", speed);
-  outer->addWidget(otherBox);
+  resumeLay->addWidget(resume); resumeLay->addWidget(threshold); resumeLay->addStretch(1);
+  outer->addWidget(resumeBox);
 
   auto sync = [=] {
     textMask->setEnabled(rbAuto->isChecked()); maskLabel->setEnabled(rbAuto->isChecked());
@@ -189,7 +171,7 @@ bool showTransferSettingsDialog(QWidget * parent, engine::TransferSettings & set
     x.preserveTime = cbTime->isChecked();
     x.setRights = cbRights->isChecked();
     x.rightsOctal = s8(rights->text().trimmed());
-    x.fileNameCase = nameCase->currentIndex();
+    x.fileNameCase = nameCase[1]->isChecked() ? 1 : nameCase[2]->isChecked() ? 2 : 0;
     x.resume = resume->currentIndex();
     x.resumeThresholdKB = threshold->value();
     x.speedLimitKB = speed->value();
@@ -205,7 +187,7 @@ bool showTransferSettingsDialog(QWidget * parent, engine::TransferSettings & set
   QObject::connect(bb->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &d, [&] {
     engine::TransferSettings def;
     rbBinary->setChecked(true); textMask->clear(); cbTime->setChecked(def.preserveTime);
-    cbRights->setChecked(def.setRights); rights->setText(u8(def.rightsOctal)); nameCase->setCurrentIndex(0);
+    cbRights->setChecked(def.setRights); rights->setText(u8(def.rightsOctal)); nameCase[0]->setChecked(true);
     fileMask->clear(); cbHidden->setChecked(false); cbNewer->setChecked(false);
     resume->setCurrentIndex(def.resume); threshold->setValue((int)def.resumeThresholdKB); speed->setValue(0);
     sync();

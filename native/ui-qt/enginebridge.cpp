@@ -1952,6 +1952,8 @@ bool remoteCapable(Capability capability)
     case Capability::SpaceAvailable: c = fcCheckingSpaceAvailable; break;
     case Capability::Rename: c = fcRename; break;
     case Capability::AnyCommand: c = fcAnyCommand; break;
+    case Capability::TimestampChanging: c = fcTimestampChanging; break;
+    case Capability::Checksum: c = fcCalculatingChecksum; break;
   }
   try { return g_terminal->IsCapable[c]; } catch (...) { return false; }
 }
@@ -2287,84 +2289,143 @@ SessionInformation sessionInformation()
 }
 
 //=== directory synchronization =============================================
-namespace { TSynchronizeChecklist * g_checklist = nullptr; }
+namespace {
+TSynchronizeChecklist * g_checklist = nullptr;
+int g_syncParams = 0;                       // what it was collected with: applying needs the same
+std::string g_syncLocal, g_syncRemote;
 
-std::vector<SyncItem> synchronizeCollect(const std::string & localDir, const std::string & remoteDir,
-                                         int mode, bool del, std::string * error, bool subdirs)
+SyncItem SyncItemOf(int index)
+{
+  const TSynchronizeChecklist::TItem * it = g_checklist->Item[index];
+  SyncItem si;
+  si.index = index;
+  si.kind = static_cast<SyncItem::Kind>(it->Action);
+  si.checked = it->Checked;
+  switch (it->Action)
+  {
+    case TSynchronizeChecklist::saUploadNew: case TSynchronizeChecklist::saUploadUpdate: si.action = "Upload"; break;
+    case TSynchronizeChecklist::saDownloadNew: case TSynchronizeChecklist::saDownloadUpdate: si.action = "Download"; break;
+    case TSynchronizeChecklist::saDeleteRemote: si.action = "Delete remote"; break;
+    case TSynchronizeChecklist::saDeleteLocal: si.action = "Delete local"; break;
+    default: si.action = "?"; break;
+  }
+  auto below = [](const std::string & dir, const std::string & base) {
+    std::string rel;
+    if (dir.size() > base.size() && dir.compare(0, base.size(), base) == 0) rel = dir.substr(base.size());
+    while (!rel.empty() && rel.front() == '/') rel.erase(0, 1);
+    while (!rel.empty() && rel.back() == '/') rel.pop_back();
+    return rel;
+  };
+  auto side = [&](const TSynchronizeChecklist::TItem::TFileInfo & f, const std::string & base) {
+    SyncItem::Side x;
+    x.dir = below(ToU8(f.Directory), base);
+    x.size = it->IsDirectory ? 0 : f.Size;
+    x.mtimeSecs = SecondsOf(f.Modification);
+    x.secondsKnown = (f.ModificationFmt == mfFull);
+    return x;
+  };
+  si.local = side(it->Info1, g_syncLocal);
+  si.remote = side(it->Info2, g_syncRemote);
+  // The name with its directory below the synchronized one ("sub/deep/x.txt"): a checklist of a
+  // tree otherwise lists same-named files of different directories alike.
+  const std::string rel = it->IsRemoteOnly() ? si.remote.dir : si.local.dir;
+  si.name = rel.empty() ? ToU8(it->GetFileName()) : rel + "/" + ToU8(it->GetFileName());
+  si.isDir = it->IsDirectory;
+  si.size = it->IsDirectory ? 0 : it->GetSize();
+  return si;
+}
+} // namespace
+
+std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std::string & remoteDir, const SyncOptions & o,
+                                         const std::function<bool(const std::string & dir)> & progress, std::string * error)
 {
   ENGINE_LOCK;
   std::vector<SyncItem> out;
+  if (error) error->clear();
   if (!remoteConnected()) { if (error) *error = "not connected"; return out; }
   synchronizeRelease();
   {
     std::error_code ec;      // the engine compares a missing local directory as an empty one
     if (!std::filesystem::is_directory(localDir, ec)) { if (error) *error = "The local directory \"" + localDir + "\" does not exist."; return out; }
   }
+  bool stopped = false;
   try
   {
-    TTerminal::TSynchronizeMode m = (mode == 1) ? TTerminal::smLocal : (mode == 2) ? TTerminal::smBoth : TTerminal::smRemote;
-    int params = TTerminal::spNoConfirmation | (subdirs ? TTerminal::spSubDirs : TTerminal::spNoRecurse);
-    if (del && mode != 2) params |= TTerminal::spDelete;
+    const TTerminal::TSynchronizeMode m = (o.direction == 1) ? TTerminal::smLocal : (o.direction == 2) ? TTerminal::smBoth : TTerminal::smRemote;
+    // the combinations WinSCP's dialog allows (TFullSynchronizeDialog::UpdateControls)
+    const bool both = (o.direction == 2), times = (o.mode == 2), mirror = (o.mode == 1) && !both;
+    int params = TTerminal::spNoConfirmation;
+    if (times) params |= TTerminal::spTimestamp | TTerminal::spExistingOnly | (o.subdirs ? 0 : TTerminal::spNoRecurse);
+    else params |= o.subdirs ? TTerminal::spSubDirs : TTerminal::spNoRecurse;
+    if (mirror) params |= TTerminal::spMirror;
+    if (o.del && !both && !times) params |= TTerminal::spDelete;
+    if (o.existingOnly) params |= TTerminal::spExistingOnly;
+    if (!o.byTime && !both && !times) params |= TTerminal::spNotByTime;
+    if (o.bySize && !both) params |= TTerminal::spBySize;
+    if (o.byChecksum && !both && !times) params |= TTerminal::spByChecksum;
+    if (o.caseSensitive) params |= TTerminal::spCaseSensitive;
     g_lastTransferError.clear();
     TCopyParamType cp; FillCopyParam(cp);
-    g_checklist = g_terminal->SynchronizeCollect(FromU8(localDir), FromU8(remoteDir), m, &cp, params, nullptr, nullptr);
-    if (g_checklist != nullptr)
-      for (int i = 0; i < g_checklist->Count; i++)
-      {
-        const TSynchronizeChecklist::TItem * it = g_checklist->Item[i];
-        // The checklist also carries what the engine noticed but will NOT do with these options
-        // (e.g. files that exist only on the target when "delete" is off): unchecked items.
-        // SynchronizeApply skips them, so they are not changes to show.
-        if (!it->Checked) continue;
-        SyncItem si;
-        switch (it->Action)
-        {
-          case TSynchronizeChecklist::saUploadNew: case TSynchronizeChecklist::saUploadUpdate: si.action = "Upload"; break;
-          case TSynchronizeChecklist::saDownloadNew: case TSynchronizeChecklist::saDownloadUpdate: si.action = "Download"; break;
-          case TSynchronizeChecklist::saDeleteRemote: si.action = "Delete remote"; break;
-          case TSynchronizeChecklist::saDeleteLocal: si.action = "Delete local"; break;
-          default: si.action = "?"; break;
-        }
-        // The name with its directory below the synchronized one ("sub/deep/x.txt"): a checklist of a
-        // tree otherwise lists same-named files of different directories alike.
-        {
-          const bool viaRemote = it->IsRemoteOnly();
-          std::string dir = ToU8(viaRemote ? it->Info2.Directory : it->Info1.Directory);   // 1 = local, 2 = remote
-          const std::string base = viaRemote ? remoteDir : localDir;
-          std::string rel;
-          if (dir.size() > base.size() && dir.compare(0, base.size(), base) == 0) rel = dir.substr(base.size());
-          while (!rel.empty() && rel.front() == '/') rel.erase(0, 1);
-          while (!rel.empty() && rel.back() == '/') rel.pop_back();
-          si.name = rel.empty() ? ToU8(it->GetFileName()) : rel + "/" + ToU8(it->GetFileName());
-        }
-        si.isDir = it->IsDirectory;
-        si.size = it->IsDirectory ? 0 : it->GetSize();
-        out.push_back(si);
-      }
+    g_syncParams = params; g_syncLocal = localDir; g_syncRemote = remoteDir;
+    TSynchronizeDirectory step;
+    if (progress)
+      step = [&](const UnicodeString & Local, const UnicodeString &, bool & Continue, bool, const TSynchronizeOptions *)
+      { if (stopped || !progress(ToU8(Local))) { stopped = true; Continue = false; } };
+    g_checklist = g_terminal->SynchronizeCollect(FromU8(localDir), FromU8(remoteDir), m, &cp, params, step, nullptr);
+    if (stopped) { synchronizeRelease(); return out; }
+    if (g_checklist != nullptr) for (int i = 0; i < g_checklist->Count; i++) out.push_back(SyncItemOf(i));
     // a directory that cannot be read is reported, not thrown: without this it compared as empty
     if (error && !g_lastTransferError.empty()) { *error = g_lastTransferError; synchronizeRelease(); out.clear(); }
   }
-  catch (Exception & E) { if (error) *error = ExceptionToU8(E); synchronizeRelease(); }
-  catch (...) { if (error) *error = "unknown error"; synchronizeRelease(); }
+  catch (Exception & E) { if (error && !stopped) *error = ExceptionToU8(E); synchronizeRelease(); out.clear(); }
+  catch (...) { if (error && !stopped) *error = "unknown error"; synchronizeRelease(); out.clear(); }
   return out;
 }
 
-bool synchronizeApply(std::string * error)
+std::vector<SyncItem> synchronizeCollect(const std::string & localDir, const std::string & remoteDir,
+                                         int mode, bool del, std::string * error, bool subdirs)
+{
+  SyncOptions o; o.direction = (mode == 1) ? 1 : (mode == 2) ? 2 : 0; o.del = del; o.subdirs = subdirs;
+  std::vector<SyncItem> out;
+  // The checklist also carries what the engine noticed but will NOT do with these options (e.g. files that
+  // exist only on the target when "delete" is off): unchecked items. SynchronizeApply skips them, so they are
+  // not changes to show.
+  for (const SyncItem & i : synchronizeCompare(localDir, remoteDir, o, nullptr, error)) if (i.checked) out.push_back(i);
+  return out;
+}
+
+SyncItem synchronizeSet(int index, bool checked, bool reverse)
+{
+  ENGINE_LOCK;
+  if (g_checklist == nullptr || index < 0 || index >= g_checklist->Count) return SyncItem();
+  const TSynchronizeChecklist::TItem * it = g_checklist->Item[index];
+  g_checklist->Update(it, checked, reverse ? TSynchronizeChecklist::Reverse(it->Action) : it->Action);
+  return SyncItemOf(index);
+}
+
+bool synchronizeApply(std::string * error, SyncStatistics * statistics)
 {
   ENGINE_LOCK;
   if (g_checklist == nullptr) { if (error) *error = "nothing to synchronize"; return false; }
+  TFileOperationStatistics st;
+  auto report = [&] {
+    if (statistics == nullptr) return;
+    statistics->uploaded = st.FilesUploaded; statistics->uploadedBytes = st.TotalUploaded;
+    statistics->downloaded = st.FilesDownloaded; statistics->downloadedBytes = st.TotalDownloaded;
+    statistics->deletedLocal = st.FilesDeletedLocal; statistics->deletedRemote = st.FilesDeletedRemote;
+  };
   try
   {
     TCopyParamType cp; FillCopyParam(cp);
     g_lastTransferError.clear();
-    g_terminal->SynchronizeApply(g_checklist, &cp, TTerminal::spNoConfirmation | TTerminal::spSubDirs,
-                                 nullptr, nullptr, nullptr, nullptr, nullptr);
+    g_terminal->SynchronizeApply(g_checklist, &cp, g_syncParams, nullptr, nullptr, nullptr, nullptr, &st);
+    report();
     // a file that could not be transferred is reported through the error query (and skipped), not thrown
     if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
     return true;
   }
-  catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
-  catch (...) { if (error) *error = "unknown error"; return false; }
+  catch (Exception & E) { report(); if (error) *error = ExceptionToU8(E); return false; }
+  catch (...) { report(); if (error) *error = "unknown error"; return false; }
 }
 
 void synchronizeRelease() { delete g_checklist; g_checklist = nullptr; }
@@ -2395,6 +2456,7 @@ bool remoteFind(const std::string & dir, const std::string & mask,
           f.isDir = File->IsDirectory;
           f.size = File->IsDirectory ? 0 : File->Size;
           f.modified = ToU8(File->ModificationStr);
+          f.mtimeSecs = SecondsOf(File->Modification); f.mtimeHasSeconds = (File->ModificationFmt == mfFull);
         }
         if (onFound && onFound(f)) Cancel = true;
       },
@@ -2454,6 +2516,7 @@ bool localFind(const std::string & dir, const std::string & mask,
           TDateTime when = EncodeDate(lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday) + EncodeTime(lt.tm_hour, lt.tm_min, lt.tm_sec, 0);
           params.Modification = when;
           f.modified = ToU8(when.DateTimeString());
+          f.mtimeSecs = SecondsOf(when);
         }
         // Same rule as the engine's remote search (TTerminal::FileFind): a directory that is only
         // "implicitly" included (so that its contents get searched) is not itself a result, and a

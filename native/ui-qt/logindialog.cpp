@@ -98,7 +98,7 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
   //--- Connection ---
   auto * conTab = new QWidget; auto * conLay = new QVBoxLayout(conTab);
   auto * envTab = new QWidget; auto * envLay = new QVBoxLayout(envTab);
-  auto * cbPassive = new QCheckBox("&Passive mode (FTP)");
+  auto * cbPassive = new QCheckBox("&Passive mode");
   cbPassive->setChecked(o.ftpPassive);
   cbPassive->setEnabled(o.protocol == engine::Protocol::Ftp);
   auto * conHint = new QLabel(o.protocol == engine::Protocol::Ftp
@@ -115,7 +115,9 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
   auto * utfHint = new QLabel("Choose On if file names with accents or non-Latin characters look wrong or cannot "
                               "be transferred (typically SCP, or FTP servers that do not announce UTF-8).");
   utfHint->setWordWrap(true); utfHint->setStyleSheet("color: gray;");
-  conLay->addWidget(cbPassive); conLay->addWidget(conHint);
+  auto * conBox = new QGroupBox("Connection"); auto * conBoxLay = new QVBoxLayout(conBox);
+  conBoxLay->addWidget(cbPassive); conHint->hide(); cbPassive->setToolTip(conHint->text()); conHint->setParent(conBox);
+  conLay->addWidget(conBox);
   // WinSCP: these two on the page Environment
   auto * envBox = new QGroupBox("Server environment"); auto * envGrid = new QGridLayout(envBox);
   envGrid->addWidget(eolLabel, 0, 0); envGrid->addWidget(eolCombo, 0, 1);
@@ -153,22 +155,30 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
   tabs->addPage(conTab, "Connection");
 
   //--- Proxy ---
-  auto * pxTab = new QWidget; auto * pxForm = new QFormLayout(pxTab);
+  // WinSCP's arrangement for a server: the name and the port, below them the user and the password
+  auto serverGrid = [&d](QGridLayout * g, int row, const QString & hostText, QLineEdit * h, QSpinBox * p, QLineEdit * u, QLineEdit * pw) {
+    auto cap = [](const QString & t, QWidget * w) { auto * l = new QLabel(t); l->setBuddy(w); return l; };
+    g->addWidget(cap(hostText, h), row, 0, 1, 3); g->addWidget(cap("Po&rt number:", p), row, 3);
+    g->addWidget(h, row + 1, 0, 1, 3); g->addWidget(p, row + 1, 3);
+    g->addWidget(cap("&Username:", u), row + 2, 0, 1, 2); g->addWidget(cap("&Password:", pw), row + 2, 2, 1, 2);
+    g->addWidget(u, row + 3, 0, 1, 2); g->addWidget(pw, row + 3, 2, 1, 2);
+    for (int c = 0; c < 4; ++c) g->setColumnStretch(c, 1);
+  };
+  auto * pxTab = new QWidget; auto * pxLay = new QVBoxLayout(pxTab);
+  auto * pxBox = new QGroupBox("Proxy"); auto * pxGrid = new QGridLayout(pxBox); pxLay->addWidget(pxBox);
   auto * pxType = new QComboBox; pxType->addItems({ "None", "SOCKS4", "SOCKS5", "HTTP" });
   pxType->setCurrentIndex(qBound(0, o.proxyMethod, 3));
-  auto * pxHost = new QLineEdit(u8(o.proxyHost)); pxHost->setPlaceholderText("proxy host name");
+  auto * pxHost = new QLineEdit(u8(o.proxyHost));
   auto * pxPort = new QSpinBox; pxPort->setRange(1, 65535);
   pxPort->setValue(o.proxyPort > 0 ? o.proxyPort : defaultProxyPort(o.proxyMethod));
   auto * pxUser = new QLineEdit(u8(o.proxyUser));
   auto * pxPass = new QLineEdit(u8(o.proxyPassword)); pxPass->setEchoMode(QLineEdit::Password);
-  pxForm->addRow("Proxy &type:", pxType);
-  pxForm->addRow("Proxy &host name:", pxHost);
-  pxForm->addRow("Po&rt number:", pxPort);
-  pxForm->addRow("&User name:", pxUser);
-  pxForm->addRow("Pass&word:", pxPass);
+  auto * pxTypeLabel = new QLabel("Proxy &type:"); pxTypeLabel->setBuddy(pxType);
+  pxGrid->addWidget(pxTypeLabel, 0, 0); pxGrid->addWidget(pxType, 0, 1);
+  serverGrid(pxGrid, 1, "Proxy &hostname:", pxHost, pxPort, pxUser, pxPass);
   auto * pxHint = new QLabel("SFTP and SCP connections to this computer (localhost) are never sent through the proxy.");
   pxHint->setWordWrap(true); pxHint->setStyleSheet("color: gray;");
-  pxForm->addRow(pxHint);
+  pxLay->addWidget(pxHint); pxLay->addStretch(1);
   auto syncProxy = [=] {
     bool on = pxType->currentIndex() != 0;
     for (QWidget * w : { (QWidget *)pxHost, (QWidget *)pxPort, (QWidget *)pxUser, (QWidget *)pxPass }) w->setEnabled(on);
@@ -182,26 +192,25 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
   tabs->addPage(pxTab, "Proxy");
 
   //--- SSH tunnel ---
-  auto * tnTab = new QWidget; auto * tnForm = new QFormLayout(tnTab);
+  auto * tnTab = new QWidget; auto * tnLay = new QVBoxLayout(tnTab);
   auto * tnOn = new QCheckBox("&Connect through SSH tunnel");
   tnOn->setChecked(o.tunnel);
-  auto * tnHost = new QLineEdit(u8(o.tunnelHost)); tnHost->setPlaceholderText("SSH server to tunnel through (jump host)");
+  auto * tnHost = new QLineEdit(u8(o.tunnelHost));
   auto * tnPort = new QSpinBox; tnPort->setRange(1, 65535); tnPort->setValue(o.tunnelPort > 0 ? o.tunnelPort : 22);
   auto * tnUser = new QLineEdit(u8(o.tunnelUser));
   auto * tnPass = new QLineEdit(u8(o.tunnelPassword)); tnPass->setEchoMode(QLineEdit::Password);
-  tnPass->setPlaceholderText("password (or key passphrase)");
-  auto * tnKey = new QLineEdit(u8(o.tunnelKeyFile)); tnKey->setPlaceholderText("(optional) SSH private key");
+  tnPass->setToolTip("The password, or the passphrase of the private key");
+  auto * tnKey = new QLineEdit(u8(o.tunnelKeyFile));
   auto * tnKeyRow = keyRow(&d, tnKey);
-  tnForm->addRow(tnOn);
-  tnForm->addRow("&Host name:", tnHost);
-  tnForm->addRow("Po&rt number:", tnPort);
-  tnForm->addRow("&User name:", tnUser);
-  tnForm->addRow("Pass&word:", tnPass);
-  tnForm->addRow("Private &key:", tnKeyRow);
-  auto * tnHint = new QLabel("The session is opened from the tunnel's SSH server: the host name on the Login "
+  auto * tnBox = new QGroupBox("Host to setup tunnel on"); auto * tnGrid = new QGridLayout(tnBox);
+  serverGrid(tnGrid, 0, "&Hostname:", tnHost, tnPort, tnUser, tnPass);
+  auto * tnAuth = new QGroupBox("Tunnel authentication parameters"); auto * tnAuthLay = new QVBoxLayout(tnAuth);
+  auto * tnKeyLabel = new QLabel("Private &key file:"); tnKeyLabel->setBuddy(tnKey);
+  tnAuthLay->addWidget(tnKeyLabel); tnAuthLay->addWidget(tnKeyRow);
+  auto * tnHint = new QLabel("The session is opened from the tunnel's SSH server: the hostname on the Login "
                              "dialog is resolved and reached from there. FTP data connections cannot be tunnelled.");
   tnHint->setWordWrap(true); tnHint->setStyleSheet("color: gray;");
-  tnForm->addRow(tnHint);
+  tnLay->addWidget(tnOn); tnLay->addWidget(tnBox); tnLay->addWidget(tnAuth); tnLay->addWidget(tnHint); tnLay->addStretch(1);
   auto syncTunnel = [=] {
     bool on = tnOn->isChecked();
     for (QWidget * w : { (QWidget *)tnHost, (QWidget *)tnPort, (QWidget *)tnUser, (QWidget *)tnPass, tnKeyRow }) w->setEnabled(on);
@@ -212,7 +221,7 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
 
   //--- Authentication (SSH) ---
   auto * auTab = new QWidget; auto * auLay = new QVBoxLayout(auTab);
-  auto * cbAgent = new QCheckBox("Attempt authentication using the SSH &agent"); cbAgent->setObjectName("useAgent");
+  auto * cbAgent = new QCheckBox("Attempt authentication using &agent"); cbAgent->setObjectName("useAgent");
   cbAgent->setChecked(o.useAgent);
   // also for the other protocols when they go through an SSH tunnel: the jump host is an SSH login
   cbAgent->setEnabled(isSsh(o.protocol) || tnOn->isChecked());
@@ -235,8 +244,10 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
   auto * auKeyLabel = new QLabel("Private &key file:"); auKeyLabel->setBuddy(auKey);
   auBoxLay->addWidget(auKeyLabel); auBoxLay->addWidget(auKeyRow);
   auKeyRow->setEnabled(isSsh(o.protocol)); auKeyLabel->setEnabled(isSsh(o.protocol));
-  auLay->addWidget(auBox); auLay->addSpacing(8);
-  auLay->addWidget(cbAgent); auLay->addWidget(auState); auLay->addSpacing(8); auLay->addWidget(auHint); auLay->addStretch(1);
+  auto * opBox = new QGroupBox("Authentication options"); auto * opLay = new QVBoxLayout(opBox);
+  opLay->addWidget(cbAgent); opLay->addWidget(auState); opBox->setToolTip(auHint->text());
+  auHint->setParent(opBox); auHint->hide();
+  auLay->addWidget(opBox); auLay->addWidget(auBox); auLay->addStretch(1);
   tabs->addPage(auTab, "Authentication");
 
   //--- Directories (WinSCP: Environment > Directories) ---
@@ -255,11 +266,13 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
                                                   drLocal->text().isEmpty() ? QDir::homePath() : drLocal->text());
     if (!f.isEmpty()) drLocal->setText(f);
   });
-  drForm->addRow("&Remote directory:", drRemote);
-  drForm->addRow("&Local directory:", drLocalRow);
+  auto * drBox = new QGroupBox("Directories"); auto * drBoxLay = new QVBoxLayout(drBox);
+  auto * drRl = new QLabel("&Remote directory:"); drRl->setBuddy(drRemote); auto * drLl = new QLabel("&Local directory:"); drLl->setBuddy(drLocal);
+  drBoxLay->addWidget(drRl); drBoxLay->addWidget(drRemote); drBoxLay->addWidget(drLl); drBoxLay->addWidget(drLocalRow);
+  delete drForm;
   auto * drHint = new QLabel("The directories the panels open when the session connects.");
   drHint->setWordWrap(true); drHint->setStyleSheet("color: gray;");
-  drLay->addLayout(drForm); drLay->addWidget(drHint); drLay->addStretch(1);
+  drLay->addWidget(drBox); drLay->addWidget(drHint); drLay->addStretch(1);
   tabs->addPage(drTab, "Directories");
 
   //--- Note (with the color, which WinSCP has beside the buttons of this dialog) ---

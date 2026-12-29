@@ -66,6 +66,17 @@ brought in line (see ../history/status-log-2026.md).
   passwords are kept in the Keychain by default, one item per site (see STATUS, 2026-12-20). **Linux**: still stored as typed (file 0600) - libsecret is next. No "remember the
   master password".
 
+## Compared with WinSCP's screenshots (2026-12-29): settings and buttons still missing
+- ⬜ **Advanced Site Settings**: recycle bin, encryption, SFTP, shell, key exchange, bugs; IPv4 / IPv6; time zone; "Remember last used
+  directory", synchronized browsing per site, directory cache and symbolic link options; keyboard-interactive options, certificate, agent
+  forwarding, GSSAPI; proxy: Telnet / local command, localhost, DNS at the proxy; local tunnel port.
+- ⬜ **Preferences**: search box; interface, window, languages, file colors, internal editor, drag & drop, network, logging, integration,
+  storage; more confirmations, notifications, double-click operation, panel font, size format, queue options.
+- ⬜ **Transfer settings**: presets, BOM / EOF marks, ignore permission errors, calculate total size, empty directories.
+- ⬜ **Synchronize**: selected files only, move detection, commands and size calculation in the checklist.
+- ⬜ **Open directory**: bookmarks per site and shared ones, location profiles. **Properties**: checksum tab, Calculate.
+- ⬜ File mask editor ("Edit..."), Help buttons, drop-down histories in the dialogs.
+
 ## Transfer
 - 🟡 Transfer settings: done globally; **presets** and per-site / per-transfer settings still to do.
 - 🟡 Resume: automatic via `.filepart` (verified on SFTP); no explicit "Resume / Append" choice in the overwrite prompt; FTP REST untested.

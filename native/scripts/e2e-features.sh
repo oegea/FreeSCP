@@ -595,6 +595,37 @@ if want sync; then
   done
   run $SSH -- "sync|$W/sy-sftp|/root|down|delete" "ls|/config"
   chk "sftp: an unreadable remote directory is an error, the local files stay, the session keeps working" "[ $RC -eq 2 ] && has '^FAIL sync' && [ -f $W/sy-sftp/newer-local.txt ] && has '^OK   ls|'"
+
+  echo "== sync: the app's Synchronize and checklist (offscreen)"
+  GO="$W/gui.out"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  ghas() { grep -aq -- "$1" "$GO"; }
+  sg() { local set="$1"; shift; tmo 120 env WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp WINSCP_DIALOG_ACCEPT=synchronize,checklist WINSCP_DIALOG_SET="$set" "$@" \
+           WINSCP_UITEST="nav|left|$L;nav|right|/config/e2e-sg;sync|left" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  L="$W/sg"; H="$DATA/sshhome/e2e-sg"
+  tree2() {   # both sides: new on one, on the other, newer on one, on the other, equal
+    rm -rf "$L" "$H"; mkdir -p "$L/sub" "$H/sub"; chmod -R 777 "$H"
+    echo same > "$L/same.txt"; echo old > "$H/up.txt"; echo newer > "$L/up.txt"; echo old > "$L/down.txt"; echo newer > "$H/down.txt"
+    echo l > "$L/sub/only-l.txt"; echo r > "$H/sub/only-r.txt"; cp "$L/same.txt" "$H/same.txt"
+    touch -t 202601010101.01 "$L/same.txt" "$H/same.txt" "$H/up.txt" "$L/down.txt"; touch -t 202602020202.02 "$L/up.txt" "$H/down.txt" "$L/sub/only-l.txt" "$H/sub/only-r.txt"; chmod -R a+rw "$H"; sleep 1; }
+  cl() { grep -a '^\[checklist\] [x-]' "$GO" | sed 's/^\[checklist\] //' | sort | tr '\n' ';'; }
+  tree2; sg "" WINSCP_CHECKLIST="uncheck|up.txt"
+  chk "the checklist shows the changes; what is unchecked is not done, the rest is" \
+      "[ $RC -eq 0 ] && ghas 'x Upload new local file: sub/only-l.txt' && ghas '^\[checklist\] - Upload updated local file: up.txt' && [ -f $H/sub/only-l.txt ] && [ \"\$(cat $H/up.txt)\" = old ] && [ -f $H/sub/only-r.txt ] && ghas 'Files uploaded: 1 '"
+  tree2; sg "" WINSCP_CHECKLIST="reverse|up.txt"
+  chk "a change turned round goes the other way" "ghas 'x Download updated remote file: up.txt' && [ \"\$(cat $L/up.txt)\" = old ] && ghas 'Files downloaded: 1 '"
+  tree2; sg "" WINSCP_CHECKLIST="none"; chk "nothing checked: OK does nothing" "[ \"\$(cat $H/up.txt)\" = old ] && [ ! -e $H/sub/only-l.txt ] && ! ghas 'was completed'"
+  tree2; sg "" WINSCP_DIALOG_ACCEPT=synchronize; chk "the checklist cancelled: nothing is changed" "[ \"\$(cat $H/up.txt)\" = old ] && [ ! -e $H/sub/only-l.txt ] && ! ghas 'was completed'"
+  tree2; sg "synchronize.both=1"
+  chk "both directions: each side gets the newer and the missing files" "cmp -s $L/up.txt $H/up.txt && grep -q newer $H/up.txt && grep -q newer $L/down.txt && [ -f $L/sub/only-r.txt ] && [ -f $H/sub/only-l.txt ]"
+  tree2; sg "synchronize.mirror=1;synchronize.delete=1"
+  chk "mirror with delete: the server becomes like the local side, also where it was newer" "grep -q newer $H/up.txt && grep -q old $H/down.txt && [ ! -e $H/sub/only-r.txt ] && [ -f $H/sub/only-l.txt ] && ghas 'Remote files deleted: 1'"
+  tree2; sg "synchronize.existingOnly=1"; chk "existing files only: nothing new is created" "grep -q newer $H/up.txt && [ ! -e $H/sub/only-l.txt ]"
+  tree2; echo bigger-content > "$H/same.txt"; touch -t 202601010101.01 "$H/same.txt"; sleep 1; sg "synchronize.byTime=0;synchronize.bySize=1;synchronize.preview=0"
+  chk "by size, without preview: the file of another size is transferred at once" "[ \"\$(cat $H/same.txt)\" = same ] && ! ghas '^\[checklist\]'"
+  tree2; cp "$L/up.txt" "$H/up.txt"; touch -t 202512121212.12 "$H/up.txt"; sleep 1; sg "synchronize.timestamps=1"
+  chk "timestamps only: the time is corrected, no contents are sent, nothing is created" "[ \$(stat -f %m $H/up.txt 2>/dev/null || stat -c %Y $H/up.txt) = \$(stat -f %m $L/up.txt 2>/dev/null || stat -c %Y $L/up.txt) ] && grep -q newer $H/down.txt && [ ! -e $H/sub/only-l.txt ]"
+  tree2; rm -rf "$H"; mkdir "$H"; chmod 777 "$H"; cp -Rp "$L/." "$H/"; sleep 1; sg ""; chk "no differences: said so" "ghas 'already synchronized'"
+  rm -rf "$L" "$H"; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
 #==============================================================================================
@@ -657,7 +688,7 @@ if want gui; then
   printf 'a\nb\n' > "$W/gl/note.txt"; head -c 2000 /dev/urandom > "$W/gl/img.bin"; echo x > "$W/gl/skip.tmp"
   gui WINSCP_UITEST="setxfer|mode=auto|speed=250|mask=^ *.tmp|rights=640;printxfer"
   gui WINSCP_UITEST="printxfer"
-  chk "transfer settings are remembered across restarts" "ghas 'Automatic text/binary' && ghas '250 KB/s' && ghas '640'"
+  chk "transfer settings are remembered across restarts" "ghas 'Transfer type: Automatic' && ghas 'speed limit: 250 KB/s' && ghas 'Set permissions: 640'"
   gui $AC WINSCP_AC_CRLF=1 WINSCP_UITEST="nav|left|$W/gl;nav|right|/config/e2e-g;select|left|*;xfer|left;waitidle"
   chk "an upload from the panels honours them (text for .txt, mask, permissions)" \
       "[ \"\$(xxd -p $H/note.txt)\" = 610d0a620d0a ] && cmp -s $W/gl/img.bin $H/img.bin && [ ! -e $H/skip.tmp ] && [ \"\$(perm $H/note.txt)\" = 640 ]"
@@ -1637,6 +1668,16 @@ if want review; then
   chk "within a panel: moved into the folder (or the parent); dropped beside the folders nothing happens" \
       "[ $RC -eq 0 ] && [ -f $HR/drop/in/r2.txt ] && [ ! -e $HR/drop/r2.txt ] && [ -f $RL/dl/box/o.txt ] && [ ! -e $RL/dl/o.txt ] && [ -f $HR/r1.txt ] && [ ! -e $HR/drop/r1.txt ]"
   rm -rf "$HR/drop" "$HR/r1.txt" "$RL/dl"
+
+  # Find: Download, Edit and Delete act on the file that was found, wherever it is
+  mkdir -p "$HR/fa/deep" "$HR/fa/other" "$RL/fd"; echo wanted > "$HR/fa/deep/needle.txt"; echo keep > "$HR/fa/other/needle2.txt"; chmod -R 777 "$HR/fa"
+  gui $AC WINSCP_FIND_ACT=download WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="nav|left|$RL/fd;nav|right|$RR/fa;find|right|needle.txt;waitidle"
+  chk "Find > Download: the file found, into the local panel's directory" "[ \"\$(cat $RL/fd/needle.txt)\" = wanted ]"
+  gui $AC WINSCP_FIND_ACT=delete WINSCP_UITEST="nav|right|$RR/fa;find|right|needle.txt"
+  chk "Find > Delete asks first (No keeps the file)" "ghas \"delete file 'needle.txt'\" && [ -f $HR/fa/deep/needle.txt ]"
+  gui $AC "WINSCP_FIND_ACT=delete!" WINSCP_UITEST="nav|right|$RR/fa;find|right|needle.txt"
+  chk "Find > Delete: that file and no other" "[ ! -e $HR/fa/deep/needle.txt ] && [ -f $HR/fa/other/needle2.txt ]"
+  rm -rf "$HR/fa" "$RL/fd"
 
   # the editor's Reload lists the file's own directory: the panel must get its directory back
   gui $AC WINSCP_UITEST="nav|right|$RR/a;select|right|same.txt;edit|right;nav|right|$RR/b;editreload;select|right|same.txt;delete|right;print|right;editclose"

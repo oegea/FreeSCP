@@ -338,7 +338,7 @@ bool remoteMoveTo(const std::string & nameUtf8, const std::string & targetDirUtf
 
 // What the active session's protocol/server can do (WinSCP disables what is not available).
 enum class Capability { ChangeMode, ChangeOwner, ChangeGroup, SymbolicLink, HardLink, RemoteCopy, RemoteMove,
-                        SpaceAvailable, Rename, AnyCommand };
+                        SpaceAvailable, Rename, AnyCommand, TimestampChanging, Checksum };
 bool remoteCapable(Capability capability);
 
 //--- custom commands (WinSCP's patterns: "!" the file, "!&" the selected files, "!/" the remote path, ...) ---
@@ -402,6 +402,7 @@ struct FoundFile
   std::int64_t size = 0;
   bool isDir = false;
   std::string modified;    // formatted timestamp
+  std::int64_t mtimeSecs = 0; bool mtimeHasSeconds = true;   // as in DirEntry
 };
 // Recursive search below `dir` for entries matching `mask` (WinSCP file mask: "*.txt", "*.log; *.tmp",
 // "*.jpg | thumb*", "*>1M", ...). `onFound` is called for every match, `onDirectory` when a directory
@@ -528,14 +529,37 @@ struct SyncItem
   std::string name;     // relative file/dir name
   std::int64_t size = 0;
   bool isDir = false;
+  // The checklist's view of it (synchronizeCompare)
+  enum Kind { None, UploadNew, DownloadNew, UploadUpdate, DownloadUpdate, DeleteRemote, DeleteLocal };   // TSynchronizeChecklist::TAction
+  struct Side { std::string dir; std::int64_t size = 0; std::int64_t mtimeSecs = 0; bool secondsKnown = true; };
+  int index = -1;              // for synchronizeSet
+  Kind kind = None;
+  bool checked = false;
+  Side local, remote;
 };
+// WinSCP's Synchronize dialog.
+struct SyncOptions
+{
+  int direction = 0;           // target: 0 = remote, 1 = local, 2 = both
+  int mode = 0;                // 0 = synchronize files, 1 = mirror files, 2 = synchronize timestamps
+  bool del = false, existingOnly = false, subdirs = true;
+  bool byTime = true, bySize = false, byChecksum = false, caseSensitive = false;
+};
+// Compares the directories and keeps the checklist; every item WinSCP's checklist shows, also those that are not
+// checked. `progress` is called with the directory being read; it returns false to stop (the result is then empty
+// and `error` too).
+std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std::string & remoteDir, const SyncOptions & o,
+                                         const std::function<bool(const std::string & dir)> & progress, std::string * error);
+// Checks an item (or not), and optionally turns its direction round. Returns the item as it is then.
+SyncItem synchronizeSet(int index, bool checked, bool reverse = false);
+struct SyncStatistics { std::int64_t uploaded = 0, uploadedBytes = 0, downloaded = 0, downloadedBytes = 0, deletedLocal = 0, deletedRemote = 0; };
 // Compare localDir vs remoteDir. mode: 0 = mirror local->remote, 1 = mirror remote->local, 2 = both.
 // `del` includes deletions of extra files on the target. Returns the change list and keeps an internal
 // checklist for synchronizeApply(). On failure returns empty + sets error.
 // `subdirs` = false compares the two directories' own files only.
 std::vector<SyncItem> synchronizeCollect(const std::string & localDir, const std::string & remoteDir,
                                          int mode, bool del, std::string * error = nullptr, bool subdirs = true);
-bool synchronizeApply(std::string * error = nullptr);    // execute the collected checklist
+bool synchronizeApply(std::string * error = nullptr, SyncStatistics * statistics = nullptr);    // execute what is checked
 void synchronizeRelease();                                // free the checklist
 
 } // namespace engine

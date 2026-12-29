@@ -38,6 +38,7 @@
 #include <QClipboard>
 #include <QTreeView>
 #include <QPainter>
+#include <QProgressBar>
 #include <QProxyStyle>
 #include <QSet>
 #include <QStyleOption>
@@ -101,6 +102,7 @@
 
 #include "enginebridge.h"
 #include "navpages.h"
+#include "syncdialog.h"
 #include "uicommon.h"
 #include "logindialog.h"
 #include "terminallogic.h"
@@ -1647,30 +1649,35 @@ int main(int argc, char ** argv)
   // WinSCP-style Copy/Move dialog: shows the count + an editable target directory. Returns the target
   // (empty = cancelled). If the user changes the target, the dest panel is navigated there first so
   // the transfer + the post-transfer refresh both target it.
-  auto showCopyDialog = [&](const QString & op, int count, const QString & defTarget) -> QString {
-    QDialog d(&window); d.setWindowTitle(op);
+  auto showCopyDialog = [&](bool move, const QStringList & files, FilePanel * from, FilePanel * to) -> QString {
+    if (!QSettings().value("prefs/confirmTransfer", true).toBool()) return to->path();
+    const QString op = to->isRemote() ? "Upload" : from->isRemote() ? "Download" : move ? "Move" : "Copy";
+    const bool deletes = move && (to->isRemote() || from->isRemote());
+    QDialog d(&window); d.setWindowTitle(deletes ? op + " and Delete" : op); d.setMinimumWidth(520);
     auto * lay = new QVBoxLayout(&d);
-    lay->addWidget(new QLabel(QString("%1 %2 item(s) to:").arg(op).arg(count)));
-    auto * edit = new QLineEdit(defTarget); edit->setMinimumWidth(380); edit->selectAll();
-    lay->addWidget(edit);
+    const QString what = files.size() == 1 ? QString("%1 '%2'").arg(from->sizeOf(files.first()) > 0 ? "file" : "", files.first()).trimmed() : QString("%1 files").arg(files.size());
+    auto * label = new QLabel(QString("%1 %2 to %3 directory:").arg(deletes ? op + " and delete" : op, what, to->isRemote() ? "remote" : "local")); label->setTextFormat(Qt::PlainText);
+    auto * edit = new QLineEdit(to->path()); edit->selectAll();
+    lay->addWidget(label); lay->addWidget(edit);
     // How the files will be transferred, and a way to change it right here (as in WinSCP).
-    auto * xferRow = new QHBoxLayout;
-    auto * xferLabel = new QLabel(transferSummary(engine::transferSettings()));
-    xferLabel->setStyleSheet("color: gray;"); xferLabel->setWordWrap(true);
-    auto * xferBtn = new QPushButton("Transfer settings\xE2\x80\xA6");
-    xferRow->addWidget(xferLabel, 1); xferRow->addWidget(xferBtn);
-    lay->addLayout(xferRow);
+    auto * box = new QGroupBox("Transfer settings"); auto * boxLay = new QVBoxLayout(box);
+    auto * xferLabel = new QLabel(transferSummary(engine::transferSettings())); xferLabel->setWordWrap(true); xferLabel->setTextFormat(Qt::PlainText);
+    boxLay->addWidget(xferLabel); lay->addWidget(box);
+    auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    auto * xferBtn = bb->addButton("Transfer settin&gs\xE2\x80\xA6", QDialogButtonBox::ResetRole); xferBtn->setAutoDefault(false);
+    lay->addWidget(bb);
+    auto * never = new QCheckBox("Do not &show this dialog box again"); never->setToolTip("Preferences > Environment > Confirmations shows it again");
+    lay->addWidget(never);
     QObject::connect(xferBtn, &QPushButton::clicked, &d, [&] {
       if (editTransferSettings(&d)) xferLabel->setText(transferSummary(engine::transferSettings()));
     });
-    auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    bb->button(QDialogButtonBox::Ok)->setText(op);
-    lay->addWidget(bb);
     QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
     QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
     edit->setFocus();
     if (!qEnvironmentVariableIsEmpty("WINSCP_COPY_TARGET")) edit->setText(qEnvironmentVariable("WINSCP_COPY_TARGET"));   // scripted runs
-    return (execDialog(d, "copy") == QDialog::Accepted) ? edit->text() : QString();
+    if (execDialog(d, "copy") != QDialog::Accepted) return QString();
+    if (never->isChecked()) QSettings().setValue("prefs/confirmTransfer", false);
+    return edit->text();
   };
   // A directory as typed in a dialog -> the path the panel will show for it: relative to the panel's
   // directory if it does not start with "/", without repeated or trailing slashes.
@@ -1687,7 +1694,7 @@ int main(int argc, char ** argv)
     if (active->isRemote() && dst->isRemote())
     { appMessage(&window, "Copy", "Remote-to-remote copy is not supported yet."); return; }
     if (busy()) return;
-    QString target = showCopyDialog("Copy", files.size(), dst->path());
+    QString target = showCopyDialog(false, files, active, dst);
     if (target.isEmpty()) return;
     target = resolveTarget(dst, target);
     if (target != dst->path())
@@ -1706,7 +1713,7 @@ int main(int argc, char ** argv)
     if (active->isRemote() && dst->isRemote())
     { appMessage(&window, "Move", "Remote-to-remote move is not supported yet."); return; }
     if (busy()) return;
-    QString target = showCopyDialog("Move", files.size(), dst->path());
+    QString target = showCopyDialog(true, files, active, dst);
     if (target.isEmpty()) return;
     target = resolveTarget(dst, target);
     if (target != dst->path())
@@ -2153,50 +2160,56 @@ int main(int argc, char ** argv)
     FilePanel * rp = left->isRemote() ? left : right;
     if (!rp->isRemote()) { appMessage(&window, "Synchronize", "Connect a remote session first."); return; }
     if (busy()) return;
-    QDialog dlg(&window); dlg.setWindowTitle("Synchronize"); dlg.resize(600, 420);
-    auto * v = new QVBoxLayout(&dlg);
-    auto * form = new QFormLayout;
-    form->addRow("Local:", new QLabel(lp->path()));
-    form->addRow("Remote:", new QLabel(rp->path()));
-    auto * dir = new QComboBox; dir->addItems({ "Local \xE2\x86\x92 Remote (upload)", "Remote \xE2\x86\x92 Local (download)", "Both directions" });
-    form->addRow("Direction:", dir);
-    auto * cbDel = new QCheckBox("Delete files missing on the source");
-    form->addRow("", cbDel);
-    v->addLayout(form);
-    auto * list = new QTableView; auto * lm = new QStandardItemModel(0, 3, &dlg);
-    lm->setHorizontalHeaderLabels({ "Action", "File", "Size" }); list->setModel(lm);
-    list->setEditTriggers(QAbstractItemView::NoEditTriggers); list->verticalHeader()->setVisible(false);
-    list->horizontalHeader()->setStretchLastSection(true); list->setColumnWidth(1, 320);
-    v->addWidget(list, 1);
-    auto * bb = new QDialogButtonBox; auto * bCompare = bb->addButton("Compare", QDialogButtonBox::ActionRole);
-    auto * bApply = bb->addButton("Synchronize", QDialogButtonBox::AcceptRole); bApply->setEnabled(false);
-    bb->addButton(QDialogButtonBox::Close);
-    v->addWidget(bb);
-    QObject::connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
-    QObject::connect(bCompare, &QPushButton::clicked, [&]{
-      lm->removeRows(0, lm->rowCount());
-      std::string err;
-      auto items = engine::synchronizeCollect(s8(lp->path()), s8(rp->path()), dir->currentIndex(), cbDel->isChecked(), &err);
-      if (!err.empty()) { appMessage(&dlg, "Synchronize", u8(err)); return; }
-      for (const auto & it : items) {
-        QList<QStandardItem *> row;
-        row << new QStandardItem(u8(it.action)) << new QStandardItem(u8(it.name))
-            << new QStandardItem(it.isDir ? QString() : u8(engine::formatSize(it.size)));
-        lm->appendRow(row);
-      }
-      bApply->setEnabled(lm->rowCount() > 0);
-      dlg.setWindowTitle(QString("Synchronize \xE2\x80\x94 %1 change(s)").arg(lm->rowCount()));
+    SyncRequest rq; rq.local = lp->path(); rq.remote = rp->path();
+    loadSyncOptions(rq);
+    rq.options.direction = active->isRemote() ? 1 : 0;       // WinSCP: from the panel in use to the other one
+    if (!showSynchronizeDialog(&window, rq, engine::remoteCapable(engine::Capability::TimestampChanging), engine::remoteCapable(engine::Capability::Checksum),
+                               [&](QWidget * w) { editTransferSettings(w); }, [] { return transferSummary(engine::transferSettings()); })) return;
+
+    // On a worker thread, with a window that says where it is and can stop it (the engine asks nothing here).
+    auto work = [&](const QString & title, const std::function<void(const std::function<bool(const QString &)> & step)> & job) -> bool {
+      auto stop = std::make_shared<std::atomic<bool>>(false);
+      QDialog w(&window); w.setWindowTitle(title); w.setMinimumWidth(420); w.setModal(true);
+      auto * v = new QVBoxLayout(&w); auto * text = new QLabel(title + "\xE2\x80\xA6"); text->setTextFormat(Qt::PlainText); text->setWordWrap(true);
+      auto * bar = new QProgressBar; bar->setRange(0, 0); auto * bb = new QDialogButtonBox(QDialogButtonBox::Cancel);
+      v->addWidget(text); v->addWidget(bar); v->addWidget(bb);
+      QObject::connect(bb, &QDialogButtonBox::rejected, &w, [&, stop] { stop->store(true); text->setText("Cancelling\xE2\x80\xA6"); bb->setEnabled(false); });
+      QObject::connect(&w, &QDialog::rejected, &w, [stop] { stop->store(true); });
+      gTransferRunning = true;
+      QEventLoop loop;
+      std::thread t([&] {
+        job([&, stop](const QString & at) { QMetaObject::invokeMethod(text, [text, at, stop] { if (!stop->load()) text->setText(at); }, Qt::QueuedConnection); return !stop->load(); });
+        QMetaObject::invokeMethod(&loop, &QEventLoop::quit, Qt::QueuedConnection);
+      });
+      w.show();
+      loop.exec();
+      t.join();
+      gTransferRunning = false;
+      return !stop->load();
+    };
+    std::string err; std::vector<engine::SyncItem> items;
+    const bool compared = work("Comparing", [&](const std::function<bool(const QString &)> & step) {
+      items = engine::synchronizeCompare(s8(rq.local), s8(rq.remote), rq.options, [&](const std::string & dir) { return step(u8(dir)); }, &err); });
+    struct Release { ~Release() { engine::synchronizeRelease(); } } release;
+    auto shown = [&] { lp->refresh(); rp->refresh(); };      // (the comparison may have moved the session to another directory)
+    if (!compared) { shown(); window.statusBar()->showMessage("Synchronize cancelled"); return; }
+    if (!err.empty()) { shown(); if (engine::sessionLost()) offerReconnect(u8(err)); else appMessage(&window, "Synchronize", u8(err)); return; }
+    if (items.empty() || (!rq.preview && std::none_of(items.begin(), items.end(), [](const engine::SyncItem & i) { return i.checked; })))
+    { shown(); appMessage(&window, "Synchronize", "The directories are already synchronized. No differences were found."); return; }
+    if (rq.preview && !showSynchronizeChecklist(&window, items)) { shown(); window.statusBar()->showMessage("Synchronize cancelled"); return; }
+    engine::SyncStatistics st; bool ok = false; err.clear();
+    const bool finished = work("Synchronizing", [&](const std::function<bool(const QString &)> & step) {
+      engine::setProgressSink([&](const engine::TransferProgress & tp) { return !step(u8(tp.file) + (tp.total > 0 ? QString("   %1%").arg(tp.transferred * 100 / tp.total) : QString())); });
+      ok = engine::synchronizeApply(&err, &st);
+      engine::setProgressSink(nullptr);
     });
-    QObject::connect(bApply, &QPushButton::clicked, [&]{
-      std::string err;
-      bool ok = engine::synchronizeApply(&err);
-      engine::synchronizeRelease();
-      if (!ok) appMessage(&dlg, "Synchronize", u8(err));
-      dlg.accept();
-    });
-    dlg.exec();
-    engine::synchronizeRelease();
-    lp->refresh(); rp->refresh();
+    shown();
+    const QString done = QString("Files uploaded: %L1 (%2)\nFiles downloaded: %L3 (%4)\nLocal files deleted: %L5\nRemote files deleted: %L6")
+      .arg(st.uploaded).arg(u8(engine::formatSize(st.uploadedBytes))).arg(st.downloaded).arg(u8(engine::formatSize(st.downloadedBytes))).arg(st.deletedLocal).arg(st.deletedRemote);
+    log("Synchronize: " + QString(done).replace('\n', ", "));
+    if (!finished) appMessage(&window, "Synchronize", "Synchronization was cancelled.\n\n" + done);
+    else if (!ok) { if (engine::sessionLost()) offerReconnect(u8(err)); else appMessage(&window, "Synchronize", "Not everything was synchronized.\n\n" + u8(err) + "\n\n" + done); }
+    else appMessage(&window, "Synchronize", "Synchronization was completed.\n\n" + done);
   };
 
   //--- Keep Remote Directory up to Date -------------------------------------------
@@ -2227,6 +2240,17 @@ int main(int argc, char ** argv)
       panel->navigate(dir);
       panel->selectNames(QStringList(name));
       panel->view()->setFocus();
+    };
+    ctx.canDownload = panel->isRemote();
+    ctx.act = [&, panel](FindContext::Action what, const QString & dir, const QString & name) {
+      panel->navigate(dir);
+      if (panel->path() != dir) return;
+      panel->onActivated();
+      panel->selectNames(QStringList(name));
+      if (!panel->selectedItems().contains(name)) return;       // hidden, or gone meanwhile
+      if (what == FindContext::Edit) doEdit(); else if (what == FindContext::Download) doCopy();
+      else if (uiScripted() && qEnvironmentVariable("WINSCP_FIND_ACT") == "delete!") { const bool c = gConfirmDelete; gConfirmDelete = false; doDelete(); gConfirmDelete = c; }
+      else doDelete();
     };
     showFindDialog(&window, ctx, autoMask);
   };
@@ -2688,33 +2712,35 @@ int main(int argc, char ** argv)
 
   static bool prefsOnCommands = false;   // Custom Commands > Customize...
   auto showPreferences = [&]{
-    QDialog d(&window); d.setWindowTitle("Preferences"); d.resize(760, 470);
+    QDialog d(&window); d.setWindowTitle("Preferences"); d.resize(760, 520);
     auto * outer = new QVBoxLayout(&d);
     auto * tabs = new NavPages; outer->addWidget(tabs, 1);
 
     // --- Environment ---
     auto * envTab = new QWidget; auto * envLay = new QVBoxLayout(envTab);
     auto * cbHidden = new QCheckBox("Show hidden files"); cbHidden->setChecked(gShowHidden);
-    auto * cbDel = new QCheckBox("Confirm file deletion"); cbDel->setChecked(gConfirmDelete);
-    auto * cbOvr = new QCheckBox("Confirm overwrites"); cbOvr->setChecked(gConfirmOverwrite);
+    auto * cbTrf = new QCheckBox("&Transferring of files"); cbTrf->setObjectName("confirmTransfer"); cbTrf->setChecked(QSettings().value("prefs/confirmTransfer", true).toBool());
+    auto * cbOvr = new QCheckBox("&Overwriting of files"); cbOvr->setChecked(gConfirmOverwrite);
+    auto * cbDel = new QCheckBox("&Deleting of files (recommended)"); cbDel->setChecked(gConfirmDelete);
     auto * cbUpd = new QCheckBox("Check for new &versions at startup"); cbUpd->setChecked(updates::enabled());
     auto * updHint = new QLabel("Asks GitHub for the latest version number, at most once a day. Nothing about you "
                                 "or this computer is sent, and nothing is downloaded.");
     updHint->setWordWrap(true); updHint->setStyleSheet("color: gray; margin-left: 22px;");
     auto * cbWork = new QCheckBox("Automatically save &workspace when closing, and open it at startup"); cbWork->setObjectName("workspaceAuto");
     cbWork->setChecked(QSettings().value("workspace/auto", false).toBool());
-    envLay->addWidget(cbHidden); envLay->addWidget(cbDel); envLay->addWidget(cbOvr); envLay->addWidget(cbWork);
+    auto * confBox = new QGroupBox("Confirmations"); auto * confLay = new QVBoxLayout(confBox);
+    confLay->addWidget(cbTrf); confLay->addWidget(cbOvr); confLay->addWidget(cbDel); envLay->addWidget(confBox);
+    auto * workBox = new QGroupBox("Workspace"); auto * workLay = new QVBoxLayout(workBox); workLay->addWidget(cbWork); envLay->addWidget(workBox);
     envLay->addStretch(1);
     tabs->addPage(envTab, "Environment");
 
     // --- Transfer ---
-    auto * trTab = new QWidget; auto * trForm = new QFormLayout(trTab);
+    auto * trTab = new QWidget; auto * trOuter = new QVBoxLayout(trTab);
+    auto * trBox = new QGroupBox("Transfer settings"); auto * trForm = new QVBoxLayout(trBox); trOuter->addWidget(trBox); trOuter->addStretch(1);
     auto * spinPar = new QSpinBox; spinPar->setRange(1, 9); spinPar->setValue(gParallelMax);
-    trForm->addRow("Maximum parallel transfers:", spinPar);
     auto * xferSummary = new QLabel(transferSummary(engine::transferSettings())); xferSummary->setWordWrap(true);
     auto * xferEdit = new QPushButton("Transfer settings\xE2\x80\xA6");
-    trForm->addRow("Transfer settings:", xferSummary);
-    trForm->addRow("", xferEdit);
+    trForm->addWidget(xferSummary); trForm->addWidget(xferEdit, 0, Qt::AlignLeft);
     QObject::connect(xferEdit, &QPushButton::clicked, &d, [&, xferSummary] {
       if (editTransferSettings(&d)) xferSummary->setText(transferSummary(engine::transferSettings()));
     });
@@ -2764,13 +2790,15 @@ int main(int argc, char ** argv)
     auto * cmpHint = new QLabel("Files that exist in one panel only are always marked.");
     cmpHint->setStyleSheet("color: gray;");
     cmpLay->addWidget(cbCmpTime); cmpLay->addWidget(cbCmpSize); cmpLay->addWidget(cmpHint);
-    pnLay->addWidget(cbAlt); pnLay->addWidget(cmpBox); pnLay->addStretch(1);
+    auto * comBox = new QGroupBox("Common"); auto * comLay = new QVBoxLayout(comBox);
+    comLay->addWidget(cbHidden); comLay->addWidget(cbAlt);
+    pnLay->addWidget(comBox); pnLay->addWidget(cmpBox); pnLay->addStretch(1);
     tabs->addPage(pnTab, "Panels");
 
     // --- Editors: WinSCP's editor list ---
     auto * edTab = new QWidget; auto * edLay = new QVBoxLayout(edTab);
     auto * edBox = new QGroupBox("Editor preference");
-    auto * edBoxLay = new QHBoxLayout(edBox);
+    auto * edBoxLay = new QVBoxLayout(edBox);
     auto * edList = new QTreeWidget; edList->setObjectName("editorList");
     edList->setRootIsDecorated(false); edList->setHeaderLabels({ "Editor", "Mask" });
     edList->setColumnWidth(0, 260);
@@ -2782,11 +2810,11 @@ int main(int argc, char ** argv)
       if (select >= 0 && select < edList->topLevelItemCount()) edList->setCurrentItem(edList->topLevelItem(select));
     };
     fillEd(0);
-    auto * edBtns = new QVBoxLayout;
+    auto * edBtns = new QGridLayout;
     auto * edAdd = new QPushButton("&Add\xE2\x80\xA6"); auto * edEdit = new QPushButton("&Edit\xE2\x80\xA6");
     auto * edUp = new QPushButton("&Up"); auto * edDown = new QPushButton("&Down"); auto * edRemove = new QPushButton("&Remove");
-    for (QPushButton * b : { edAdd, edEdit, edUp, edDown, edRemove }) edBtns->addWidget(b);
-    edBtns->addStretch(1);
+    edBtns->addWidget(edAdd, 0, 0); edBtns->addWidget(edEdit, 0, 1); edBtns->addWidget(edUp, 0, 3); edBtns->addWidget(edRemove, 1, 0); edBtns->addWidget(edDown, 1, 3);
+    edBtns->setColumnStretch(2, 1);
     edBoxLay->addWidget(edList, 1); edBoxLay->addLayout(edBtns);
     auto edCur = [edList] { return edList->indexOfTopLevelItem(edList->currentItem()); };
     auto syncEd = [=] {
@@ -2874,7 +2902,12 @@ int main(int argc, char ** argv)
     auto * upTab = new QWidget; auto * upLay = new QVBoxLayout(upTab);
     upLay->addWidget(cbUpd); upLay->addWidget(updHint); upLay->addStretch(1);
     tabs->addPage(upTab, "Updates");
-    tabs->arrange({ "Environment", "Environment/Panels", "Environment/Editors", "Transfer", "Transfer/Endurance", "Security", "Commands", "Updates" });
+    auto * bgTab = new QWidget; auto * bgLay = new QVBoxLayout(bgTab);
+    auto * bgBox = new QGroupBox("Background transfers"); auto * bgRow = new QHBoxLayout(bgBox);
+    auto * bgLabel = new QLabel("&Maximal number of transfers at the same time:"); bgLabel->setBuddy(spinPar);
+    bgRow->addWidget(bgLabel); bgRow->addStretch(1); bgRow->addWidget(spinPar); bgLay->addWidget(bgBox); bgLay->addStretch(1);
+    tabs->addPage(bgTab, "Background");
+    tabs->arrange({ "Environment", "Panels", "Editors", "Transfer", "Transfer/Background", "Transfer/Endurance", "Security", "Commands", "Updates" });
     tabs->setCurrentIndex(prefsOnCommands ? commandsPage : 0);
     { bool okIdx = false; const int forced = qEnvironmentVariable("WINSCP_PREFS_TAB").toInt(&okIdx);   // dev: render a given page
       if (okIdx && forced >= 0 && forced < tabs->count()) tabs->setCurrentIndex(forced); }
@@ -2892,6 +2925,7 @@ int main(int argc, char ** argv)
     QSettings s;
     s.setValue("ssh/agentSocket", agEdit->text().trimmed());
     engine::setAgentSocket(s8(agEdit->text().trimmed()));
+    s.setValue("prefs/confirmTransfer", cbTrf->isChecked());
     s.setValue("prefs/showHidden", gShowHidden); s.setValue("prefs/confirmDelete", gConfirmDelete);
     s.setValue("prefs/confirmOverwrite", gConfirmOverwrite); s.setValue("prefs/parallelMax", gParallelMax);
     s.setValue("prefs/altColors", gAltColors); s.setValue("workspace/auto", cbWork->isChecked());
@@ -3464,6 +3498,7 @@ int main(int argc, char ** argv)
     FilePanel * from = (a.value(0) == "right" ? right : left), * to = (from == right ? left : right);
     startTransfer(from, to, from->selectedItems(), false);
   };
+  uiCmd["sync"] = [&](const QStringList & a) { (a.value(0) == "right" ? right : left)->onActivated(); doSync(); };
   uiCmd["drop"] = [&](const QStringList & a) {     // drop|<from>|<to>|<folder> : the selection dropped on a folder of the list ("" = beside)
     FilePanel * to = (a.value(1) == "right" ? right : left);
     to->testDrop(a.value(0) == "right" ? right : left, a.value(2));
