@@ -9,7 +9,10 @@
 #include <QString>
 #include <QStringList>
 #include <QDialog>
+#include <QGridLayout>
+#include <QLabel>
 #include <QMessageBox>
+#include <QSpacerItem>
 #include <QPixmap>
 #include <QTimer>
 #include <QLineEdit>
@@ -31,6 +34,17 @@ inline bool uiScripted()
       || !qEnvironmentVariableIsEmpty("WINSCP_DIALOG_SHOTS") || !qEnvironmentVariableIsEmpty("WINSCP_UITEST");
 }
 
+// WinSCP's message box, not the system's: macOS's alert does not repaint a button whose text changes ("Reconnect (5 s)"
+// never counted down) and drops the warning sign.
+inline void ownMessageBox(QMessageBox & box)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+  box.setOption(QMessageBox::Option::DontUseNativeDialog);
+#else
+  (void)box;
+#endif
+}
+
 // App-branded message box: shows the FreeSCP icon (like a native macOS NSAlert) instead of a generic
 // severity icon, so alerts never look empty/unbranded. Returns the clicked button.
 // In scripted runs it does not block: the text goes to the diagnostics output and the default
@@ -48,7 +62,7 @@ inline QMessageBox::StandardButton appMessage(
       if (buttons & b) return b;
     return QMessageBox::Ok;
   }
-  QMessageBox box(parent);
+  QMessageBox box(parent); ownMessageBox(box);
   box.setWindowTitle(title);
   box.setTextFormat(Qt::PlainText);      // file names and server messages are never markup
   box.setText(text);
@@ -82,13 +96,22 @@ struct QueryView
 };
 inline int askQuery(QWidget * parent, const QueryView & q)
 {
-  QMessageBox box(parent);
+  QMessageBox box(parent); ownMessageBox(box);
   box.setWindowTitle(q.title);
   box.setIcon(q.title == "Error" ? QMessageBox::Critical : q.title == "Information" ? QMessageBox::Information
               : q.title == "Confirm" ? QMessageBox::Question : QMessageBox::Warning);
   box.setTextFormat(Qt::PlainText);
   box.setText(q.mainInstruction.isEmpty() ? q.message : q.mainInstruction);
   if (!q.mainInstruction.isEmpty() && !q.message.isEmpty()) box.setInformativeText(q.message);
+  // the indented lines (fingerprints) are to be compared by eye: never broken in two
+  if (auto * info = box.findChild<QLabel *>("qt_msgbox_informativelabel"))
+  {
+    int widest = 0;
+    for (const QString & line : q.message.split('\n')) if (line.size() > 1 && line[0].isSpace()) widest = qMax(widest, info->fontMetrics().horizontalAdvance(line));
+    // (a message box computes its own size from its layout: only something in the layout makes it wider)
+    if (auto * grid = qobject_cast<QGridLayout *>(box.layout()); grid && widest > 0)
+      grid->addItem(new QSpacerItem(qMin(widest + 130, 800), 0), grid->rowCount(), 0, 1, grid->columnCount());
+  }
   QList<QPushButton *> pushed;
   for (int i = 0; i < q.buttons.size(); i++)
     pushed.append(box.addButton(q.buttons[i], i == q.cancelIndex ? QMessageBox::RejectRole : QMessageBox::AcceptRole));

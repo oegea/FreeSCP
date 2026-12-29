@@ -1015,6 +1015,12 @@ if want panels; then
   chk "a timestamp reads the same in the local and the remote panel ($LT)" "[ -n \"\$LT\" ] && [ \"\$LT\" = \"\$RT\" ] && echo \"\$LT\" | grep -q '2026.*30.45\\|2026.*30:45'"
   rm -f "$HP/a.txt"
 
+  gui $AC WINSCP_UITEST="whichpanel;activate|left;whichpanel;activate|right;whichpanel"
+  chk "after connecting the keyboard is in the active panel, and stays with it" \
+      "[ \"\$(sed -n 's/^.whichpanel. //p' $GO | tr '\n' ';')\" = 'active=right keyboard=right;active=left keyboard=left;active=right keyboard=right;' ]"
+  gui $AC WINSCP_UITEST="wait|200;newtabpos;closetab|0;wait|200;newtabpos"
+  chk "New Tab stands after the last tab, and at the left edge when there is none" \
+      "[ \$(sed -n 's/^.newtabpos. \([0-9]*\) tabs=1/\1/p' $GO) -gt 80 ] && [ \$(sed -n 's/^.newtabpos. \([0-9]*\) tabs=0/\1/p' $GO) -lt 10 ]"
   gui $AC WINSCP_UITEST="closetab|0;mainstatus;columns|right"
   chk "after the session is closed the right panel is a local panel again and the status bar is empty" \
       "ghas \"^\\[mainstatus\\] protocol='' encrypted=0 time=''\" && ghas '^  Name | Size | Type | Date modified\$' && ! ghas 'Rights'"
@@ -2174,6 +2180,8 @@ if want queue; then
   defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
   AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"; N="nav|left|$QS;nav|right|/config/e2e-qu"
   qfresh() { rm -rf "$H"; mkdir -p "$H/sub"; chmod 777 "$H"; echo s > "$H/sub/s.txt"; rm -rf "$W/qd"; mkdir -p "$W/qd"; }
+  qfresh; gui $AC WINSCP_UITEST="setxfer|speed=1500;$N;select|left|a;xfer|left;wait|900;select|left|big;xfer|left;wait|700;queuecolors;waitidle;setxfer|defaults=1"
+  chk "a finished item is dimmed, a running one has the normal text color (readable in dark mode)" "ghas 'queuecolors\\] .*a=own' && ghas 'queuecolors\\] .*big=normal'"
   qfresh; gui $AC WINSCP_UITEST="setxfer|speed=1500;$N;select|left|big;xfer|left;wait|700;nav|right|/config/e2e-qu/sub;print|right;mkdir|right|made;select|left|a;nav|right|/config/e2e-qu;xfer|left;queueprint;waitidle;queueprint;print|right;print|left;setxfer|defaults=1"
   chk "while a file goes up: other directories open, folders can be made, more files join the queue" \
       "ghas ' s.txt' && ghas '\\[mkdir\\] ok' && ghas '^\\[queuelist\\] big=active , a=\\(queued\\|connecting\\|active\\)' && ghas 'a=done , big=done\\|big=done , a=done' && cmp -s $QS/big $H/big && [ -d $H/sub/made ]"
