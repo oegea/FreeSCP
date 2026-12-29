@@ -340,6 +340,8 @@ static void testTerminalLogic()
   using namespace terminallogic;
   SshTarget t; t.host = "example.com"; t.user = "me"; t.port = 2222;
   assert(sshCommand(t) == "ssh -p 2222 -- 'me@example.com'");
+  { SshTarget f = t; f.gssapiDelegate = true; assert(sshCommand(f) == "ssh -p 2222 -- 'me@example.com'"); f.gssapi = true;
+    assert(sshCommand(f) == "ssh -o GSSAPIAuthentication=yes -o GSSAPIDelegateCredentials=yes -p 2222 -- 'me@example.com'"); }
   { SshTarget f = t; f.agentForward = true; assert(sshCommand(f) == "ssh -o ForwardAgent=yes -p 2222 -- 'me@example.com'"); }
   { SshTarget f = t; f.ipVersion = 6; f.compression = true; assert(sshCommand(f) == "ssh -6 -C -p 2222 -- 'me@example.com'"); }
   { SshTarget f = t; f.proxyCommand = "nc '100%' 10.0.0.1 22"; const std::vector<std::string> w = bashWords(sshCommand(f)); assert(w[0] == "-o" && w[1] == "ProxyCommand=nc '100%%' 10.0.0.1 22"); }

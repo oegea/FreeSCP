@@ -2248,8 +2248,16 @@ static void ssh2_transport_gss_update(struct ssh2_transport_state *s,
 
     /* Import server name and cache it */
     if (s->shgss->srv_name == GSS_C_NO_NAME) {
+        char *fullhostname = s->fullhostname;
+#ifndef _WIN32
+        /* As in userauth2-client.c: through a tunnel we connect to
+         * 127.0.0.1, but the server that has to prove who it is with its
+         * Kerberos key is the one the user asked for. */
+        if (conf_get_str(s->conf, CONF_loghost)[0] != '\0')
+            fullhostname = conf_get_str(s->conf, CONF_loghost);
+#endif
         gss_stat = s->shgss->lib->import_name(
-            s->shgss->lib, s->fullhostname, &s->shgss->srv_name);
+            s->shgss->lib, fullhostname, &s->shgss->srv_name);
         if (gss_stat != SSH_GSS_OK) {
             if (gss_stat == SSH_GSS_BAD_HOST_NAME)
                 ppl_logevent("GSSAPI import name failed - Bad service name;"

@@ -74,7 +74,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   uses the local command only, not the other proxies.
 - 🟡 **ssh-agent**: done (keys of the running agent through `SSH_AUTH_SOCK`, per-site switch, socket setting,
   a `.pub` file picks one key). Agent forwarding per site. Not there: choosing among the agent's keys in a list.
-- ⬜ GSSAPI/Kerberos (engine has it stubbed: NO_GSSAPI).
+- ✅ GSSAPI/Kerberos for SSH (SFTP, SCP, the tunnel): login, delegation, key exchange ([ADR 13](../adr/0013-kerberos.md)). Not there: FTP (GSSAPI of
+  the FileZilla engine) and WebDAV (*Negotiate*), which stay compiled without it; a library of the user's choice (WinSCP's raw setting `GSSCustom`).
 - 🟡 S3: region, URL style, session token, requester pays, credentials from the AWS environment done. Not there: role ARN, permissions (ACLs) in
   Properties - the servers of the tests have neither.
 - 🟡 **Master password**: done, opt-in (Preferences > Security). Without it the passwords are kept in the Keychain (macOS) or the
@@ -83,8 +84,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 
 ## Compared with WinSCP's screenshots (2026-12-29): settings and buttons still missing
 - 🟡 **Advanced Site Settings**: still missing are the pages TLS/SSL, WebDAV and Bugs (SSH); keyboard-interactive options,
-  certificate, "Bypass authentication"; single-DES; local tunnel port; VMS options; FTP proxy types. Left out on purpose: GSSAPI (not in the
-  port), PuTTY terminal settings.
+  certificate, "Bypass authentication"; single-DES; local tunnel port; VMS options; FTP proxy types. Left out on purpose:
+  PuTTY terminal settings.
 - 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Not there: window, languages, drag & drop, network, integration,
   storage. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty

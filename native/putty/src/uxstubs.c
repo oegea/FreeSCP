@@ -41,19 +41,12 @@ bool BinarySink_put_wc_to_mb(BinarySink *bs, int codepage, const wchar_t *wcstr,
     return true;
 }
 
-/* GSSAPI disabled: report no libraries. */
-#include "ssh\gss.h"
-ssh_gss_liblist *ssh_gss_setup(struct Conf *conf, void *unused)
-{ (void)conf; (void)unused; static ssh_gss_liblist empty = { 0, 0 }; return &empty; }
-void ssh_gss_cleanup(ssh_gss_liblist *list) { (void)list; }
-
 /* filename from UTF-8 (engine passes UTF-8 paths) */
 Filename *filename_from_utf8(const char *utf8) { return filename_from_str(utf8); }
 
 /* WinSCP/Windows cleanup hooks the engine calls at shutdown — no-ops on the unix port. */
 void win_misc_cleanup(void) {}
 void win_secur_cleanup(void) {}
-void wingss_cleanup(void) {}
 
 /* retrieve_host_key lives in uxstore.c (shares the in-memory host-key cache with store_host_key). */
 const char *in_memory_key_data(const Filename *fn) { (void)fn; return 0; }

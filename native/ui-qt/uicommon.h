@@ -260,6 +260,9 @@ inline int execDialog(QDialog & d, const QString & name)
         for (QPlainTextEdit * e : d.findChildren<QPlainTextEdit *>())
           if (!e->objectName().isEmpty())
             fprintf(stdout, "[field] %s.%s=<%s>\n", name.toUtf8().constData(), e->objectName().toUtf8().constData(), e->toPlainText().replace('\n', "\\n").toUtf8().constData());
+        for (QCheckBox * c : d.findChildren<QCheckBox *>())
+          if (!c->objectName().isEmpty())
+            fprintf(stdout, "[field] %s.%s=<%d>%s\n", name.toUtf8().constData(), c->objectName().toUtf8().constData(), c->isChecked() ? 1 : 0, c->isEnabled() ? "" : " disabled");
         fflush(stdout);
       }
       if (!accept) { d.reject(); return; }

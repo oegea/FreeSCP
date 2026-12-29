@@ -115,7 +115,7 @@ add_dependencies(winscpcore_ssh winscpcore_genheaders)
 # The log files are private to the user and never opened through a link (SysExtra.cpp).
 set_source_files_properties(${GEN_DIR}/SessionInfo.cpp PROPERTIES COMPILE_DEFINITIONS "_wfopen=winscp_log_fopen")
 target_link_libraries(winscpcore_ssh PUBLIC winscpcore_flags)
-target_compile_definitions(winscpcore_ssh PRIVATE WINSCP NO_GSSAPI)  # MPEXT comes from PuttyIntf.h
+target_compile_definitions(winscpcore_ssh PRIVATE WINSCP)  # MPEXT comes from PuttyIntf.h
 target_include_directories(winscpcore_ssh PRIVATE
   ${CMAKE_SOURCE_DIR}/putty/include      # unix PuTTY platform contract (precedes source/putty)
   ${CMAKE_SOURCE_DIR}/../source/putty)
@@ -145,7 +145,7 @@ endforeach()
 add_library(winscpcore_neon OBJECT ${CORE_NEON_GEN_SOURCES})
 add_dependencies(winscpcore_neon winscpcore_genheaders)
 target_link_libraries(winscpcore_neon PUBLIC winscpcore_flags)
-target_compile_definitions(winscpcore_neon PRIVATE WINSCP NO_GSSAPI)
+target_compile_definitions(winscpcore_neon PRIVATE WINSCP)
 target_include_directories(winscpcore_neon PRIVATE
   ${CMAKE_SOURCE_DIR}/neon            # neon_config_unix.h (sibling config.h pulls it on unix)
   ${LIBS_DIR}/neon/src
@@ -164,7 +164,7 @@ add_custom_command(
 add_library(winscpcore_ftp OBJECT ${GEN_DIR}/FtpFileSystem.cpp)
 add_dependencies(winscpcore_ftp winscpcore_genheaders)
 target_link_libraries(winscpcore_ftp PUBLIC winscpcore_flags)
-target_compile_definitions(winscpcore_ftp PRIVATE WINSCP NO_GSSAPI MPEXT)
+target_compile_definitions(winscpcore_ftp PRIVATE WINSCP MPEXT)
 target_include_directories(winscpcore_ftp PRIVATE
   ${CMAKE_SOURCE_DIR}/../source/filezilla   # FileZillaIntf.h (TFileZillaIntf)
   ${CMAKE_SOURCE_DIR}/putty/include

@@ -57,6 +57,9 @@ extern "C" {
 void winscp_agent_set_socket(const char * path);
 char * winscp_agent_socket(void);       // malloc'ed, or NULL
 bool agent_exists(void);
+// native/putty/src/uxgss.c
+bool uxgss_available(void);
+bool uxgss_have_ticket(void);
 // native/putty/src/uxkeyexport.c
 int freescp_ppk_to_openssh(const char * in, const char * out, const char * passphrase);
 }
@@ -778,6 +781,9 @@ void ConfigureSiteOptions(TSessionData * d, const engine::ConnectOptions & o)
   if (!o.kexList.empty()) d->KexList = FromU8(o.kexList);
   d->RekeyTime = std::max(0, std::min(1440, o.rekeyMinutes));
   d->RekeyData = FromU8(o.rekeyData.empty() ? "0" : o.rekeyData);
+  d->AuthGSSAPI = o.gssapiAuth;            // the tunnel's session takes these from here, too
+  d->GSSAPIFwdTGT = o.gssapiDelegate;
+  d->AuthGSSAPIKEX = o.gssapiKex;
   if (o.protocol == engine::Protocol::Sftp)
   {
     d->SftpServer = FromU8(o.sftpServer);
@@ -2337,6 +2343,9 @@ std::string fullAlgorithmList(bool kex, const std::string & list)
   if (!list.empty()) { if (kex) d->KexList = FromU8(list); else d->CipherList = FromU8(list); }
   return ToU8(kex ? d->KexList : d->CipherList);
 }
+
+bool gssapiAvailable() { return uxgss_available(); }
+bool gssapiTicket() { return uxgss_have_ticket(); }
 
 std::string localProxyCommand(const ConnectOptions & o, bool hidePassword)
 {
@@ -4712,6 +4721,7 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
     if (d->KexList != Defaults->KexList) o.kexList = ToU8(d->KexList);
   }
   o.rekeyMinutes = d->RekeyTime; o.rekeyData = ToU8(d->RekeyData);
+  o.gssapiAuth = d->AuthGSSAPI; o.gssapiDelegate = d->GSSAPIFwdTGT; o.gssapiKex = d->AuthGSSAPIKEX;
   o.sftpServer = ToU8(d->SftpServer); o.sftpMaxVersion = d->SFTPMaxVersion; o.posixRename = d->UsePosixRename;
   o.scpFallback = (d->FSProtocol == fsSFTP);
   o.sftpRealPath = FromAutoSwitch(d->SFTPRealPath);
@@ -4765,6 +4775,7 @@ std::vector<ImportedSite> PuttySites(const std::string & dir)
     if (!o.keyFile.empty() && !std::filesystem::exists(o.keyFile, ec)) s.warning = "The private key file \"" + o.keyFile + "\" does not exist on this computer.";
     o.useAgent = num("TryAgent", 1) != 0;
     o.agentForward = num("AgentFwd", 0) != 0;
+    o.gssapiAuth = num("AuthGSSAPI", 1) != 0; o.gssapiDelegate = num("GssapiFwd", 0) != 0; o.gssapiKex = num("AuthGSSAPIKEX", 0) != 0;
     const int proxy = num("ProxyMethod", 0);
     if (proxy >= 1 && proxy <= 5)
     {

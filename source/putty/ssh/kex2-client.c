@@ -21,6 +21,30 @@
 const int deliberate_symbol_clash = 12345;
 #endif
 
+#ifndef _WIN32
+/*
+ * After a key exchange authenticated by Kerberos, PuTTY does not look at the
+ * cache of host keys at all, so a server whose key has changed went
+ * unnoticed. An unknown host still causes no question (Kerberos has vouched
+ * for it), but one we know a key of, or whose key the site or an earlier
+ * connection of the session pins, has to show that key as with any other
+ * key exchange. Otherwise only the fingerprint is passed on, for the session
+ * information and for pinning later connections.
+ */
+static void ssh2_gss_confirm_host_key(struct ssh2_transport_state *s)
+{
+    char **fingerprints = ssh2_all_fingerprints(s->hkey);
+    bool known = have_any_ssh2_hostkey(
+        s->ppl.seat, s->savedhost, s->savedport);
+    /* (throws if the user refuses, as verify_ssh_host_key does) */
+    seat_confirm_ssh_host_key(
+        ppl_get_iseat(&s->ppl), s->savedhost, s->savedport,
+        ssh_key_cache_id(s->hkey), s->keystr, NULL, NULL, NULL, NULL,
+        fingerprints, ssh_key_alg(s->hkey)->is_certificate, 0, !known);
+    ssh2_free_all_fingerprints(fingerprints);
+}
+#endif
+
 void ssh2kex_coroutine(struct ssh2_transport_state *s, bool *aborted)
 {
     PacketProtocolLayer *ppl = &s->ppl; /* for ppl_logevent */
@@ -781,6 +805,9 @@ void ssh2kex_coroutine(struct ssh2_transport_state *s, bool *aborted)
                 ppl_logevent("%s", fingerprint);
                 sfree(fingerprint);
 
+#ifndef _WIN32
+                ssh2_gss_confirm_host_key(s);
+#endif
                 ssh_transient_hostkey_cache_add(s->thc, s->hkey);
             } else if (!ssh_transient_hostkey_cache_non_empty(s->thc)) {
                 /*
@@ -840,6 +867,9 @@ void ssh2kex_coroutine(struct ssh2_transport_state *s, bool *aborted)
             if (s->need_gss_transient_hostkey) {
                 ppl_logevent("Post-GSS rekey provided fallback host key:");
                 ppl_logevent("%s", fingerprint);
+#ifndef _WIN32
+                ssh2_gss_confirm_host_key(s);
+#endif
                 ssh_transient_hostkey_cache_add(s->thc, s->hkey);
                 s->need_gss_transient_hostkey = false;
             } else if (!ssh_transient_hostkey_cache_verify(s->thc, s->hkey)) {

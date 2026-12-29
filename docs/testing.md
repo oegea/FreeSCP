@@ -9,7 +9,7 @@
 
 ## The servers
 
-`native/scripts/e2e/servers.sh up <dir>` starts OpenSSH, vsftpd, Apache (WebDAV) and MinIO in Docker, with test keys and
+`native/scripts/e2e/servers.sh up <dir>` starts OpenSSH, vsftpd, Apache (WebDAV), MinIO and a Kerberos realm in Docker, with test keys and
 data in `<dir>`; `down <dir>` removes them. Then:
 
 ```sh

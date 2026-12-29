@@ -97,10 +97,13 @@ SOCKET next_socket(int *state);
 int socket_writable(SOCKET skt);
 void socket_reselect_all(void);
 
-/* GSSAPI buffer types (referenced if GSS code is compiled; harmless to declare). */
-typedef struct Ssh_gss_buf { size_t length; void *value; } Ssh_gss_buf;
-typedef void *Ssh_gss_name;
-
+/* GSSAPI (uxgss.c). On Intel, Apple's library has gss_OID_desc packed ("Compatibility with MIT Kerberos on the
+ * Mac", GSS/gssapi.h); pgssapi.h declares it without: the library would read half of the pointer. */
+#if defined(__APPLE__) && defined(__x86_64__)
+#define gss_OID_desc_struct __attribute__((packed, aligned(2))) gss_OID_desc_struct
+#endif
+bool uxgss_available(void);     /* the system has a GSSAPI library */
+bool uxgss_have_ticket(void);   /* ... and the user a valid ticket (nobody is asked, not even the KDC) */
 
 /* registry constants + PuTTY reg paths (engine/PuttyIntf reference them; values irrelevant) */
 #define REG_SZ 1
