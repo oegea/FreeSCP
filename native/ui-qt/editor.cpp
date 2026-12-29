@@ -11,6 +11,8 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QActionGroup>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
@@ -126,6 +128,12 @@ EditorWindow::EditorWindow(QWidget * parent, const QString & title) : QMainWindo
     if (ok) goToLine(n);
   });
   tb->addSeparator();
+  auto * enc = new QToolButton; enc->setObjectName("encoding"); enc->setText("Encoding   "); enc->setToolTip("Change file encoding");
+  enc->setToolButtonStyle(Qt::ToolButtonTextOnly);      // (the blanks: room for the arrow) enc->setPopupMode(QToolButton::InstantPopup); enc->setFocusPolicy(Qt::NoFocus);
+  FEncodings = new QMenu(enc); enc->setMenu(FEncodings);
+  connect(FEncodings, &QMenu::aboutToShow, this, [this] { fillEncodings(); });
+  tb->addWidget(enc);
+  tb->addSeparator();
   QAction * wrap = tb->addAction(appIcon("wrap"), "Word Wrap"); wrap->setCheckable(true);
   wrap->setToolTip("Word wrap"); wrap->setPriority(QAction::LowPriority);     // no shortcut: Ctrl/Cmd+W closes windows
   connect(wrap, &QAction::toggled, this, [this](bool w) {
@@ -188,6 +196,11 @@ bool EditorWindow::load(const QByteArray & bytes, QString * refusal)
     if (refusal) *refusal = "This does not look like a text file. The editor only opens text files, because saving would change a binary file.";
     return false;
   }
+  return show_(bytes, k, refusal);
+}
+
+bool EditorWindow::show_(const QByteArray & bytes, const editorlogic::FileKind & k, QString * refusal)
+{
   const QByteArray body = bytes.mid(static_cast<qsizetype>(k.bomSize));
   QString text;
   switch (k.encoding)
@@ -197,8 +210,14 @@ bool EditorWindow::load(const QByteArray & bytes, QString * refusal)
     case Encoding::Utf16LE: { QStringDecoder d(QStringConverter::Utf16LE); text = d(body); break; }
     case Encoding::Utf16BE: { QStringDecoder d(QStringConverter::Utf16BE); text = d(body); break; }
   }
+  // (the document has these for itself, and would give back line ends)
+  if (text.contains(QChar::ParagraphSeparator) || text.contains(QChar(0xFDD0)) || text.contains(QChar(0xFDD1)))
+  {
+    if (refusal) *refusal = "The file contains special characters (paragraph separators) this editor would change. Open it with another editor.";
+    return false;
+  }
   text.replace("\r\n", "\n"); text.replace('\r', '\n');
-  FKind = k;
+  FKind = k; FBytes = bytes;
   FEdit->setPlainText(text);
   FEdit->document()->setModified(false);
   updateTitle(); updateStatus();
@@ -265,8 +284,49 @@ bool EditorWindow::save()
   bool cancelled = false;
   const QByteArray bytes = encoded(&cancelled);
   if (cancelled || !onSave || !onSave(bytes)) return false;
+  FBytes = bytes;
   FEdit->document()->setModified(false);
   updateTitle(); updateStatus();
+  return true;
+}
+
+void EditorWindow::fillEncodings()
+{
+  FEncodings->clear();
+  auto * group = new QActionGroup(FEncodings);
+  auto add = [&](Encoding e, const char * hint) {
+    QAction * a = FEncodings->addAction(editorlogic::encodingName(e)); a->setToolTip(hint); a->setCheckable(true); group->addAction(a);
+    a->setChecked(editorlogic::sameChoice(FKind.encoding, e));
+    connect(a, &QAction::triggered, this, [this, e] { changeEncoding(e); });
+  };
+  // WinSCP's two: the system's (here ISO-8859-1), UTF-8. What a file of another kind is, is shown.
+  add(Encoding::Latin1, "Default system encoding"); add(Encoding::Utf8, "UTF-8 encoding");
+  if (FKind.encoding == Encoding::Utf16LE || FKind.encoding == Encoding::Utf16BE) add(FKind.encoding, "");
+}
+
+QString EditorWindow::encodingMenu() const
+{
+  emit FEncodings->aboutToShow();
+  QStringList out; for (const QAction * a : FEncodings->actions()) out << (a->isChecked() ? "*" : "") + a->text();
+  return out.join(", ");
+}
+
+bool EditorWindow::changeEncoding(Encoding encoding)
+{
+  if (editorlogic::sameChoice(FKind.encoding, encoding)) return true;
+  if (isModified() && appMessage(this, "Confirm", "File was modified. Changes will be lost, if file is reloaded using different encoding. Continue?",
+                                 QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return false;
+  editorlogic::FileKind k;
+  QString why;
+  const int line = FEdit->textCursor().blockNumber() + 1;
+  // what is not text in it stays as it is: with replacement characters it would be damaged by the next save
+  if (!editorlogic::readAs(FBytes.toStdString(), encoding, k) || !show_(FBytes, k, &why))
+  {
+    appMessage(this, "Error", QString("Error loading file '%1' using '%2' encoding.").arg(FBase.section("  ", 0, 0), editorlogic::encodingName(encoding)) + (why.isEmpty() ? QString() : "\n\n" + why));
+    return false;
+  }
+  FChosen = true;
+  goToLine(line);
   return true;
 }
 
@@ -279,7 +339,10 @@ bool EditorWindow::reload()
   if (!onReload(bytes, &error)) { appMessage(this, "Reload", "The file could not be read again:\n\n" + error); return false; }
   const int line = FEdit->textCursor().blockNumber() + 1;
   QString refusal;
-  if (!load(bytes, &refusal)) { appMessage(this, "Reload", refusal); return false; }
+  // in the encoding the user has chosen; without one, or if it is not in that anymore, in what it is now
+  editorlogic::FileKind k;
+  const bool same = FChosen && editorlogic::readAs(bytes.toStdString(), FKind.encoding, k) && show_(bytes, k, &refusal);
+  if (!same && !load(bytes, &refusal)) { appMessage(this, "Reload", refusal); return false; }
   goToLine(line);
   statusBar()->showMessage("Reloaded", 3000);
   return true;

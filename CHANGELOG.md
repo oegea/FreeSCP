@@ -40,6 +40,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - **Queue**: the files of an item (*File List*), *Once Empty* (disconnect, sleep, shut down - with a minute to cancel it), *Show / Hide when
   Empty / Hide*.
 - **Bookmarks of a site** besides the shared ones, and **location profiles**: a local and a remote directory that are opened together.
+- Internal editor: the **Encoding** button reads the file again as UTF-8 or ISO-8859-1 and saves it so. It asks when there are changes, and a file
+  that is no text in that encoding stays as it was.
 - **A search box in Preferences** and in Advanced Site Settings, as in WinSCP: it lists where the text is, leaves only those pages in the tree
   and marks it there (Ctrl+F).
 - **Session log** (Preferences > Logging): to a file of your choice with WinSCP's patterns (`!S`, `!Y`, `!T`...), in four levels, append or
@@ -91,6 +93,7 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - Ctrl+R (Cmd+R) did not refresh the panel on macOS and some Linux desktops, and F5 did not copy on others: the key was taken twice.
 - The directory tree kept showing the folders of the former server after changing the tab.
 - With the keyboard in the directory tree, Delete was for the file the list stood on.
+- Internal editor: Unicode paragraph separators in a file became line ends when it was saved. Such a file is not opened anymore.
 - SFTP: files from before 1970 were shown with dates after 2038.
 - **Moving files with a file mask (or "New and updated files only") in a session with one-time codes deleted also the files that had been
   left out**, without transferring them.

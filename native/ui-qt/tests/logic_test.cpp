@@ -269,6 +269,13 @@ static void testEditorLogic()
   { FileKind k = detect(std::string("\xFE\xFF\0h\0i\0\n", 8)); assert(k.encoding == Encoding::Utf16BE && !k.binary && k.eol == Eol::Lf); }
   { FileKind k = detect(std::string("\xFF\xFEh\0i", 5)); assert(k.binary); }       // odd length
   { FileKind k = detect(std::string("ab\0cd", 5)); assert(k.binary); }             // a NUL
+  // the Encoding button: read as what the user says
+  { FileKind k; assert(readAs("se\xC3\xB1or\r\n", Encoding::Latin1, k) && k.encoding == Encoding::Latin1 && k.eol == Eol::CrLf && k.bomSize == 0); }
+  { FileKind k; assert(readAs("\xEF\xBB\xBFx", Encoding::Latin1, k) && k.encoding == Encoding::Latin1 && k.bomSize == 0); }      // the mark is three characters then
+  { FileKind k; assert(readAs("\xEF\xBB\xBFx", Encoding::Utf8, k) && k.encoding == Encoding::Utf8Bom && k.bomSize == 3); }
+  { FileKind k; k.eol = Eol::Cr; assert(!readAs("se\xF1or", Encoding::Utf8, k) && k.eol == Eol::Cr); }                          // refused, nothing changed
+  { FileKind k; assert(!readAs(std::string("\xFF\xFEh\0", 4), Encoding::Latin1, k) && !readAs("x", Encoding::Utf16LE, k)); }
+  assert(sameChoice(Encoding::Utf8Bom, Encoding::Utf8) && !sameChoice(Encoding::Latin1, Encoding::Utf8));
   { FileKind k = detect(std::string("\x7F" "ELF\x02\x01\x01\0\0\0", 10)); assert(k.binary); }
   { std::string png = "\x89PNG\r\n\x1A\n"; png += std::string("\0\0\0\rIHDR", 8); assert(detect(png).binary); }
   { std::string ctl(100, 'a'); for (int i = 0; i < 10; ++i) ctl[static_cast<size_t>(i * 7)] = '\x01'; assert(detect(ctl).binary); }       // 10 % control characters

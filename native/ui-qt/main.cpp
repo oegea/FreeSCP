@@ -4994,6 +4994,11 @@ int main(int argc, char ** argv)
     EditorWindow * e = lastEditor();
     fprintf(stdout, "[editor] reloaded=%d\n", (e && e->reload()) ? 1 : 0); fflush(stdout);
   };
+  // editencoding[|utf8 / latin1] : the Encoding button's menu, and one of its entries
+  uiCmd["editencoding"] = [&](const QStringList & a) {
+    EditorWindow * e = lastEditor(); if (e == nullptr) return;
+    int ok = -1; if (!a.isEmpty()) ok = e->changeEncoding(a[0] == "utf8" ? editorlogic::Encoding::Utf8 : editorlogic::Encoding::Latin1) ? 1 : 0;
+    fprintf(stdout, "[editencoding] ok=%d menu=<%s> text=<%s>\n", ok, e->encodingMenu().toUtf8().constData(), e->text().replace('\n', "\\n").toUtf8().constData()); fflush(stdout); };
   uiCmd["editlook"] = [&](const QStringList &) { EditorWindow * e = lastEditor(); fprintf(stdout, "[editlook] %s\n", e ? e->look().toUtf8().constData() : "no editor"); fflush(stdout); };
   // dblclick|<side>|<name> : with the mouse     queueview : is the queue list shown?
   uiCmd["dblclick"] = [&](const QStringList & a) {

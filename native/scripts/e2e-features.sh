@@ -1383,6 +1383,31 @@ if want editor; then
   chk "editor: reload of a remote file reads it from its own directory, wherever the panel is now" "ghas 'reloaded=1' && ghas 'lines=4 modified=0'"
   gui WINSCP_UITEST="nav|left|$ED;select|left|utf8.txt;edit|left;editshot|$SH/editor.png;editclose"
   chk "editor window renders (with the find / replace bar)" "[ -s $SH/editor.png ]"
+  echo "== editor: the Encoding button"
+  for f in latin bom utf8 u16; do cp "$ED/$f.orig" "$ED/$f.txt"; done
+  gui WINSCP_UITEST="nav|left|$ED;select|left|utf8.txt;edit|left;editencoding;editencoding|latin1;editinfo;editsave;editencoding|utf8;editinfo;editsave;editclose"
+  chk "editor: read again as ISO-8859-1 and back; saved both ways, the file is what it was" \
+      "ghas 'ok=-1 menu=<ISO-8859-1, \*UTF-8>' && ghas 'ok=1 menu=<\*ISO-8859-1, UTF-8> text=<plain.nutf8 Ã±' && ghas 'encoding=ISO-8859-1 eol=LF lines=3 modified=0' && ghas 'ok=1 menu=<ISO-8859-1, \*UTF-8> text=<plain.nutf8 ñ' && [ \$(gcount 'saved=1') = 2 ] && cmp -s $ED/utf8.orig $ED/utf8.txt"
+  gui WINSCP_UITEST="nav|left|$ED;select|left|bom.txt;edit|left;editencoding|latin1;editsave;editencoding|utf8;editinfo;editsave;editclose"
+  chk "editor: with a byte-order mark, too" "ghas 'encoding=UTF-8 with BOM eol=LF' && [ \$(gcount 'saved=1') = 2 ] && cmp -s $ED/bom.orig $ED/bom.txt"
+  gui WINSCP_UITEST="nav|left|$ED;select|left|latin.txt;edit|left;editencoding|utf8;editinfo;editsave;editclose;select|left|u16.txt;edit|left;editencoding|latin1;editencoding|utf8;editinfo;editsave;editclose"
+  chk "editor: what is not text in that encoding is refused, the text stays, a save changes nothing" \
+      "ghas \"Error loading file 'latin.txt' using 'UTF-8' encoding\" && ghas \"Error loading file 'u16.txt' using 'ISO-8859-1' encoding\" && [ \$(gcount '^.editencoding. ok=0') = 3 ] && ghas 'ok=0 menu=<\*ISO-8859-1, UTF-8>' && ghas 'ok=0 menu=<ISO-8859-1, UTF-8, \*UTF-16 LE>' && ghas 'encoding=UTF-16 LE' && cmp -s $ED/latin.orig $ED/latin.txt && cmp -s $ED/u16.orig $ED/u16.txt"
+  gui WINSCP_UITEST="nav|left|$ED;select|left|utf8.txt;edit|left;editappend|typed;editencoding|latin1;editinfo;editsave;editclose"
+  chk "editor: with changes it asks first; Cancel keeps the changes and the encoding" "ghas 'Changes will be lost, if file is reloaded using different encoding' && ghas 'ok=0 menu=<ISO-8859-1, \*UTF-8> text=<plain.*typed>' && ghas 'encoding=UTF-8 .*modified=1' && cat $ED/utf8.orig <(printf typed) | cmp -s - $ED/utf8.txt"
+  cp "$ED/utf8.orig" "$ED/utf8.txt"
+  gui WINSCP_MESSAGE_OK=1 WINSCP_UITEST="nav|left|$ED;select|left|utf8.txt;edit|left;editappend|typed;editencoding|latin1;editinfo;editclose"
+  chk "editor: ...OK: the file as it is, without them" "ghas 'encoding=ISO-8859-1 .*modified=0' && ! ghas 'menu=<\*ISO.*typed' && cmp -s $ED/utf8.orig $ED/utf8.txt"
+  printf 'abc\n' > "$ED/ascii.txt"
+  gui WINSCP_UITEST="nav|left|$ED;select|left|ascii.txt;edit|left;editencoding|latin1;editappend|ñ;editsave;editreload;editinfo;editclose"
+  chk "editor: saved in the encoding chosen, and reloaded in it" "printf 'abc\n\361' | cmp -s - $ED/ascii.txt && ghas 'encoding=ISO-8859-1 eol=LF lines=2 modified=0'"
+  gui WINSCP_MESSAGE_CANCEL=1 WINSCP_UITEST="nav|left|$ED;select|left|ascii.txt;edit|left;editencoding|latin1;editappend|测;editsave;editinfo"
+  chk "editor: a character that encoding does not have: asked about; Cancel saves nothing and keeps the text" "ghas 'characters that encoding does not have' && ghas 'saved=0' && ghas 'encoding=ISO-8859-1 .*modified=1' && printf 'abc\n\361' | cmp -s - $ED/ascii.txt"
+  printf 'one\xe2\x80\xa9two\n' > "$ED/para.txt"; cp "$ED/para.txt" "$ED/para.orig"
+  gui WINSCP_UITEST="nav|left|$ED;select|left|para.txt;edit|left;editinfo"; chk "editor: a character the editor itself would change (a paragraph separator): not opened" "ghas 'special characters' && ghas '^.editor. none' && cmp -s $ED/para.orig $ED/para.txt"
+  printf 'remote \xc3\xb1\n' > "$HE/enc.txt"; chmod 666 "$HE/enc.txt"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-ed;select|right|enc.txt;edit|right;editencoding|latin1;editappend|é;editsave;wait|300;editreload;editinfo;editencoding|utf8;editclose"
+  chk "editor: a remote file: the bytes there are what was chosen; what is no UTF-8 anymore is not shown as such" "printf 'remote \303\261\n\351' | cmp -s - $HE/enc.txt && ghas 'encoding=ISO-8859-1 .*modified=0' && ghas \"using 'UTF-8' encoding\""
   rm -rf "$HE"
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi

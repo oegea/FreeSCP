@@ -145,6 +145,25 @@ inline FileKind detect(const std::string & s, Encoding unknown = Encoding::Utf8)
   return k;
 }
 
+// These bytes read as UTF-8 or ISO-8859-1, because the user says so (the editor's Encoding button). False: they are not text in it, and
+// would not come back as they were.
+inline bool readAs(const std::string & s, Encoding wanted, FileKind & kind)
+{
+  FileKind k; k.encoding = wanted;
+  if (s.find('\0') != std::string::npos) return false;
+  if (wanted == Encoding::Utf8 || wanted == Encoding::Utf8Bom)
+  {
+    const bool mark = s.compare(0, 3, "\xEF\xBB\xBF") == 0;
+    k.encoding = mark ? Encoding::Utf8Bom : Encoding::Utf8; k.bomSize = mark ? 3 : 0;
+    if (!validUtf8(s.substr(k.bomSize))) return false;
+  }
+  else if (wanted != Encoding::Latin1) return false;
+  k.eol = dominantEol(s, k.bomSize, 1, false, &k.mixedEol);
+  kind = k;
+  return true;
+}
+inline bool sameChoice(Encoding a, Encoding b) { auto u = [](Encoding e) { return e == Encoding::Utf8Bom ? Encoding::Utf8 : e; }; return u(a) == u(b); }
+
 // Text with "\n" line ends -> the file's own line ends.
 inline std::string withEol(const std::string & lfText, Eol eol)
 {
