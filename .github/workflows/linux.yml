@@ -82,6 +82,9 @@ jobs:
       - name: Unit tests
         run: ctest --test-dir native/build-linux --output-on-failure
 
+      - name: The translations are those of WinSCP's files
+        run: python3 native/tools/gentranslations.py --check
+
       - name: Start a local SSH server for the end-to-end tests
         run: |
           # empty skeleton: the runner image's default dotfiles print at login, which breaks SFTP/SCP
