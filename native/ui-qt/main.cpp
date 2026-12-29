@@ -124,6 +124,7 @@
 #include "propsdialog.h"
 #include "localops.h"
 #include "keepuptodate.h"
+#include "keytools.h"
 #include "connectwindow.h"
 #include "localnetwork.h"
 #include "customcommands.h"
@@ -669,6 +670,14 @@ int main(int argc, char ** argv)
   // steps of the login, the time taken, Cancel. Test hooks: WINSCP_CONNECT_CANCEL_MS=<ms> presses
   // Cancel after that long; with WINSCP_DIALOG_SHOTS the window is saved as connecting.png when the
   // login ends.
+  // The account has a new password on the server: what is stored with the site follows. Returns what the user has to know.
+  auto passwordChanged = [&](const engine::ConnectOptions & o, const std::string & password) -> QString {
+    const PasswordUpdate u = updateSitePassword(o, password);
+    log(QString("The password of %1@%2 has been changed%3").arg(u8(o.user), u8(o.host), u == PasswordUpdate::Stored ? ", also in the site \"" + u8(o.siteName) + "\"." : "."));
+    if (u != PasswordUpdate::Failed) return QString();
+    return QString("The password was changed on the server, but the new one could not be stored with the site \"%1\" (master password / keychain). "
+                   "The site still has the former one: enter the new one there (Login > Edit).").arg(u8(o.siteName));
+  };
   auto connectShowing = [&](const engine::ConnectOptions & o, bool reopen) -> engine::ConnectResult {
     ConnectWindow cw(&window, QString("%1@%2").arg(u8(o.user), u8(o.host)), [] { engine::cancelConnect(); });
     engine::setInformationCallback([&cw](const std::string & step) { cw.addStep(u8(step)); });
@@ -706,6 +715,11 @@ int main(int argc, char ** argv)
       if (!r.ok && cw.cancelled()) r.cancelled = true;
     }
     if (r.ok && o.commandsUnseen && !o.siteName.empty()) confirmSiteCommands(u8(o.siteName), o);     // the user has said yes to them
+    if (!r.newPassword.empty())                  // it had expired
+    {
+      const QString note = passwordChanged(o, r.newPassword);
+      if (!note.isEmpty()) appMessage(&cw, "New password", note);
+    }
     const QString shots = qEnvironmentVariable("WINSCP_DIALOG_SHOTS");
     if (!shots.isEmpty()) cw.grab().save(shots + "/connecting.png");
     gConnectWindow = nullptr;
@@ -1496,6 +1510,20 @@ int main(int argc, char ** argv)
     appMessage(&window, "Error", msg);
   };
   left->onListError = listError; right->onListError = listError;
+  // File encryption has no check of its own: names that make no sense are all there is to tell a wrong key by.
+  // Said once for a session.
+  right->onUndecryptable = [&](int n) {
+    static QSet<int> told;
+    const int session = engine::shownSessionId();
+    log(QString("%1 name(s) in %2 cannot be decrypted with the encryption key of this session.").arg(n).arg(right->path()));
+    if (told.contains(session)) return;
+    told.insert(session);
+    QTimer::singleShot(0, &window, [&, n] { afterEngine(&window, [&, n] {
+      appMessage(&window, "Encryption", QString("The names of %1 file(s) or directories here cannot be decrypted with the encryption key of this site.\n\n"
+        "Either the key is not the right one, or they were encrypted with another key. They are shown with the names they have on the server, and "
+        "they are downloaded as they are there: still encrypted.\n\nIf the key is wrong, do not upload anything: it would be encrypted with the wrong key.").arg(n));
+    }); });
+  };
 
   // Edit-and-watch: a remote file opened in an (external) editor is downloaded to temp and watched;
   // saving re-uploads it automatically — the classic WinSCP "edit remote in your editor" magic.
@@ -2065,6 +2093,27 @@ int main(int argc, char ** argv)
     tabInfo[curId].name = name; updateTabs();
     window.statusBar()->showMessage("Site saved: " + name);
   };
+  auto doChangePassword = [&] {
+    if (busy() || curTab < 0 || !engine::remoteCapable(engine::Capability::ChangePassword)) return;
+    std::string now, error;
+    window.statusBar()->showMessage("Changing password\xE2\x80\xA6");
+    const engine::ConnectOptions before = engine::sessionOptions();
+    const bool ok = engine::changePassword(now, &error);
+    window.statusBar()->clearMessage();
+    if (!ok) { if (!error.empty()) appMessage(&window, "Change password", u8(error)); return; }       // (cancelled: nothing to say)
+    takeSession();
+    const QString note = passwordChanged(before, now);
+    appMessage(&window, "Change password", "Password has been changed." + (note.isEmpty() ? QString() : "\n\n" + note));
+  };
+  auto doInstallKey = [&] {
+    if (busy() || curTab < 0 || !engine::remoteConnected()) return;
+    // a session that encrypts files would encrypt this one, too: the key goes over a connection of its own
+    const engine::ConnectOptions o = engine::sessionOptions();
+    QString key = u8(o.keyFile);
+    keytools::installPublicKey(&window, engine::encryptingFiles() ? &o : nullptr, key);
+    if (right->isRemote()) right->refresh();
+  };
+  keytools::setConnect([&](const engine::ConnectOptions & o) { return connectShowing(o, false); });
   auto cycleTab = [&](int step) { if (tabBar->count() > 1) tabBar->setCurrentIndex((tabBar->currentIndex() + step + tabBar->count()) % tabBar->count()); };
 
   auto doConnect = [&] {
@@ -3764,6 +3813,9 @@ int main(int argc, char ** argv)
     m->addSeparator();
     add("info", "Server/Protocol &Information\tCtrl+I", doSessionInfo, any);
     add("", "Generate Session &URL/Code\xE2\x80\xA6", doSessionUrl, any && !dormant && !engine::sessionLost());
+    const bool open = any && !dormant && engine::engineFree() && engine::remoteConnected();
+    add("", "Change &Password\xE2\x80\xA6", doChangePassword, open && engine::remoteCapable(engine::Capability::ChangePassword));
+    add("", "&Install Public Key into Server\xE2\x80\xA6", doInstallKey, open && connOpts.protocol == engine::Protocol::Sftp);
   };
   tabBar->setContextMenuPolicy(Qt::CustomContextMenu);
   QObject::connect(tabBar, &QWidget::customContextMenuRequested, &window, [&](const QPoint & at) {
@@ -4358,8 +4410,13 @@ int main(int argc, char ** argv)
     doConnect(); uiCmd["openurl"]({});
   };
   uiCmd["login"] = [&](const QStringList &) { doConnect(); };
+  uiCmd["changepassword"] = [&](const QStringList &) { doChangePassword(); };
+  uiCmd["installkey"] = [&](const QStringList &) { doInstallKey(); };       // (which key: see keytools.cpp)
+  uiCmd["tabmenu"] = [&](const QStringList &) {          // the tab's menu ("-" = disabled)
+    QMenu m; fillTabMenu(&m); QStringList l; for (QAction * a : m.actions()) if (!a->isSeparator()) l << QString(a->isEnabled() ? "" : "-") + QString(a->text()).remove('&').section('\t', 0, 0);
+    fprintf(stdout, "[tabmenu] %s\n", l.join(" , ").toUtf8().constData()); fflush(stdout); };
   uiCmd["terminal"] = [&](const QStringList &) { doOpenTerminal(); };   // offscreen: writes the script, opens nothing
-  // connect|host:port:user:pass:proto[|utf8] : open ANOTHER session (a new tab);  tab|<index> : switch;  closetab|<index>
+  // connect|host:port:user:pass:proto[|utf8|encrypt=<key>] : open ANOTHER session (a new tab);  tab|<index> : switch;  closetab|<index>
   uiCmd["connect"] = [&](const QStringList & a) {
     QStringList p = a.value(0).split(':');
     engine::ConnectOptions o;
@@ -4368,6 +4425,7 @@ int main(int argc, char ** argv)
     o.protocol = pr=="scp"?engine::Protocol::Scp : pr=="dav"?engine::Protocol::WebDav
                : pr=="s3"?engine::Protocol::S3 : pr=="ftp"?engine::Protocol::Ftp : engine::Protocol::Sftp;
     if (a.value(1) == "utf8") o.utf8Names = 1;
+    if (a.value(1).startsWith("encrypt=")) { o.encryptFiles = true; o.encryptKey = s8(a.value(1).mid(8)); }
     connectWith(o);
   };
   uiCmd["tab"] = [&](const QStringList & a) { tabBar->setCurrentIndex(a.value(0).toInt()); };
@@ -4444,6 +4502,7 @@ int main(int argc, char ** argv)
       else if (k == "mask") x.fileMask = s8(QString(v).replace('^', '|'));
       else if (k == "newer") x.newerOnly = v != "0";
       else if (k == "hidden") x.excludeHidden = v == "exclude";
+      else if (k == "encrypt") x.encryptNewFiles = v != "0";
       else if (k == "emptydirs") x.excludeEmptyDirs = v == "exclude";
       else if (k == "defaults") x = engine::TransferSettings();
     }
@@ -4752,6 +4811,7 @@ int main(int argc, char ** argv)
   uiCmd["closewindow"] = [&](const QStringList &) { window.close(); QApplication::processEvents(); };   // as the window's close button / F10
   uiCmd["editclose"] = [&](const QStringList &) { if (EditorWindow * e = lastEditor()) { e->close(); QApplication::processEvents(); } };
   // --- master password ---
+  uiCmd["showsetting"] = [&](const QStringList & a) { fprintf(stdout, "[showsetting] %s=<%s>\n", a.value(0).toUtf8().constData(), QSettings().value(a.value(0)).toString().toUtf8().constData()); fflush(stdout); };
   uiCmd["master"] = [&](const QStringList & a) {      // master|set|<new>[|<current>]  master|remove|<current>  master|dialog  master|lock  master|state
     QString err; bool ok = true;
     if (a.value(0) == "set") ok = secrets::setMaster(a.value(2), a.value(1), &err);
@@ -4787,12 +4847,15 @@ int main(int argc, char ** argv)
     if (ok && a.size() > 1)
     {
       QMap<QString, QString> set; for (const QString & kv : a.mid(1)) set[kv.section('=', 0, 0)] = kv.section('=', 1);
-      std::string bad; for (auto i = set.constBegin(); i != set.constEnd(); ++i) if (!engine::setSiteOption(o, s8(i.key()), s8(i.value()))) bad += s8(i.key()) + " ";
+      std::string bad; for (auto i = set.constBegin(); i != set.constEnd(); ++i)
+        if (i.key() == "encryptKey") { o.encryptFiles = !i.value().isEmpty(); o.encryptKey = s8(i.value()); }
+        else if (!engine::setSiteOption(o, s8(i.key()), s8(i.value()))) bad += s8(i.key()) + " ";
       if (!bad.empty()) fprintf(stdout, "[siteopts] unknown: %s\n", bad.c_str());
       ok = saveSite(a.value(0), o) && loadSite(a.value(0), o);
     }
     QStringList l; const QMap<QString, QVariant> m = changedSiteOptions(o);
     if (!o.s3Token.empty()) l << "s3Token=" + u8(o.s3Token);
+    if (!o.encryptKey.empty()) l << "encryptKey=" + u8(o.encryptKey);        // (test data only)
     for (auto i = m.constBegin(); i != m.constEnd(); ++i) l << i.key() + "=" + i.value().toString().replace('\n', "\\n");
     fprintf(stdout, "[siteopts] %s ok=%d %s\n", a.value(0).toUtf8().constData(), ok ? 1 : 0, l.join(" ").toUtf8().constData()); fflush(stdout);
   };

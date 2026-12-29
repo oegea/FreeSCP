@@ -81,7 +81,8 @@ public:
     FIgnorePerm = check("Ign&ore permission errors", "ignorePermErrors");
     FBom = check("Remo&ve BOM and EOF marks", "removeBom");
     upLay->addWidget(FSetRights, 0, 0); upLay->addWidget(FRights, 0, 1); upLay->addWidget(FAddX, 1, 0, 1, 2);
-    upLay->addWidget(FIgnorePerm, 2, 0, 1, 2); upLay->addWidget(FBom, 3, 0, 1, 2); upLay->setRowStretch(4, 1); upLay->setColumnStretch(1, 1);
+    FEncrypt = check("&Encrypt new files", "encryptNewFiles");
+    upLay->addWidget(FIgnorePerm, 2, 0, 1, 2); upLay->addWidget(FBom, 3, 0, 1, 2); upLay->addWidget(FEncrypt, 4, 0, 1, 2); upLay->setRowStretch(5, 1); upLay->setColumnStretch(1, 1);
     upLay->setColumnMinimumWidth(0, 0);
     auto * right = new QVBoxLayout; middle->addLayout(right, 1);
     FCommonBox = new QGroupBox("Common options"); auto * coLay = new QGridLayout(FCommonBox); right->addWidget(FCommonBox);
@@ -114,7 +115,7 @@ public:
     (x.mode == 1 ? FText : x.mode == 2 ? FAuto : FBinary)->setChecked(true);
     FTextMask->setText(u8(x.textMask)); FCase[qBound(0, x.fileNameCase, 3)]->setChecked(true);
     FSetRights->setChecked(x.setRights); FRights->setText(u8(x.rightsOctal)); FAddX->setChecked(x.addXToDirs);
-    FIgnorePerm->setChecked(x.ignorePermErrors); FBom->setChecked(x.removeBomEof);
+    FIgnorePerm->setChecked(x.ignorePermErrors); FBom->setChecked(x.removeBomEof); FEncrypt->setChecked(x.encryptNewFiles);
     FTime->setChecked(x.preserveTime); FTimeDirs->setChecked(x.preserveTimeDirs); FSize->setChecked(x.calculateSize);
     FSpeed->setValue(qMax(0, x.speedLimitKB)); FReadOnly->setChecked(x.preserveReadOnly);
     FMask->setText(u8(x.fileMask)); FNewer->setChecked(x.newerOnly); FHidden->setChecked(x.excludeHidden); FEmpty->setChecked(x.excludeEmptyDirs);
@@ -127,7 +128,7 @@ public:
     x.textMask = s8(FTextMask->text().trimmed());
     x.fileNameCase = 0; for (int i = 1; i < 4; ++i) if (FCase[i]->isChecked()) x.fileNameCase = i;
     x.setRights = FSetRights->isChecked(); x.rightsOctal = s8(FRights->text().trimmed()); x.addXToDirs = FAddX->isChecked();
-    x.ignorePermErrors = FIgnorePerm->isChecked(); x.removeBomEof = FBom->isChecked();
+    x.ignorePermErrors = FIgnorePerm->isChecked(); x.removeBomEof = FBom->isChecked(); x.encryptNewFiles = FEncrypt->isChecked();
     x.preserveTime = FTime->isChecked(); x.preserveTimeDirs = FTimeDirs->isChecked(); x.calculateSize = FSize->isChecked();
     x.speedLimitKB = FSpeed->value(); x.preserveReadOnly = FReadOnly->isChecked();
     x.fileMask = s8(FMask->text().trimmed()); x.newerOnly = FNewer->isChecked(); x.excludeHidden = FHidden->isChecked(); x.excludeEmptyDirs = FEmpty->isChecked();
@@ -149,7 +150,7 @@ private:
     FBom->setText(noEof && !noBom ? "Remo&ve BOM mark" : "Remo&ve BOM and EOF marks");
     FBom->setEnabled(!(noEof && noBom) && can(0) && !FBinary->isChecked());
     FTime->setEnabled(can(engine::tlNoTime)); FTimeDirs->setEnabled(can(engine::tlNoTimeDirs) && FTime->isChecked());
-    FSize->setEnabled(can(engine::tlNoSize));
+    FSize->setEnabled(can(engine::tlNoSize)); FEncrypt->setEnabled(can(engine::tlNoEncrypt));
     FIgnorePerm->setEnabled((rights || (can(engine::tlNoTime) && FTime->isChecked())) && can(engine::tlNoIgnorePermErrors));
     const bool mask = (FLimits & engine::tlNoMask) == 0 || (FLimits & engine::tlMaskOnly) != 0;
     FMask->setEnabled(mask); FMaskEdit->setEnabled(mask); FMaskLabel->setEnabled(mask); FHidden->setEnabled(mask);
@@ -160,7 +161,7 @@ private:
   QGroupBox * FModeBox, * FNameBox, * FUploadBox, * FCommonBox, * FDownloadBox;
   QRadioButton * FText, * FBinary, * FAuto, * FCase[4];
   QLineEdit * FTextMask, * FRights, * FMask; QLabel * FTextMaskLabel, * FMaskLabel; QPushButton * FMaskEdit;
-  QCheckBox * FSetRights, * FAddX, * FIgnorePerm, * FBom, * FTime, * FTimeDirs, * FSize, * FReadOnly, * FNewer, * FHidden, * FEmpty;
+  QCheckBox * FSetRights, * FAddX, * FIgnorePerm, * FBom, * FEncrypt, * FTime, * FTimeDirs, * FSize, * FReadOnly, * FNewer, * FHidden, * FEmpty;
   QSpinBox * FSpeed;
 };
 } // namespace
@@ -237,7 +238,7 @@ bool readSettings(Reader & r, Settings & x, QString * why)
   r.boolean("newerOnly", x.newerOnly); r.boolean("excludeHidden", x.excludeHidden);
   r.boolean("addXToDirs", x.addXToDirs); r.boolean("preserveTimeDirs", x.preserveTimeDirs); r.boolean("ignorePermErrors", x.ignorePermErrors);
   r.boolean("preserveReadOnly", x.preserveReadOnly); r.boolean("calculateSize", x.calculateSize); r.boolean("removeBomEof", x.removeBomEof);
-  r.boolean("excludeEmptyDirs", x.excludeEmptyDirs);
+  r.boolean("excludeEmptyDirs", x.excludeEmptyDirs); r.boolean("encryptNewFiles", x.encryptNewFiles);
   if (!r.bad.isEmpty()) { *why = "The value of \"" + r.bad.first() + "\" is not known."; return false; }
   return validateTransferSettings(x, why);
 }
@@ -250,7 +251,7 @@ void writeSettings(QSettings & s, const Settings & x)
   s.setValue("newerOnly", x.newerOnly); s.setValue("excludeHidden", x.excludeHidden);
   s.setValue("addXToDirs", x.addXToDirs); s.setValue("preserveTimeDirs", x.preserveTimeDirs); s.setValue("ignorePermErrors", x.ignorePermErrors);
   s.setValue("preserveReadOnly", x.preserveReadOnly); s.setValue("calculateSize", x.calculateSize); s.setValue("removeBomEof", x.removeBomEof);
-  s.setValue("excludeEmptyDirs", x.excludeEmptyDirs);
+  s.setValue("excludeEmptyDirs", x.excludeEmptyDirs); s.setValue("encryptNewFiles", x.encryptNewFiles);
 }
 
 bool validRule(const engine::TransferRule & r, QString * why)

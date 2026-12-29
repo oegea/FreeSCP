@@ -258,6 +258,12 @@ public:
       FBase.paint(painter, rect);
       const qreal s = qMin(rect.width(), rect.height()) / 16.0;
       painter->translate(rect.x(), rect.y()); painter->scale(s, s);
+      if (FName == "lock")
+      {
+        painter->translate(0, 7); painter->scale(0.58, 0.58);
+        painter->setPen(Qt::NoPen); painter->setBrush(QColor(255, 255, 255, 210)); painter->drawRoundedRect(QRectF(1.4, 0.4, 13.2, 15.2), 3, 3);
+        table().value("lock")(*painter); painter->restore(); return;
+      }
       painter->setPen(pen(kGray, 0.8)); painter->setBrush(QColor(255, 255, 255)); painter->drawRect(QRectF(0.4, 8.6, 7, 7));
       arrow(*painter, 1.8, 14.2, 6.2, 9.8, kBlueDark, 1.3, 3.0);
     }
@@ -318,6 +324,8 @@ QIcon tintedIcon(const QString & name, const QColor & color)
   }
   return icon;
 }
+
+QIcon lockOverlayIcon(const QIcon & base) { return QIcon(new DrawnIconEngine("lock", base, true)); }
 
 QIcon linkOverlayIcon(const QIcon & base)
 {

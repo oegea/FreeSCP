@@ -748,7 +748,16 @@ sections take turns now (`turn` in `e2e-features.sh`).
 only. `TSessionData d(L"");` works as long as the stack happens to hold zeros there: *Generate Session URL* passed its tests in one branch and
 crashed after merging another. Always `std::unique_ptr<TSessionData> d(new TSessionData(L""))`.
 
-**p. `isalnum()` in a UTF-8 locale of macOS says yes to single bytes above 127**, and Qt sets the user's locale at start. libs3 decides with it
+**p. `TTerminal::UploadPublicKey` must not be used here.** It ends with `RecursiveDeleteFile(Configuration->TemporaryDir())`, which in WinSCP is a
+directory made for that call and in the bridge is `/tmp`. It also rewrites `authorized_keys` as a whole (a connection cut in the middle locks
+the user out, bytes that are not UTF-8 change). `engine::installPublicKey` appends. Appending with `cpAppend` starts at the size the server
+gives for the path: for a symbolic link that is the size of the link, so the link has to be resolved first; and a session that encrypts files
+cannot append, the engine overwrites instead.
+
+**q. `cmd | grep -q` under `set -o pipefail` can fail although it matches:** `grep -q` ends at the first match and `cmd` dies of SIGPIPE; with a `!` in
+front, a check for a leaked secret then passes. Write to a file first.
+
+**r. `isalnum()` in a UTF-8 locale of macOS says yes to single bytes above 127**, and Qt sets the user's locale at start. libs3 decides with it
 which bytes of an object's name become `%XX`: every S3 file with a name that is not ASCII was refused in the application, while the same
 code worked in the command-line test tool, which has no locale. `native/libs3/ascii_ctype.h` replaces it. Test names that are not ASCII
 through the application, too.

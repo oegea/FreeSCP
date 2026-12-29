@@ -22,6 +22,15 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   ready (the status bar says so).
 - While transfers run, the Dock icon (macOS) or the launcher (Linux desktops that support it) shows their progress and how many are left.
 - A notification when the transfer queue is empty and another application is in front (Preferences > Environment turns it off).
+- **File encryption** for SFTP sites, as in WinSCP and compatible with it (Advanced > Environment > Encryption): files and their names are
+  encrypted (AES-256) before they leave the computer. The key is kept as the passwords are; **without it the files cannot be read again, keep a
+  copy**. Encrypted files have a lock on their icon. New files can be left unencrypted with *Encrypt new files* in the transfer settings.
+  Interrupted transfers of encrypted files start again from the beginning, and text mode, links and custom commands on the server are not
+  available for these sites, as in WinSCP. A wrong key is noticed by the names that make no sense; nothing is synchronized then.
+- **Install Public Key into Server** (Tabs menu, Login > Tools, Advanced > SSH > Authentication > Tools): adds a key to `authorized_keys` on
+  the server. The file is only added to, never rewritten. Also there: *Generate New Key Pair* (with `ssh-keygen`) and *Display Public Key*.
+- **Change Password** (Tabs menu) on SSH servers that offer it - not OpenSSH, as in WinSCP. A password that has expired is asked for when you log
+  in. The password stored with the site follows once the server has accepted the new one.
 - **When a file exists already** WinSCP's question comes for that file, with the sizes and dates of both: *Yes*, *No*, *Newer only*, *Append*,
   *Resume*, *New name*, *Yes / No to All*, *Cancel*, *Never ask me again* - also for transfers in the queue, which waits as *Query*. An
   append that is cut off by a lost connection is not begun again; the queue says so.
@@ -35,6 +44,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   files on the tab of the other session, or copy them in one session and paste them in the other one. They go through a private temporary copy on
   your computer, in the transfer queue, with the usual question when a file exists. Everything of a file or folder is read before anything of it is
   written, and the source is never changed. As in WinSCP there is no moving from one server to another.
+  Files of a site that encrypts them arrive readable at a server that does not (and the other way round); names that the key of the session does not
+  decrypt are not copied.
 - *Duplicate* also works where the server cannot do it: for folders over SFTP (in a separate shell session, or via a temporary copy), on FTP and for
   folders on S3; and it takes masks for the new names (`*.bak`).
 - **Links open FreeSCP**: `sftp://`, `scp://`, `ftp://`, `ftps://`, `ftpes://`, `dav://`, `davs://`, `s3://`, and the same with `winscp-` before them, from

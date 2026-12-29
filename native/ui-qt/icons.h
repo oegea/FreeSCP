@@ -21,5 +21,6 @@ QIcon tintedIcon(const QString & name, const QColor & color);
 QStringList appIconNames();
 // `base` with a small "link" arrow in the lower-left corner (symbolic links in the file panels).
 QIcon linkOverlayIcon(const QIcon & base);
+QIcon lockOverlayIcon(const QIcon & base);     // an encrypted file (WinSCP)
 
 #endif

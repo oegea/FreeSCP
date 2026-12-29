@@ -47,7 +47,8 @@ brought in line (see ../history/status-log-2026.md).
 
 ## Commands of WinSCP that are missing (compared with NonVisual.dfm, 2026-12-29)
 Of its 300 commands 154 have the same caption here; most of the others are one command repeated for each panel.
-- ⬜ **Security**: file encryption (the engine encrypts files on SFTP servers), Install Public Key into Server, Change Password.
+- ✅ **Security** (2026-12-29): file encryption ([ADR 12](../adr/0012-file-encryption-key.md)), Install Public Key into Server (also generate and display
+  keys), Change Password (SSH servers other than OpenSSH; not FTP, as in WinSCP).
 - ✅ **Finding and marking**: same extension, Restore Selection, file mask editor and the search by typing are done. File colors by mask, too.
 - 🟡 **Everyday**: Edit With, Edit Link, Generate URL / Code, files on the clipboard, Path from Other Panel, Explore Directory, Clear Caches are done.
   Not there: the command line below the panels; remote files pasted in other applications on Linux (drag them); *Generate Code...* of a transfer, and code for batch files, PowerShell and .NET (they need Windows). *Transfer Files in Clipboard* is an
@@ -80,7 +81,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   keyring on a Linux desktop that has none; tested with GNOME Keyring and KeePassXC, not with KWallet.
 
 ## Compared with WinSCP's screenshots (2026-12-29): settings and buttons still missing
-- 🟡 **Advanced Site Settings**: still missing are the pages Encryption, TLS/SSL, WebDAV and Bugs (SSH); keyboard-interactive options,
+- 🟡 **Advanced Site Settings**: still missing are the pages TLS/SSL, WebDAV and Bugs (SSH); keyboard-interactive options,
   certificate, "Bypass authentication"; single-DES; local tunnel port; VMS options; FTP proxy types. Left out on purpose: GSSAPI (not in the
   port), PuTTY terminal settings.
 - 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Not there: window, languages, drag & drop, network,
