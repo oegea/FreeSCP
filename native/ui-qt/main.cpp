@@ -1617,7 +1617,7 @@ int main(int argc, char ** argv)
     terminallogic::SshTarget tg;
     tg.host = s8(connHost); tg.user = s8(connUser); tg.port = connPort; tg.key = s8(key);
     tg.tunnel = connOpts.tunnel; tg.tunnelHost = connOpts.tunnelHost; tg.tunnelUser = connOpts.tunnelUser;
-    tg.tunnelPort = connOpts.tunnelPort; tg.tunnelKey = s8(tunnelKey);
+    tg.agentForward = connOpts.useAgent && connOpts.agentForward; tg.tunnelPort = connOpts.tunnelPort; tg.tunnelKey = s8(tunnelKey);
     const QString sshCmd = u8(terminallogic::sshCommand(tg));
     if (sshCmd.isEmpty())   // a name that would be an ssh option or a shell command (the site may not be the user's own)
     {
@@ -3687,11 +3687,12 @@ int main(int argc, char ** argv)
             secrets::masterEnabled() ? 1 : 0, secrets::unlocked() ? 1 : 0, err.toUtf8().constData());
     fflush(stdout);
   };
-  uiCmd["savesite"] = [&](const QStringList & a) {    // savesite|<name>|host:port:user:pass[|proxypass|tunnelpass|keyfile|remotedir|localdir]
+  uiCmd["savesite"] = [&](const QStringList & a) {    // savesite|<name>|host:port:user:pass[|proxypass|tunnelpass|keyfile|remotedir|localdir|scp]
     const QStringList p = a.value(1).split(':');
     engine::ConnectOptions o; o.host = s8(p.value(0)); o.port = p.value(1).toInt(); o.user = s8(p.value(2)); o.password = s8(p.mid(3).join(':'));
     o.proxyPassword = s8(a.value(2)); o.tunnelPassword = s8(a.value(3));
     o.keyFile = s8(a.value(4)); o.remoteDir = s8(a.value(5)); o.localDir = s8(a.value(6));
+    if (a.value(7) == "scp") o.protocol = engine::Protocol::Scp;
     const bool ok = saveSite(a.value(0), o);
     fprintf(stdout, "[savesite] %s ok=%d\n", a.value(0).toUtf8().constData(), ok ? 1 : 0); fflush(stdout);
   };
@@ -3705,9 +3706,9 @@ int main(int argc, char ** argv)
   };
   uiCmd["siteinfo"] = [&](const QStringList & a) {    // siteinfo|<name> : what loading the site gives (test data only)
     engine::ConnectOptions o; const bool ok = loadSite(a.value(0), o);
-    fprintf(stdout, "[site] %s ok=%d user=%s pass=<%s> proxypass=<%s> tunnelpass=<%s> remotedir=<%s> localdir=<%s> timeout=%d ping=%d/%d ftpping=%d/%d agent=%d color=%x note=<%s> key=<%s> proto=%d tls=%d host=%s:%d proxy=%d tunnel=<%s>\n", a.value(0).toUtf8().constData(), ok ? 1 : 0,
+    fprintf(stdout, "[site] %s ok=%d user=%s pass=<%s> proxypass=<%s> tunnelpass=<%s> remotedir=<%s> localdir=<%s> timeout=%d ping=%d/%d ftpping=%d/%d agent=%d forward=%d color=%x note=<%s> key=<%s> proto=%d tls=%d host=%s:%d proxy=%d tunnel=<%s>\n", a.value(0).toUtf8().constData(), ok ? 1 : 0,
             o.user.c_str(), o.password.c_str(), o.proxyPassword.c_str(), o.tunnelPassword.c_str(), o.remoteDir.c_str(), o.localDir.c_str(),
-            o.timeout, o.pingType, o.pingInterval, o.ftpPingType, o.ftpPingInterval, o.useAgent ? 1 : 0,
+            o.timeout, o.pingType, o.pingInterval, o.ftpPingType, o.ftpPingInterval, o.useAgent ? 1 : 0, o.agentForward ? 1 : 0,
             o.color, u8(o.note).replace('\n', "\\n").toUtf8().constData(), o.keyFile.c_str(), (int)o.protocol, o.tls ? 1 : 0, o.host.c_str(), o.port, o.proxyMethod, o.tunnelHost.c_str());
     fflush(stdout);
   };

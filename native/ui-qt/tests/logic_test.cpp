@@ -320,6 +320,7 @@ static void testTerminalLogic()
   using namespace terminallogic;
   SshTarget t; t.host = "example.com"; t.user = "me"; t.port = 2222;
   assert(sshCommand(t) == "ssh -p 2222 -- 'me@example.com'");
+  { SshTarget f = t; f.agentForward = true; assert(sshCommand(f) == "ssh -o ForwardAgent=yes -p 2222 -- 'me@example.com'"); }
   // names that would be ssh options or shell commands: refused
   for (const char * bad : { "-oProxyCommand=touch x", "a;touch x", "a$(touch x)", "a`x`", "a b", "a'b", "a\"b", "a|b", "a%h", "" })
   {

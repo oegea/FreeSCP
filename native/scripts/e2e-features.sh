@@ -284,6 +284,15 @@ if want agent; then
   chk "a new site uses the agent" "ghas 'site\\] e2e-ag ok=1 .* agent=1 '"
   gui WINSCP_LOGIN_SELECT_SITE=e2e-ag WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_DIALOG_SET="advanced.useAgent=0" WINSCP_DIALOG_ACCEPT=advanced WINSCP_LOGIN_SAVE_AS=e2e-noag WINSCP_UITEST="login;siteinfo|e2e-noag;siteinfo|e2e-ag"
   chk "unticking it in Advanced Site Settings is saved with the site (and only that site)" "ghas 'site\\] e2e-noag ok=1 .* agent=0 ' && ghas 'site\\] e2e-ag ok=1 .* agent=1 '"
+  # agent forwarding: what ssh-add says on the server (SFTP runs commands in a shell session of its own, SCP in its own shell)
+  FW='nav|right|/config;customadd|AgKeys|show|ssh-add -L;custom|right|AgKeys'; AK="$(cut -d' ' -f2 "$K/k_agent.pub")"
+  for P in scp sftp; do
+    gui WINSCP_UITEST="savesite|e2e-f$P|127.0.0.1:2223:winscp:||||||$P;siteinfo|e2e-f$P;connectsite|e2e-f$P;$FW"
+    chk "$P: the server cannot use the agent unless the site allows it" "ghas 'agent=1 forward=0' && ghas 'uthentication agent' && ! ghas '$AK'"
+    gui WINSCP_LOGIN_SELECT_SITE=e2e-f$P WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_DIALOG_SET="advanced.agentForward=1" WINSCP_DIALOG_ACCEPT=advanced WINSCP_LOGIN_SAVE_AS=e2e-g$P \
+        WINSCP_UITEST="login;siteinfo|e2e-g$P;connectsite|e2e-g$P;$FW"
+    chk "$P: with \"Allow agent forwarding\" in Advanced Site Settings it can" "ghas 'agent=1 forward=1' && ghas '$AK'"
+  done
   gui WINSCP_UITEST="connectsite|e2e-ag;mainstatus"
   chk "the saved site connects through the agent" "ghas \"protocol='SFTP-\""
   gui WINSCP_UITEST="connectsite|e2e-noag;mainstatus"

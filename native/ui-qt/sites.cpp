@@ -72,6 +72,7 @@ void readFields(QSettings & s, engine::ConnectOptions & o)
   o.user = s8(s.value("user").toString());
   o.keyFile = s8(s.value("keyFile").toString());
   o.useAgent = s.value("useAgent", true).toBool();
+  o.agentForward = s.value("agentForward", false).toBool();
   // Sites saved before 0.3 have no "tls" key (the Encryption choice was not stored): an HTTP-based
   // site on port 443 was necessarily meant as HTTPS.
   o.tls = s.contains("tls") ? s.value("tls").toBool()
@@ -130,6 +131,7 @@ void writeFields(QSettings & s, const engine::ConnectOptions & o)
   s.setValue("user", u8(o.user));
   s.setValue("keyFile", u8(o.keyFile));
   s.setValue("useAgent", o.useAgent);
+  s.setValue("agentForward", o.agentForward);
   s.setValue("tls", o.tls);
   s.setValue("ftpExplicitTls", o.ftpExplicitTls);
   s.setValue("ftpPassive", o.ftpPassive);

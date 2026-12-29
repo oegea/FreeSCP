@@ -242,6 +242,13 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
   auto * auKey = new QLineEdit(u8(o.keyFile)); auKey->setObjectName("keyFile"); auKey->setPlaceholderText("(none)");
   auto * auKeyRow = keyRow(&d, auKey);
   auto * auKeyLabel = new QLabel("Private &key file:"); auKeyLabel->setBuddy(auKey);
+  // WinSCP: "Allow agent forwarding", for whoever administers the server can use the agent's keys meanwhile
+  auto * cbForward = new QCheckBox("Allow agent &forwarding"); cbForward->setObjectName("agentForward"); cbForward->setChecked(o.agentForward);
+  cbForward->setToolTip("From the server you can log in to other servers with the keys of your agent (custom commands, Open Terminal).\n"
+                        "Only for servers you trust: their administrator can use the keys as long as you are connected.");
+  auto syncForward = [=] { cbForward->setEnabled(isSsh(o.protocol) && cbAgent->isChecked()); };
+  QObject::connect(cbAgent, &QCheckBox::toggled, &d, syncForward); syncForward();
+  auBoxLay->addWidget(cbForward);
   auBoxLay->addWidget(auKeyLabel); auBoxLay->addWidget(auKeyRow);
   auKeyRow->setEnabled(isSsh(o.protocol)); auKeyLabel->setEnabled(isSsh(o.protocol));
   auto * opBox = new QGroupBox("Authentication options"); auto * opLay = new QVBoxLayout(opBox);
@@ -338,6 +345,7 @@ bool showAdvancedDialog(QWidget * parent, engine::ConnectOptions & o)
   o.tunnelPassword = s8(tnPass->text());
   o.tunnelKeyFile = s8(tnKey->text().trimmed());
   o.useAgent = cbAgent->isChecked();
+  o.agentForward = cbForward->isChecked();
   if (isSsh(o.protocol)) o.keyFile = s8(auKey->text().trimmed());
   o.remoteDir = s8(drRemote->text().trimmed());
   o.localDir = s8(drLocal->text().trimmed());

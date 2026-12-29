@@ -17,6 +17,7 @@ struct SshTarget
   bool tunnel = false;                          // through a jump host
   std::string tunnelHost, tunnelUser; int tunnelPort = 22;
   std::string tunnelKey;                        // the jump host's key; empty = none (then -J)
+  bool agentForward = false;
 };
 
 // Single-quoted for bash / sh.
@@ -66,6 +67,7 @@ inline std::string sshCommand(const SshTarget & t)
                                  + " -o IdentitiesOnly=yes -p " + std::to_string(t.tunnelPort)
                                  + " -W %h:%p -- " + shellQuote(jump));
   }
+  if (t.agentForward) cmd += " -o ForwardAgent=yes";
   cmd += " -p " + std::to_string(t.port) + " -- " + shellQuote(t.user + "@" + t.host);
   return cmd;
 }

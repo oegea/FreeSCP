@@ -230,8 +230,8 @@ agent_pending_query *agent_query(
 /* Queries complete inside agent_query(), so there is never one pending to cancel. */
 void agent_cancel_query(agent_pending_query *q) { (void)q; }
 
-/* A stream connection to the agent, for agent forwarding. Not offered on this port (the session
- * option is never set); the caller treats a failed socket as "no stream" and falls back. */
+/* A stream connection to the agent, for agent forwarding. Not needed: this version of PuTTY
+ * forwards by single queries (ssh/agentf.c, agent_query above). */
 Socket *agent_connect(Plug *plug)
 {
     return new_error_socket_fmt(plug, "Agent forwarding is not supported");

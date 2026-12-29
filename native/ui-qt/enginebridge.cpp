@@ -590,8 +590,8 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
   d->FtpPingType = (o.ftpPingType == 0) ? fptOff : (o.ftpPingType == 2) ? fptDirectoryListing : fptDummyCommand;
   d->FtpPingInterval = std::max(1, std::min(3600, o.ftpPingInterval));
   const bool ssh = (o.protocol == Protocol::Sftp || o.protocol == Protocol::Scp);
+  d->AgentFwd = o.agentForward && o.useAgent;
   d->TryAgent = o.useAgent;     // the tunnel's session takes it from here (TSessionData::CreateTunnelData)
-  d->AgentFwd = false;          // no stream connection to the agent on this port (uxagent.c)
   if (ssh && !o.keyFile.empty())   // public-key auth: the password field is the key passphrase
   {
     UnicodeString passphrase = FromU8(o.password);
@@ -3138,6 +3138,7 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
   if (!o.keyFile.empty())
     if (const std::string p = secret([&] { return d->Passphrase; }, o.user + o.host); !p.empty()) o.password = p;
   o.useAgent = d->TryAgent;
+  o.agentForward = d->AgentFwd;
   if (d->Tunnel)
   {
     o.tunnel = true;
@@ -3197,6 +3198,7 @@ std::vector<ImportedSite> PuttySites(const std::string & dir)
     o.keyFile = v["PublicKeyFile"];
     if (!o.keyFile.empty() && !std::filesystem::exists(o.keyFile, ec)) s.warning = "The private key file \"" + o.keyFile + "\" does not exist on this computer.";
     o.useAgent = num("TryAgent", 1) != 0;
+    o.agentForward = num("AgentFwd", 0) != 0;
     const int proxy = num("ProxyMethod", 0);
     if (proxy >= 1 && proxy <= 3)
     { o.proxyMethod = proxy; o.proxyHost = v["ProxyHost"]; o.proxyPort = num("ProxyPort", 80); o.proxyUser = v["ProxyUsername"]; o.proxyPassword = v["ProxyPassword"]; }
