@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The end-to-end tests must not fill up with waits again: once they waited for 85 % of their time (docs/adr/0015-tests-side-by-side.md).
+"""The end-to-end tests must not fill up with waits again: once they waited for 85 % of their time (docs/adr/0015-tests-side-by-side-without-fixed-waits.md).
 
   checkwaits.py            the fixed waits of each section, compared with native/scripts/e2e/budget.json; more of them is an error, and so
                            is less that has not been written down

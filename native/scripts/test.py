@@ -284,7 +284,7 @@ def main():
     slow = sorted(((took, name(u)) for u, (r, took, text) in results.items()), reverse=True)
     late = [] if o.run else [n for took, n in slow if took > LONG and n not in allowed]
     print("\nthe slowest: " + ", ".join("%s %d s" % (n, took) for took, n in slow[:8]))
-    if late: print("LONGER THAN %d s: %s (make it faster, or cut it into parts: docs/adr/0015-tests-side-by-side.md)" % (LONG, ", ".join(late)))
+    if late: print("LONGER THAN %d s: %s (make it faster, or cut it into parts: docs/adr/0015-tests-side-by-side-without-fixed-waits.md)" % (LONG, ", ".join(late)))
     print("\n%d s, %d pieces: passed %d, failed %d, skipped %d%s" % (time.time() - t0, len(todo), *total, ", WITHOUT RESULT %d" % bad if bad else ""))
     return 1 if total[1] or bad or late else 0
 

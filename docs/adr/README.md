@@ -22,3 +22,4 @@ An accepted record is not rewritten. When a decision changes, a new record repla
 | 12 | [The key for encrypted files is kept like a password, and nothing goes out without it](0012-file-encryption-key.md) | 2026-12-29 |
 | 13 | [Kerberos: the system's library, on by default, and the host key still counts](0013-kerberos.md) | 2026-12-29 |
 | 14 | [A few things WinSCP does not have, where the desktop expects them](0014-what-the-desktop-expects.md) | 2026-12-29 |
+| 15 | [Tests run side by side, and wait for what happens, not for time](0015-tests-side-by-side-without-fixed-waits.md) | 2026-12-30 |

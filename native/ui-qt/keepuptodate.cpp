@@ -171,8 +171,9 @@ public:
   void startSoonAndStopAfter(int ms)
   {
     QTimer::singleShot(50, this, [this] { start(); if (!FWatching) { reject(); } });
-    QTimer::singleShot(ms, this, [this] { FCloseWhenStopped = true; if (FWatching) stop(); else accept(); });
+    QTimer::singleShot(ms, this, [this] { stopAndClose(); });
   }
+  void stopAndClose() { FCloseWhenStopped = true; if (FWatching) stop(); else accept(); }
   QStringList logLines() const { QStringList out; for (int i = 0; i < FLog->count(); ++i) out << FLog->item(i)->text(); return out; }
 
 protected:
@@ -344,9 +345,25 @@ void showKeepUpToDateDialog(QWidget * parent, const KeepUpToDateContext & contex
     QTimer::singleShot(30, &d, [&d] { applyDialogPresets(d, "keepuptodate"); });
     d.startSoonAndStopAfter(ms);
     if (!dir.isEmpty()) QTimer::singleShot(qMax(300, ms - 300), &d, [&d, dir] { d.grab().save(dir + "/keepuptodate.png"); });
+    // The log is printed as it grows. WINSCP_KEEP_UNTIL="text|text": when all of it has been said, a moment more, and not the whole WINSCP_KEEP_MS
+    int printed = 0; QStringList awaited = qEnvironmentVariable("WINSCP_KEEP_UNTIL").split('|', Qt::SkipEmptyParts); bool ending = awaited.isEmpty();
+    const auto print = [&] {
+      const QStringList lines = d.logLines();
+      for (; printed < lines.size(); ++printed)
+      {
+        fprintf(stdout, "[keep] %s\n", lines[printed].toUtf8().constData());
+        for (int i = awaited.size() - 1; i >= 0; --i) if (lines[printed].contains(awaited[i])) awaited.removeAt(i);
+      }
+      fflush(stdout);
+      if (!ending && awaited.isEmpty())
+      {
+        ending = true;
+        if (!dir.isEmpty()) d.grab().save(dir + "/keepuptodate.png");
+        QTimer::singleShot(1500, &d, [&d] { d.stopAndClose(); });
+      } };
+    QTimer look; QObject::connect(&look, &QTimer::timeout, &d, print); look.start(50);
     d.exec();
-    for (const QString & l : d.logLines()) fprintf(stdout, "[keep] %s\n", l.toUtf8().constData());
-    fflush(stdout);
+    look.stop(); print();
     return;
   }
   if (!dir.isEmpty() || uiScripted())      // a scripted run without WINSCP_KEEP_MS: render and close

@@ -181,6 +181,8 @@ has()  { grep -aq -- "$1" "$OUT"; }
 settle() { [ "$(uname)" != Darwin ] || sleep 1.2; }
 # until_true <seconds> <condition> : waits for it, not longer than needed; false if it does not come
 until_true() { local end=$((SECONDS+$1)); until eval "$2"; do [ $SECONDS -lt $end ] || return 1; sleep 0.05; done; }
+# listening <port> : until something on this computer answers there (not for a server that counts its connections)
+listening() { until_true 10 "(exec 3<>/dev/tcp/127.0.0.1/$1) 2>/dev/null"; }
 mt()   { if stat -f %m "$1" >/dev/null 2>&1; then stat -f %m "$1"; else stat -c %Y "$1"; fi; }
 sz()   { if stat -f %z "$1" >/dev/null 2>&1; then stat -f %z "$1"; else stat -c %s "$1" 2>/dev/null || echo 0; fi; }
 perm() { if stat -f %Lp "$1" >/dev/null 2>&1; then stat -f %Lp "$1"; else stat -c %a "$1"; fi; }
@@ -796,17 +798,17 @@ if want gui; then
   # "a newer version is available": the answer comes from a local file, never from the network
   UPD="$W/upd"; mkdir -p "$UPD"; rm -f "$SH/update.png"
   echo '{"tag_name":"v99.0.0"}' > "$UPD/new.json"; echo '{"tag_name":"v0.0.1"}' > "$UPD/old.json"; echo '<html>not json</html>' > "$UPD/bad.json"
-  gui WINSCP_UPDATE_URL="file://$UPD/new.json" WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_ACCEPT=update WINSCP_UITEST="wait|3000"
+  gui WINSCP_UPDATE_URL="file://$UPD/new.json" WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_ACCEPT=update WINSCP_UITEST="until|10000|[update] latest;wait|300"
   chk "update: a newer version shows the notice; Update opens the releases page" "[ $RC -eq 0 ] && [ -s $SH/update.png ] && ghas 'newer=1' && ghas 'open https://freescp.com/releases.html'"
-  rm -f "$SH/update.png"; gui WINSCP_UPDATE_URL="file://$UPD/new.json" WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="wait|3000"
+  rm -f "$SH/update.png"; gui WINSCP_UPDATE_URL="file://$UPD/new.json" WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="until|10000|[update] latest;wait|300"
   chk "update: Close does nothing else" "[ $RC -eq 0 ] && [ -s $SH/update.png ] && ! ghas 'open https'"
-  rm -f "$SH/update.png"; gui WINSCP_UPDATE_URL="file://$UPD/old.json" WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="wait|3000"
+  rm -f "$SH/update.png"; gui WINSCP_UPDATE_URL="file://$UPD/old.json" WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="until|10000|[update] latest;wait|300"
   chk "update: no notice when up to date" "[ $RC -eq 0 ] && ghas 'newer=0' && [ ! -e $SH/update.png ]"
-  gui WINSCP_UPDATE_URL="file://$UPD/bad.json" WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="wait|3000"
+  gui WINSCP_UPDATE_URL="file://$UPD/bad.json" WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="until|10000|[update] latest;wait|300"
   chk "update: an unusable answer is ignored" "[ $RC -eq 0 ] && ghas 'check failed' && [ ! -e $SH/update.png ]"
-  gui WINSCP_UPDATE_URL="file://$UPD/missing.json" WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="wait|3000"
+  gui WINSCP_UPDATE_URL="file://$UPD/missing.json" WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="until|10000|[update] latest;wait|300"
   chk "update: a failed request is ignored" "[ $RC -eq 0 ] && ghas 'check failed' && [ ! -e $SH/update.png ]"
-  gui WINSCP_UPDATE_URL="http://127.0.0.1:9/x" WINSCP_UITEST="wait|1500;checkupdate;wait|2500"
+  gui WINSCP_UPDATE_URL="http://127.0.0.1:9/x" WINSCP_UITEST="until|10000|[update] latest;wait|300;checkupdate;until|10000|Could not check;wait|300"
   chk "update: manual check that fails says so and nothing more" "[ $RC -eq 0 ] && ghas 'Could not check'"
   gui WINSCP_UITEST="wait|2500"
   chk "update: scripted runs never go to the network by themselves" "[ $RC -eq 0 ] && ! ghas '\\[update\\]'"
@@ -1396,27 +1398,27 @@ if want panels; then
   keepsetup() { rm -rf "$KL" "$HK"; mkdir -p "$KL/sub" "$HK"; echo a > "$KL/a.txt"; echo g > "$KL/gone.txt"; echo s > "$KL/sub/s.txt"; cp -R "$KL/." "$HK/"; chmod -R a+rwX "$HK"; }
   KN="nav|left|$KL;nav|right|$KR;keepuptodate"
   keepsetup
-  ( sleep 4; echo new > "$KL/new ñ.txt"; sleep 3; echo changed >> "$KL/a.txt"; mkdir -p "$KL/nd/deep"; echo x > "$KL/nd/deep/x.txt"; rm "$KL/gone.txt"; echo s2 >> "$KL/sub/s.txt" ) &
-  gui $AC WINSCP_KEEP_MS=17000 WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="keepuptodate.delete=1" WINSCP_UITEST="$KN;print|right"
+  : > "$GO"; ( until_true 30 "grep -aqs '^.keep.*Watching' $GO"; sleep 1; echo new > "$KL/new ñ.txt"; sleep 3; echo changed >> "$KL/a.txt"; mkdir -p "$KL/nd/deep"; echo x > "$KL/nd/deep/x.txt"; rm "$KL/gone.txt"; echo s2 >> "$KL/sub/s.txt" ) &
+  gui $AC WINSCP_KEEP_UNTIL="Upload  new ñ.txt|Delete remote  gone.txt|Upload  sub/s.txt|x.txt" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="keepuptodate.delete=1" WINSCP_UITEST="$KN;print|right"
   wait
   chk "local changes are reflected on the server while watching: new, modified, new tree, deleted (with 'Delete files')" \
       "[ $RC -eq 0 ] && diff -r $KL $HK >/dev/null && ghas 'Upload  new ñ.txt' && ghas 'Delete remote  gone.txt' && ghas 'Upload  sub/s.txt' && ghas 'Stopped' && [ -s $SH/keepuptodate.png ]"
   chk "afterwards the remote panel shows the new state" "ghas '  nd/ |' && ! ghas '  gone.txt |'"
   keepsetup
-  ( sleep 4; rm "$KL/gone.txt"; echo new > "$KL/new.txt" ) &
-  gui $AC WINSCP_KEEP_MS=11000 WINSCP_DIALOG_SET="keepuptodate.delete=0" WINSCP_UITEST="$KN"
+  : > "$GO"; ( until_true 30 "grep -aqs '^.keep.*Watching' $GO"; sleep 1; rm "$KL/gone.txt"; echo new > "$KL/new.txt" ) &
+  gui $AC WINSCP_KEEP_UNTIL="Upload  new.txt" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.delete=0" WINSCP_UITEST="$KN"
   wait
   chk "without 'Delete files' a file removed locally stays on the server" "[ -f $HK/gone.txt ] && [ -f $HK/new.txt ] && ! ghas 'Delete remote'"
   keepsetup
-  ( sleep 4; echo deep >> "$KL/sub/s.txt"; echo top > "$KL/top.txt" ) &
-  gui $AC WINSCP_KEEP_MS=11000 WINSCP_DIALOG_SET="keepuptodate.subdirs=0" WINSCP_UITEST="$KN"
+  : > "$GO"; ( until_true 30 "grep -aqs '^.keep.*Watching' $GO"; sleep 1; echo deep >> "$KL/sub/s.txt"; echo top > "$KL/top.txt" ) &
+  gui $AC WINSCP_KEEP_UNTIL="Upload  top.txt" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.subdirs=0" WINSCP_UITEST="$KN"
   wait
   # (failed once in some 150 runs, with "Upload top.txt" in the log: what both sides of the shared directory saw then)
   SEEN="$(ls "$HK" 2>&1 | tr '\n' ' ')<$(cat "$HK/sub/s.txt" 2>&1)>"
   if [ ! -f "$HK/top.txt" ] || [ "$(cat "$HK/sub/s.txt")" != s ]; then SEEN="$SEEN in the container: $(docker exec freescp-e2e-sshd sh -c 'ls -la /config/e2e-keep; cat /config/e2e-keep/sub/s.txt' 2>&1 | tr '\n' ' ')"; fi
   chk "without 'Update subdirectories' only the directory's own files are watched ($SEEN)" "[ -f $HK/top.txt ] && [ \"\$(cat $HK/sub/s.txt)\" = s ]"
   keepsetup; echo pre > "$KL/pre-existing.txt"
-  gui $AC WINSCP_KEEP_MS=6000 WINSCP_DIALOG_SET="keepuptodate.initial=1;keepuptodate.subdirs=1" WINSCP_UITEST="$KN"
+  gui $AC WINSCP_KEEP_UNTIL="Upload  pre-existing.txt" WINSCP_KEEP_MS=20000 WINSCP_DIALOG_SET="keepuptodate.initial=1;keepuptodate.subdirs=1" WINSCP_UITEST="$KN"
   chk "'Synchronize when starting' uploads what already differs" "[ \"\$(cat $HK/pre-existing.txt 2>/dev/null)\" = pre ] && ghas 'Upload  pre-existing.txt'"
   keepsetup; echo pre > "$KL/pre-existing.txt"
   gui $AC WINSCP_KEEP_MS=6000 WINSCP_DIALOG_SET="keepuptodate.initial=0" WINSCP_UITEST="$KN"
@@ -1429,8 +1431,8 @@ if want panels; then
   gui WINSCP_KEEP_MS=3000 WINSCP_UITEST="keepuptodate"
   chk "without a session it says so" "ghas 'Connect a remote session first'"
   KF="$DATA/ftphome/e2e-keep"; rm -rf "$KL" "$KF"; mkdir -p "$KL" "$KF"; chmod 777 "$KF"; echo a > "$KL/a.txt"
-  ( sleep 4; echo f1 > "$KL/f1.txt"; mkdir "$KL/fd"; echo f2 > "$KL/fd/f2.txt" ) &
-  gui WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp WINSCP_KEEP_MS=13000 WINSCP_DIALOG_SET="keepuptodate.initial=1;keepuptodate.delete=0" WINSCP_UITEST="nav|left|$KL;nav|right|/home/winscp/e2e-keep;keepuptodate"
+  : > "$GO"; ( until_true 30 "grep -aqs '^.keep.*Watching' $GO"; sleep 1; echo f1 > "$KL/f1.txt"; mkdir "$KL/fd"; echo f2 > "$KL/fd/f2.txt" ) &
+  gui WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp WINSCP_KEEP_UNTIL="f1.txt|f2.txt" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.initial=1;keepuptodate.delete=0" WINSCP_UITEST="nav|left|$KL;nav|right|/home/winscp/e2e-keep;keepuptodate"
   wait
   chk "the same over FTP" "[ \"\$(cat $KF/a.txt 2>/dev/null)\" = a ] && [ \"\$(cat $KF/f1.txt 2>/dev/null)\" = f1 ] && [ \"\$(cat $KF/fd/f2.txt 2>/dev/null)\" = f2 ]"
   rm -rf "$HK" "$KF" 2>/dev/null
@@ -1508,10 +1510,10 @@ if want editor; then
   gui WINSCP_UITEST="nav|left|$ED;select|left|utf8.txt;edit|left;editappend|kept;editclose"
   chk "editor: closing a modified file asks and saves" "ghas 'was modified. Save the changes' && cat $ED/utf8.orig | tr -d '\\000' | cat - <(printf kept) | cmp -s - $ED/utf8.txt"
   printf 'remote\r\nfile \xf1\r\n' > "$HE/r.txt"; cp "$HE/r.txt" "$ED/r.orig"; echo in-a > "$HE/a/same.txt"; echo in-b > "$HE/b/same.txt"; chmod 666 "$HE"/r.txt "$HE"/*/same.txt
-  gui $AC WINSCP_UITEST="nav|right|/config/e2e-ed;select|right|r.txt;edit|right;editinfo;editappend|added\\nline;editsave;wait|2500;editclose"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-ed;select|right|r.txt;edit|right;editinfo;editappend|added\\nline;editsave;until|15000|Uploaded;editclose"
   chk "editor: a remote file is downloaded, edited and uploaded on save, in its own encoding and line endings" \
       "ghas 'encoding=ISO-8859-1 eol=CR/LF' && ghas 'saved=1' && cat $ED/r.orig $ED/exp-crlf | cmp -s - $HE/r.txt"
-  gui $AC WINSCP_UITEST="nav|right|/config/e2e-ed/a;select|right|same.txt;edit|right;nav|right|/config/e2e-ed/b;select|right|same.txt;edit|right;editappend|B;editsave;wait|2500;editclose;editappend|A;editsave;wait|2500;editclose"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-ed/a;select|right|same.txt;edit|right;nav|right|/config/e2e-ed/b;select|right|same.txt;edit|right;editappend|B;editsave;until|15000|Uploaded;editclose;editappend|A;editsave;until|15000|Uploaded;editclose"
   chk "editor: two remote files of the same name from different directories are kept apart" "[ \"\$(tr -d '\\n' < $HE/a/same.txt)\" = in-aA ] && [ \"\$(tr -d '\\n' < $HE/b/same.txt)\" = in-bB ]"
   printf 'changed on the server\n' > "$ED/srv.txt"
   gui $AC WINSCP_UITEST="nav|right|/config/e2e-ed;select|right|r.txt;edit|right;nav|right|/config;editreload;editinfo;editclose"
@@ -2148,8 +2150,8 @@ if want review; then
   KL="$W/keep"; HK="$DATA/sshhome/e2e-keep"; rm -rf "$KL" "$HK"; mkdir -p "$KL/sub" "$KL/pre/deep" "$HK/sub"; chmod -R 777 "$HK"
   echo a > "$KL/a.txt"; cp "$KL/a.txt" "$HK/"; echo s > "$KL/sub/s.txt"; cp "$KL/sub/s.txt" "$HK/sub/"; echo p > "$KL/pre/deep/p.txt"
   echo remote-only > "$HK/sub/remote-only.txt"; echo remote-top > "$HK/remote-top.txt"; chmod 666 "$HK"/*.txt "$HK"/sub/*.txt
-  ( sleep 4; echo p2 >> "$KL/pre/deep/p.txt" ) &
-  gui $AC WINSCP_KEEP_MS=14000 WINSCP_DIALOG_SET="keepuptodate.delete=1;keepuptodate.initial=0" WINSCP_UITEST="nav|left|$KL;nav|right|/config/e2e-keep;keepuptodate"
+  : > "$GO"; ( until_true 30 "grep -aqs '^.keep.*Watching' $GO"; sleep 1; echo p2 >> "$KL/pre/deep/p.txt" ) &
+  gui $AC WINSCP_KEEP_UNTIL="p.txt" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.delete=1;keepuptodate.initial=0" WINSCP_UITEST="nav|left|$KL;nav|right|/config/e2e-keep;keepuptodate"
   wait
   chk "a change in a local directory missing on the server uploads that directory; remote files elsewhere are not deleted" \
       "[ -f $HK/pre/deep/p.txt ] && grep -q p2 $HK/pre/deep/p.txt && [ -f $HK/sub/remote-only.txt ] && [ -f $HK/remote-top.txt ] && ! ghas 'Delete remote'"
@@ -2330,7 +2332,7 @@ if want endurance; then
     echo "== endurance: an upload whose connection is cut goes on after the engine logs in again"
     head -c 40000000 /dev/urandom > "$W/cut.bin"
     for A in "pass=winscp123" "key=$K/k_plain"; do
-      python3 "$(dirname "$0")/e2e/cutfwd.py" 2151 2223 10000000 > "$W/cut.log" 2>&1 & CUT=$!; sleep 1
+      : > "$W/cut.log"; python3 "$(dirname "$0")/e2e/cutfwd.py" 2151 2223 10000000 > "$W/cut.log" 2>&1 & CUT=$!; until_true 10 "grep -q ready $W/cut.log"
       rm -f "$DATA/sshhome/cut.bin"; run port=2151 user=winscp agent=0 $A -- "put|$W/cut.bin|/config"
       chk "logged in with ${A%%=*}: complete and identical" "[ $RC -eq 0 ] && grep -q CUT $W/cut.log && cmp -s $W/cut.bin $DATA/sshhome/cut.bin"
       { kill $CUT; wait $CUT; } 2>/dev/null
@@ -2558,8 +2560,10 @@ if want queue; then
   pc() { grep -a "^Q $1 " "$OUT" | sed -n "$2p" | sed 's/^Q [0-9]* [a-z]* [a-z]* \([0-9]*\)%.*/\1/'; }       # pc 1 2 : how far item 1 was at the second qlist
   for e in "${PROTOS[@]}"; do
     IFS='|' read -r name opts base hd <<< "$e"; R="$base/e2e-qu"; QL="$W/ql"; rm -rf "$QL"; mkdir -p "$QL"
-    TMO=100 run $opts -- "set|speed=800" "qput|$QS/big|$R" "qsleep|1200" "qspeed|1" "qspeed|1|200" "qsleep|3000" qlist "qsleep|3000" qlist "qspeed|1|0" "qwait|20" "ls|$R" "set|speed=0" \
+    TMO=100 run $opts "log=$W/speed-$name.log" -- "set|speed=800" "qput|$QS/big|$R" "qsleep|1200" "qspeed|1" "qspeed|1|200" "qsleep|3000" qlist "qsleep|3000" qlist "qspeed|1|0" "qwait|20" "ls|$R" "set|speed=0" \
       "qlimit|1" "qget|big|$QL" "qspeed|2|800" "qsleep|1500" "qspeed|2|200" "qsleep|3000" qlist "qsleep|3000" qlist "qspeed|2|0" "qwait|20" "qspeed|2"
+    # (dav failed twice on a busy computer, without a reason in the list, although the server had taken the file: what the log says of it)
+    ! has '^Q . failed' || grep -a 'rror\|imed out\|imeout wait\|HTTP/1.1 [45]' "$W/speed-$name.log" | tail -8 | cut -c1-200 >> "$OUT"
     U=$(( $(pc 1 2) - $(pc 1 1) )); D=$(( $(pc 2 2) - $(pc 2 1) ))       # 3 s at 200 KB/s are 10% of the 6 MB, at 800 KB/s 40%
     # (3 s before it is measured: FTP takes the new limit from the next report of its progress, and its allowance is dealt out by the second)
     chk "$name: limited to 200 KB/s half way: up $U% (at $(pc 1 1)%), down $D% (at $(pc 2 1)%) in 3 s (10 expected); then without a limit to the end, identical" \
@@ -2582,7 +2586,7 @@ if want queue; then
   fi
   head -c 30000000 /dev/urandom > "$QS/cut"
   for A in "pass=winscp123" "key=$K/k_plain"; do
-    python3 "$(dirname "$0")/e2e/cutfwd.py" 2152 2223 8000000 2 > "$W/cut.log" 2>&1 & CUT=$!; sleep 1
+    : > "$W/cut.log"; python3 "$(dirname "$0")/e2e/cutfwd.py" 2152 2223 8000000 2 > "$W/cut.log" 2>&1 & CUT=$!; until_true 10 "grep -q ready $W/cut.log"
     # the first connection is the session's own; the one that is cut must be the queue's
     rm -f "$H/cut"; run port=2152 user=winscp agent=0 $A -- "qput|$QS/cut|/config/e2e-qu" "qwait|45" qlist
     chk "the transfer goes on by itself (${A%%=*}) [$(cat "$W/cut.log"); $(sz "$H/cut") bytes]" "grep -q CUT $W/cut.log && has '^Q 1 done' && cmp -s $QS/cut $H/cut"
@@ -2598,14 +2602,14 @@ if want queue; then
         "[ $RC -eq 0 ] && [ \$(grep -Eac '^Q . (failed|skipped)' $OUT) = 2 ] && [ \$(sed -n 's/^ASKED //p' $OUT) -le 8 ] && [ \"\$(cat $H/ro/one)\$(cat $H/ro/two)\" = oldold ]"
   done
   chmod 755 "$H/ro"
-  echo 127.0.0.1:2223 > "$W/hangctl"; python3 "$(dirname "$0")/e2e/switchfwd.py" 2153 "$W/hangctl" > /dev/null 2>&1 & HF=$!; sleep 1
+  echo 127.0.0.1:2223 > "$W/hangctl"; python3 "$(dirname "$0")/e2e/switchfwd.py" 2153 "$W/hangctl" > /dev/null 2>&1 & HF=$!; listening 2153
   ( sleep 5; echo hang > "$W/hangctl" ) & HW=$!
   TMO=60 run port=2153 user=winscp pass=winscp123 timeout=5 -- "ls|/config/e2e-qu" "set|speed=1500" "qget|cut|$W" "qsleep|14000" qlongest "qcancel|1" "qsleep|2500" qlist
   chk "a network that hangs: the interface is not held up, Cancel works" "[ $RC -eq 0 ] && has '^Q 1 cancelled' && [ \$(sed -n 's/^LONGEST \([0-9]*\) ms/\1/p' $OUT) -lt 500 ]"
   { kill $HF $HW; wait $HF $HW; } 2>/dev/null
   # the same over and over: Cancel while the item waits for the answer to its question (crashed now and then)
   for i in 1 2 3 4 5 6 7 8; do
-    ( echo 127.0.0.1:2223 > "$W/hc$i"; python3 "$(dirname "$0")/e2e/switchfwd.py" $((2240+i)) "$W/hc$i" > /dev/null 2>&1 & HF=$!; sleep 1
+    ( echo 127.0.0.1:2223 > "$W/hc$i"; python3 "$(dirname "$0")/e2e/switchfwd.py" $((2240+i)) "$W/hc$i" > /dev/null 2>&1 & HF=$!; listening $((2240+i))
       ( sleep 4; echo hang > "$W/hc$i" ) & HW=$!
       WINSCP_INI="$W/hc$i.ini" tmo 50 "$C" port=$((2240+i)) user=winscp pass=winscp123 timeout=5 -- "ls|/config/e2e-qu" "set|speed=1500" "qget|cut|$W/hcd$i" "qsleep|$((12500+i*150))" "qcancel|1" "qsleep|1500" > "$W/hc$i.out" 2>&1; echo $? > "$W/hc$i.rc"
       kill $HF $HW ) 2>/dev/null &
@@ -2914,7 +2918,7 @@ if want editors; then
   gui WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="editorpref.editorCommand=\"$ED/fake-ed.sh\" -x !.!;editorpref.editorMask=*.txt, *.log" WINSCP_DIALOG_ACCEPT=editorpref WINSCP_UITEST="editoradd;editors"
   chk "Add Editor: an external editor for *.txt, placed first, kept" \
       "[ -s $SH/editorpref.png ] && [ \"\$(grep '^\\[editors\\]' $GO | head -1)\" = '[editors] kind=1 command=<\"$ED/fake-ed.sh\" -x !.!> mask=<*.txt, *.log>' ]"
-  gui $AC WINSCP_UITEST="nav|right|/config/e2e-ext;select|right|a.txt;edit|right;wait|4000"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-ext;select|right|a.txt;edit|right;until|15000|Uploaded;wait|300"
   chk "F4 on a remote .txt: the external editor gets the copy (path with a blank, !.! replaced)" \
       "ghas '^\\[exteditor\\] external $ED/fake-ed.sh \\[-x|' && grep -q '^args: -x .*/a.txt\$' '$ED/calls.log'"
   chk "... and the file is uploaded again when the editor saves it" "[ \"\$(cat $HE/a.txt)\" = \"\$(printf 'hello\\nedited by fake')\" ]"
@@ -3659,7 +3663,7 @@ if want answers; then
   echo "== answers: the connection breaks in the middle"
   # a slow transfer over a connection that is dropped and comes back
   name=sftp; rd=/config/e2e-ans; rh="$DATA/sshhome/e2e-ans"
-  BP=$((25200 + $$ % 800)); BC="$X/ctl"; mkdir -p "$X"; echo 127.0.0.1:2223 > "$BC"; python3 "$(dirname "$0")/e2e/switchfwd.py" $BP "$BC" > /dev/null 2>&1 & BF=$!; sleep 1
+  BP=$((25200 + $$ % 800)); BC="$X/ctl"; mkdir -p "$X"; echo 127.0.0.1:2223 > "$BC"; python3 "$(dirname "$0")/e2e/switchfwd.py" $BP "$BC" > /dev/null 2>&1 & BF=$!; listening $BP
   gui WINSCP_AUTOCONNECT=127.0.0.1:$BP:winscp:winscp123:sftp WINSCP_QUERY_ANSWER=Accept WINSCP_UITEST="mainstatus"       # (its host key is known from now on)
   head -c 3000000 /dev/urandom > "$X/whole"; head -c 1000000 "$X/whole" > "$X/part"
   broken() { # broken <up/down> <answer> <what is there already>
@@ -4784,7 +4788,7 @@ if want encrypt; then
   chk "cut short in its header, or not encrypted at all: an error and no file; cut later: what is there" "has 'FAIL get.*cut20' && has 'FAIL get.*other' && has 'known encryption' && [ ! -e $L/back/cut20 ] && [ ! -e $L/back/other ] && [ \$(sz $L/back/cut) = 1000000 ] && head -c 1000000 $L/src/s4000001 | cmp -s - $L/back/cut"
   rm -f "$P1" "$P2" "$P3"; head -c 12000000 /dev/urandom > "$L/big"
   for how in put qput; do
-    python3 "$(dirname "$0")/e2e/cutfwd.py" 2374 2223 5000000 $([ $how = put ] && echo 1 || echo 2) > "$W/cut.log" 2>&1 & CUT=$!; sleep 1
+    : > "$W/cut.log"; python3 "$(dirname "$0")/e2e/cutfwd.py" 2374 2223 5000000 $([ $how = put ] && echo 1 || echo 2) > "$W/cut.log" 2>&1 & CUT=$!; until_true 10 "grep -q ready $W/cut.log"
     TMO=60 run port=2374 user=winscp pass=winscp123 encryptkey=$EK -- "ls|$ER/a" "$how|$L/big|$ER/a" qwait qlist; kill $CUT 2>/dev/null; wait $CUT 2>/dev/null
     chk "$how, the connection cut in the middle: it is sent again from the beginning, once" "grep -q CUT $W/cut.log && [ $RC -eq 0 ] && same $L/big a/big && [ \$(EX tree $EK $EH/a | grep -c ' big ') = 1 ] && [ \$(ls $EH/a | grep -c filepart) = 0 ]"
     P1="$(raw a/big)"; rm -f "$P1"; esettle
@@ -4853,7 +4857,7 @@ if want encrypt; then
   ES="WINSCP_AUTOCONNECT_SITE=e1"; N="nav|left|$L/gl;nav|right|$ER/g"
   gui $ES WINSCP_UITEST="$N;select|left|*;xfer|left;waitidle;columns|right;shot|$SH/encrypted.png;select|right|up*;xfer|right;waitidle"
   chk "the panels show names and sizes, a transfer goes up" "same '$L/gl/up ñ.txt' 'g/up ñ.txt' && ghas 'ed.txt' && [ -s $SH/encrypted.png ]"
-  gui $ES WINSCP_UITEST="$N;select|right|ed.txt;edit|right;editinfo;editappend|more\\n;editsave;wait|2500;editclose"; esettle
+  gui $ES WINSCP_UITEST="$N;select|right|ed.txt;edit|right;editinfo;editappend|more\\n;editsave;until|15000|Uploaded;editclose"; esettle
   chk "the internal editor: opened readable, saved encrypted, over the same file" "[ \"\$(EX cat $EK \"\$(raw g/ed.txt)\")\" = \"\$(printf 'line\nmore')\" ] && [ \$(ls $EH/g | wc -l) = 4 ]"
   mkdir -p "$L/ov" "$L/gen"; echo longer-than-before > "$L/ov/plain.txt"; printf 'line\nand quite some more\n' > "$L/ov/ed.txt"
   gui $ES WINSCP_DIALOG_SHOTS=$L/gen WINSCP_DIALOG_ACCEPT=copy FREESCP_ASK="No" WINSCP_UITEST="nav|left|$L/ov;nav|right|$ER/g;select|left|ed.txt;copy|left;waitidle;queueprint"; esettle
@@ -4869,14 +4873,14 @@ if want encrypt; then
       "grep -aq 'winscp123@' $L/url1 && ghas 'winscp123@' && ! grep -aqi $EK $L/url1 && ! grep -aqi $EK $GO && ! grep -aqi encryptkey= $L/url1 && ghas 'Its key is not in this script'"
   printf '#!/bin/sh\n( sleep 1; printf "external\\n" >> "$1" ) &\n' > "$L/fake-ed.sh"; chmod +x "$L/fake-ed.sh"
   gui WINSCP_DIALOG_SET="editorpref.editorCommand=\"$L/fake-ed.sh\" !.!;editorpref.editorMask=*.e2eext" WINSCP_DIALOG_ACCEPT=editorpref WINSCP_UITEST="editoradd"
-  gui $ES WINSCP_UITEST="$N;select|right|ed.e2eext;edit|right;wait|4000"; esettle
+  gui $ES WINSCP_UITEST="$N;select|right|ed.e2eext;edit|right;until|15000|Uploaded;wait|300"; esettle
   chk "an external editor, too" "[ \"\$(EX cat $EK \"\$(raw g/ed.e2eext)\")\" = \"\$(printf 'line\nexternal')\" ] && [ \$(ls $EH/g | wc -l) = 4 ]"
   mkdir -p "$L/drop"; gui $ES WINSCP_UITEST="$N;select|right|*;dragto|$L/drop;waitidle"
   chk "dragged out to another application: readable" "EX cat $EK \"\$(raw g/ed.txt)\" | cmp -s - $L/drop/ed.txt && [ \"\$(cat $L/drop/plain.txt)\" = readable ] && [ \$(ls $L/drop | wc -l) = 4 ]"
   gui $ES WINSCP_UITEST="nav|left|$L/drop;nav|right|$ER/g;comparedirs|time|size;print|left;print|right"; chk "Compare Directories: nothing differs" "[ \$(grep -c '^  \*' $GO) = 0 ] && [ \$(grep -c 'ed.txt' $GO) -ge 2 ]"
   gui $ES WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SET="properties.rights=640" WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="$N;select|right|ed.txt;props|right"; chk "Properties opens for an encrypted file" "[ $RC -eq 0 ] && [ -s $SH/properties.png ]"
-  ( sleep 6; echo kept > "$L/drop/later.txt"; echo again >> "$L/drop/ed.txt" ) & KPID=$!
-  gui $ES WINSCP_KEEP_MS=16000 WINSCP_DIALOG_SET="keepuptodate.delete=1;keepuptodate.initial=1" WINSCP_UITEST="nav|left|$L/drop;nav|right|$ER/g;keepuptodate"; wait $KPID; esettle
+  : > "$GO"; ( until_true 30 "grep -aqs '^.keep.*Watching' $GO"; sleep 1; echo kept > "$L/drop/later.txt"; echo again >> "$L/drop/ed.txt" ) & KPID=$!
+  gui $ES WINSCP_KEEP_UNTIL="later.txt|ed.txt" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.delete=1;keepuptodate.initial=1" WINSCP_UITEST="nav|left|$L/drop;nav|right|$ER/g;keepuptodate"; wait $KPID; esettle
   chk "Keep remote directory up to date: what changes is uploaded once, encrypted" "same $L/drop/later.txt g/later.txt && same $L/drop/ed.txt g/ed.txt && [ \$(ls $EH/g | wc -l) = 5 ] && [ \$(grep -ac '^\[keep\].*later.txt' $GO) = 1 ] && ! ghas '^\[keep\] .*Error'"
   EK2="$(EX wrongkey $EK "$EH")"; gui WINSCP_UITEST="siteopts|e1|encryptKey=$EK2;connectsite|e1;$N;wait|300;nav|right|$ER;nav|right|$ER/g;print|right"
   chk "a wrong key: said once, and what is there is shown under its own name" "[ \$(grep -ac 'dialog. Encryption: The names of' $GO) = 1 ] && ghas 'aesctr.enc' && ! ghas ' ed.txt'"
@@ -4903,13 +4907,31 @@ fi
 
 #==============================================================================================
 if want authtools; then
-  # parts: key install change
+  # parts: key install cut change
   L="$W/auth"; mkdir -p "$L"; GO="$W/gui.out"; SH="$W/shots"; mkdir -p "$SH"
   export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
   ghas() { grep -aq -- "$1" "$GO"; }
   defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null       # Login opens on the site used last, read-only: no Advanced
   part key || ssh-keygen -q -t rsa -b 4096 -N "" -f "$L/k2"      # (else made by the application)
+  # an SSH server of our own, whose files may be spoiled. $KQ: its port
+  kserver() {
+  [ -z "${KS:-}" ] || return 0
+  KQ=$(freeport); KS="freescp-e2e-keys-$$"
+  dk() { docker exec "$KS" sh -c "$1"; }
+  if ! docker run -d --rm --name "$KS" --tmpfs /small:size=64k,mode=777 -e PASSWORD_ACCESS=true -e USER_NAME=winscp -e USER_PASSWORD=winscp123 -p 127.0.0.1:$KQ:2222 linuxserver/openssh-server > "$OUT" 2>&1; then bad "authtools: the SSH server did not start"; fi
+  trap 'docker stop -t 1 "$KS" >/dev/null 2>&1' EXIT
+  KP="port=$KQ user=winscp"; for i in $(seq 1 40); do run $KP pass=winscp123 agent=0 -- ls; [ $RC -eq 0 ] && break; sleep 1; done
+  # (StrictModes as sshd has it by default; the refused logins below are not punished)
+  dk "grep -q '^PerSourcePenalties' /config/sshd/sshd_config || echo 'PerSourcePenalties no' >> /config/sshd/sshd_config; kill -HUP \$(pgrep -o sshd)"; sleep 1
+  AK=/config/.ssh/authorized_keys; NK="$L/k2"; PUB="$(cat "$NK.pub")"
+  inst() { run $KP pass=winscp123 agent=0 -- "installkey|${1:-$NK}"; }
+  keyworks() { tmo 60 "$C" $KP agent=0 "key=${1:-$NK}" pass= -- ls 2>&1 | grep -q '^CONNECTED'; }
+  # akset <printf text> [more commands] : the file, as the user's
+  akset() { dk "rm -rf /config/.ssh /config/dot; mkdir -m 700 /config/.ssh; printf '$1' > $AK; chmod 600 $AK; chown -R winscp:users /config/.ssh; chown winscp:users /config; chmod 755 /config; ${2:-:}"; }
+  akis() { dk "cat $AK" > "$L/ak"; printf "$1" | cmp -s - "$L/ak"; }                 # is the file exactly this?
+  O1="ssh-ed25519 $(cut -d' ' -f2 "$K/k_plain.pub") other-key"
+  }
   if part key; then
   echo "== authtools: key pairs"
   gui WINSCP_DIALOG_SHOTS=$SH WINSCP_LOGIN_ACTIONS="host|h.example.com;advanced" WINSCP_ADVANCED_TAB=3 WINSCP_UITEST="login" WINSCP_DIALOG_ACCEPT=generatekey \
@@ -4931,20 +4953,7 @@ if want authtools; then
 
   if part install; then
   echo "== authtools: Install Public Key into Server"
-  KS="freescp-e2e-keys-$$"
-  dk() { docker exec "$KS" sh -c "$1"; }
-  if ! docker run -d --rm --name "$KS" --tmpfs /small:size=64k,mode=777 -e PASSWORD_ACCESS=true -e USER_NAME=winscp -e USER_PASSWORD=winscp123 -p 127.0.0.1:2377:2222 linuxserver/openssh-server > "$OUT" 2>&1; then bad "authtools: the SSH server did not start"; fi
-  trap 'docker stop -t 1 "$KS" >/dev/null 2>&1' EXIT
-  KP="port=2377 user=winscp"; for i in $(seq 1 40); do run $KP pass=winscp123 agent=0 -- ls; [ $RC -eq 0 ] && break; sleep 1; done
-  # (StrictModes as sshd has it by default; the refused logins below are not punished)
-  dk "grep -q '^PerSourcePenalties' /config/sshd/sshd_config || echo 'PerSourcePenalties no' >> /config/sshd/sshd_config; kill -HUP \$(pgrep -o sshd)"; sleep 1
-  AK=/config/.ssh/authorized_keys; NK="$L/k2"; PUB="$(cat "$NK.pub")"
-  inst() { run $KP pass=winscp123 agent=0 -- "installkey|${1:-$NK}"; }
-  keyworks() { tmo 60 "$C" $KP agent=0 "key=${1:-$NK}" pass= -- ls 2>&1 | grep -q '^CONNECTED'; }
-  # akset <printf text> [more commands] : the file, as the user's
-  akset() { dk "rm -rf /config/.ssh /config/dot; mkdir -m 700 /config/.ssh; printf '$1' > $AK; chmod 600 $AK; chown -R winscp:users /config/.ssh; chown winscp:users /config; chmod 755 /config; ${2:-:}"; }
-  akis() { dk "cat $AK" > "$L/ak"; printf "$1" | cmp -s - "$L/ak"; }                 # is the file exactly this?
-  O1="ssh-ed25519 $(cut -d' ' -f2 "$K/k_plain.pub") other-key"
+  kserver
   dk "rm -rf /config/.ssh"; chk "(the key is not accepted yet)" "! keyworks"
   inst; chk "no .ssh directory: made (700) with the file (600), and the server accepts the key" "[ $RC -eq 0 ] && has 'Public key .* was installed' && akis '$PUB\n' && [ \"\$(dk 'stat -c %a:%U /config/.ssh $AK | tr \"\n\" \" \"')\" = '700:winscp 600:winscp ' ] && keyworks"
   inst; chk "once more: it is there already, nothing is added" "[ $RC -eq 0 ] && has 'already contains public key line' && akis '$PUB\n'"
@@ -4970,24 +4979,30 @@ if want authtools; then
   dk "rm -f /small/fill"; inst; chk "...with space again it works" "[ $RC -eq 0 ] && [ \"\$(dk 'tail -n 1 /small/ak')\" = \"$PUB\" ] && [ \"\$(dk 'grep -c \"^ssh-rsa\" /small/ak')\" = 1 ]"
   akset "$O1\n"; run $KP pass=winscp123 agent=0 x.recycleOverwritten=1 x.recyclePath=/tmp x.posixRename=1 -- "set|encrypt=0|resume=on|threshold=0|mask=*.jpg|rights=777" "installkey|$NK"
   chk "the site's recycle bin and the transfer settings have no say in it" "[ $RC -eq 0 ] && akis '$O1\n$PUB\n' && [ \"\$(dk 'stat -c %a $AK')\" = 600 ] && ! dk 'ls /tmp/authorized_keys*'"
-  BADCUT=""; CUTS=0; SAW=" "
+  akset "$O1\n"; run $KP pass=winscp123 agent=0 proto=scp -- "installkey|$NK"; R1=$RC; run $KP pass=winscp123 agent=0 encryptkey=00112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210 -- "installkey|$NK"
+  chk "SCP, and a session that encrypts files (the server could not read it): refused" "[ $R1 -eq 2 ] && [ $RC -eq 2 ] && akis '$O1\n'"
+  gui WINSCP_UITEST="savesite|a1|127.0.0.1:$KQ:winscp:winscp123;connectsite|a1;tabmenu;installkey;tabs" WINSCP_KEY_FILE="$NK"
+  chk "from the menu of the session" "ghas ' , Install Public Key into Server' && ghas 'dialog. Install Public Key into Server: Public key .* was installed' && akis '$O1\n$PUB\n'"
+  akset "$O1\n"; gui WINSCP_UITEST="connect|127.0.0.1:$KQ:winscp:winscp123:sftp;nav|right|/config/sshd;login;print|right;tabs" WINSCP_LOGIN_ACTIONS="select|a1;edit;advanced" WINSCP_KEY_PASSPHRASE= WINSCP_DIALOG_SET="advanced.keyFile=$NK;advanced.installPublicKey=1"
+  chk "from Advanced > Authentication > Tools, with the account's password; the open session stays as it was" "ghas 'Public key .* was installed' && akis '$O1\n$PUB\n' && ghas '^\[panel right\] /config/sshd'"
+  akset "$O1\n"; gui WINSCP_UITEST="login" WINSCP_LOGIN_ACTIONS="select|a1;installkey" WINSCP_KEY_FILE="$NK"; chk "from Login > Tools" "ghas 'Public key .* was installed' && akis '$O1\n$PUB\n'"
+  gui WINSCP_UITEST="deletesite|a1"
+  fi
+
+  if part cut; then
+  echo "== authtools: Install Public Key into Server, the connection cut on the way"
+  kserver
+  KC=$(freeport); BADCUT=""; CUTS=0; SAW=" "
   for bytes in 3000 4000 5000 5500 6000 6400 6800 7200 7600 8000 8400 8800 9200 9800; do
-    akset "$O1"; python3 "$(dirname "$0")/e2e/cutfwd.py" 2378 2377 $bytes > "$W/cut.log" 2>&1 & CUT=$!; sleep 1
-    TMO=40 run port=2378 user=winscp pass=winscp123 agent=0 -- "installkey|$NK"; { kill $CUT; wait $CUT; } 2>/dev/null
+    akset "$O1"; : > "$W/cut.log"; python3 "$(dirname "$0")/e2e/cutfwd.py" $KC $KQ $bytes > "$W/cut.log" 2>&1 & CUT=$!; until_true 10 "grep -q ready $W/cut.log"
+    TMO=40 run port=$KC user=winscp pass=winscp123 agent=0 -- "installkey|$NK"; { kill $CUT; wait $CUT; } 2>/dev/null
     grep -q CUT "$W/cut.log" && CUTS=$((CUTS+1))
     if akis "$O1"; then SAW="${SAW}old "; [ $RC -eq 0 ] && BADCUT="$BADCUT $bytes(said ok)"; elif akis "$O1\n$PUB\n"; then SAW="${SAW}new "; else BADCUT="$BADCUT $bytes"; fi
     inst; akis "$O1\n$PUB\n" || BADCUT="$BADCUT $bytes(again)"
   done
   chk "a connection cut at $CUTS places: the file is as before or complete, never anything else, and doing it again adds the key once [$SAW]$BADCUT" "[ $CUTS -ge 8 ] && [ -z '$BADCUT' ] && echo '$SAW' | grep -q old && echo '$SAW' | grep -q new"
-  akset "$O1\n"; run $KP pass=winscp123 agent=0 proto=scp -- "installkey|$NK"; R1=$RC; run $KP pass=winscp123 agent=0 encryptkey=00112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210 -- "installkey|$NK"
-  chk "SCP, and a session that encrypts files (the server could not read it): refused" "[ $R1 -eq 2 ] && [ $RC -eq 2 ] && akis '$O1\n'"
-  gui WINSCP_UITEST="savesite|a1|127.0.0.1:2377:winscp:winscp123;connectsite|a1;tabmenu;installkey;tabs" WINSCP_KEY_FILE="$NK"
-  chk "from the menu of the session" "ghas ' , Install Public Key into Server' && ghas 'dialog. Install Public Key into Server: Public key .* was installed' && akis '$O1\n$PUB\n'"
-  akset "$O1\n"; gui WINSCP_UITEST="connect|127.0.0.1:2377:winscp:winscp123:sftp;nav|right|/config/sshd;login;print|right;tabs" WINSCP_LOGIN_ACTIONS="select|a1;edit;advanced" WINSCP_KEY_PASSPHRASE= WINSCP_DIALOG_SET="advanced.keyFile=$NK;advanced.installPublicKey=1"
-  chk "from Advanced > Authentication > Tools, with the account's password; the open session stays as it was" "ghas 'Public key .* was installed' && akis '$O1\n$PUB\n' && ghas '^\[panel right\] /config/sshd'"
-  akset "$O1\n"; gui WINSCP_UITEST="login" WINSCP_LOGIN_ACTIONS="select|a1;installkey" WINSCP_KEY_FILE="$NK"; chk "from Login > Tools" "ghas 'Public key .* was installed' && akis '$O1\n$PUB\n'"
-  gui WINSCP_UITEST="deletesite|a1"; docker stop -t 1 "$KS" >/dev/null 2>&1; trap - EXIT
   fi
+  [ -z "${KS:-}" ] || docker stop -t 1 "$KS" >/dev/null 2>&1; trap - EXIT
 
   if part change; then
   echo "== authtools: Change Password, expired passwords"
@@ -5075,7 +5090,7 @@ if want between; then
   EC="WINSCP_DIALOG_ACCEPT=duplicate WINSCP_MESSAGE_OK=1"
 
   FP=$((23000 + $$ % 700 * 3)); FC="$X/fwd"
-  fwdto() { echo "$2" > "$FC"; python3 "$(dirname "$0")/e2e/switchfwd.py" $1 "$FC" > /dev/null 2>&1 & FPID=$!; sleep 1; }        # (not `fwd`: that is the one of the sections hostkey, endurance and kerberos)
+  fwdto() { echo "$2" > "$FC"; python3 "$(dirname "$0")/e2e/switchfwd.py" $1 "$FC" > /dev/null 2>&1 & FPID=$!; listening $1; }        # (not `fwd`: that is the one of the sections hostkey, endurance and kerberos)
   after() { ( for i in $(seq 1 300); do grep -aq -- "$1" "$GO" 2>/dev/null && break; sleep 0.1; done; eval "$2" ) & AFTER=$!; }
   SLOW="setxfer|speed=500"; COPY="select|right|slow.bin, b.txt;droptab|0"
   if part server; then
@@ -7515,12 +7530,13 @@ K
   chk "an existing name is asked about: No keeps both, and is no failure" "nth box 1 | grep -q \"question <File 'file2.txt' already exists. Overwrite?\" && [ -z \"\$(nth status 1)\" ] && nth list 5 | grep -q '>renamed.txt' && [ \"\$(cat $H/file2.txt) \$(cat $H/renamed.txt)\" = 'file 2 file 1' ]"
 
   # the panel is read again while a name is being typed: a download ends in it, with files that come before this one
-  reread() { far; echo early > "$H/aaa.txt"; head -c 300000000 /dev/zero > "$H/aab.bin"; chmod -R 777 "$H"; rm -f "$X/now.png"
+  reread() { far; echo early > "$H/aaa.txt"; head -c 12000000 /dev/zero > "$H/aab.bin"; chmod -R 777 "$H"; rm -f "$X/now.png"
     there; goto left "$KH"; printf '%s\n' "panel right" "clickrow aaa.txt" "clickrow ^aab.bin" "key F5" "until Download" "key Return" "panel left" "clickrow note2.txt" "key F2" "type mine" "mainshot $X/now.png" "untilstatus Transferred 2/2" "wait 1500" list where "key Return" "wait 700" list; }
+  KPRE="$KPRE;setxfer|speed=3000"      # (4 s: longer than it takes to type)
   reread > "$X/reread"; kb < "$X/reread"
   chk "the list is read again meanwhile: the field stays with its file, and that one is renamed" "kend && nth list 1 | grep -q aaa.txt && nth where 1 | grep -q 'rename <mine.txt' && [ \"\$(cat $KH/mine.txt) \$(cat $KH/note1.txt) \$(cat $KH/note3.txt) \$(cat $KH/aaa.txt)\" = 'note 2 note 1 note 3 early' ]"
   reread > "$X/reread"
-  (for i in $(seq 600); do [ -s "$X/now.png" ] && { rm -f "$KH/note2.txt"; break; }; sleep 0.1; done) & kb < "$X/reread"; wait
+  (for i in $(seq 600); do [ -s "$X/now.png" ] && { rm -f "$KH/note2.txt"; break; }; sleep 0.1; done) & kb < "$X/reread"; wait; kclean
   chk "...or the file is gone by then: the field, too, and no other file is touched" "kend && nth where 1 | grep -q 'left panel' && [ ! -e $KH/mine.txt ] && [ \"\$(cat $KH/note1.txt) \$(cat $KH/note3.txt)\" = 'note 1 note 3' ]"
   far
   kset interface/explorer true

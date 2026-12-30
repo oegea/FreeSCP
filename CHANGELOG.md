@@ -3,6 +3,12 @@
 What users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/); the
 [releases](https://github.com/oegea/FreeSCP/releases) have the full notes and the downloads.
 
+## Unreleased
+
+### Fixed
+- An open FTP session used a whole processor core while nothing was happening.
+- SCP: a file with a line break in its name kept the session busy for over a minute and left a piece on the server. It is refused at once now.
+
 ## 0.9.0 - 2026-12-30
 
 ### Added

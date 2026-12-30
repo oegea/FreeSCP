@@ -42,12 +42,14 @@ scope ([ADR 6](docs/adr/0006-replicate-winscp.md)).
 2. **A bug is reproduced before it is fixed**, if possible with the released version, and gets a check that fails
    without the fix.
 3. **Test the change here, before pushing**: build, unit tests, and every section of the suites that the change can touch
-   (not only the new check). If in doubt, run the section.
+   (not only the new check). `test.py` finds out which, starts the servers and runs them side by side, in about a minute:
    ```sh
    cmake --build native/build && ctest --test-dir native/build
-   native/scripts/e2e/servers.sh up <data-dir>
-   native/scripts/e2e-features.sh native/build <data-dir> <sections>
+   native/scripts/test.py --changed native/build          # or: test.py native/build <section> <section.part>; without a name: all
    ```
+   Do not run everything after each step; once, in the background, before merging. New tests follow
+   [ADR 15](docs/adr/0015-tests-side-by-side-without-fixed-waits.md): **no fixed waits** (wait until it has happened), each part runs by itself,
+   nothing depends on the speed of the computer. A budget checked by ctest only goes down.
 4. **Every change goes through a pull request**, small ones too: that is what runs *all* the tests, on Linux x86-64 and ARM64
    and for the macOS app. CI moves the work to other machines; it does not replace step 3 and does not make any test optional.
    Do not run Linux in Docker here, it is emulated and takes hours; `linux-docker.sh` is for reproducing a failure of CI.

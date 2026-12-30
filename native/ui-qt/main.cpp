@@ -5277,9 +5277,12 @@ int main(int argc, char ** argv)
   // Arguments are separated by '|'. Each command runs to completion before the next starts.
   static bool uiStop = false;              // see "go"
   uiCmd["wait"] = [&](const QStringList & a) { QEventLoop l; QTimer::singleShot(a.value(0).toInt(), &l, &QEventLoop::quit); l.exec(); };
-  // until|<ms>|<text>[|<text>...] : until the output of this run (a file) contains one of them, however long ago it was said; <ms> at the most.
+  // until|<ms>|<text>[|<text>...] : until the output of this run (a file) contains one of them, however long ago it was said, or the status bar
+  // has said it (each message counts once); <ms> at the most.
   // Instead of a "wait" that has to be long enough for the slowest computer.
-  uiCmd["until"] = [&](const QStringList & a) {
+  auto barSaid = std::make_shared<QStringList>();
+  QObject::connect(window.statusBar(), &QStatusBar::messageChanged, &window, [barSaid](const QString & s) { if (!s.isEmpty()) *barSaid << s; });
+  uiCmd["until"] = [&, barSaid](const QStringList & a) {
     char path[1024] = "";
 #ifdef __APPLE__
     if (fcntl(2, F_GETPATH, path) != 0) *path = 0;
@@ -5287,6 +5290,7 @@ int main(int argc, char ** argv)
     if (const ssize_t n = readlink("/proc/self/fd/2", path, sizeof(path) - 1); n > 0) path[n] = 0;
 #endif
     const auto said = [&] {
+      for (int i = 0; i < barSaid->size(); ++i) for (const QString & x : a.mid(1)) if (barSaid->at(i).contains(x)) { barSaid->erase(barSaid->begin(), barSaid->begin() + i + 1); return true; }
       QFile f(QString::fromUtf8(path)); if (!f.open(QIODevice::ReadOnly)) return false;
       for (const QByteArray & line : f.readAll().split('\n')) if (!line.startsWith("[uitest]"))
         for (const QString & x : a.mid(1)) if (line.contains(x.toUtf8())) return true;

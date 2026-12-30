@@ -147,6 +147,8 @@ set_target_properties(test_console PROPERTIES AUTOMOC OFF)
 add_test(NAME console COMMAND test_console)
 # every text through T(), Spanish complete, placeholders; the language files as WinSCP's files give them
 add_test(NAME texts COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/checktexts.py)
+# the end-to-end tests do not fill up with fixed waits again (docs/adr/0015)
+add_test(NAME waits COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/checkwaits.py)
 add_test(NAME translations COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/gentranslations.py --check)
 add_executable(test_updatesign tests/updatesign_test.cpp)
 target_link_libraries(test_updatesign PRIVATE uilogic OpenSSL::Crypto)
