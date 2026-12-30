@@ -901,7 +901,7 @@ fi
 
 #==============================================================================================
 if want ops; then
-  # parts: rename capabilities
+  # parts: rename capabilities on-sftp on-scp on-ftp on-dav on-s3
   if part rename; then
   echo "== ops: rename / move / duplicate onto an existing name ask first (WinSCP's overwrite question)"
   RN="$DATA/sshhome/e2e-rn"; rnset() { rm -rf "$RN"; mkdir -p "$RN/dirB"; echo A > "$RN/a.txt"; echo B > "$RN/b.txt"; echo C > "$RN/c.txt"; echo D > "$RN/d.txt"; echo keep > "$RN/dirB/inside.txt"; }
@@ -922,10 +922,10 @@ if want ops; then
   rm -rf "$RN"
   fi
 
-  if part capabilities; then
-  echo "== ops: capabilities and session information"
   OPS="$W/ops"; rm -rf "$OPS"; mkdir -p "$OPS"
   echo "alpha content" > "$OPS/a.txt"; echo "beta ñ" > "$OPS/b ñ.txt"; head -c 70000 /dev/urandom > "$OPS/c.bin"
+  if part capabilities; then
+  echo "== ops: capabilities and session information"
   for e in "${PROTOS[@]}"; do
     IFS='|' read -r name opts base host <<< "$e"
     case $name in
@@ -944,8 +944,11 @@ if want ops; then
   run $SSH -- info
   chk "sftp: cipher, SSH implementation and host key fingerprint are reported" "has 'S Encryption algorithm' && has 'S SSH implementation = OpenSSH' && has 'S Server host key fingerprint (SHA-256) = '"
 
+  fi
+
   for e in "${PROTOS[@]}"; do
     IFS='|' read -r name opts base host <<< "$e"
+    part "on-$name" || continue
     echo "== ops: $name"
     d="$base/e2e-ops"; b="${base:-/}"
     # is the server's directory a plain directory on this machine? (S3: MinIO keeps its own layout)
@@ -1122,7 +1125,6 @@ if want ops; then
     run $opts -- "ls|$b" "rm|e2e-ops" "ls|$b"
     chk "$name: the whole test tree is deleted" "[ $RC -eq 0 ] && [ \$(grep -c '^  d .* e2e-ops  ' $OUT) = 1 ]"
   done
-  fi
 fi
 
 #==============================================================================================
@@ -1399,7 +1401,7 @@ if want panels; then
   KN="nav|left|$KL;nav|right|$KR;keepuptodate"
   keepsetup
   : > "$GO"; ( until_true 30 "grep -aqs '^.keep.*Watching' $GO"; sleep 1; echo new > "$KL/new ñ.txt"; sleep 3; echo changed >> "$KL/a.txt"; mkdir -p "$KL/nd/deep"; echo x > "$KL/nd/deep/x.txt"; rm "$KL/gone.txt"; echo s2 >> "$KL/sub/s.txt" ) &
-  gui $AC WINSCP_KEEP_UNTIL="Upload  new ñ.txt|Delete remote  gone.txt|Upload  sub/s.txt|x.txt" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="keepuptodate.delete=1" WINSCP_UITEST="$KN;print|right"
+  gui $AC WINSCP_KEEP_UNTIL="Upload  new ñ.txt|Delete remote  gone.txt|Upload  sub/s.txt|Upload  nd" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="keepuptodate.delete=1" WINSCP_UITEST="$KN;print|right"
   wait
   chk "local changes are reflected on the server while watching: new, modified, new tree, deleted (with 'Delete files')" \
       "[ $RC -eq 0 ] && diff -r $KL $HK >/dev/null && ghas 'Upload  new ñ.txt' && ghas 'Delete remote  gone.txt' && ghas 'Upload  sub/s.txt' && ghas 'Stopped' && [ -s $SH/keepuptodate.png ]"
@@ -1432,7 +1434,7 @@ if want panels; then
   chk "without a session it says so" "ghas 'Connect a remote session first'"
   KF="$DATA/ftphome/e2e-keep"; rm -rf "$KL" "$KF"; mkdir -p "$KL" "$KF"; chmod 777 "$KF"; echo a > "$KL/a.txt"
   : > "$GO"; ( until_true 30 "grep -aqs '^.keep.*Watching' $GO"; sleep 1; echo f1 > "$KL/f1.txt"; mkdir "$KL/fd"; echo f2 > "$KL/fd/f2.txt" ) &
-  gui WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp WINSCP_KEEP_UNTIL="f1.txt|f2.txt" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.initial=1;keepuptodate.delete=0" WINSCP_UITEST="nav|left|$KL;nav|right|/home/winscp/e2e-keep;keepuptodate"
+  gui WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp WINSCP_KEEP_UNTIL="Upload  f1.txt|Upload  fd" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.initial=1;keepuptodate.delete=0" WINSCP_UITEST="nav|left|$KL;nav|right|/home/winscp/e2e-keep;keepuptodate"
   wait
   chk "the same over FTP" "[ \"\$(cat $KF/a.txt 2>/dev/null)\" = a ] && [ \"\$(cat $KF/f1.txt 2>/dev/null)\" = f1 ] && [ \"\$(cat $KF/fd/f2.txt 2>/dev/null)\" = f2 ]"
   rm -rf "$HK" "$KF" 2>/dev/null
@@ -2273,7 +2275,7 @@ fi
 
 #==============================================================================================
 if want endurance; then
-  # parts: server preferences
+  # parts: server preferences connecting cut broken transfer
   GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   gui() { tmo 150 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
   ghas() { grep -aq -- "$1" "$GO"; }
@@ -2315,9 +2317,14 @@ if want endurance; then
   defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
   gui WINSCP_UITEST="endurance"; chk "WinSCP's defaults: 5 s / 9 s / 60 s, reconnecting without limit" "ghas 'transfer=5000 idle=9000 stall=60000 keep=0'"
 
-  if fwdstart; then
-    export WINSCP_INI="$W/en.ini"; rm -f "$WINSCP_INI"; : > "$NLOG"
-    FAC="WINSCP_AUTOCONNECT=127.0.0.1:$FWP:winscp:winscp123:sftp"
+  fi
+
+  # through the forwarder, whose server the test takes away
+  efwd() { fwdstart || { skip "endurance: python3 needed for the test forwarder"; return 1; }
+    export WINSCP_INI="$W/en.ini"; rm -f "$WINSCP_INI"; : > "$NLOG"; FAC="WINSCP_AUTOCONNECT=127.0.0.1:$FWP:winscp:winscp123:sftp"; }
+  # (the diagnostics log is read before it is emptied for what comes next)
+  eend() { chk "$1: no engine call from inside the interface while the engine waits" "noreentry"; export WINSCP_INI="$W/engine.ini"; fwdstop; }
+  if part connecting && efwd; then
     echo "== endurance: the Connecting window, and the interface while the engine waits"
     gui $FAC WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="pumpcount"
     N="$(sed -n 's/^\[pump\] //p' "$GO")"
@@ -2329,6 +2336,10 @@ if want endurance; then
     chk "Cancel stops a connection to a server that does not answer, at once and without an error ($S1 s)" \
         "ghas 'Cancelling' && grep -q 'connect: cancelled by the user' $NLOG && ghas 'The connection was cancelled' && ! ghas '\\[dialog\\]' && [ $S1 -lt 12 ]"
 
+    eend "Connecting"
+  fi
+
+  if part cut; then
     echo "== endurance: an upload whose connection is cut goes on after the engine logs in again"
     head -c 40000000 /dev/urandom > "$W/cut.bin"
     for A in "pass=winscp123" "key=$K/k_plain"; do
@@ -2338,6 +2349,9 @@ if want endurance; then
       { kill $CUT; wait $CUT; } 2>/dev/null
     done
     rm -f "$DATA/sshhome/cut.bin" "$W/cut.bin"
+  fi
+
+  if part broken && efwd; then
     echo "== endurance: a broken session reconnects (WinSCP's Reconnect, pressed by itself)"
     ( sleep 6; fwd drop; sleep 2; fwd 127.0.0.1:2223 ) & BG=$!
     gui $FAC WINSCP_IDLE_MS=300 WINSCP_UITEST="endurance|5000|3000|60000|0;nav|right|/config/.ssh;wait|14000;print|right"; wait $BG
@@ -2357,6 +2371,10 @@ if want endurance; then
     chk "a session lost in another tab is marked, and reconnected when its tab is opened" \
         "ghas 'tabs\\] count=2 current=1 engine-active=1 lost=<0>' && ghas 'lost. \\[Reconnect|OK\\] -> Reconnect' && ghas 'tabs\\] count=2 current=0 engine-active=0 lost=<>' && ghas 'panel right\\] /config/.ssh'"
 
+    eend "reconnecting"
+  fi
+
+  if part transfer && efwd; then
     echo "== endurance: a transfer that breaks continues by itself"
     EN="$DATA/sshhome/e2e-endur"; rm -rf "$EN" "$W/up"; mkdir -p "$EN" "$W/up"; chmod 777 "$EN"
     head -c 20000000 /dev/urandom > "$W/up/big.bin"; : > "$NLOG"
@@ -2367,12 +2385,9 @@ if want endurance; then
         "grep -q 'session 0 lost' $NLOG && grep -q 'Transferred 1/1' $NLOG && cmp -s $W/up/big.bin $EN/big.bin"
     gui WINSCP_UITEST="setxfer|speed=0"
     rm -rf "$EN"
-    chk "no engine call from inside the interface while the engine waits" "noreentry"
-    export WINSCP_INI="$W/engine.ini"
-    fwdstop
-  else skip "endurance: python3 needed for the test forwarder"; fi
-  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+    eend "transfers"
   fi
+  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
 #==============================================================================================
@@ -5052,7 +5067,7 @@ fi
 
 #==============================================================================================
 if want between; then
-  # parts: server exist server2 goes cancel sessions
+  # parts: server paste exist server2 goes cancel sessions
   GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   gui() { tmo 150 env TMPDIR="$X/tmp" "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
   ghas() { grep -aq -- "$1" "$GO"; }
@@ -5102,6 +5117,10 @@ if want between; then
         "ghas 'droptab. accepted' && [ \$(grep -ao '=done' $GO | wc -l) = 4 ] && ! ghas 'list.*failed' && same $2 dst $X/f && untouched $1 && clean"
   done
   chk "the dialog: the sessions, their directories; the temporary copy is no choice here" "[ -s $SH/duplicate.png ] && ghas '^.field. duplicate.session=<minioadmin@127.0.0.1> items=<minioadmin@127.0.0.1|jumper@127.0.0.1>' && ghas '^.field. duplicate.target=<$T/\\*.\\*>'"
+  fi
+
+  if part paste; then
+  echo "== between: the clipboard, other names, what is there already"
   PAIR sftp ftp
   gui $E $EC WINSCP_UITEST="$OPEN;select|right|*;activate|right;menu|Files|Copy to Clipboard;tab|0;menu|Files|Paste from Clipboard;waitidle;print|right;queueprint"
   chk "copied in one session, pasted in the other one: the panel shows them" "same ftp dst $X/f && untouched sftp && ghas '^    b.txt | ' && clean"

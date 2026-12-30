@@ -79,7 +79,7 @@ def read_suite():
         elif section:
             m = re.match(r"\s*# parts: (.*)", line)
             if m: found[section] += m.group(1).split()
-            m = re.match(r"  if part ([a-z0-9-]+); then", line)
+            m = re.match(r"  if part ([a-z0-9-]+)(;| &&)", line)
             if m: inner = m.group(1)
             elif line == "  fi\n":
                 where.append((section, inner)); inner = None; continue
