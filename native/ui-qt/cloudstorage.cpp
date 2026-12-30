@@ -75,6 +75,7 @@ bool run(QWidget * parent, const QString & text, const std::function<void(const 
     if (!w.link.isEmpty() && link->isHidden()) { link->setText("<a href=\"" + w.link.toHtmlEscaped() + "\">" + T("Open the page again") + "</a>"); link->show(); }
   });
   poll.start(20); loop.exec();
+  if (!over) w.stop = true;            // the application is asked to quit, which ends every loop: do not wait for a storage that does not answer
   t.join();
   if (given || w.stop) { if (error) error->clear(); return false; }
   if (!problem.isEmpty()) { if (error) *error = problem; return false; }
@@ -106,7 +107,7 @@ bool ready(QWidget * parent, std::shared_ptr<rclone::Daemon> & daemon, QString *
 }
 
 //--- what the services want to know ---
-struct Option { QString name, help, value; bool password = false, required = false, advanced = false, yesNo = false, fixed = false; QString provider; QList<std::pair<QString, QString>> examples; QStringList exampleFor; };
+struct Option { QString name, help, value; bool password = false, secret = false, required = false, advanced = false, yesNo = false, fixed = false; QString provider; QList<std::pair<QString, QString>> examples; QStringList exampleFor; };
 struct Service { QString type, description; bool browser = false; QList<Option> options; };
 
 Option readOption(const Json & o)
@@ -114,6 +115,9 @@ Option readOption(const Json & o)
   Option r;
   r.name = u8(o["Name"].string()); r.help = u8(o["Help"].string()).trimmed(); r.value = u8(o["DefaultStr"].string());
   r.password = o["IsPassword"].boolean(); r.required = o["Required"].boolean(); r.advanced = o["Advanced"].boolean();
+  // (what rclone does not obscure is not marked as a password, as the secret key of S3 - but is not to be read over one's shoulder either)
+  static const QRegularExpression secret("secret|token|pass|credentials$|_pem$|(^|_)key$");
+  r.secret = r.password || (o["Sensitive"].boolean() && secret.match(r.name).hasMatch());
   r.yesNo = o["Type"].string() == "bool"; r.fixed = o["Exclusive"].boolean(); r.provider = u8(o["Provider"].string());
   for (const Json & e : o["Examples"].items()) { r.examples << std::make_pair(u8(e["Value"].string()), u8(e["Help"].string()).section('\n', 0, 0)); r.exampleFor << u8(e["Provider"].string()); }
   return r;
@@ -165,7 +169,8 @@ public:
     {
       const QString was = stored_.value(o.name);
       if (o.required && !o.advanced && isFor(o.provider, provider()) && typed_.value(o.name, was).isEmpty()) return T("Please enter: %1", label(o.name));
-      if (!typed_.contains(o.name)) continue;
+      // (what was typed for another provider, before this one was chosen)
+      if (!typed_.contains(o.name) || !isFor(o.provider, provider())) continue;
       const QString now = typed_[o.name];
       if (now == was && !(o.password && !now.isEmpty())) continue;
       if (now.isEmpty()) { if (!was.isEmpty()) unset << o.name; } else set.set(s8(o.name), s8(now));
@@ -224,7 +229,7 @@ private:
           if (!stored_.value(o.name).isEmpty()) e->setPlaceholderText(T("(unchanged)"));
           fields_[o.name] = [e, has = !stored_.value(o.name).isEmpty()] { return has && !e->isModified() && e->text().isEmpty() ? QString() : e->text() + QString(""); };
         }
-        else { e->setText(now); fields_[o.name] = [e] { return e->text().trimmed() + QString(""); }; }
+        else { if (o.secret) e->setEchoMode(QLineEdit::Password); e->setText(now); fields_[o.name] = [e] { return e->text().trimmed() + QString(""); }; }
       }
       w->setObjectName("cloud_" + o.name);
       w->setToolTip(plainTip(o.help));
@@ -290,7 +295,9 @@ bool configure(QWidget * parent, const std::shared_ptr<rclone::Daemon> & daemon,
         r = daemon->job(command, rq, [&] {
           tick();
           if (!s.browser || ++n % 20 != 0) return;
-          const std::string url = daemon->call("config/oauthstatus", Json::object())["authUrl"].string();
+          std::string url;
+          try { url = daemon->call("config/oauthstatus", Json::object())["authUrl"].string(); }
+          catch (const rclone::Error & e) { if (e.lost) throw; }                 // (another rclone, which does not know it: the browser opens all the same)
           if (url.compare(0, 7, "http://") == 0) { std::lock_guard<std::mutex> l(w.mutex); w.link = u8(url); }
         });
       }
@@ -307,6 +314,19 @@ bool configure(QWidget * parent, const std::shared_ptr<rclone::Daemon> & daemon,
       .set("opt", Json::object().set("nonInteractive", true).set("obscure", true).set("continue", true).set("state", state).set("result", s8(answer)));
   }
   *error = T("rclone asks without end."); return false;
+}
+
+// A storage as it was before a change that did not work or was given up. (rclone has written the new settings by then, before it asks or tries.)
+void restore(QWidget * parent, const std::shared_ptr<rclone::Daemon> & daemon, const QString & name, const Json & before)
+{
+  QString e;
+  if (!run(parent, T("Saving\xE2\x80\xA6"), [&](const rclone::Tick &, Waiting &) {
+        Json was = Json::object(), more; const Json now = daemon->call("config/get", Json::object().set("name", s8(name)));
+        for (const auto & m : before.members()) if (m.first != "type" && m.second.string() != now[m.first].string()) was.set(m.first, m.second);
+        for (const auto & m : now.members()) if (before[m.first].isNull()) more.add(m.first);
+        if (more.type() == Json::Array) daemon->call("config/unset", Json::object().set("name", s8(name)).set("keys", more));
+        if (!was.members().empty()) daemon->call("config/update", Json::object().set("name", s8(name)).set("parameters", was).set("opt", Json::object().set("nonInteractive", true).set("noObscure", true)));
+      }, &e) && !e.isEmpty()) { note(e); appMessage(parent, T("Cloud storage"), e); }
 }
 
 // `name` empty: a new one
@@ -392,6 +412,12 @@ QString edit(QWidget * parent, const QString & name)
     if (const QString missing = form->read(set, unset); !missing.isEmpty()) { no(missing); return; }
     busy = true;
     QString e; const bool create = name.isEmpty();
+    // As it is now: a storage of this name may have come from elsewhere, and a session may have renewed the access
+    Json before; bool other = false;
+    if (!run(&d, T("Reading the configuration\xE2\x80\xA6"), [&](const rclone::Tick & t, Waiting &) {
+          const Json all = daemon->call("config/listremotes", Json::object(), t); for (const Json & x : all["remotes"].items()) other = other || u8(x.string()) == n;
+          if (!create) before = daemon->call("config/get", Json::object().set("name", s8(n)), t); }, &e)) { if (!e.isEmpty()) no(e); busy = false; return; }
+    if (create && other) { no(T("There is a storage with this name already.")); busy = false; return; }
     bool good = configure(&d, daemon, chosen, n, create, set, unset, &e);
     if (good)
     {
@@ -400,10 +426,11 @@ QString edit(QWidget * parent, const QString & name)
       QString why; bool only = false;
       if (!run(&d, T("Trying to read %1\xE2\x80\xA6", n), [&](const rclone::Tick & t, Waiting &) {
             try { daemon->call("operations/list", Json::object().set("fs", s8(n + ":")).set("remote", "").set("opt", Json::object().set("noMimeType", true).set("noModTime", true)), t); }
-            catch (const rclone::Error & x) { only = x.notFound(); throw; } }, &why) && !why.isEmpty())
-        good = appMessage(&d, T("Cloud storage"), T("The storage cannot be read:\n\n%1\n\nKeep it all the same?", why), QMessageBox::Yes | QMessageBox::No, only ? QMessageBox::Yes : QMessageBox::No) == QMessageBox::Yes;
+            catch (const rclone::Error & x) { only = x.notFound(); throw; } }, &why))
+        good = appMessage(&d, T("Cloud storage"), why.isEmpty() ? T("The storage has not been tried to the end. Keep it all the same?") : T("The storage cannot be read:\n\n%1\n\nKeep it all the same?", why), QMessageBox::Yes | QMessageBox::No, only ? QMessageBox::Yes : QMessageBox::No) == QMessageBox::Yes;
     }
     else if (!e.isEmpty()) no(e);
+    if (!good && !create) restore(&d, daemon, n, before);
     // Nothing half-made stays - only what was made here
     if (!good && create) run(&d, T("Saving\xE2\x80\xA6"), [&](const rclone::Tick &, Waiting &) { daemon->call("config/delete", Json::object().set("name", s8(n))); }, nullptr);
     busy = false;
@@ -428,10 +455,13 @@ bool choose(QWidget * parent)
   const QString f = QFileDialog::getOpenFileName(parent, T("Select rclone"), "/usr/local/bin");
   if (f.isEmpty()) return false;
   rclone::setProgram(s8(f));
-  if (!available()) { rclone::setProgram(s8(QSettings().value("rclone/program").toString())); appMessage(parent, T("Cloud storage"), T("\"%1\" is not a program.", f)); return false; }
-  QSettings().setValue("rclone/program", f);
+  QString error;
   rclone::Daemon::shutdown();
-  return true;
+  if (rclone::program() != s8(f)) error = T("\"%1\" is not a program.", f);
+  else if (run(parent, T("Starting rclone\xE2\x80\xA6"), [&](const rclone::Tick & tick, Waiting &) { rclone::Daemon::get(tick); }, &error)) { QSettings().setValue("rclone/program", f); return true; }
+  rclone::setProgram(s8(QSettings().value("rclone/program").toString()));       // the one there was
+  if (!error.isEmpty()) appMessage(parent, T("Cloud storage"), error);
+  return false;
 }
 
 bool list(QWidget * parent, QList<Storage> & storages, QString * error)

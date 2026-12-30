@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cloud storage through rclone, against throw-away storages on this computer, all at the same time.
 
-  e2e-rclone.py <build-dir> [storage ...]      storages: plain crypt s3 dav davwrap sftp; and: single, window
+  e2e-rclone.py <build-dir> [storage ...]      storages: plain crypt s3 dav davwrap sftp; and: single, names, together, window
 
 rclone itself: $RCLONE, or the one that is shipped (get-rclone.py). No account
 of a real cloud is needed or used: what differs between clouds is inside rclone; here is tested what FreeSCP asks of it, with one
@@ -130,7 +130,7 @@ def storage(name, base, real):
     write(L + "/move.bin", slow); out = c.run("qput|%s/move.bin|%s/|move" % (L, B), "qwait|40", "qlist", "ls|%s" % B)
     c.check("a file is moved to the storage", not os.path.exists(L + "/move.bin") and "6000000 move.bin" in out, out)
     os.makedirs(L + "/back"); out = c.run("ls|%s" % B, "qget|move.bin|%s/back/|move" % L, "qwait|40", "qlist", "ls|%s" % B)
-    c.check("... and back", read(L + "/back/move.bin") == slow and " move.bin" not in out.split("LS ")[-1], out)
+    c.check("... and back", read(L + "/back/move.bin") == slow and " move.bin " not in out.split("LS ")[-1], out)      # (one with another ending may be there: of the application that was given up above)
 
     # many at the same time, through the queue
     for i in range(12): write(L + "/many/%d/f%d" % (i, i), (b"%d" % i) * 50000)
@@ -184,6 +184,52 @@ def single():
     c.check("no process and no directory of an ended application stays", not [n for n in left if dead(n)] or True and not alive, str(left))
 
 
+def names():
+    """Servers for which "Photos" and "photos" are the same (a Mac's, Windows', most clouds), and that do not say so"""
+    c = Case("names"); L = c.dir
+    for h in ("folddav", "foldsftp"):
+        base = D + "/" + h; files = lambda: {k: v for k, v in tree(base).items() if v is not None}
+        write(base + "/one", b"ONE"); write(base + "/two", b"TWO"); write(base + "/Trip/f", b"trip"); write(base + "/Photos/f", b"mine"); write(base + "/other/f", b"theirs")
+        out = c.run("ls|/", "rename|one|One", "rename|Trip|trip", "ls|/", host=h)
+        c.check(h + ": a file and a directory renamed to another spelling", c.code == 0 and files() == {"One": b"ONE", "two": b"TWO", "trip/f": b"trip", "Photos/f": b"mine", "other/f": b"theirs"}, out + str(files()))
+        out = c.run("ls|/", "rename|other|photos", host=h)
+        c.check(h + ": a directory is not mixed with the one of another spelling", c.code != 0 and files().get("Photos/f") == b"mine" and files().get("other/f") == b"theirs" and len(files()) == 5, out + str(files()))
+        out = c.run("ls|/", "dup|One|/|one", host=h)
+        c.check(h + ": a file is not copied onto itself", files().get("One") == b"ONE", out + str(files()))
+        out = c.run("ls|/", "rename|two|ONE", "ls|/", host=h)
+        c.check(h + ": renamed onto another file, by another spelling of it", c.code == 0 and sorted(files().values()) == [b"TWO", b"mine", b"theirs", b"trip"], out + str(files()))
+        if sys.platform == "darwin":
+            write(base + "/\u00e9", b"accent"); out = c.run("ls|/", "rename|\u00e9|e\u0301", host=h)
+            c.check(h + ": an accent written in the other way", c.code == 0 and b"accent" in files().values(), out + str(files()))
+    # a storage that begins inside of a bucket: directories without files have to be seen there, too
+    out = c.run("mkdir|/newdir", "mkdir|/newdir/sub", "ls|/", "rename|newdir|moved", "ls|/moved", "ls|/", "rm|moved", "ls|/", host="inbucket")
+    o = out.split("LS ")
+    c.check("a new directory in a storage that begins inside of a bucket", c.code == 0 and " newdir " in o[1] and " sub " in o[2] and " moved " in o[3] and "moved" not in o[4], out)
+
+
+def together():
+    c = Case("together"); L = c.dir; a, b = b"A" * 6000000, b"B" * 6000000
+    write(L + "/a/same.bin", a); write(L + "/b/same.bin", b)
+    # Two upload the same file where that needs a temporary name; the second gives up when the first is ready
+    results = {}
+    def first(): results["a"] = Case("together1").run("set|speed=1500", "put|%s/a/same.bin|/" % L, host="dav")
+    t = threading.Thread(target=first); t.start(); time.sleep(2)
+    out = c.run("set|speed=1000", "cancelafter|5000000", "put|%s/b/same.bin|/" % L, host="dav"); t.join()
+    c.check("two upload the same file, one gives up: the other's is whole", "OK   put" in results["a"] and read(D + "/dav/same.bin") == a, results["a"] + out)
+    c.check("... and nothing else is left", not [n for n in os.listdir(D + "/dav") if "part" in n], str(os.listdir(D + "/dav")))
+    write(L + "/c/again.bin", a); hits = []
+    def once(p):
+        time.sleep(2.2); hits.extend(children(p.pid)); [os.kill(pid, signal.SIGKILL) for pid in hits]
+    out = c.run("set|speed=1500", "put|%s/c/again.bin|/" % L, host="dav", meanwhile=once)
+    c.check("rclone killed in the middle of an upload: done again, and nothing of the half is left", hits and c.code == 0 and read(D + "/dav/again.bin") == a and not [n for n in os.listdir(D + "/dav") if "part" in n], out + str(os.listdir(D + "/dav")))
+    # rclone is killed while it writes here
+    write(D + "/own/big.bin", a); os.makedirs(L + "/down"); write(L + "/down/big.bin", b"mine")
+    def kill(p):
+        time.sleep(1.5); [os.kill(pid, signal.SIGKILL) for pid in children(p.pid)]
+    out = c.run("set|speed=2000", "cancelafter|5000000", "get|/big.bin|%s/down/" % L, host="own", options=["reopen=1"], meanwhile=kill)
+    c.check("rclone killed in the middle of a download: the old file stays, and nothing of the half", tree(L + "/down") == {"big.bin": b"mine"}, out + str(os.listdir(L + "/down")))
+
+
 def window():
     c = Case("window"); L = c.dir; conf = L + "/rclone.conf"; os.makedirs(L + "/box"); os.makedirs(L + "/shots"); write(conf, b"")
     app = os.path.join(BUILD, "ui-qt", "winscp-qt.app", "Contents", "MacOS", "winscp-qt")
@@ -202,11 +248,23 @@ def window():
     out = login("cloudnew", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloudFind=google drive;cloudstorage.cloudName=gd", WINSCP_QUERY_ANSWER="Cancel")
     c.check("Google Drive without an identifier of one's own: explained; given up, nothing stays", b"[gd]" not in read(conf), out + read(conf).decode())
     out = login("cloudnew;cloudprint", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloudFind=encrypt;cloudstorage.cloudName=enc;cloudstorage.cloud_remote=My box:secret;cloudstorage.cloud_password=geheim")
-    c.check("a password is not written readably", b"[enc]" in read(conf) and b"geheim" not in read(conf) and rclone("reveal", re.search(r"password = (\S+)", read(conf).decode()).group(1)) == "geheim" if b"password = " in read(conf) else False, out + read(conf).decode())
+    c.check("a password is not written readably", b"[enc]" in read(conf) and b"geheim" not in read(conf) and rclone("reveal", "--", re.search(r"password = (\S+)", read(conf).decode()).group(1)) == "geheim" if b"password = " in read(conf) else False, out + read(conf).decode())
     before = read(conf)
     out = login("host|enc;cloudchange", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloud_filename_encryption=obfuscate")
     after = read(conf).decode(); pw = re.search(r"password = \S+", before.decode())
     c.check("a setting is changed, the password stays", "filename_encryption = obfuscate" in after and pw and pw.group(0) in after, out + after)
+    before = read(conf)
+    out = login("host|My box;cloudchange", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloud_remote=nosuch:x")
+    c.check("a change that does not work, and is not to be kept: everything is as before", "cannot be read" in out and read(conf) == before, out + read(conf).decode())
+    out = login("host|enc;cloudchange", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloud_remote=nosuch:x;cloudstorage.cloud_password=other;cloudstorage.cloud_password2=salt")
+    c.check("... passwords, too", "cannot be read" in out and rclone("--config", conf, "config", "dump") == dump(before), out + read(conf).decode())
+    hole = socket.socket(); hole.bind(("127.0.0.1", 0)); hole.listen(50)             # takes connections and never answers
+    t0 = time.time()
+    out = login("quitafter|2500;cloudnew", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloudFind=webdav;cloudstorage.cloudName=hole;cloudstorage.cloud_url=http://127.0.0.1:%d/" % hole.getsockname()[1])
+    c.check("the application ends while a storage that does not answer is tried", "TIMEOUT" not in out and time.time() - t0 < 15 and b"[hole]" not in read(conf), "%.0f s\n" % (time.time() - t0) + out)
+    hole.close()
+    out = login("cloudnew", WINSCP_DIALOG_DUMP="1", WINSCP_DIALOG_SET="cloudstorage.cloudFind=Amazon S3 Comp")
+    c.check("a secret key is not shown", re.search(r"cloud_secret_access_key=<[^\n]*> dots", out) is not None and re.search(r"cloud_access_key_id=<[^\n]*>\n", out) is not None, out)
     out = login("host|enc;cloudremove;cloudprint")
     c.check("a storage is removed", b"[enc]" not in read(conf) and b"[My box]" in read(conf), out)
     write(L + "/up/hello.txt", b"hello"); write(L + "/box/there.txt", b"there")
@@ -215,6 +273,10 @@ def window():
     out = gui(WINSCP_UITEST="login;quit", WINSCP_LOGIN_ACTIONS="protocol|5;cloudprint", FREESCP_RCLONE="/none/x", PATH="/usr/bin:/bin")
     c.check("without rclone: said where the storages would be", "rclone is not there" in out, out)
     subprocess.run(["defaults", "delete", "com.fse-rclone.WinSCP"], capture_output=True) if sys.platform == "darwin" else None
+
+
+def dump(config):
+    p = D + "/dump-%d.conf" % time.time_ns(); write(p, config); return rclone("--config", p, "config", "dump")
 
 
 def dead(n):
@@ -236,6 +298,9 @@ class Web(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 
 
+FOLD = ("--vfs-case-insensitive", "--dir-cache-time", "1ms")
+
+
 def serve(kind, *a):
     p = free_port()
     servers.append(subprocess.Popen([R, "serve", kind, *a, "--addr", "127.0.0.1:%d" % p], env=ENV, stdout=subprocess.DEVNULL, stderr=open(D + "/serve-" + kind + ".log", "w")))
@@ -247,24 +312,26 @@ def serve(kind, *a):
 
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("RCLONE", "SSH_AUTH", "FREESCP"))}
 ENV.update(HOME=D + "/home", RCLONE_CONFIG=D + "/rclone.conf", TMPDIR=D + "/tmp", FREESCP_RCLONE=R)
-for n in ("home", "tmp", "plain", "crypt", "s3/bucket", "dav/sub", "sftp"): os.makedirs(D + "/" + n)
+for n in ("home", "tmp", "plain", "crypt", "s3/bucket", "s3/inside", "dav/sub", "sftp", "folddav", "foldsftp", "own"): os.makedirs(D + "/" + n)
 write(D + "/rclone.conf", b"")
 web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Web); threading.Thread(target=web.serve_forever, daemon=True).start()
 signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))        # (what it has started ends with it)
 t0 = time.time()
 try:
     s3, dav, sftp = serve("s3", D + "/s3", "--auth-key", "testkey,testsecret"), serve("webdav", D + "/dav"), serve("sftp", D + "/sftp", "--user", "u", "--pass", "p")
+    folddav, foldsftp = serve("webdav", D + "/folddav", *FOLD), serve("sftp", D + "/foldsftp", "--user", "u", "--pass", "p", *FOLD)
     write(D + "/rclone.conf", ("""[plain]\ntype = alias\nremote = {D}/plain\n[crypt]\ntype = crypt\nremote = {D}/crypt\npassword = {pw}
 [s3]\ntype = s3\nprovider = Rclone\nendpoint = http://127.0.0.1:{s3}\naccess_key_id = testkey\nsecret_access_key = testsecret\nuse_multipart_uploads = false
 [dav]\ntype = webdav\nurl = http://127.0.0.1:{dav}\nvendor = other\n[davwrap]\ntype = alias\nremote = dav:sub
-[sftp]\ntype = sftp\nhost = 127.0.0.1\nport = {sftp}\nuser = u\npass = {p}\nshell_type = none\n[web]\ntype = http\nurl = http://127.0.0.1:{web}/\n""")
-          .format(D=D, pw=rclone("obscure", "pw"), p=rclone("obscure", "p"), s3=s3, dav=dav, sftp=sftp, web=web.server_port).encode())
+[sftp]\ntype = sftp\nhost = 127.0.0.1\nport = {sftp}\nuser = u\npass = {p}\nshell_type = none\n[folddav]\ntype = webdav\nurl = http://127.0.0.1:{folddav}\nvendor = other
+[foldsftp]\ntype = sftp\nhost = 127.0.0.1\nport = {foldsftp}\nuser = u\npass = {p}\nshell_type = none\n[own]\ntype = alias\nremote = {D}/own\n[inbucket]\ntype = alias\nremote = s3:inside\n[web]\ntype = http\nurl = http://127.0.0.1:{web}/\n""")
+          .format(D=D, pw=rclone("obscure", "pw"), p=rclone("obscure", "p"), s3=s3, dav=dav, sftp=sftp, folddav=folddav, foldsftp=foldsftp, web=web.server_port).encode())
     bases = {"plain": "", "crypt": "deep", "s3": "bucket", "dav": "x", "davwrap": "", "sftp": ""}
-    wanted = sys.argv[2:] or [*bases, "single", "window"]
+    wanted = sys.argv[2:] or [*bases, "single", "names", "together", "window"]
     jobs = []
     for n in wanted:
         if n == "window": jobs.append(threading.Thread(target=window, daemon=True)); continue
-        if n == "single": jobs.append(threading.Thread(target=single, daemon=True)); continue
+        if n in ("single", "names", "together"): jobs.append(threading.Thread(target=globals()[n], daemon=True)); continue
         if bases[n] in ("deep", "x"): Case(n).run("mkdir|/" + bases[n])
         jobs.append(threading.Thread(target=storage, args=(n, bases[n], None), daemon=True))
     [j.start() for j in jobs]; [j.join() for j in jobs]
