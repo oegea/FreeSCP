@@ -552,7 +552,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     if (from == to) return;
     const bool exists = savedSiteNames().contains(to);
     if (exists && appMessage(&dlg, T("Sites"), T("Site with name '%1' already exists. Overwrite?", to),
-                             QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
+                             QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) != QMessageBox::Ok) return;
     const QString left = siteFolder(from);
     const QStringList open = openFolders();
     if (!renameSite(from, to)) { refused(T("Sites"), T("The site was not renamed: its password could not be read or stored (master password / keychain).")); return; }
@@ -592,7 +592,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
       question += "\n\n" + (kind == NodeSite ? T("The site has an encryption key, which is deleted, too. Without the key you will not be able to read your encrypted files.")
                                          : T("%1 of them have an encryption key, which is deleted, too. Without the key you will not be able to read your encrypted files.", keys));
     if (!(kind == NodeFolder && in.isEmpty())
-        && appMessage(&dlg, T("Confirm"), question, QMessageBox::Ok | QMessageBox::Cancel, uiScripted() ? QMessageBox::Ok : QMessageBox::Cancel) != QMessageBox::Ok) return;
+        && appMessage(&dlg, T("Confirm"), question, QMessageBox::Ok | QMessageBox::Cancel, keys > 0 ? QMessageBox::Cancel : QMessageBox::Ok, QMessageBox::Ok) != QMessageBox::Ok) return;
     secrets::askAgain();
     if (kind == NodeSite) deleteSite(path);
     else if (kind == NodeWorkspace) deleteWorkspace(path);
@@ -772,6 +772,9 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     const QString last = QSettings().value("login/last").toString();
     if (!last.isEmpty()) selectNode(last.section(':', 0, 0).toInt(), last.section(':', 1));
   }
+  // Nothing to choose from: straight to the name of the server
+  if (kindOf(sites->currentItem()) == NodeNewSite && host->text().isEmpty() && sites->topLevelItemCount() < 2) host->setFocus();
+  else if (preset != nullptr) { if (pass->text().isEmpty() && !user->text().isEmpty()) pass->setFocus(); else host->setFocus(); }
   // Dev/test affordances (scripted runs only): select a saved site, or save the form as one.
   if (!qEnvironmentVariableIsEmpty("WINSCP_LOGIN_SELECT_SITE")) selectNode(NodeSite, qEnvironmentVariable("WINSCP_LOGIN_SELECT_SITE"));
   // WINSCP_LOGIN_ACTIONS="select|<site>;folder|<path>;rename|<name>;..." : the tree's actions, then what it shows
@@ -837,8 +840,12 @@ int askServerQuery(QWidget * parent, const engine::ServerQuery & q)
   v.icon = q.identity ? QMessageBox::Warning : q.kind == engine::ServerQuery::Error ? QMessageBox::Critical : q.kind == engine::ServerQuery::Information ? QMessageBox::Information
          : q.kind == engine::ServerQuery::Confirmation ? QMessageBox::Question : QMessageBox::Warning;
   v.changed = q.changed;
-  v.mainInstruction = u8(q.mainInstruction);
-  v.message = u8(q.message);
+  // (the engine's texts are WinSCP's: the keys are in the cache of this program)
+  // The name alone, in every language - not in "winscp.example.com" or "WinSCP@host".
+  static const QRegularExpression name("(?<![\\w.@:/-])WinSCP(?![\\w@:/-]|\\.\\w)");
+  auto ours = [&q](const std::string & s) { return q.identity ? u8(s).replace(name, "FreeSCP") : u8(s); };
+  v.mainInstruction = ours(q.mainInstruction);
+  v.message = ours(q.message);
   for (const std::string & b : q.buttons) v.buttons << u8(b);
   v.cancelIndex = q.cancelIndex;
   if (q.careful) v.defaultIndex = q.cancelIndex;
@@ -876,6 +883,15 @@ bool showAuthPrompt(QWidget * parent, const engine::PromptRequest & rq, std::vec
   if (rq.forTunnel)
   {
     auto * tl = new QLabel("<b>" + T("SSH tunnel") + "</b>"); lay->addWidget(tl);
+  }
+  // Whose password, and that the one before was wrong: the engine writes that to its log only
+  if (rq.prompts.size() == 1 && !rq.echo[0] && !rq.account.empty())
+  {
+    const QString who = u8(rq.account);
+    auto * wl = new QLabel(rq.passphrase ? (rq.rejected ? T("Wrong passphrase. Enter the passphrase of the key for %1 again.", who) : T("Enter the passphrase of the key for %1.", who))
+                                         : rq.rejected ? T("Access denied. The server did not accept the password of %1. Enter it again.", who) : T("Enter the password of %1.", who));
+    wl->setObjectName("account"); wl->setWordWrap(true); wl->setTextFormat(Qt::PlainText);
+    lay->addWidget(wl);
   }
   if (!rq.instructions.empty())
   {

@@ -27,17 +27,19 @@ struct UiOptions
   enum { DoubleClickOpen, DoubleClickCopy, DoubleClickEdit };
   int doubleClick = DoubleClickEdit;                 // on a file (WinSCP's default is Open)
   bool confirmDoubleClickCopy = true;
+  bool explorerSelection = false;                    // Commander: the keyboard, too, marks as in Explorer (WinSCP's "Explorer-style selection")
   bool showInaccessible = true;                      // remote directories that cannot be entered
   QList<FileColor> fileColors;                       // the first mask that matches wins
   // Environment: what is asked and told besides gConfirm...
   bool confirmClosing = false;                       // closing the application with sessions open
+  bool deleteToTrash = true;                         // local files go to the recycle bin (WinSCP's DeleteToRecycleBin)
   bool confirmDrop = false;                          // files dropped on the other panel
   bool syncSummary = true;
   bool beep = false; int beepAfter = 30;             // seconds
   // Transfer > Background: the queue list
   enum { QueueShow, QueueHideWhenEmpty, QueueHide };
   int queueView = QueueHideWhenEmpty;
-  int queueKeep = -1;                                // seconds a completed transfer stays in it, 0 = none, -1 = for ever
+  int queueKeep = 15;                                // seconds a completed transfer stays in it, 0 = none, -1 = for ever
   // Editors > Internal editor. Colors are 0xRRGGBB, -1 = the theme's.
   QString editorFontName; int editorFontSize = 0;
   int editorTextColor = -1, editorBackground = -1;

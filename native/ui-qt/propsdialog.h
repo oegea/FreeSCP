@@ -27,6 +27,9 @@ struct PropsRequest
   QStringList owners, groups;   // remote: the users / groups the session knows, for the drop-down lists
   int rights = -1;              // of the first entry (octal value), -1 when unknown
   bool canChangeRights = true, canChangeOwner = false, canChangeGroup = false;
+  // The Checksum page, if the server can calculate them. `checksum` fills in file and checksum of each; "" or what went wrong
+  QStringList algorithms;
+  std::function<QString(const QString & algorithm, QList<QPair<QString, QString>> & result)> checksum;
 };
 struct PropsResult
 {
@@ -43,7 +46,10 @@ PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & request)
 bool showLinkDialog(QWidget * parent, QString & name, QString & target, bool & symbolic, bool canSymbolic, bool canHard, bool edit = false);   // edit: of the link `name`
 
 // Duplicate / Move on the server: target directory and (for a single entry) the new name.
-bool showRemoteCopyDialog(QWidget * parent, bool move, const QStringList & names, QString & targetDir, QString & newName);
+bool showRemoteCopyDialog(QWidget * parent, bool move, const QStringList & names, QString & targetDir, QString & newName, bool remote = true);
+
+// Create folder. `octal`: the permissions it gets, "" = none are set. (Only for a remote one, as in WinSCP)
+bool showCreateFolderDialog(QWidget * parent, bool remote, bool canSetRights, QString & name, QString & octal);
 
 // Select / Unselect files by mask.
 bool showSelectDialog(QWidget * parent, bool select, QString & mask, bool & applyToDirectories);

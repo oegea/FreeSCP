@@ -59,6 +59,7 @@
 #include "uioptions.h"
 #include "icons.h"
 #include "panellogic.h"
+#include "filelist.h"
 #include "localops.h"
 
 // Flat toolbar buttons (WinSCP's toolbars are flat; the platform styles frame every button).
@@ -117,7 +118,7 @@ public:
   explicit PathCaption(QWidget * parent = nullptr) : QStackedWidget(parent)
   {
     FLabel = new QLabel; FLabel->setTextFormat(Qt::PlainText);
-    FLabel->setToolTip(T("Click to type a path (Ctrl+O opens the Open Directory dialog)"));
+    FHint = T("Click to type a path (Ctrl+O opens the Open Directory dialog)");
     FLabel->setCursor(Qt::IBeamCursor);
     FLabel->installEventFilter(this);
     FEdit = new QLineEdit; FEdit->setFrame(false);
@@ -131,7 +132,13 @@ public:
     });
     setActive(false);
   }
-  void setPath(const QString & path) { FPath = path; FLabel->setText(path); if (currentWidget() == FLabel) FEdit->setText(path); }
+  void setPath(const QString & path) { FPath = path; elide(); if (currentWidget() == FLabel) FEdit->setText(path); }
+  // The end of a long path is what tells directories apart (WinSCP)
+  void elide()
+  {
+    const QString shown = FLabel->fontMetrics().elidedText(FPath, Qt::ElideLeft, qMax(40, width() - 12));
+    FLabel->setText(shown); FLabel->setToolTip(shown == FPath ? FHint : plainTip(FPath + "\n\n" + FHint));
+  }
   void setActive(bool a)
   {
     FLabel->setStyleSheet(QString("QLabel { padding:2px 5px; color:%1; background:%2; }")
@@ -143,6 +150,7 @@ public:
   QSize minimumSizeHint() const override { return QSize(20, FLabel->sizeHint().height()); }
 
 protected:
+  void resizeEvent(QResizeEvent * ev) override { QStackedWidget::resizeEvent(ev); elide(); }
   bool eventFilter(QObject * obj, QEvent * ev) override
   {
     if (obj == FLabel && ev->type() == QEvent::MouseButtonRelease) { if (onClicked) onClicked(); startEdit(); return true; }
@@ -153,7 +161,7 @@ protected:
   }
 
 private:
-  QLabel * FLabel; QLineEdit * FEdit; QString FPath;
+  QLabel * FLabel; QLineEdit * FEdit; QString FPath, FHint;
 };
 
 class FilePanel : public QWidget
@@ -344,14 +352,14 @@ public:
     FDirCombo->setMaximumWidth(230);
     FDirCombo->setToolTip(T("Current directory: its parent directories and the directories visited recently"));
     auto * openBtn = toolBtn("opendir", T("Open directory / bookmark (Ctrl+O)"));
-    FFilterBtn = toolBtn("filter", T("Filter: show only the files matching a mask")); FFilterBtn->setCheckable(true);
+    FFilterBtn = toolBtn("filter", T("Filter: show only the files matching a mask (Ctrl+Alt+F)")); FFilterBtn->setCheckable(true);
     FBackBtn = toolBtn("back", T("Back (Alt+Left)"));
     FFwdBtn = toolBtn("forward", T("Forward (Alt+Right)"));
     auto * upBtn = toolBtn("parent", T("Parent directory (Backspace)"));
     auto * rootBtn = toolBtn("root", T("Root directory (Ctrl+\\)"));
     auto * homeBtn = toolBtn("home", T("Home directory"));
     auto * rfBtn = toolBtn("refresh", T("Refresh (Ctrl+R)"));
-    FFindBtn = toolBtn("find", T("Find files (Ctrl+Alt+F)"), T("Find Files"));
+    FFindBtn = toolBtn("find", T("Find files (Alt+F7)"), T("Find Files"));
     FTreeBtn = toolBtn("tree", T("Directory tree")); FTreeBtn->setCheckable(true);
     navLay->addWidget(FDirCombo, 1); navLay->addWidget(openBtn); navLay->addWidget(FFilterBtn); navLay->addWidget(sep());
     navLay->addWidget(FBackBtn); navLay->addWidget(FFwdBtn); navLay->addWidget(sep());
@@ -399,11 +407,9 @@ public:
     FCaption->onNavigate = [this](const QString & p) { navigate(p); FView->setFocus(); };
     FCaption->onClicked = [this] { activateSelf(); };
 
-    FView = new QTableView;
+    FView = new FileList;
     FModel = new QStandardItemModel(this);
     FView->setModel(FModel);
-    FView->setSelectionBehavior(QAbstractItemView::SelectRows);
-    FView->setSelectionMode(QAbstractItemView::ExtendedSelection);
     FView->setEditTriggers(QAbstractItemView::NoEditTriggers);
     FView->setSortingEnabled(false);
     FView->setShowGrid(false);
@@ -476,9 +482,9 @@ public:
       activateSelf();
       if (!p.isEmpty() && p != FPath) navigate(p); else fillDirCombo();
     });
-    QObject::connect(FView->selectionModel(), &QItemSelectionModel::selectionChanged,
-                     [this] { updateStatus(); if (onStatusChanged) onStatusChanged(); });
-    QObject::connect(FView->selectionModel(), &QItemSelectionModel::currentChanged, [this] { if (FSearchMoves == 0) endSearch(); });
+    FView->onMarks = [this] { updateStatus(); if (onStatusChanged) onStatusChanged(); };
+    // (what a command works on without marks is the focused file)
+    QObject::connect(FView->selectionModel(), &QItemSelectionModel::currentChanged, [this] { if (FSearchMoves == 0) endSearch(); if (onStatusChanged && FView->markedCount() == 0) onStatusChanged(); });
 
     auto * hh = FView->horizontalHeader();
     hh->setSectionsClickable(true);
@@ -508,6 +514,7 @@ public:
   {
     const QFont f = denseFont(QApplication::font("QTableView"));
     FView->setFont(f); FTree->setFont(f);
+    FView->setExplorerStyle(FExplorer || gUi.explorerSelection);
     FView->verticalHeader()->setDefaultSectionSize(qMax(18, QFontMetrics(f).height() + 4));   // compact rows, like WinSCP
     auto * hh = FView->horizontalHeader();
     QFont h = denseFont(QApplication::font("QHeaderView")); h.setBold(false); hh->setFont(h);
@@ -520,14 +527,10 @@ public:
   // Renders the listing again, with the selection and the focused entry as they are.
   void redraw()
   {
-    QItemSelectionModel * sm = FView->selectionModel();
-    if (!sm || FEntries.empty()) return;
-    QItemSelection was = sm->selection(); const int row = FView->currentIndex().row(), top = FView->verticalScrollBar()->value();
-    QList<QPair<int, int>> ranges; for (const QItemSelectionRange & r : was) ranges << qMakePair(r.top(), r.bottom());
+    if (FEntries.empty()) return;
+    const std::vector<char> marks = FView->marks(); const int row = FView->currentIndex().row(), top = FView->verticalScrollBar()->value();
     renderEntries();
-    QItemSelection again; for (const auto & r : ranges) again.select(FModel->index(r.first, 0), FModel->index(r.second, FModel->columnCount() - 1));
-    sm->select(again, QItemSelectionModel::ClearAndSelect);
-    if (row >= 0) sm->setCurrentIndex(FModel->index(row, 0), QItemSelectionModel::NoUpdate);
+    FView->restore(marks, row);
     FView->verticalScrollBar()->setValue(top);
     updateStatus();
   }
@@ -545,13 +548,13 @@ public:
   //--- WinSCP's Explorer interface: one panel, without toolbars of its own ---
   void setExplorer()
   {
-    FExplorer = true;
+    FExplorer = true; FView->setExplorerStyle(true);
     FNav1->hide(); FNav2->hide(); FCaption->hide(); FStatusRow->hide();
     FNav1->layout()->removeWidget(FDirCombo);        // it is the address bar's
     FDirCombo->setEditable(true); FDirCombo->setInsertPolicy(QComboBox::NoInsert); FDirCombo->setCompleter(nullptr);
     FDirCombo->setMaximumWidth(QWIDGETSIZE_MAX); FDirCombo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); FDirCombo->setFocusPolicy(Qt::ClickFocus);
     FDirCombo->setToolTip(T("Current directory: type another one, or choose one of its parent directories or of those visited recently"));
-    FDirCombo->lineEdit()->installEventFilter(this);
+    FDirCombo->installEventFilter(this);
     QObject::connect(FDirCombo->lineEdit(), &QLineEdit::returnPressed, [this] {
       const QString p = FDirCombo->lineEdit()->text().trimmed();
       FView->setFocus();
@@ -564,6 +567,7 @@ public:
   QSplitter * splitter() const { return FSplit; }
   QString addressText() const { return gUi.explorerFullPath || FPath == "/" ? FPath : FPath.section('/', -1); }
   void refreshAddress() { fillDirCombo(); }
+  void focusAddress() { if (FExplorer && !FOff) { FDirCombo->setFocus(); FDirCombo->lineEdit()->selectAll(); } }
   // No panel at all, but where files are downloaded to when nothing else is said (WinSCP's LastLocalTargetDirectory): it is never read nor
   // shown, and nothing is ever selected in it.
   void setStandIn() { FStandIn = true; hide(); }
@@ -578,9 +582,8 @@ public:
   bool isRemote() const { return FRemote; }
   // Size (bytes) of a listed entry by name, for the transfer queue; 0 if unknown/dir.
   qint64 sizeOf(const QString & name) const {
-    std::string n = s8(name);
-    for (const auto & e : FEntries) if (e.name == n) return e.isDir ? FDirSizes.value(name, 0) : (qint64)e.size;
-    return 0;
+    const engine::DirEntry * e = entryNamed(name);
+    return e == nullptr ? 0 : bytesOf(*e);
   }
   const std::vector<engine::DirEntry> & allEntries() const { return FAll; }      // also those hidden or filtered out
   // The current listing (for Compare Directories).
@@ -590,27 +593,29 @@ public:
   void setDirSize(const QString & forPath, const QString & name, qint64 bytes) {
     if (forPath != FPath) return;
     FDirSizes.insert(name, bytes);
-    for (int r = 0; r < (int)FEntries.size(); ++r)
-      if (const int c = columnIndex(ColSize); c >= 0 && FEntries[r].isDir && !FEntries[r].isParent && u8(FEntries[r].name) == name && FModel->item(r, c))
-        FModel->item(r, c)->setText(u8(engine::formatPanelSize(bytes)));
+    if (const int r = rowOf(name), c = columnIndex(ColSize); r >= 0 && c >= 0 && FEntries[(size_t)r].isDir && !FEntries[(size_t)r].isParent && FModel->item(r, c))
+      FModel->item(r, c)->setText(u8(engine::formatPanelSize(bytes)));
     updateStatus();
     if (onStatusChanged) onStatusChanged();
   }
   bool hasDirSize(const QString & name) const { return FDirSizes.contains(name); }
-  // Replace the selection with exactly these entries; the first one becomes the current row.
+  // Mark exactly these entries; the first one gets the focus.
   void selectNames(const QStringList & names) {
-    QItemSelectionModel * sm = FView->selectionModel(); if (!sm) return;
-    sm->clearSelection();
-    int first = -1;
-    for (int r = 0; r < (int)FEntries.size(); ++r) {
-      if (FEntries[r].isParent || !names.contains(u8(FEntries[r].name))) continue;
-      sm->select(QItemSelection(FModel->index(r, 0), FModel->index(r, FModel->columnCount() - 1)), QItemSelectionModel::Select);
-      if (first < 0) first = r;
-    }
-    if (first >= 0) { sm->setCurrentIndex(FModel->index(first, 0), QItemSelectionModel::NoUpdate); FView->scrollTo(FModel->index(first, 0)); }
+    std::vector<char> m(FEntries.size(), 0); int first = -1;
+    for (const QString & n : names) if (const int r = rowOf(n); r >= 0 && !FEntries[(size_t)r].isParent) { m[(size_t)r] = 1; if (first < 0 || r < first) first = r; }
+    FView->setMarks(m);
+    if (first >= 0) { FView->startAt(first); FView->scrollTo(FModel->index(first, 0)); }
     updateStatus();
     if (onStatusChanged) onStatusChanged();
   }
+  // The focus goes to this entry; what is marked stays marked (Explorer: it is what is marked then). False: there is none.
+  bool focusName(const QString & name)
+  {
+    const int r = rowOf(name);
+    if (r >= 0) FView->focusRow(r);
+    return r >= 0;
+  }
+  QString focusedName() const { const int r = FView->currentIndex().row(); return r >= 0 && r < (int)FEntries.size() && !FEntries[(size_t)r].isParent ? u8(FEntries[(size_t)r].name) : QString(); }
   // What was selected when an operation began: Mark > Restore Selection (WinSCP's SaveSelectedNames). Of this directory only.
   void saveSelection() { FSavedNames = selectedItems(); }
   bool selectionSaved() const { return !FSavedNames.isEmpty(); }
@@ -621,34 +626,37 @@ public:
   {
     if (!focusedIsFile()) return;
     const QString ext = extensionOf(u8(FEntries[(size_t)FView->currentIndex().row()].name));
-    QItemSelection what;
-    for (int r = 0; r < (int)FEntries.size(); ++r)
-      if (!FEntries[(size_t)r].isDir && extensionOf(u8(FEntries[(size_t)r].name)).compare(ext, Qt::CaseInsensitive) == 0)
-        what.select(FModel->index(r, 0), FModel->index(r, FModel->columnCount() - 1));
-    FView->selectionModel()->select(what, on ? QItemSelectionModel::Select : QItemSelectionModel::Deselect);
+    std::vector<char> m = FView->marks();
+    for (size_t r = 0; r < FEntries.size(); ++r)
+      if (!FEntries[r].isDir && extensionOf(u8(FEntries[r].name)).compare(ext, Qt::CaseInsensitive) == 0) m[r] = on;
+    FView->setMarks(m);
   }
   // An operation on this entry of `dir` has succeeded: WinSCP takes it out of the selection at once
   // (VisualiseOperationFinished), so what stays selected is what has not been done. Nothing happens
   // if the panel shows another directory by now.
+  // (Many come at once when many small files are transferred: they are taken together, a moment later.)
   void operationDone(const QString & dir, const QString & name) {
-    QItemSelectionModel * sm = FView->selectionModel();
-    if (!sm || dir != FPath) return;
-    const std::string n = s8(name);
-    for (int r = 0; r < (int)FEntries.size(); ++r)
-      if (!FEntries[r].isParent && FEntries[r].name == n)
-      { sm->select(FModel->index(r, 0), QItemSelectionModel::Deselect | QItemSelectionModel::Rows); return; }
+    if (dir != FPath) return;
+    if (FDone.isEmpty()) QTimer::singleShot(100, this, [this] { takeDone(); });
+    FDone << name;
+  }
+  void takeDone()
+  {
+    if (FDone.isEmpty()) return;
+    const QStringList done = FDone; FDone.clear();
+    std::vector<char> m = FView->marks(); bool any = false;
+    for (const QString & n : done) if (const int r = rowOf(n); r >= 0 && m[(size_t)r]) { m[(size_t)r] = 0; any = true; }
+    if (any) FView->setMarks(m);
   }
   // Entry metadata by name (nullptr if not in the current listing).
   const engine::DirEntry * entryNamed(const QString & name) const {
-    std::string n = s8(name);
-    for (const auto & e : FEntries) if (e.name == n) return &e;
-    return nullptr;
+    const int r = rowOf(name);
+    return r >= 0 ? &FEntries[(size_t)r] : nullptr;
   }
   // Does the current listing already contain this name (for overwrite confirmation)?
   bool contains(const QString & name) const {
-    std::string n = s8(name);
-    for (const auto & e : FAll) if (!e.isParent && e.name == n) return true;      // (also a hidden one)
-    return false;
+    if (!FNamesKnown) { FNames.clear(); for (const auto & e : FAll) if (!e.isParent) FNames.insert(u8(e.name)); FNamesKnown = true; }      // (also the hidden ones)
+    return FNames.contains(name);
   }
   void setLocal()
   {
@@ -670,7 +678,7 @@ public:
   void showNothing(const QString & path)
   {
     FPath = path; FCaption->setPath(FPath); FListedPath = FPath; FDirSizes.clear(); FSavedNames.clear();
-    FListed = false; FAll.clear(); applyFilters(); updateNavButtons(); updateStatus(); resetTree();
+    FListed = false; FAll.clear(); FNamesKnown = false; applyFilters(); updateNavButtons(); updateStatus(); resetTree();
     if (FExplorer) fillDirCombo();
     if (onStatusChanged) onStatusChanged();
   }
@@ -698,7 +706,7 @@ public:
   void setTransferCaption(const QString & text, const QString & icon) { FTransferBtn->setText(text); FTransferBtn->setIcon(appIcon(icon)); }
   void setLinkEnabled(bool on) { FNewLinkAct->setEnabled(on); }
 
-  void setActive(bool a) { FActive = a; FCaption->setActive(a); }
+  void setActive(bool a) { FActive = a; FCaption->setActive(a); FView->setActive(a || FExplorer); }
   bool isActive() const { return FActive; }
   void editPath() { FCaption->startEdit(); }
 
@@ -724,6 +732,7 @@ public:
       while (FHistory.size() > FHistIdx + 1) FHistory.removeLast();
       if (FHistory.isEmpty() || FHistory.last() != path) { FHistory.append(path); FHistIdx = FHistory.size() - 1; }
     }
+    const QString before = FPath;
     std::string listError;
     std::vector<engine::DirEntry> entries = FRemote ? engine::listRemoteDir(s8(path), &listError, path != FPath) : engine::listLocalDir(s8(path));
     if (!FRemote && !QFileInfo(path).isDir()) listError = s8(T("Directory \"%1\" does not exist or cannot be read.", path));
@@ -751,8 +760,11 @@ public:
     if (FPath != FListedPath) FSavedNames.clear();
     FListedPath = FPath;
     FListed = listError.empty() || !entries.empty();
-    FAll = entries;
+    FAll = std::move(entries); FNamesKnown = false; FDone.clear();
     applyFilters();
+    // One of the directories above: the one we came from is focused (WinSCP)
+    if (const QString below = FPath.endsWith('/') ? FPath : FPath + "/"; !before.isEmpty() && before != FPath && before.startsWith(below))
+      if (const int r = rowOf(before.mid(below.size()).section('/', 0, 0)); r >= 0) FView->focusRow(r, QAbstractItemView::PositionAtCenter);
     if (listError.empty()) addRecent(FPath);
     fillDirCombo();
     updateNavButtons();
@@ -787,6 +799,7 @@ public:
   // chosen key (WinSCP groups folders), respecting ascending/descending.
   void sortEntries()
   {
+    FRowsKnown = false;
     const Column key = FSortKey;                                        // (may be a column that is not shown)
     std::stable_sort(FEntries.begin(), FEntries.end(), [this, key](const engine::DirEntry & a, const engine::DirEntry & b) {
       if (a.isParent != b.isParent) return a.isParent > b.isParent;     // ".." first
@@ -872,7 +885,8 @@ public:
       }
       FModel->appendRow(row);
     }
-    if (FModel->rowCount() > 0) FView->selectRow(0);
+    FView->setParentRow(!FEntries.empty() && FEntries[0].isParent);
+    if (FModel->rowCount() > 0) FView->startAt(0);
   }
 
   //--- sorting ---
@@ -942,9 +956,10 @@ public:
   {
     qint64 total = 0, selBytes = 0; int count = 0;
     for (const auto & e : FEntries) { if (e.isParent) continue; ++count; total += e.isDir ? FDirSizes.value(u8(e.name), 0) : (qint64)e.size; }
-    const QStringList sel = selectedItems();
-    for (const QString & n : sel) selBytes += sizeOf(n);
-    return T("%1 of %2 in %3 of %4", u8(engine::formatSize(selBytes)), u8(engine::formatSize(total)), sel.size(), count);
+    int marked = 0;
+    for (const QItemSelectionRange & r : FView->selectionModel()->selection())
+      for (int i = r.top(); i <= r.bottom() && i < (int)FEntries.size(); ++i) if (!FEntries[(size_t)i].isParent) { ++marked; selBytes += bytesOf(FEntries[(size_t)i]); }
+    return T("%1 of %2 in %3 of %4", u8(engine::formatSize(selBytes)), u8(engine::formatSize(total)), marked, count);
   }
   QString statusRightText() const
   {
@@ -967,9 +982,8 @@ public:
     const int row = searchRow(text, skipCurrent, backwards);
     if (row < 0) { QApplication::beep(); return; }
     ++FSearchMoves;
-    FView->selectionModel()->setCurrentIndex(FModel->index(row, 0), QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+    FView->focusRow(row);
     --FSearchMoves;
-    FView->scrollTo(FModel->index(row, 0));
     FSearching = true; FSearch = text;
     const int next = searchRow(text, true, backwards);
     FSearchNext = next >= 0 && next != row;
@@ -1002,9 +1016,11 @@ public:
   // TCustomDirView::OperateOnFocusedFile). Never "..".
   QStringList operandItems() const { return operands(true); }
   QStringList operandFiles() const { return operands(false); }
+  // Rename is about one file: the marked one; of several the focused one (WinSCP: always the focused one). "" = none
+  QString itemToRename() const { const QStringList l = operandItems(); return l.size() == 1 ? l.first() : l.isEmpty() ? QString() : focusedName(); }
   QStringList operands(bool includeDirs) const
   {
-    if (!selectedItems().isEmpty()) return selected(includeDirs);
+    if (FView->markedCount() > 0) return selected(includeDirs);
     if (window()->focusWidget() == FTree) return QStringList();         // (as in WinSCP: the focused entry counts only while the list has the keyboard)
     const int r = FView->currentIndex().row();
     if (r < 0 || r >= (int)FEntries.size() || FEntries[r].isParent || (FEntries[r].isDir && !includeDirs)) return QStringList();
@@ -1014,15 +1030,9 @@ public:
   QStringList selected(bool includeDirs) const
   {
     QStringList out;
-    if (!FView->selectionModel()) return out;
-    const auto rows = FView->selectionModel()->selectedRows();
-    for (const auto & ix : rows)
-    {
-      int r = ix.row();
-      if (r < 0 || r >= (int)FEntries.size() || FEntries[r].isParent) continue;
-      if (FEntries[r].isDir && !includeDirs) continue;
-      out << u8(FEntries[r].name);
-    }
+    const std::vector<char> m = FView->marks();
+    for (size_t r = 0; r < m.size() && r < FEntries.size(); ++r)
+      if (m[r] && !FEntries[r].isParent && (includeDirs || !FEntries[r].isDir)) out << u8(FEntries[r].name);
     return out;
   }
 
@@ -1030,42 +1040,29 @@ public:
   // Directories are matched by name too when `applyToDirs` (the dialog's "Apply to directories").
   // An invalid mask selects nothing and returns false.
   bool selectByMask(const QString & mask, bool sel, bool applyToDirs = true) {
-    QItemSelectionModel * sm = FView->selectionModel(); if (!sm) return false;
     std::vector<engine::DirEntry> asFiles = FEntries;     // a directory matches by its name, like a file
     for (auto & e : asFiles) e.isDir = false;
     std::vector<bool> match;
     if (!engine::matchFileMask(s8(mask), asFiles, match)) return false;
-    for (int r = 0; r < (int)FEntries.size(); ++r) {
-      if (FEntries[r].isParent || !match[(size_t)r]) continue;
-      if (FEntries[r].isDir && !applyToDirs) continue;
-      sm->select(QItemSelection(FModel->index(r, 0), FModel->index(r, FModel->columnCount() - 1)),
-                 sel ? QItemSelectionModel::Select : QItemSelectionModel::Deselect);
-    }
+    std::vector<char> m = FView->marks();
+    for (size_t r = 0; r < FEntries.size(); ++r) if (match[r] && (applyToDirs || !FEntries[r].isDir)) m[r] = sel;
+    FView->setMarks(m);
     updateStatus();
     if (onStatusChanged) onStatusChanged();
     return true;
   }
-  void selectAll() {
-    QItemSelectionModel * sm = FView->selectionModel(); if (!sm) return;
-    for (int r = 0; r < (int)FEntries.size(); ++r)
-      if (!FEntries[r].isParent)
-        sm->select(QItemSelection(FModel->index(r, 0), FModel->index(r, FModel->columnCount() - 1)), QItemSelectionModel::Select);
-  }
-  void clearSelection() { if (FView->selectionModel()) FView->selectionModel()->clearSelection(); }
-  void invertSelection() {
-    QItemSelectionModel * sm = FView->selectionModel(); if (!sm) return;
-    for (int r = 0; r < (int)FEntries.size(); ++r)
-      if (!FEntries[r].isParent)
-        sm->select(QItemSelection(FModel->index(r, 0), FModel->index(r, FModel->columnCount() - 1)), QItemSelectionModel::Toggle);
-  }
+  // (".." is never marked, see FileList)
+  void selectAll() { FView->setMarks(std::vector<char>(FEntries.size(), 1)); }
+  void clearSelection() { FView->clearMarks(); }
+  void invertSelection() { std::vector<char> m = FView->marks(); for (char & c : m) c = !c; FView->setMarks(m); }
   void setStatusLine(const QString & s) { FStatus->setText(s); }
   // The listing as text (name, size column, selected mark) - for scripted UI checks.
   QStringList dump() const {
     QStringList out;
-    QItemSelectionModel * sm = FView->selectionModel();
+    const std::vector<char> marks = FView->marks();
     for (int r = 0; r < (int)FEntries.size(); ++r) {
       if (FEntries[r].isParent) continue;
-      out << QString("%1 %2%3 | %4 | %5").arg(sm && sm->isRowSelected(r, QModelIndex()) ? "*" : " ")
+      out << QString("%1 %2%3 | %4 | %5").arg(marks[(size_t)r] ? "*" : " ")
                .arg(u8(FEntries[r].name), FEntries[r].isDir ? "/" : "")
                .arg(columnIndex(ColSize) >= 0 && FModel->item(r, columnIndex(ColSize)) ? FModel->item(r, columnIndex(ColSize))->text() : QString())
                .arg(u8(FEntries[r].modified));
@@ -1145,41 +1142,30 @@ public:
     byExt.insert(ext, t);
     return t;
   }
-  // Read the directory again; the selection and the focused entry stay (WinSCP's TCustomDirView.Reload).
+  // Read the directory again; the marks, the focused entry and the place in the list stay (WinSCP's TCustomDirView.Reload).
   void refresh() { keepingSelection([this] { FNav = true; navigate(FPath); FNav = false; }); }
   void keepingSelection(const std::function<void()> & change) {
+    takeDone();
     const QString dir = FPath;
-    QSet<QString> marked;
-    QString focused;
-    const auto nameAt = [this](int r) { return r >= 0 && r < (int)FEntries.size() ? u8(FEntries[r].name) : QString(); };
-    if (FView->selectionModel()) for (const auto & ix : FView->selectionModel()->selectedRows()) marked.insert(nameAt(ix.row()));
-    focused = nameAt(FView->currentIndex().row());
+    QSet<QString> marked; QStringList names;                                 // (in the order they were shown)
+    const std::vector<char> was = FView->marks();
+    for (size_t r = 0; r < FEntries.size(); ++r) { names << u8(FEntries[r].name); if (r < was.size() && was[r]) marked.insert(names.last()); }
+    const int row = FView->currentIndex().row(), top = FView->verticalScrollBar()->value();
+    const bool seen = row >= 0 && FView->visualRect(FModel->index(row, 0)).intersects(FView->viewport()->rect());
     change();
-    QItemSelectionModel * sm = FView->selectionModel();
-    if (!sm || FPath != dir) return;
-    QItemSelection keep;
-    int focus = -1, first = -1;
-    for (int r = 0; r < (int)FEntries.size(); ++r) {
-      const QString n = u8(FEntries[r].name);
-      if (n == focused) focus = r;
-      if (marked.contains(n)) { keep.select(FModel->index(r, 0), FModel->index(r, FModel->columnCount() - 1)); if (first < 0) first = r; }
-    }
-    if (focus < 0) focus = first;
-    if (focus < 0) return;              // nothing of it is left: as after opening the directory
-    sm->select(keep, QItemSelectionModel::ClearAndSelect);
-    sm->setCurrentIndex(FModel->index(focus, 0), QItemSelectionModel::NoUpdate);
+    if (FPath != dir || FEntries.empty()) return;
+    std::vector<char> m(FEntries.size(), 0);
+    if (!marked.isEmpty()) for (size_t r = 0; r < FEntries.size(); ++r) m[r] = marked.contains(u8(FEntries[r].name));
+    // The focused one is gone (deleted, moved): the next one that is still there, else the one before (ClosestUnselected)
+    int focus = -1;
+    for (int r = qMax(0, row); r < names.size() && focus < 0; ++r) focus = rowOf(names[r]);
+    for (int r = qMin(row, (int)names.size()) - 1; r >= 0 && focus < 0; --r) focus = rowOf(names[r]);
+    FView->restore(m, qMax(0, focus));
+    FView->verticalScrollBar()->setValue(top);
+    if (seen) FView->scrollTo(FModel->index(qMax(0, focus), 0));
   }
-  // Norton-style: toggle selection of the current row, then move down one.
-  void toggleSelectAndAdvance() {
-    int row = FView->currentIndex().row();
-    if (row < 0) return;
-    QItemSelectionModel * sm = FView->selectionModel();
-    sm->select(QItemSelection(FModel->index(row, 0), FModel->index(row, FModel->columnCount() - 1)),
-               QItemSelectionModel::Toggle);
-    int next = (row + 1 < FModel->rowCount()) ? row + 1 : row;
-    sm->setCurrentIndex(FModel->index(next, 0), QItemSelectionModel::NoUpdate);
-    FView->scrollTo(FModel->index(next, 0));
-  }
+  // Insert, "Select/Unselect": the focused entry is marked, or no longer, and the next one focused (Explorer: it stays)
+  void toggleSelectAndAdvance() { FView->toggleFocused(!FView->explorerStyle()); }
   // (the other panel follows - synchronized browsing - only if this one really moved)
   void goUp() { if (FPath == "/") return; const QString before = FPath; navigate(u8(engine::parentDir(s8(FPath)))); if (FPath != before && onLeaveDir) onLeaveDir(); }
 
@@ -1192,9 +1178,10 @@ protected:
   }
   bool eventFilter(QObject * obj, QEvent * ev) override
   {
-    if (FExplorer && ev->type() == QEvent::FocusOut && obj == FDirCombo->lineEdit()) { FDirCombo->setEditText(addressText()); return false; }     // what was typed and not entered
-    if (FExplorer && obj == FDirCombo->lineEdit())
+    // (the combo box has the focus and hands the keys on to its field past the event filters)
+    if (FExplorer && obj == FDirCombo)
     {
+      if (ev->type() == QEvent::FocusOut && static_cast<QFocusEvent *>(ev)->reason() != Qt::PopupFocusReason) FDirCombo->setEditText(addressText());      // what was typed and not entered
       if (ev->type() == QEvent::FocusIn && !gUi.explorerFullPath) FDirCombo->lineEdit()->setText(FPath);
       if (ev->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(ev)->key() == Qt::Key_Escape) { FView->setFocus(); return true; }
       return false;
@@ -1240,11 +1227,11 @@ protected:
       else if (ev->type() == QEvent::MouseMove)
       {
         auto * me = static_cast<QMouseEvent *>(ev);
-        if ((me->buttons() & Qt::LeftButton) && s_dragSource == nullptr &&
+        if ((me->buttons() & Qt::LeftButton) && s_dragSource == nullptr && FView->pressedFile() &&
             (me->pos() - FDragStart).manhattanLength() >= QApplication::startDragDistance() &&
             !selectedItems().isEmpty())
         {
-          s_dragSource = this;
+          s_dragSource = this; FView->dragStarted();
           const QStringList names = selectedItems();
           if (FRemote && onDragRemote && onDragRemote(names)) return true;   // goes on by itself; clears s_dragSource at its end
           auto * mime = new QMimeData; mime->setData(kFmt, "1");   // inter-panel marker
@@ -1457,6 +1444,7 @@ private:
   // FAll -> FEntries: drop hidden files (when not shown) and the entries the filter excludes.
   void applyFilters()
   {
+    FRowsKnown = false;
     FEntries.clear(); FHiddenCount = 0; FFilteredCount = 0;
     std::vector<bool> match;
     engine::matchFileMask(s8(FFilter), FAll, match);
@@ -1510,11 +1498,23 @@ private:
   void updateNavButtons()
   { FBackBtn->setEnabled(FHistIdx > 0); FFwdBtn->setEnabled(FHistIdx + 1 < FHistory.size()); }
 
+  // The rows by name: looked for with every file that is transferred, among 20,000 others
+  int rowOf(const QString & name) const
+  {
+    if (!FRowsKnown) { FRows.clear(); FRows.reserve((qsizetype)FEntries.size()); for (int r = (int)FEntries.size() - 1; r >= 0; --r) FRows.insert(u8(FEntries[(size_t)r].name), r); FRowsKnown = true; }      // (S3 can have two of a name: the first one)
+    return FRows.value(name, -1);
+  }
+  qint64 bytesOf(const engine::DirEntry & e) const
+  { return e.isDir ? FDirSizes.value(u8(e.name), 0) : (qint64)e.size; }
+  mutable QHash<QString, int> FRows; mutable bool FRowsKnown = false;        // of FEntries
+  mutable QSet<QString> FNames; mutable bool FNamesKnown = false;            // of FAll
+  QStringList FDone;                                                         // see operationDone
+
   PathCaption * FCaption;
   QComboBox * FDirCombo;
   QToolButton * FBackBtn, * FFwdBtn, * FFilterBtn, * FTreeBtn, * FTransferBtn;
   QAction * FNewLinkAct = nullptr;
-  QTableView * FView;
+  FileList * FView;
   QStandardItemModel * FModel;
   QLabel * FStatus, * FStatusRight;
   QTreeView * FTree = nullptr;

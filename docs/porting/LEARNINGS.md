@@ -813,3 +813,17 @@ through the application, too.
 - A dialog forgets how high its texts of several lines get when it is made narrower: `keepTextsVisible()`.
 - The settings domain on macOS is in small letters (`com.my-org.WinSCP` for `My-Org`): `defaults delete` with capitals deletes nothing.
 - In `e2e-features.sh`, answers and menu entries are named in English in every language (`sameLabel`, `isCalled` in uicommon.h).
+
+## 31. With real keys (2026-12-30)
+
+- `scripts/e2e/keys.cpp` is a user at the keyboard: it is loaded into the application, presses real keys and lets the dialogs open and wait
+  (section `keys` of the suite). A new command needs a check there, not only a `uiCmd`.
+- **A question of a transfer on the session itself is asked while its thread holds the engine.** Anything the UI thread wanted from the engine in that
+  moment waited for ever; macOS lets the menus be opened while a dialog waits. The thread lends the engine now (`Lent`, `EngineLock` in
+  `enginebridge.cpp`). A menu must not ask the engine anything without `engineFree()`, except what is in the list of the sessions (`SESSIONS_LOCK`).
+- **A test driver must not process events by itself.** `processEvents()` in a step let a question open *inside* that step, which then never came to its end. It
+  looked like a hang of the application, one run in twenty.
+- **A driver that goes on after something went wrong is dangerous.** The directory of the test had not been opened, the next lines were Select All and
+  Delete, and they deleted the home directory of the test server, with the keys other runs logged in with. `keys.cpp` ends the run at the first line that waits in vain or finds
+  nothing.
+- `panels` cuts all sessions of the jump host for one check: a second run that uses a tunnel in that second loses its connection, too.

@@ -32,6 +32,7 @@
 #include "colorbutton.h"
 #include "editor.h"
 #include "filepanel.h"
+#include "keys.h"
 #include "preferences.h"
 #include "uicommon.h"
 #include "uioptions.h"
@@ -71,6 +72,8 @@ void loadInterface(QSettings & s)
   u.editorWordWrap = s.value("editor/wordWrap", u.editorWordWrap).toBool();
   u.editorEncoding = qBound(0, s.value("editor/encoding", u.editorEncoding).toInt(), 1);
   u.doubleClick = qBound(0, s.value("panels/doubleClick", u.doubleClick).toInt(), 2);
+  u.deleteToTrash = s.value("panels/deleteToTrash", u.deleteToTrash).toBool();
+  u.explorerSelection = s.value("panels/explorerSelection", u.explorerSelection).toBool();
   u.confirmDoubleClickCopy = s.value("panels/confirmDoubleClickCopy", u.confirmDoubleClickCopy).toBool();
   u.showInaccessible = s.value("panels/showInaccessible", u.showInaccessible).toBool();
   const int colors = qBound(0, s.beginReadArray("fileColors"), 1000);
@@ -85,7 +88,8 @@ void loadInterface(QSettings & s)
   u.syncSummary = s.value("prefs/syncSummary", u.syncSummary).toBool();
   u.beep = s.value("prefs/beep", u.beep).toBool(); u.beepAfter = qBound(0, s.value("prefs/beepAfter", u.beepAfter).toInt(), 999);
   u.queueView = qBound(0, s.value("queue/view", u.queueView).toInt(), 2);
-  u.queueKeep = qBound(-1, s.value("queue/keepDone", u.queueKeep).toInt(), 86400);
+  // (scripted runs look at the queue at their end, however long they take)
+  u.queueKeep = qBound(-1, s.value("queue/keepDone", qEnvironmentVariableIsEmpty("WINSCP_UITEST") ? u.queueKeep : -1).toInt(), 86400);
   gUi = u;
   engine::setPanelSizeFormat(gUi.sizeFormat);
 }
@@ -182,7 +186,7 @@ PrefPage panelsPage(QDialog *)
 {
   auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
   auto * common = new QGroupBox(T("Common")); auto * cl = new QVBoxLayout(common);
-  auto * hidden = new QCheckBox(T("&Show hidden files (%1)", QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_H).toString(QKeySequence::NativeText))); hidden->setObjectName("showHidden"); hidden->setChecked(gShowHidden);
+  auto * hidden = new QCheckBox(T("&Show hidden files (%1)", QKeySequence(keys::hiddenFiles()).toString(QKeySequence::NativeText))); hidden->setObjectName("showHidden"); hidden->setChecked(gShowHidden);
   auto * alt = new QCheckBox(T("Alternating row colors")); alt->setObjectName("altColors"); alt->setChecked(gAltColors);
   auto * size = new QComboBox; size->setObjectName("sizeFormat"); size->addItems({ T("Bytes"), T("Kilobytes"), T("Short format") }); size->setCurrentIndex(gUi.sizeFormat);
   auto * sizeLabel = new QLabel(T("Show file si&zes in:")); sizeLabel->setBuddy(size);
@@ -192,6 +196,11 @@ PrefPage panelsPage(QDialog *)
   search->setCurrentIndex(qBound(0, QSettings().value("panel/search", 0).toInt(), 2));
   auto * searchLabel = new QLabel(T("&Incremental search:")); searchLabel->setBuddy(search);
   auto * searchRow = new QHBoxLayout; searchRow->addWidget(searchLabel); searchRow->addStretch(1); searchRow->addWidget(search); cl->addLayout(searchRow);
+  // (WinSCP's third choice, "Never", is not here: a click marks as everywhere else)
+  auto * marks = new QComboBox; marks->setObjectName("explorerSelection"); marks->addItems({ T("Mouse only"), T("Mouse and Keyboard") }); marks->setCurrentIndex(gUi.explorerSelection ? 1 : 0);
+  auto * marksLabel = new QLabel(T("&Explorer-style selection:")); marksLabel->setBuddy(marks);
+  auto * marksRow = new QHBoxLayout; marksRow->addWidget(marksLabel); marksRow->addStretch(1); marksRow->addWidget(marks);
+  if (!gUi.explorer) cl->addLayout(marksRow); else { marks->setParent(page); marks->hide(); marksLabel->setParent(page); marksLabel->hide(); }        // (Explorer's own interface marks like that anyway)
   auto standard = [] { const QString own = gUi.panelFontName; gUi.panelFontName.clear(); const QFont f = denseFont(QApplication::font("QTableView")); gUi.panelFontName = own; return f; };
   const FontChoice font(T("Panel font"), "panelFont", gUi.panelFontName, gUi.panelFontSize, standard());
   auto * cmp = new QGroupBox(T("Compare directory criteria")); auto * cmpLay = new QVBoxLayout(cmp);
@@ -216,6 +225,7 @@ PrefPage panelsPage(QDialog *)
     gUi.sizeFormat = size->currentIndex(); gUi.panelFontName = font.family(); gUi.panelFontSize = font.size->value();
     s.setValue("panels/sizeFormat", gUi.sizeFormat); s.setValue("panels/fontName", gUi.panelFontName); s.setValue("panels/fontSize", gUi.panelFontSize);
     engine::setPanelSizeFormat(gUi.sizeFormat);
+    gUi.explorerSelection = marks->currentIndex() == 1; s.setValue("panels/explorerSelection", gUi.explorerSelection);
     gUi.doubleClick = action->currentIndex(); gUi.confirmDoubleClickCopy = ask->isChecked();
     s.setValue("panels/doubleClick", gUi.doubleClick); s.setValue("panels/confirmDoubleClickCopy", gUi.confirmDoubleClickCopy);
   };
@@ -301,6 +311,18 @@ PrefPage fileColorsPage(QDialog * dialog)
     for (int i = 0; i < items->size(); ++i) { s.setArrayIndex(i); s.setValue("mask", items->at(i).mask); s.setValue("color", QString::number(items->at(i).color, 16).rightJustified(6, '0')); }
     s.endArray();
   };
+  return p;
+}
+
+PrefPage localPanelPage()
+{
+  auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
+  auto * box = new QGroupBox(T("Local panel")); auto * v = new QVBoxLayout(box);
+  auto * trash = new QCheckBox(T("&Delete files to recycle bin")); trash->setObjectName("deleteToTrash"); trash->setChecked(gUi.deleteToTrash);
+  trash->setToolTip(T("Shift+Delete does the opposite: with this option it deletes the files permanently."));
+  v->addWidget(trash); lay->addWidget(box); lay->addStretch(1);
+  PrefPage p; p.name = TN("Local"); p.widget = page;
+  p.apply = [=](QSettings & s) { gUi.deleteToTrash = trash->isChecked(); s.setValue("panels/deleteToTrash", gUi.deleteToTrash); };
   return p;
 }
 

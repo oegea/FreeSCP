@@ -56,7 +56,7 @@ bool askSiteName(QWidget * parent, const QString & original, QString & name, boo
       if (!f.contains('/') && workspaceNames().contains(f)) { appMessage(&d, T("Save session as site"), T("'%1' is workspace, not site folder.", f)); return; }
     if (result != original && savedSiteNames().contains(result)
         && appMessage(&d, T("Save session as site"), T("Site with name '%1' already exists. Overwrite?", result),
-                      QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
+                      QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) != QMessageBox::Ok) return;
     d.accept();
   });
   edName->selectAll(); edName->setFocus();

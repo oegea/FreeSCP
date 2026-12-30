@@ -3,6 +3,7 @@
 // SynchronizeChecklist.dfm / .cpp.
 //---------------------------------------------------------------------------
 #include "syncdialog.h"
+#include "history.h"
 #include "filepanel.h"
 #include "icons.h"
 #include "transferdialog.h"
@@ -54,8 +55,8 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
   auto * browse = new QPushButton(T("B&rowse\xE2\x80\xA6")); browse->setAutoDefault(false);
   auto * lLocal = new QLabel(T("&Local directory:")); lLocal->setBuddy(edLocal);
   auto * lRemote = new QLabel(T("&Remote directory:")); lRemote->setBuddy(edRemote);
-  dirGrid->addWidget(lLocal, 0, 0); dirGrid->addWidget(edLocal, 1, 0); dirGrid->addWidget(browse, 1, 1);
-  dirGrid->addWidget(lRemote, 2, 0); dirGrid->addWidget(edRemote, 3, 0, 1, 2);
+  dirGrid->addWidget(lLocal, 0, 0); dirGrid->addWidget(history::dropDown(&d, edLocal, history::LocalDirectory), 1, 0); dirGrid->addWidget(browse, 1, 1);
+  dirGrid->addWidget(lRemote, 2, 0); dirGrid->addWidget(history::dropDown(&d, edRemote, history::RemoteDirectory), 3, 0, 1, 2);
   lay->addWidget(dirBox);
   QObject::connect(browse, &QPushButton::clicked, &d, [&] {
     const QString f = QFileDialog::getExistingDirectory(&d, T("Select local directory"), edLocal->text()); if (!f.isEmpty()) edLocal->setText(f); });
@@ -76,7 +77,9 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
   auto * cbDelete = check(T("&Delete files"), "delete", rq.options.del);
   auto * cbPreview = check(T("&Preview changes"), "preview", rq.preview);
   auto * cbExisting = check(T("E&xisting files only"), "existingOnly", rq.options.existingOnly);
-  optLay->addWidget(cbDelete); optLay->addWidget(cbPreview); optLay->addWidget(cbExisting); optLay->addStretch(1);
+  // (only for the directories it is selected in, and never kept for the next time: what is selected then is something else)
+  auto * cbSelected = check(T("Selected files o&nly"), "selectedOnly", false);
+  optLay->addWidget(cbDelete); optLay->addWidget(cbPreview); optLay->addWidget(cbSelected); optLay->addWidget(cbExisting); optLay->addStretch(1);
   auto * cmpBox = new QGroupBox(T("Comparison criteria")); auto * cmpLay = new QVBoxLayout(cmpBox);
   auto * cbTime = check(T("Modification t&ime"), "byTime", rq.options.byTime);
   auto * cbSize = check(T("File si&ze"), "bySize", rq.options.bySize);
@@ -111,6 +114,8 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
     cbDelete->setEnabled(!both && !times); cbExisting->setEnabled(!times);
     cbTime->setEnabled(!both && !times); cbSize->setEnabled(!both); cbSum->setEnabled(checksum && !both && !times);
     cbSize->setText(times ? T("Same si&ze only") : T("File si&ze"));
+    const bool here = !rq.options.selected.empty() && edLocal->text().trimmed() == rq.local && edRemote->text().trimmed() == rq.remote;
+    cbSelected->setEnabled(here); if (!here) cbSelected->setChecked(false);
     transfer->refresh();
     bb->button(QDialogButtonBox::Ok)->setEnabled(!edLocal->text().trimmed().isEmpty() && !edRemote->text().trimmed().isEmpty());
   };
@@ -133,6 +138,7 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
   o.mode = mode[2]->isChecked() ? 2 : mode[1]->isChecked() ? 1 : 0;
   o.del = cbDelete->isChecked(); o.existingOnly = cbExisting->isChecked();
   o.byTime = cbTime->isChecked(); o.bySize = cbSize->isChecked(); o.byChecksum = cbSum->isChecked(); o.caseSensitive = cbCase->isChecked();
+  o.selectedOnly = cbSelected->isChecked();
   rq.preview = cbPreview->isChecked(); rq.transfer = transfer->settings();
   if (cbSave->isChecked()) saveSyncOptions(rq);
   return true;

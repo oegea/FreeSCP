@@ -2,6 +2,7 @@
 // remotetransfer.cpp — see remotetransfer.h
 //---------------------------------------------------------------------------
 #include "remotetransfer.h"
+#include "history.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -72,7 +73,7 @@ bool showRemoteTransferDialog(QWidget * parent, RemoteTransfer & t)
   auto * path = new QLineEdit(withSlash(t.directory) + t.mask); path->setObjectName("target");
   auto * pathLabel = new QLabel(T("Target remote &path:")); pathLabel->setBuddy(path);
   auto * temporary = new QCheckBox(T("Duplicate via local &temporary copy")); temporary->setObjectName("temporary");
-  grid->addWidget(sessionLabel, 0, 1); grid->addWidget(session, 1, 1); grid->addWidget(pathLabel, 2, 1); grid->addWidget(path, 3, 1); grid->addWidget(temporary, 4, 1);
+  grid->addWidget(sessionLabel, 0, 1); grid->addWidget(session, 1, 1); grid->addWidget(pathLabel, 2, 1); grid->addWidget(history::dropDown(&d, path, history::RemoteTarget), 3, 1); grid->addWidget(temporary, 4, 1);
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
   auto * ok = bb->button(QDialogButtonBox::Ok); ok->setObjectName("dialogOk");
   lay->addWidget(bb);
@@ -99,7 +100,7 @@ bool showRemoteTransferDialog(QWidget * parent, RemoteTransfer & t)
     }
     if (t.several && !engine::isNameMask(s8(mask)) &&
         appMessage(&d, T("Confirm"), T("Are you sure you want to transfer multiple files to a single file '%1' in a directory '%2'?\n\nThe files will overwrite one another.\n\n"
-                                          "If you actually want to transfer all files to a directory '%3', keeping their name, make sure you terminate the path with a slash.", mask, dir, withSlash(dir) + mask), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
+                                          "If you actually want to transfer all files to a directory '%3', keeping their name, make sure you terminate the path with a slash.", mask, dir, withSlash(dir) + mask), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) != QMessageBox::Ok) return;
     if (!temporary->isChecked() && (t.direct == RemoteTransfer::ConfirmShellFiles || t.direct == RemoteTransfer::ConfirmShellDirectories) &&
         !confirmShell(&d, t.direct == RemoteTransfer::ConfirmShellDirectories)) return;
     t.target = chosen().id; t.directory = dir; t.mask = mask; t.viaTemporaryCopy = temporary->isChecked();

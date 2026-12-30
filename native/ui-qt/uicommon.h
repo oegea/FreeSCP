@@ -60,18 +60,22 @@ inline void ownMessageBox(QMessageBox & box)
 
 // App-branded message box: shows the FreeSCP icon (like a native macOS NSAlert) instead of a generic
 // severity icon, so alerts never look empty/unbranded. Returns the clicked button.
-// In scripted runs it does not block: the text goes to the diagnostics output and the default
+// `def`: what Enter presses. As in WinSCP's questions that is Yes or OK, unless something would be lost that cannot be got back.
+// Escape and the window's close button are Cancel, or No where there is no Cancel (WinSCP's CancelAnswer).
+// In scripted runs it does not block: the text goes to the diagnostics output and `scripted`, or the default
 // button (or the first "positive" one) is returned.
 inline QMessageBox::StandardButton appMessage(
     QWidget * parent, const QString & title, const QString & text,
     QMessageBox::StandardButtons buttons = QMessageBox::Ok,
-    QMessageBox::StandardButton def = QMessageBox::NoButton)
+    QMessageBox::StandardButton def = QMessageBox::NoButton,
+    QMessageBox::StandardButton scripted = QMessageBox::NoButton)
 {
   if (uiScripted())
   {
     fprintf(stderr, "[dialog] %s: %s\n", title.toUtf8().constData(), text.toUtf8().constData());
     if ((buttons & QMessageBox::Ok) && !qEnvironmentVariableIsEmpty("WINSCP_MESSAGE_OK")) return QMessageBox::Ok;
     if ((buttons & QMessageBox::Cancel) && !qEnvironmentVariableIsEmpty("WINSCP_MESSAGE_CANCEL")) return QMessageBox::Cancel;
+    if (scripted != QMessageBox::NoButton) return scripted;
     if (def != QMessageBox::NoButton) return def;
     for (QMessageBox::StandardButton b : { QMessageBox::Ok, QMessageBox::Yes, QMessageBox::Save, QMessageBox::Close, QMessageBox::Cancel })
       if (buttons & b) return b;
@@ -83,6 +87,8 @@ inline QMessageBox::StandardButton appMessage(
   box.setText(text);
   box.setStandardButtons(buttons);
   if (def != QMessageBox::NoButton) box.setDefaultButton(def);
+  // (Qt finds no answer for Escape among Yes and No, and does nothing)
+  for (QMessageBox::StandardButton b : { QMessageBox::Cancel, QMessageBox::No, QMessageBox::Abort, QMessageBox::Ok }) if (buttons & b) { box.setEscapeButton(b); break; }
   QPixmap p(":/winscp.png");
   if (!p.isNull()) box.setIconPixmap(p.scaled(64, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation));
   return static_cast<QMessageBox::StandardButton>(box.exec());
@@ -158,7 +164,7 @@ inline int askQuery(QWidget * parent, const QueryView & q)
   else if (q.defaultIndex >= 0 && q.defaultIndex < pushed.size()) box.setDefaultButton(pushed[q.defaultIndex]);
   else if (q.timeoutIndex >= 0) box.setDefaultButton(pushed[q.timeoutIndex]);
   else if (!pushed.isEmpty()) box.setDefaultButton(pushed[0]);
-  if (q.cancelIndex >= 0) box.setEscapeButton(pushed[q.cancelIndex]);
+  if (q.cancelIndex >= 0) box.setEscapeButton(pushed[q.cancelIndex]); else if (pushed.size() == 1) box.setEscapeButton(pushed[0]);
   int result = -1;
   // the countdown on the button that presses itself, and the poll that can close the question
   QTimer countdown, poller;
@@ -308,6 +314,12 @@ inline int execDialog(QDialog & d, const QString & name)
         for (QPlainTextEdit * e : d.findChildren<QPlainTextEdit *>())
           if (!e->objectName().isEmpty())
             fprintf(stdout, "[field] %s.%s=<%s>\n", name.toUtf8().constData(), e->objectName().toUtf8().constData(), e->toPlainText().replace('\n', "\\n").toUtf8().constData());
+        for (QTreeWidget * t : d.findChildren<QTreeWidget *>())
+          if (t->objectName() == "checksums")
+          {
+            QStringList l; for (int i = 0; i < t->topLevelItemCount(); ++i) l << t->topLevelItem(i)->text(0) + " " + t->topLevelItem(i)->text(1);
+            fprintf(stdout, "[field] %s.checksums=<%s>\n", name.toUtf8().constData(), l.join("|").toUtf8().constData());
+          }
         for (QCheckBox * c : d.findChildren<QCheckBox *>())
           if (!c->objectName().isEmpty())
             fprintf(stdout, "[field] %s.%s=<%d>%s\n", name.toUtf8().constData(), c->objectName().toUtf8().constData(), c->isChecked() ? 1 : 0, c->isEnabled() ? "" : " disabled");

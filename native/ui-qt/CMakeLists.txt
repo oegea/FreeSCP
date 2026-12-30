@@ -57,7 +57,7 @@ if(APPLE)
 else()
   set(DESKTOP_SOURCES dragout.cpp desktopstatus.cpp)
 endif()
-add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp preferences.cpp prefpages.cpp toolbars.cpp colorbutton.cpp theme.cpp navpages.cpp translate.cpp mnemonics.cpp textcheck.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp siteadvanced.cpp keytools.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp finddialog.cpp diffview.cpp
+add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp preferences.cpp prefpages.cpp toolbars.cpp colorbutton.cpp theme.cpp navpages.cpp translate.cpp mnemonics.cpp textcheck.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp siteadvanced.cpp keytools.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp opwindow.cpp finddialog.cpp diffview.cpp
   icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp fileclipboard.cpp remotetransfer.cpp sessionurl.cpp editwith.cpp editmask.cpp overwrite.cpp generateurl.cpp power.cpp locations.cpp localnetwork.cpp customcommands.cpp resources.qrc ${WINSCP_ICNS})
 target_compile_definitions(winscp-qt PRIVATE FREESCP_VERSION="${FREESCP_VERSION}")
 if(APPLE)
@@ -119,6 +119,14 @@ target_link_libraries(freescp-bridge-cli PRIVATE
   winscpcore winscp_harness puttycore puttyplatform rtlcompat
   neon expat libs3 winscpfilezilla
   OpenSSL::SSL OpenSSL::Crypto)
+
+# A user at the keyboard for the end-to-end tests (e2e-features.sh, section keys): loaded into the application, never part of it.
+find_package(Qt6 COMPONENTS Test QUIET)
+if(Qt6Test_FOUND)
+  add_library(freescp-e2e-keys SHARED ${CMAKE_SOURCE_DIR}/scripts/e2e/keys.cpp)
+  target_link_libraries(freescp-e2e-keys PRIVATE Qt6::Widgets Qt6::Test)
+  set_target_properties(freescp-e2e-keys PROPERTIES AUTOMOC OFF PREFIX "" SUFFIX ".so")
+endif()
 
 # Pure UI logic (no Qt, no engine): text comparison and Compare Directories, with unit tests.
 add_library(uilogic STATIC textdiff.cpp)

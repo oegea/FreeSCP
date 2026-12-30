@@ -306,6 +306,9 @@ struct PromptRequest
   std::string instructions;             // server-supplied text, may be empty
   std::vector<std::string> prompts;     // one label per field
   std::vector<bool> echo;               // per field: false = hide typing (password-style)
+  bool rejected = false;                // the password (passphrase) stored, or entered before, was not accepted
+  std::string account;                  // whose: user@host, of the jump host for the tunnel
+  bool passphrase = false;              // of a key, not the password of the account
   bool newPassword = false;             // the server wants the password changed: current, new, new again
 };
 // Asked on the thread that called connect() (the UI thread). Fill `answers` (one per prompt) and
@@ -556,12 +559,17 @@ bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & 
 
 // Remote file operations on the live SFTP session (TTerminal). `name` is the entry name in the
 // current remote directory (rename/delete look it up in the live listing). Return true on success.
-bool remoteMakeDir(const std::string & nameUtf8, std::string * error = nullptr);
+bool remoteMakeDir(const std::string & nameUtf8, std::string * error = nullptr, const std::string & octal = std::string());     // octal: its permissions, "" = the server decides
 // `alternative` (Shift+Delete): the other way than the site's setting - really deleted instead of moved to the
 // remote recycle bin. Nothing is deleted when the recycle bin cannot take the file: that is an error.
 bool remoteDelete(const std::string & nameUtf8, std::string * error = nullptr, bool alternative = false);
 // Would that move the files of the current directory to the recycle bin (the text of the question)?
 bool deleteRecycles(bool alternative = false);
+// How Synchronize deletes a local file or directory (WinSCP: to the recycle bin). False, with the reason: it was not deleted. Called from the
+// thread that synchronizes. Without one they are deleted for good.
+void setLocalDeleter(const std::function<bool(const std::string & path, std::string * error)> & cb);
+// The last operation was not done because the user said no to a question of it (the error says so, too)
+bool userDeclined();
 bool remoteRename(const std::string & oldNameUtf8, const std::string & newNameUtf8,
                   std::string * error = nullptr);
 
@@ -605,6 +613,25 @@ bool remoteEditLink(const std::string & nameUtf8, const std::string & targetUtf8
 // under `newName` (empty = same name). No data passes through this machine.
 bool remoteDuplicate(const std::string & nameUtf8, const std::string & targetDirUtf8, const std::string & newNameUtf8, std::string * error = nullptr);
 bool remoteMoveTo(const std::string & nameUtf8, const std::string & targetDirUtf8, const std::string & newNameUtf8, std::string * error = nullptr);
+// Several entries at once, on a thread of its own (the questions of the engine come up on the UI thread meanwhile). `step` is told what is being
+// worked on and how many entries are finished; false stops the operation. The server's directory is read again once, at the end.
+typedef std::function<bool(const std::string & file, int finished)> OperationStep;
+struct ManyResult
+{
+  int done = 0;
+  std::vector<std::string> failed;      // these could not be done; `error` is why (the last one)
+  std::string error;
+  bool cancelled = false;               // neither done nor failed: not begun, or stopped in the middle
+};
+ManyResult remoteDeleteMany(const std::vector<std::string> & names, bool alternative, const OperationStep & step);
+ManyResult remoteSetPropertiesMany(const std::vector<std::string> & names, const RemoteProps & props, const OperationStep & step);
+// Properties > Checksum: what the server can calculate (over SFTP mostly in a separate shell session, see shellAvailable), of files and of all
+// the files in directories. result: file (relative to the directory shown), checksum.
+std::vector<std::string> checksumAlgorithms();
+bool remoteChecksums(const std::vector<std::string> & names, const std::string & algorithm, std::vector<std::pair<std::string, std::string>> & result, const OperationStep & step, std::string * error);
+// `newName`: for a single entry. `held`, `mask`: as heldDuplicate
+ManyResult remoteCopyOrMoveMany(bool move, const std::vector<std::string> & names, const std::string & targetDir, const std::string & newName, const OperationStep & step,
+                                int held = 0, const std::string * mask = nullptr);
 // The same as remoteDuplicate with an entry kept by dragPrepare, whatever directory is shown now. Active session only.
 // `mask`: the name it gets ("*.bak"), null = the same one. A directory over SFTP needs shellAvailable().
 bool heldDuplicate(int held, const std::string & nameUtf8, const std::string & targetDirUtf8, std::string * error = nullptr, const std::string * mask = nullptr);
@@ -885,6 +912,8 @@ struct SyncOptions
   int mode = 0;                // 0 = synchronize files, 1 = mirror files, 2 = synchronize timestamps
   bool del = false, existingOnly = false, subdirs = true;
   bool byTime = true, bySize = false, byChecksum = false, caseSensitive = false;
+  bool selectedOnly = false;                // only `selected`: names in the two directories themselves. What is not among them is not looked at, nor deleted
+  std::vector<std::string> selected;
 };
 // Compares the directories and keeps the checklist; every item WinSCP's checklist shows, also those that are not
 // checked. `progress` is called with the directory being read; it returns false to stop (the result is then empty

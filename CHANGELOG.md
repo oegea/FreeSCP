@@ -6,6 +6,9 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 ## Unreleased
 
 ### Added
+- Properties of files on the server have a *Checksum* tab, as in WinSCP. Over SFTP that usually needs a separate shell session, for which you are asked.
+- **Synchronize only the selected files**: *Selected files only* in the Synchronize dialog, as in WinSCP, when files are marked in one of the panels. Nothing else is
+  compared, transferred or deleted.
 - **FreeSCP speaks your language.** It follows the system's, or the one you choose in Preferences > Environment > Languages (from the next
   start on). Spanish is complete; 31 more languages have WinSCP's own translations, and what is new in FreeSCP is in English there.
 - **WinSCP's Explorer interface**: the remote panel alone, with the directory tree beside it, an address bar, its own menus and toolbars, and
@@ -108,6 +111,35 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   run after you have confirmed them.
 
 ### Changed
+- Completed transfers leave the queue after 15 seconds, as in WinSCP (Preferences > Transfer > Background); those that failed stay.
+- *Create folder* has WinSCP's *Set permissions* for a folder on the server, and *Use same settings next time*.
+- File masks and directories you have entered are remembered, in a drop-down list of the field (also with the arrow keys): Select, Filter, Find Files, Upload / Download,
+  Move To, Duplicate, Synchronize, Keep Remote Directory up to Date.
+- In a session that encrypts files, the question whether to overwrite a file says so when that file is not encrypted on the server: it stays so, and what is
+  written into it is not encrypted.
+- **More keys are those of WinSCP** ([the whole table](docs/keyboard-shortcuts.md)): Ctrl+T New Tab (it was Open Terminal, now Ctrl+Shift+T), Ctrl+Shift+D and
+  Ctrl+W Close Tab, Alt+F7 Find Files (it was Ctrl+Alt+F, now *Filter*), Alt+F1 and Alt+F2 the paths of the two panels, Ctrl+Alt+P Preferences, Ctrl+Alt+B
+  Synchronize Browsing, Escape and F10 close the editor (it asks if something was changed), Ctrl+L and Alt+D the address bar of the Explorer interface.
+  Compare Files has Ctrl+Shift+F. On macOS Cmd+T, Cmd+W and Cmd+, do what they do everywhere, and the queue has Control+Q: Cmd+Q quits.
+- The queue commands (Execute Now, Suspend, Resume, Cancel, Move Up / Down...) are in Commands > Queue, too.
+- After a login that failed or was cancelled the Login dialog is there again with what you typed. The session log no longer opens by itself.
+- When a password is asked for again, the window says that it was not accepted, and of which user and server.
+- Commands in the menus that cannot be used now - no session, no file - are gray. Hints name the keys as they are on a Mac's keyboard. A long path above a panel is
+  shortened at its beginning.
+- **Local files are deleted to the recycle bin** (the Trash), as in WinSCP; the question says so. Shift+Delete deletes them for good, and Preferences > Panels >
+  Local turns it off. On a disk without one you are asked - nothing is deleted for good without saying so. Also what
+  Synchronize deletes on this computer.
+- **Deleting, moving, duplicating on the server and changing properties** show WinSCP's progress window with *Cancel*, and the window does not stop meanwhile.
+  What could not be done, or was not done because you cancelled, is said and stays marked. Many files are deleted several times as fast. Closing
+  FreeSCP meanwhile asks.
+- Questions about existing files when moving on the server have *Yes to All* and *No to All*.
+- In questions the button that Enter presses is the one of WinSCP (*Yes* or *OK*), except where something would be lost for good.
+- **Marking files is as in WinSCP's Commander**: the arrow keys, Home, End and Page keys only move the focus - a frame around the row - and leave the marks
+  alone. Insert marks the file and goes on, Space marks it, Shift with these keys marks what they pass. A click still marks one file, Ctrl / Cmd and Shift
+  as before. Commands work on what is marked, or on the focused file when nothing is. ".." is never marked. If you want the keyboard to mark as before:
+  Preferences > Panels > *Explorer-style selection: Mouse and Keyboard*. The Explorer interface marks as it did.
+- In the panel that is not active the marked files are gray.
+- With several files marked, F2 renames the focused one.
 - The transfer settings you had are now the *Default* preset; files are transferred as before.
 - *Transfer settings...* in those dialogs is for that one transfer. To keep it: *Set as Default* or *Save as Preset...* in its list.
 - When transfers are resumed is set in Preferences > Transfer > Endurance, for all presets.
@@ -123,6 +155,18 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
 
 ### Fixed
+- Find Files: Enter started the search and stopped it at once.
+- Escape in the question whether a file may be overwritten when renaming did nothing.
+- The Explorer interface: Escape did not leave the address bar.
+- **The place in the list**: Backspace focuses the directory you come from; after deleting, the next file is focused; a renamed or new file or folder is focused;
+  and the list stays where it is instead of going to its beginning.
+- A file that could not be renamed or created is told in a window with the reason, not only in the status bar.
+- Escape did nothing in questions with *Yes* and *No*. It is *No* now, and so is the close button.
+- Directories with thousands of files: Select All, Invert Selection, selecting by mask and every finished transfer took seconds up to minutes, in which
+  the window did not react.
+- FreeSCP could stop responding for ever when a menu was opened while the question about an existing file was waiting, on a connection with one-time
+  codes; and opening a menu during a long transfer there stopped the window until the end of the transfer. A transfer you cancel is no longer
+  reported as failed there.
 - The question whether to overwrite a file said "3e+06 bytes" for sizes from a million on.
 - **Files that could be lost or end up in the wrong place** (found by a review; most of it was in 0.8.1, too):
   - Names with `:` or `\` (a "/" typed in Finder is stored as ":") were cut on upload: `a:x.txt` and `b:x.txt` both became `x.txt`, one over the

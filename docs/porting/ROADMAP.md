@@ -107,12 +107,15 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   *Details*, as is the Commander), *Lock*, *Open in PuTTY*, a speed limit in its Queue menu, dragging toolbars to another place.
 - 🟡 Workspaces: done; not there: "Save passwords" for sessions that are not saved sites, connecting all tabs at once.
 - 🟡 Bookmarks: of the site and shared ones, Open Directory dialog (Ctrl+O) and the Local / Remote > Bookmarks menus; no bookmark toolbar.
+- ✅ Marks and focus as in WinSCP's lists (`filelist.h`), "Explorer-style selection" with two of its three choices ("Never" is not there).
 - ✅ Columns: chosen, moved, widths and sort order remembered per side.
 
 ## Operations
 - 🟡 Owner / group: by name or id (SFTP-3 sends ids only: a name must be one the session has seen); no
   drop-down of the server's users and groups.
 - ⬜ Touch / set timestamps.
+- ✅ The *Checksum* tab of Properties (remote files; calculated when asked for, WinSCP does it when the tab is opened).
+- ✅ Progress window for deleting, moving, duplicating and properties (`opwindow.h`); local files go to the recycle bin.
 - ✅ Duplicate: by the server, in a separate shell session (directories over SFTP) or via a local temporary copy; Move To has still our own
   dialog with two fields instead of WinSCP's path with a mask.
 - ✅ Custom commands (2026-12-28): remote and local, WinSCP's patterns and default list, prompts, results,
@@ -156,6 +159,8 @@ Scripting CLI (.com) + .NET assembly · Finder/Nautilus shell extension ·
 portable INI mode.
 
 ## Known deltas vs WinSCP (intentional/simplifications)
+- The question before files are deleted has Yes and No, and No is the default (WinSCP: OK and Cancel, OK is the default). The progress window has no *Minimize*,
+  *Proceed in Background* and *Once Finished*; after *Cancel* it says how much has been done.
 - Local custom commands run with `/bin/sh`; what a pattern stands for is passed in an environment
   variable, not written into the command, so a file name is never run as code. The default "Print"
   command is `lpr`. Results of a remote command open in a plain window, not in a console.

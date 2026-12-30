@@ -7,6 +7,7 @@
 //---------------------------------------------------------------------------
 #include "finddialog.h"
 #include "editmask.h"
+#include "history.h"
 #include "filepanel.h"
 #include "uicommon.h"
 #include "enginebridge.h"
@@ -63,7 +64,7 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
   mask->setToolTip(T("File mask, for example:  *.txt    *.log; *.tmp    *.jpg | thumb*    *>1M"));
   auto * dirEdit = new QLineEdit(ctx.startDir);
   auto * lMask = new QLabel(T("File &mask:")); lMask->setBuddy(mask); auto * lDir = new QLabel(T("Sear&ch in:")); lDir->setBuddy(dirEdit);
-  form->addWidget(lMask, 0, 0); { mask->setObjectName("mask"); auto * row = new QHBoxLayout; row->addWidget(mask, 1); row->addWidget(editMaskButton(mask)); form->addLayout(row, 1, 0); } form->addWidget(lDir, 2, 0); form->addWidget(dirEdit, 3, 0);
+  form->addWidget(lMask, 0, 0); { mask->setObjectName("mask"); auto * row = new QHBoxLayout; row->addWidget(history::dropDown(nullptr, mask, history::Mask), 1); row->addWidget(editMaskButton(mask)); form->addLayout(row, 1, 0); } form->addWidget(lDir, 2, 0); form->addWidget(history::dropDown(nullptr, dirEdit, ctx.remote ? history::RemoteDirectory : history::LocalDirectory), 3, 0);
   body->addWidget(filterBox, 0, 0);
 
   auto * table = new QTableView;
@@ -156,6 +157,7 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
     if (!err.empty()) msg += " \xE2\x80\x94 " + u8(err).section('\n', 0, 0);
     status->setText(msg);
     if (model->rowCount() > 0 && !table->currentIndex().isValid()) table->selectRow(0);
+    if (model->rowCount() > 0) table->setFocus(); else { mask->setFocus(); mask->selectAll(); }
     if (!autoMask.isEmpty())
     {
       // scripted: report and leave
@@ -182,6 +184,7 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
       if (ctx.acquire && !ctx.acquire()) { status->setText(T("The session is busy with a transfer \xE2\x80\x94 try again when it has finished.")); return; }
       holding = true;
     }
+    history::remember(history::Mask, u8(m)); history::remember(ctx.remote ? history::RemoteDirectory : history::LocalDirectory, dirEdit->text().trimmed());
     model->removeRows(0, model->rowCount());
     shown.clear(); total = 0;
     focusBtn->setEnabled(false); copyBtn->setEnabled(false);
@@ -211,12 +214,15 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
   auto stop = [&] { if (state) state->cancel.store(true); status->setText(T("Stopping\xE2\x80\xA6")); };
 
   QObject::connect(startBtn, &QPushButton::clicked, &d, [&] { if (running) stop(); else start(); });
-  QObject::connect(mask, &QLineEdit::returnPressed, &d, [&] { if (!running) start(); });
+  // Enter: Start, from the two fields (it is the default button - a second connection stopped the search it had just started); on a file of the
+  // list, Focus
+  auto syncDefault = [=] { if (table->hasFocus() && focusBtn->isEnabled()) focusBtn->setDefault(true); else if (mask->hasFocus() || dirEdit->hasFocus()) startBtn->setDefault(true); };
+  QObject::connect(qApp, &QApplication::focusChanged, &d, syncDefault);
   QObject::connect(table->selectionModel(), &QItemSelectionModel::selectionChanged, &d,
                    [&] {
                      const auto rows = table->selectionModel()->selectedRows();
                      const bool one = rows.size() == 1, file = one && !shown[(size_t)rows.first().row()].isDir;
-                     focusBtn->setEnabled(one && bool(ctx.focus)); editBtn->setEnabled(file); downBtn->setEnabled(one); delBtn->setEnabled(one); });
+                     focusBtn->setEnabled(one && bool(ctx.focus)); editBtn->setEnabled(file); downBtn->setEnabled(one); delBtn->setEnabled(one); syncDefault(); });
   auto doAct = [&](FindContext::Action what) {
     const auto rows = table->selectionModel()->selectedRows();
     if (rows.size() != 1) return;

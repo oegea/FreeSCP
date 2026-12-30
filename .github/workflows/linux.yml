@@ -100,7 +100,7 @@ jobs:
 
       - name: Keep the binaries for the feature tests
         run: |
-          tar -czf binaries-${{ matrix.arch }}.tar.gz -C native/build-linux ui-qt/winscp-qt ui-qt/freescp-bridge-cli harness/winscp-harness
+          tar -czf binaries-${{ matrix.arch }}.tar.gz -C native/build-linux ui-qt/winscp-qt ui-qt/freescp-bridge-cli ui-qt/freescp-e2e-keys.so harness/winscp-harness
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: "test-binaries-${{ matrix.arch }}", path: "binaries-${{ matrix.arch }}.tar.gz", retention-days: 2 }
 
@@ -205,6 +205,7 @@ jobs:
           - { name: between,    suite: features,    sections: "between urls" }
           - { name: explorer,   suite: features,    sections: "explorer toolbars" }
           - { name: leaks,      suite: features,    sections: "leaks losses" }
+          - { name: keys,       suite: features,    sections: "keys" }
           - { name: transfers,  suite: features,    sections: "xfer gui agent" }
           - { name: kerberos,   suite: features,    sections: "kerberos" }
           - { name: language,   suite: features,    sections: "language" }
