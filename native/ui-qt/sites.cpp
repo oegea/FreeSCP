@@ -15,10 +15,10 @@ namespace {
 
 // Protocol <-> what saved sites store as "protocol" (also the index in the Login dialog's list).
 const engine::Protocol kProtocols[] = { engine::Protocol::Sftp, engine::Protocol::Scp, engine::Protocol::Ftp,
-                                        engine::Protocol::WebDav, engine::Protocol::S3 };
+                                        engine::Protocol::WebDav, engine::Protocol::S3, engine::Protocol::Rclone };
 int protocolIndex(engine::Protocol p)
 {
-  for (int i = 0; i < 5; ++i) if (kProtocols[i] == p) return i;
+  for (int i = 0; i < 6; ++i) if (kProtocols[i] == p) return i;
   return 0;
 }
 
@@ -83,7 +83,7 @@ struct OptionValues
 // Everything of a site but its passwords, in the group `s` is in.
 void readFields(QSettings & s, engine::ConnectOptions & o)
 {
-  o.protocol = kProtocols[qBound(0, s.value("protocol", 0).toInt(), 4)];
+  o.protocol = kProtocols[qBound(0, s.value("protocol", 0).toInt(), 5)];
   o.host = s8(s.value("host").toString());
   o.port = s.value("port", 22).toInt();
   o.user = s8(s.value("user").toString());

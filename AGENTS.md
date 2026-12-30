@@ -16,6 +16,7 @@ scope ([ADR 6](docs/adr/0006-replicate-winscp.md)).
 |---|---|
 | `source/`, `libs/`, `dotnet/`, `deployment/`, `translations/` | WinSCP's tree. Do not edit (see below) |
 | `native/rtlcompat`, `native/platform`, `native/putty`, `native/neon`, `native/libs3`, `native/filezilla` | what lets the engine build and run on Unix |
+| `native/rclone` | the rclone process behind cloud storage ([ADR 16](docs/adr/0016-cloud-storage-through-rclone.md)); tests: `native/scripts/e2e-rclone.py <build>` |
 | `native/ui-qt` | the application; `enginebridge.{h,cpp}` is the only part that talks to the engine |
 | `native/scripts` | build, test and release scripts |
 | `docs/` | documentation, decisions (`adr/`), notes about the port (`porting/`) |

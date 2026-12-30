@@ -737,9 +737,12 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   if (ftp) order << "Environment/FTP";
   if (dav) order << "Environment/WebDAV";
   if (o.protocol == engine::Protocol::S3) order << "Environment/S3";
-  order << "Connection" << "Connection/Proxy" << "Connection/Tunnel";
-  if (!isSsh(o.protocol)) order << "Connection/TLS/SSL";
-  order << "SSH" << "SSH/Key exchange" << "SSH/Authentication" << "SSH/Bugs" << "Note";
+  // (rclone has the connection in its own configuration)
+  const bool cloud = o.protocol == engine::Protocol::Rclone;
+  if (!cloud) order << "Connection" << "Connection/Proxy" << "Connection/Tunnel";
+  if (!isSsh(o.protocol) && !cloud) order << "Connection/TLS/SSL";
+  if (!cloud) order << "SSH" << "SSH/Key exchange" << "SSH/Authentication" << "SSH/Bugs";
+  order << "Note";
   tabs->arrange(order);
 
   // open on the page that has something set

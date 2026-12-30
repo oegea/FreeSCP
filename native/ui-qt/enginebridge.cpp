@@ -12,6 +12,7 @@
 #include "textmark.h"
 #include "urllogic.h"
 #include "rclonefs.h"
+#include "../rclone/rclonedaemon.h"
 
 #include <vcl.h>              // ported RTL + platform layer (rtlcompat): UnicodeString,
                               // FindFirst/TSearchRec, path helpers, GetEnvironmentVariable.
@@ -1752,7 +1753,7 @@ ConnectResult connect(const ConnectOptions & requested)
     g_active = (int)g_sess.size() - 1;
     Sess * self = g_sess[g_active].get();   // stable: sessions are held by unique_ptr
     self->id = g_nextSessionId++;
-    self->label = ((o.user.empty() && o.s3Env) ? s3EnvAccessKey(o.s3Profile) : o.user) + "@" + o.host;
+    self->label = o.protocol == Protocol::Rclone ? o.host : ((o.user.empty() && o.s3Env) ? s3EnvAccessKey(o.s3Profile) : o.user) + "@" + o.host;
     self->params.o = o;
     // Optional full SSH/SFTP protocol log (heavy — every packet). Off by default; set
     // WINSCP_SESSIONLOG=1 to capture <log dir>/freescp-session.log for diagnosing protocol issues.
@@ -2555,6 +2556,7 @@ bool shutdown(int timeoutMs)
   }
   g_active = -1;
   g_engineMutex.unlock();
+  rclone::Daemon::shutdown();
   LogLine("shutdown: sessions closed");
   return true;
 }
@@ -5304,7 +5306,7 @@ int addDormantSession(const ConnectOptions & o)
   ENGINE_LOCK;
   std::unique_ptr<Sess> s(new Sess());
   s->id = g_nextSessionId++;
-  s->label = o.user + "@" + o.host;
+  s->label = o.protocol == Protocol::Rclone ? o.host : o.user + "@" + o.host;
   s->params.o = o;
   s->params.valid = true;
   s->dormant = true;

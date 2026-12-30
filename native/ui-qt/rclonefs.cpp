@@ -400,7 +400,7 @@ private:
   static std::string Said(const rclone::Error & e)
   {
     std::string s = e.what();
-    if (s == "rclone is not installed.") return T("rclone is not installed. It can be downloaded in the Login dialog.");
+    if (s == "rclone is not installed.") return T("rclone, which FreeSCP uses for cloud storage, is not there.");
     return s;
   }
   // rclone's errors as the engine's: without rclone the session is over (and can be opened again)

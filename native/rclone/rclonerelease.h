@@ -1,6 +1,5 @@
 //---------------------------------------------------------------------------
-// rclonerelease.h - the version of rclone that FreeSCP offers to download, and that the tests use (native/scripts/e2e-rclone.py reads
-// this file, too). The checksums are those of SHA256SUMS on downloads.rclone.org, compared with the release on GitHub.
+// rclonerelease.h - the version of rclone that comes with FreeSCP and that the tests use (read by native/scripts/get-rclone.py). The checksums are those of SHA256SUMS on downloads.rclone.org, compared with the release on GitHub.
 //---------------------------------------------------------------------------
 #ifndef RCLONERELEASE_H
 #define RCLONERELEASE_H

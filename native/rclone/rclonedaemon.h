@@ -35,11 +35,9 @@ struct Error : std::runtime_error
 typedef std::function<void()> Tick;
 struct Progress { int64_t bytes = 0, size = -1; };
 
-// The program: the one chosen (setProgram), else one that is installed, else the one FreeSCP has downloaded. "" = none.
+// The program: the one chosen (setProgram), else the one that comes with FreeSCP (setOwnProgram), else one that is installed. "" = none.
 void setProgram(const std::string & path);
 std::string program();
-// Where FreeSCP puts the one it downloads
-std::string ownProgram();
 void setOwnProgram(const std::string & path);
 
 class Daemon

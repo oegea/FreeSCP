@@ -49,6 +49,9 @@ Windows/C++Builder build is byte-identical.
   storage, which otherwise built a registry-backed `TRegistryStorage` whose `RootKey==NULL` made
   `RootKeyToStr` call `Abort()` during host-key save) must be INI/file-backed. On Windows the
   detection is overridden by TWinConfiguration as before.
+- **source/core/SessionData.h / SessionData.cpp, Terminal.h / Terminal.cpp** — under `#ifndef _WIN32`, a protocol `fsRclone` / `cfsRclone` (cloud storage,
+  [ADR 16](../adr/0016-cloud-storage-through-rclone.md)): its name, no port, and `TTerminal::Open()` creates its file system through the pointer
+  `FreeSCPCreateRcloneFileSystem`. Its number (100) is far from WinSCP's, which may get new ones.
 - **source/putty/be_list.c** — `appname` wrapped in `#ifndef MPEXT`; WinSCP's PuttyIntf.cpp supplies
   it under MPEXT (the engine build defines MPEXT), so the PuTTY original would duplicate it at link.
   (The same guard on `get_remote_username` in **settings.c** was DROPPED with the 6.7.1 merge:

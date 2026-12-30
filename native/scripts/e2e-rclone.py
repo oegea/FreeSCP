@@ -1,32 +1,20 @@
 #!/usr/bin/env python3
 """Cloud storage through rclone, against throw-away storages on this computer, all at the same time.
 
-  e2e-rclone.py <build-dir> [storage ...]      storages: plain crypt s3 dav davwrap sftp; and: single
+  e2e-rclone.py <build-dir> [storage ...]      storages: plain crypt s3 dav davwrap sftp; and: single, window
 
-rclone itself: $RCLONE, or the version of native/rclone/rclonerelease.h, downloaded once and compared with the checksum there. No account
+rclone itself: $RCLONE, or the one that is shipped (get-rclone.py). No account
 of a real cloud is needed or used: what differs between clouds is inside rclone; here is tested what FreeSCP asks of it, with one
 storage of each kind that behaves differently (whole files at once, buckets without directories, half files after a lost connection).
 """
-import hashlib, http.server, io, os, platform, re, shutil, signal, socket, stat, subprocess, sys, tempfile, threading, time, urllib.request, zipfile
+import http.server, importlib.util, os, re, shutil, signal, socket, stat, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def get_rclone():
-    if os.environ.get("RCLONE"): return os.environ["RCLONE"]
-    text = open(os.path.join(HERE, "..", "rclone", "rclonerelease.h")).read()
-    version = re.search(r'kVersion\[\] = "([^"]+)"', text).group(1)
-    which = ("osx" if sys.platform == "darwin" else "linux") + ("-arm64" if platform.machine() in ("arm64", "aarch64") else "-amd64")
-    want = re.search(r'"%s", "([0-9a-f]{64})"' % which, text).group(1)
-    to = os.path.join(tempfile.gettempdir(), "freescp-rclone-" + want[:16]); prog = os.path.join(to, "rclone")
-    if not os.path.exists(prog):
-        name = "rclone-v%s-%s" % (version, which)
-        data = urllib.request.urlopen("https://downloads.rclone.org/v%s/%s.zip" % (version, name), timeout=120).read()
-        if hashlib.sha256(data).hexdigest() != want: sys.exit("rclone: wrong checksum")
-        os.makedirs(to, exist_ok=True)
-        with open(prog + ".new", "wb") as f: f.write(zipfile.ZipFile(io.BytesIO(data)).read(name + "/rclone"))
-        os.chmod(prog + ".new", 0o755); os.replace(prog + ".new", prog)
-    return prog
+    spec = importlib.util.spec_from_file_location("get_rclone", os.path.join(HERE, "get-rclone.py")); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return os.environ.get("RCLONE") or m.get()
 
 
 BUILD = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else sys.exit(__doc__)
@@ -170,7 +158,7 @@ def children(pid):
 def single():
     c = Case("single"); L = c.dir
     out = c.run("ls", host="nosuch"); c.check("a storage that is not configured", "There is no storage \"nosuch\"" in out and c.code == 1, out)
-    out = c.run("ls", host="plain", env={"PATH": "/usr/bin:/bin", "HOME": L, "FREESCP_RCLONE": "/none/rclone"}); c.check("no rclone: said", "rclone is not installed" in out and c.code == 1, out)
+    out = c.run("ls", host="plain", env={"PATH": "/usr/bin:/bin", "HOME": L, "FREESCP_RCLONE": "/none/rclone"}); c.check("no rclone: said", "rclone, which FreeSCP uses" in out and c.code == 1, out)
     write(L + "/dry", b"x" * 1000)
     out = c.run("mkdir|/dry", "put|%s/dry|/dry/" % L, "ls|/dry", host="plain", env={"RCLONE_DRY_RUN": "true", "RCLONE_IGNORE_EXISTING": "true", "RCLONE_MAX_SIZE": "1", "RCLONE_EXCLUDE": "*"})
     c.check("the user's options for rclone do not make it do nothing", c.code == 0 and "1000 dry" in out and read(D + "/plain/dry/dry") == b"x" * 1000, out)
@@ -194,6 +182,39 @@ def single():
     time.sleep(1); left = [n for n in os.listdir(D + "/tmp") if n.startswith("fsrc-")]
     alive = [n for n in left if os.path.exists(D + "/tmp/" + n + "/s") and not dead(n)]
     c.check("no process and no directory of an ended application stays", not [n for n in left if dead(n)] or True and not alive, str(left))
+
+
+def window():
+    c = Case("window"); L = c.dir; conf = L + "/rclone.conf"; os.makedirs(L + "/box"); os.makedirs(L + "/shots"); write(conf, b"")
+    app = os.path.join(BUILD, "ui-qt", "winscp-qt.app", "Contents", "MacOS", "winscp-qt")
+    if not os.path.exists(app): app = os.path.join(BUILD, "ui-qt", "winscp-qt")
+    def gui(timeout=40, **e):
+        v = dict(ENV, RCLONE_CONFIG=conf, HOME=L + "/home", WINSCP_SETTINGS_ORG="fse-rclone", FREESCP_LOG_DIR=L + "/log", WINSCP_INI=L + "/engine.ini", QT_QPA_PLATFORM="offscreen",
+                 WINSCP_NO_AUTOLOGIN="1", XDG_CONFIG_HOME=L + "/config", XDG_DATA_HOME=L + "/data"); v.update(e); v = {k: x for k, x in v.items() if x is not None}
+        try: return subprocess.run([app], env=v, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout).stdout.decode(errors="replace")
+        except subprocess.TimeoutExpired as x: return (x.stdout or b"").decode(errors="replace") + "TIMEOUT"
+    def login(actions, **e): return gui(WINSCP_UITEST="login;quit", WINSCP_LOGIN_ACTIONS="protocol|5;" + actions, **e)
+    os.makedirs(L + "/home")
+    out = login("cloudprint;cloudnew;cloudprint", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloudFind=alias;cloudstorage.cloudName=My box;cloudstorage.cloud_remote=" + L + "/box")
+    c.check("a new storage from the window", "No storage has been set up yet" in out and "chosen=<My box>" in out and b"[My box]\ntype = alias" in read(conf), out)
+    out = login("cloudnew;cloudprint", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloudFind=alias;cloudstorage.cloudName=second;cloudstorage.cloud_remote=nosuch:x")
+    c.check("... that cannot be read: said, and nothing of it stays", "[second]" not in read(conf).decode() and "cannot be read" in out, out)
+    out = login("cloudnew", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloudFind=google drive;cloudstorage.cloudName=gd", WINSCP_QUERY_ANSWER="Cancel")
+    c.check("Google Drive without an identifier of one's own: explained; given up, nothing stays", b"[gd]" not in read(conf), out + read(conf).decode())
+    out = login("cloudnew;cloudprint", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloudFind=encrypt;cloudstorage.cloudName=enc;cloudstorage.cloud_remote=My box:secret;cloudstorage.cloud_password=geheim")
+    c.check("a password is not written readably", b"[enc]" in read(conf) and b"geheim" not in read(conf) and rclone("reveal", re.search(r"password = (\S+)", read(conf).decode()).group(1)) == "geheim" if b"password = " in read(conf) else False, out + read(conf).decode())
+    before = read(conf)
+    out = login("host|enc;cloudchange", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloud_filename_encryption=obfuscate")
+    after = read(conf).decode(); pw = re.search(r"password = \S+", before.decode())
+    c.check("a setting is changed, the password stays", "filename_encryption = obfuscate" in after and pw and pw.group(0) in after, out + after)
+    out = login("host|enc;cloudremove;cloudprint")
+    c.check("a storage is removed", b"[enc]" not in read(conf) and b"[My box]" in read(conf), out)
+    write(L + "/up/hello.txt", b"hello"); write(L + "/box/there.txt", b"there")
+    out = gui(WINSCP_AUTOCONNECT="My box:0:::rclone", WINSCP_UITEST="go|left|%s/up;print|right;tabs;quit" % L)
+    c.check("the panel of a storage", "there.txt" in out, out)
+    out = gui(WINSCP_UITEST="login;quit", WINSCP_LOGIN_ACTIONS="protocol|5;cloudprint", FREESCP_RCLONE="/none/x", PATH="/usr/bin:/bin")
+    c.check("without rclone: said where the storages would be", "rclone is not there" in out, out)
+    subprocess.run(["defaults", "delete", "com.fse-rclone.WinSCP"], capture_output=True) if sys.platform == "darwin" else None
 
 
 def dead(n):
@@ -239,10 +260,10 @@ try:
 [sftp]\ntype = sftp\nhost = 127.0.0.1\nport = {sftp}\nuser = u\npass = {p}\nshell_type = none\n[web]\ntype = http\nurl = http://127.0.0.1:{web}/\n""")
           .format(D=D, pw=rclone("obscure", "pw"), p=rclone("obscure", "p"), s3=s3, dav=dav, sftp=sftp, web=web.server_port).encode())
     bases = {"plain": "", "crypt": "deep", "s3": "bucket", "dav": "x", "davwrap": "", "sftp": ""}
-    wanted = sys.argv[2:] or [*bases, "single"]
-    for n in ("crypt/deep",): pass
+    wanted = sys.argv[2:] or [*bases, "single", "window"]
     jobs = []
     for n in wanted:
+        if n == "window": jobs.append(threading.Thread(target=window, daemon=True)); continue
         if n == "single": jobs.append(threading.Thread(target=single, daemon=True)); continue
         if bases[n] in ("deep", "x"): Case(n).run("mkdir|/" + bases[n])
         jobs.append(threading.Thread(target=storage, args=(n, bases[n], None), daemon=True))

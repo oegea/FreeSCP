@@ -113,6 +113,7 @@
 #include "syncdialog.h"
 #include "uicommon.h"
 #include "logindialog.h"
+#include "cloudstorage.h"
 #include "terminallogic.h"
 #include "transferdialog.h"
 #include "finddialog.h"
@@ -214,6 +215,7 @@ int main(int argc, char ** argv)
                                         : qgetenv("QT_QPA_PLATFORM") == "offscreen" ? QString("WinSCP-native-port-test")
                                                                                     : QString("WinSCP-native-port"));
   app.setApplicationName("WinSCP");
+  cloudstorage::setup();
   // A session URL (sftp://user@host/dir/): for the window that is open, if there is one
   sessionurl::install(&app);
   std::vector<std::string> arguments; for (const QString & a : QCoreApplication::arguments().mid(1)) arguments.push_back(s8(a));
@@ -1875,7 +1877,7 @@ int main(int argc, char ** argv)
     t.ownSync = t.sync = o.syncBrowsing;
     tabInfo[id] = t;
     const bool was = tabSwitching; tabSwitching = true;
-    const int i = tabBar->addTab(u8(o.user) + "@" + u8(o.host));
+    const int i = tabBar->addTab(o.protocol == engine::Protocol::Rclone ? u8(o.host) : u8(o.user) + "@" + u8(o.host));
     tabBar->setTabData(i, id);
     tabSwitching = was;
     return i;
@@ -4073,7 +4075,7 @@ int main(int argc, char ** argv)
   auto fillFileNames = [&, doCopyNames, doInsertNames](QMenu * m) {
     m->addAction(T("Copy to &Clipboard\tCtrl+Shift+C"), [doCopyNames]{ doCopyNames(false); });
     m->addAction(T("Copy to Clipboard (Include &Paths)\tCtrl+Alt+C"), [doCopyNames]{ doCopyNames(true); });
-    m->addAction(T("Generate File &URL\xE2\x80\xA6"), doFileUrl)->setEnabled(active->isRemote());
+    m->addAction(T("Generate File &URL\xE2\x80\xA6"), doFileUrl)->setEnabled(active->isRemote() && connOpts.protocol != engine::Protocol::Rclone);
     if (!explorer) m->addAction(T("Insert to Command &Line\tCtrl+Enter"), doInsertNames);
   };
   std::function<void(QMenu *, FilePanel *)> fillPlaceMenu;       // the empty part of a list
@@ -4276,7 +4278,7 @@ int main(int argc, char ** argv)
     add("", T("&Save Session as Site\xE2\x80\xA6"), doSaveAsSite, any);
     m->addSeparator();
     add("info", T("Server/Protocol &Information\tCtrl+I"), doSessionInfo, any);
-    add("", T("Generate Session &URL/Code\xE2\x80\xA6"), doSessionUrl, any && !dormant && !engine::sessionLost());
+    add("", T("Generate Session &URL/Code\xE2\x80\xA6"), doSessionUrl, any && !dormant && !engine::sessionLost() && connOpts.protocol != engine::Protocol::Rclone);
     if (!menuBar) return;                       // (WinSCP has the rest in its Tabs menu only)
     const bool open = any && !dormant && engine::engineFree() && engine::remoteConnected();
     add("", T("Chan&ge Password\xE2\x80\xA6"), doChangePassword, open && engine::remoteCapable(engine::Capability::ChangePassword));
@@ -5209,7 +5211,7 @@ int main(int argc, char ** argv)
     o.host = s8(p.value(0)); o.port = p.value(1).toInt(); o.user = s8(p.value(2)); o.password = s8(p.value(3));
     QString pr = p.value(4);
     o.protocol = pr=="scp"?engine::Protocol::Scp : pr=="dav"?engine::Protocol::WebDav
-               : pr=="s3"?engine::Protocol::S3 : pr=="ftp"?engine::Protocol::Ftp : engine::Protocol::Sftp;
+               : pr=="s3"?engine::Protocol::S3 : pr=="rclone"?engine::Protocol::Rclone : pr=="ftp"?engine::Protocol::Ftp : engine::Protocol::Sftp;
     o.keyFile = s8(p.value(5));
     QStringList t = qEnvironmentVariable("WINSCP_AC_TUNNEL").split(':', Qt::SkipEmptyParts);
     if (t.size() >= 3) { o.tunnel = true; o.tunnelHost = s8(t[0]); o.tunnelPort = t[1].toInt(); o.tunnelUser = s8(t[2]);
@@ -5404,7 +5406,7 @@ int main(int argc, char ** argv)
     o.host = s8(p.value(0)); o.port = p.value(1).toInt(); o.user = s8(p.value(2)); o.password = s8(p.value(3));
     QString pr = p.value(4);
     o.protocol = pr=="scp"?engine::Protocol::Scp : pr=="dav"?engine::Protocol::WebDav
-               : pr=="s3"?engine::Protocol::S3 : pr=="ftp"?engine::Protocol::Ftp : engine::Protocol::Sftp;
+               : pr=="s3"?engine::Protocol::S3 : pr=="rclone"?engine::Protocol::Rclone : pr=="ftp"?engine::Protocol::Ftp : engine::Protocol::Sftp;
     if (a.value(1) == "utf8") o.utf8Names = 1;
     if (a.value(1).startsWith("encrypt=")) { o.encryptFiles = true; o.encryptKey = s8(a.value(1).mid(8)); }
     connectWith(o);
@@ -5826,7 +5828,7 @@ int main(int argc, char ** argv)
     o.proxyPassword = s8(a.value(2)); o.tunnelPassword = s8(a.value(3));
     o.keyFile = s8(a.value(4)); o.remoteDir = s8(a.value(5)); o.localDir = s8(a.value(6));
     if (a.value(7) == "scp") o.protocol = engine::Protocol::Scp; else if (a.value(7) == "ftp") o.protocol = engine::Protocol::Ftp;
-    else if (a.value(7) == "dav") o.protocol = engine::Protocol::WebDav; else if (a.value(7) == "s3") o.protocol = engine::Protocol::S3;
+    else if (a.value(7) == "dav") o.protocol = engine::Protocol::WebDav; else if (a.value(7) == "s3") o.protocol = engine::Protocol::S3; else if (a.value(7) == "rclone") o.protocol = engine::Protocol::Rclone;
     const bool ok = saveSite(a.value(0), o);
     fprintf(stdout, "[savesite] %s ok=%d\n", a.value(0).toUtf8().constData(), ok ? 1 : 0); fflush(stdout);
   };

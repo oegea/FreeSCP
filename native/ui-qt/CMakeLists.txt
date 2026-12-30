@@ -57,7 +57,7 @@ if(APPLE)
 else()
   set(DESKTOP_SOURCES dragout.cpp desktopstatus.cpp)
 endif()
-add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp preferences.cpp prefpages.cpp toolbars.cpp colorbutton.cpp theme.cpp navpages.cpp translate.cpp mnemonics.cpp textcheck.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp siteadvanced.cpp keytools.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp opwindow.cpp finddialog.cpp diffview.cpp
+add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp preferences.cpp prefpages.cpp toolbars.cpp colorbutton.cpp theme.cpp navpages.cpp translate.cpp mnemonics.cpp textcheck.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp cloudstorage.cpp siteadvanced.cpp keytools.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp opwindow.cpp finddialog.cpp diffview.cpp
   icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp fileclipboard.cpp remotetransfer.cpp sessionurl.cpp editwith.cpp editmask.cpp overwrite.cpp generateurl.cpp power.cpp locations.cpp localnetwork.cpp customcommands.cpp console.cpp queuespeed.cpp resources.qrc ${WINSCP_ICNS})
 target_compile_definitions(winscp-qt PRIVATE FREESCP_VERSION="${FREESCP_VERSION}")
 if(APPLE)
@@ -153,3 +153,9 @@ target_link_libraries(test_updatesign PRIVATE uilogic OpenSSL::Crypto)
 set_target_properties(test_updatesign PROPERTIES AUTOMOC OFF)
 add_test(NAME updatesign COMMAND test_updatesign)
 target_link_libraries(winscp-qt PRIVATE uilogic)
+
+# Cloud storage: JSON, times, names; with RCLONE=<program> also the life of the process (native/scripts/e2e-rclone.py has its own checks)
+find_package(Threads REQUIRED)
+add_executable(test_rclone ../rclone/tests/rclone_test.cpp ../rclone/rclonedaemon.cpp)
+target_link_libraries(test_rclone PRIVATE Threads::Threads)
+add_test(NAME rclone COMMAND test_rclone)

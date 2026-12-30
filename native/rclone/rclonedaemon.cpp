@@ -100,7 +100,6 @@ void removeStale(const std::string & parent)
 
 void setProgram(const std::string & path) { std::lock_guard<std::mutex> l(g_mutex); g_chosen = path; }
 void setOwnProgram(const std::string & path) { std::lock_guard<std::mutex> l(g_mutex); g_own = path; }
-std::string ownProgram() { std::lock_guard<std::mutex> l(g_mutex); return g_own; }
 
 std::string program()
 {
@@ -108,7 +107,7 @@ std::string program()
   { std::lock_guard<std::mutex> l(g_mutex); chosen = g_chosen; own = g_own; }
   if (const char * test = std::getenv("FREESCP_RCLONE")) chosen = test;       // (the tests)
   if (!chosen.empty()) return executable(chosen) ? chosen : std::string();
-  std::vector<std::string> places;
+  if (executable(own)) return own;
   // (an application started from the Finder does not have the shell's PATH)
   std::string path = std::getenv("PATH") != nullptr ? std::getenv("PATH") : "";
   path += ":/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:/usr/bin";
@@ -119,7 +118,7 @@ std::string program()
     if (k > i && executable(path.substr(i, k - i) + "/rclone")) return path.substr(i, k - i) + "/rclone";
     i = k + 1;
   }
-  return executable(own) ? own : std::string();
+  return std::string();
 }
 
 std::shared_ptr<Daemon> Daemon::get(const Tick & tick)
