@@ -1260,6 +1260,12 @@
 "You are signed in": "Sesión iniciada",
 "You can close this page and go back to FreeSCP.": "Ya puede cerrar esta página y volver a FreeSCP.",
 "That did not work": "No ha funcionado",
-"Close this page and try again in FreeSCP.": "Cierre esta página e inténtelo de nuevo en FreeSCP."
+"Close this page and try again in FreeSCP.": "Cierre esta página e inténtelo de nuevo en FreeSCP.",
+"Nothing with this name. Services come and go: what is not here cannot be reached with this version.": "No hay nada con ese nombre. Los servicios cambian con el tiempo: lo que no está aquí no se puede usar con esta versión.",
+"FreeSCP can do this by itself, with more of its features: close this window and choose the protocol %1.": "FreeSCP ya sabe hacer esto por sí mismo, y con más funciones: cierre esta ventana y elija el protocolo %1.",
+"Encrypt the files in another storage": "Cifrar los ficheros de otro almacenamiento",
+"Show what I type": "Mostrar lo que &escribo",
+"encrypted": "cifrado",
+"Files are encrypted before they leave this computer. Choose a storage you have set up, and a directory in it. Without the password nobody can read the files again, not even you: write it down.": "Los ficheros se cifran antes de salir de este ordenador. Elija un almacenamiento ya configurado y un directorio dentro de él. Sin la contraseña nadie podrá volver a leer los ficheros, tampoco usted: apúntela."
 }
 }

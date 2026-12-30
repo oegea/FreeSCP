@@ -5647,7 +5647,7 @@ if want language; then
 
   #--- what is seen
   fresh; echo a > "$H/a.txt"
-  for l in ES DE FR; do
+  for l in ES CA DE FR; do
     gui FREESCP_LANG=$l $AC WINSCP_UITEST="$N;clashes;resize|1280|760;wait|50;cutoff;resize|0|0;wait|50;cutoff"
     chk "$l: no letter twice in the menus, no key twice, nothing cut off in the window at both sizes" "ghas '[clashes] keys=<>' && ghas '[clashes] mnemonics=<>' && [ \$(grep -acF '[cutoff] window <>' $GO) = 2 ]"
     for size in "" min; do
@@ -5805,7 +5805,7 @@ if want console; then
   { there; goto right "$R"; printf '%s\n' "until e2e-console " "key Ctrl+Shift+M" "type echo e2e-first" "key Return" "until separate shell" "key Return" "untiltext \$ echo" "wait 700" "key Ctrl+A" "type cat" "key Return" "untiltext \$ cat" "wait 500" \
       "quit" "until still running" "key Escape" "until Console" "wait 300" "mark goes on" "quit" "until still running" "key Return" "wait 9000" "mark too late"; } | kb
   chk "...also when it was started in the console, and with Quit of the system: it asks first, Escape goes on" "has 'goes on' && ! has 'too late\|TIMEOUT\|HANG\|no such' && ! has 'Cancelled. The server'"
-  for l in EN ES; do for th in 1 2; do
+  for l in EN ES CA; do for th in 1 2; do
     env HOME="$KH" QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 FREESCP_KEYCHAIN=off FREESCP_LANG=$l WINSCP_SETTINGS_ORG="$ORG" WINSCP_DIALOG_SHOTS="$SH" WINSCP_DIALOG_SIZE=min WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp \
       WINSCP_UITEST="$([ $th = 2 ] && echo "dark;")console|ls -la /" "$APP" > "$X/$l$th.out" 2>&1; mv "$SH/console.png" "$SH/console-$l-$th.png"
     chk "the window, $l, theme $th: nothing cut off, no mnemonic twice" "grep -q '^.mnemonics. console twice=<>' $X/$l$th.out && grep -q '^.cutoff. console <>' $X/$l$th.out && grep -q '^.console. ' $X/$l$th.out"
@@ -5963,7 +5963,7 @@ if want tls; then
 
   if part pages; then
   echo "== tls: the pages, in English and Spanish, light and dark, as small as they get"
-  for l in EN ES; do for th in 1 2; do for s in "s0 Bugs bugHmac" "f0 TLS tlsMin" "d0 WebDAV davRedirects" "s0 Authentication noUserAuth" "s0 Tunnel tunnelLocalPort" "s0 SSH sshLegacyDes"; do
+  for l in EN ES CA; do for th in 1 2; do for s in "s0 Bugs bugHmac" "f0 TLS tlsMin" "d0 WebDAV davRedirects" "s0 Authentication noUserAuth" "s0 Tunnel tunnelLocalPort" "s0 SSH sshLegacyDes"; do
     set -- $s; rm -f "$SH/advanced.png"
     gui FREESCP_LANG=$l WINSCP_LOGIN_SELECT_SITE=$1 WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_ADVANCED_PAGE=$3 WINSCP_DIALOG_SIZE=min WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="$([ $th = 2 ] && echo "dark;")login"
     mv "$SH/advanced.png" "$SH/$2-$l-$th.png" 2>/dev/null

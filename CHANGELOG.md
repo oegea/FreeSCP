@@ -8,7 +8,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 ### Added
 - **Cloud storage**: Google Drive, OneDrive, Dropbox, iCloud Drive, Box, Google Cloud Storage, Azure, shared folders of Windows and about 60 more, through
   [rclone](https://rclone.org/), which comes with FreeSCP. *File protocol: Cloud storage (rclone)* in the Login dialog; then it is a session like the others, with the
-  queue, synchronizing and editing. WinSCP does not have this. How to set it up, and what is different: [cloud-storage.md](docs/cloud-storage.md).
+  queue, synchronizing and editing. An assistant asks for what is needed and lets you sign in with your browser. WinSCP does not have this. How to set it up, and what is different: [cloud-storage.md](docs/cloud-storage.md).
+- **Catalan**: the whole interface, also what WinSCP's translation does not have.
 
 ### Fixed
 - An open FTP session used a whole processor core while nothing was happening.

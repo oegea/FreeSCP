@@ -32,6 +32,7 @@
     <file>SV.json</file>
     <file>TA.json</file>
     <file>TR.json</file>
+    <file>own_CA.json</file>
     <file>own_ES.json</file>
   </qresource>
 </RCC>

@@ -173,6 +173,13 @@ public:
   Form() { lay_ = new QVBoxLayout(this); lay_->setContentsMargins(0, 0, 0, 0); }
   void load(const Service & s, const QMap<QString, QString> & stored) { service_ = s; stored_ = stored; typed_.clear(); fill(); }
   void setOnly(const QStringList & names) { keep(); only_ = names; fill(); }        // empty: all
+  // Passwords as they are typed; false: there is none in the form
+  bool showPasswords(bool on)
+  {
+    bool any = false;
+    for (const Option & o : service_.options) if (o.password || o.secret) if (auto * e = page_ ? page_->findChild<QLineEdit *>("cloud_" + o.name) : nullptr) { e->setEchoMode(on ? QLineEdit::Normal : QLineEdit::Password); any = true; }
+    return any;
+  }
   void setAdvanced(bool on) { advanced_ = on; keep(); fill(); }
   // changed values; those that were emptied; a text if something is missing
   QString read(Json & set, QStringList & unset)
@@ -181,7 +188,7 @@ public:
     for (const Option & o : service_.options)
     {
       const QString was = stored_.value(o.name);
-      if (o.required && !o.advanced && isFor(o.provider, provider()) && typed_.value(o.name, was).isEmpty()) return T("Please enter: %1", label(o.name));
+      if (o.required && !o.advanced && isFor(o.provider, provider()) && typed_.value(o.name, stored_.value(o.name, o.value)).isEmpty()) return T("Please enter: %1", label(o.name));
       // (what was typed for another provider, before this one was chosen)
       if (!typed_.contains(o.name) || !isFor(o.provider, provider())) continue;
       const QString now = typed_[o.name];
@@ -471,7 +478,7 @@ QString edit(QWidget * parent, const QString & name)
 
 //--- the assistant for a new one ---
 // What the services most people look for are called, and what is to be known about them before one begins
-struct Known { const char * type, * name, * what; QStringList fields; };
+struct Known { const char * type, * name, * what; QStringList fields; };      // name "": what it does is its name
 const QList<Known> & knownServices()
 {
   static const QList<Known> all = {
@@ -486,6 +493,7 @@ const QList<Known> & knownServices()
     { "smb", "Windows / SMB", TN("A shared folder in your network"), { "host", "user", "pass", "domain" } },
     { "b2", "Backblaze B2", TN("Key ID and application key"), { "account", "key" } },
     { "azureblob", "Azure Blob Storage", TN("Storage account and key"), { "account", "key" } },
+    { "crypt", "", TN("Encrypt the files in another storage"), { "remote", "password" } },
     { "google photos", "Google Photos", TN("Only photos that were uploaded with this program"), { "client_id", "client_secret" } },
     { "google cloud storage", "Google Cloud Storage", TN("Google asks for some steps first"), { "client_id", "client_secret", "project_number" } },
   };
@@ -518,7 +526,7 @@ Added wizard(QWidget * parent)
 
   WizardDialog d(parent); d.setWindowTitle(T("New cloud storage")); d.resize(580, 610);
   auto * outer = new QVBoxLayout(&d);
-  auto * title = new QLabel; { QFont f = title->font(); f.setBold(true); f.setPointSizeF(f.pointSizeF() * 1.25); title->setFont(f); } title->setTextFormat(Qt::PlainText);
+  auto * title = new QLabel; { QFont f = title->font(); f.setBold(true); f.setPointSizeF(f.pointSizeF() * 1.25); title->setFont(f); } title->setTextFormat(Qt::PlainText); title->setWordWrap(true);
   auto * pages = new QStackedWidget; outer->addWidget(title); outer->addWidget(pages, 1);
   auto text = [](const QString & t = QString()) { auto * l = new QLabel(t); l->setWordWrap(true); l->setTextFormat(Qt::PlainText); return l; };
 
@@ -526,22 +534,27 @@ Added wizard(QWidget * parent)
   auto * first = new QWidget; auto * firstLay = new QVBoxLayout(first); firstLay->setContentsMargins(0, 6, 0, 0); pages->addWidget(first);
   auto * find = new QLineEdit; find->setPlaceholderText(T("Search")); find->setObjectName("cloudFind"); find->setClearButtonEnabled(true); firstLay->addWidget(find);
   auto * list = new QListWidget; list->setObjectName("cloudServices"); list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); list->setTextElideMode(Qt::ElideRight); firstLay->addWidget(list, 1);
+  auto * nothing = text(T("Nothing with this name. Services come and go: what is not here cannot be reached with this version.")); nothing->hide(); firstLay->addWidget(nothing);
+  auto * next = new QPushButton; next->setObjectName("dialogOk"); next->setDefault(true);
   auto fillList = [&] {
     list->clear();
     const QString want = find->text().trimmed();
+    int best = -1;                     // a name that begins with it, before one that only has it in it ("box", Dropbox)
+    const auto added = [&](const QString & name) { if (best < 0 && !want.isEmpty() && name.startsWith(want, Qt::CaseInsensitive)) best = list->count() - 1; };
     for (const Known & k : knownServices())
       for (const Service & s : all)
-        if (s.type == k.type && (QString(k.name) + " " + s.description + " " + s.type).contains(want, Qt::CaseInsensitive))
-        { auto * i = new QListWidgetItem(QString(k.name) + "  \xE2\x80\x93  " + T(k.what), list); i->setData(Qt::UserRole, s.type); i->setSizeHint(QSize(0, 28)); }
+        if (s.type == k.type && (QString(k.name) + " " + T(k.what) + " " + s.description + " " + s.type).contains(want, Qt::CaseInsensitive))
+        { auto * i = new QListWidgetItem(*k.name ? QString(k.name) + "  \xE2\x80\x93  " + T(k.what) : T(k.what), list); i->setData(Qt::UserRole, s.type); i->setSizeHint(QSize(0, 28)); added(k.name); }
     bool others = false;
     for (const Service & s : all)
     {
       if (knownService(s.type) || !(s.description + " " + s.type).contains(want, Qt::CaseInsensitive)) continue;
       if (!others && list->count() > 0) { auto * h = new QListWidgetItem(T("Others"), list); h->setFlags(Qt::NoItemFlags); QFont f = h->font(); f.setBold(true); h->setFont(f); }
       others = true;
-      auto * i = new QListWidgetItem(s.description, list); i->setData(Qt::UserRole, s.type); i->setToolTip(plainTip(s.description));
+      auto * i = new QListWidgetItem(s.description, list); i->setData(Qt::UserRole, s.type); i->setToolTip(plainTip(s.description)); added(s.description); if (best < 0 && s.type.compare(want, Qt::CaseInsensitive) == 0) best = list->count() - 1;
     }
-    if (list->count() > 0) list->setCurrentRow(0);
+    if (list->count() > 0) list->setCurrentRow(qMax(0, best));
+    nothing->setVisible(list->count() == 0); next->setEnabled(list->count() > 0);
   };
 
   // 2: what it needs
@@ -554,6 +567,7 @@ Added wizard(QWidget * parent)
   auto * form = new Form; secondLay->addWidget(form);
   auto * without = new QRadioButton(T("Without one, only to try")); without->setObjectName("cloudShared"); secondLay->addWidget(without);
   auto * withoutText = text(T("Nothing to prepare, but Google is switching this off during 2026: it may not work any more, or stop from one day to the next.")); withoutText->setStyleSheet("color: gray;"); withoutText->setIndent(20); secondLay->addWidget(withoutText);
+  auto * reveal = new QCheckBox(T("Show what I &type")); reveal->setObjectName("cloudReveal"); secondLay->addWidget(reveal);
   secondLay->addSpacing(10);
   auto * nameLabel = new QLabel(T("&Name for it:")); auto * nameEdit = new QLineEdit; nameEdit->setObjectName("cloudName"); nameLabel->setBuddy(nameEdit);
   auto * nameRow = new QHBoxLayout; nameRow->addWidget(nameLabel); nameRow->addWidget(nameEdit, 1); secondLay->addLayout(nameRow);
@@ -573,12 +587,14 @@ Added wizard(QWidget * parent)
   fourthLay->addStretch(1); fourthLay->addWidget(done); fourthLay->addSpacing(12); fourthLay->addWidget(openNow); fourthLay->addWidget(saveSite); fourthLay->addStretch(2);
 
   auto * buttons = new QHBoxLayout; outer->addLayout(buttons);
-  auto * cancel = new QPushButton(T("Cancel")); auto * back = new QPushButton(T("&Back")); back->setObjectName("cloudBack"); auto * next = new QPushButton; next->setObjectName("dialogOk"); next->setDefault(true);
+  auto * cancel = new QPushButton(T("Cancel")); auto * back = new QPushButton(T("&Back")); back->setObjectName("cloudBack");
   cancel->setAutoDefault(false); back->setAutoDefault(false);
   buttons->addWidget(cancel); buttons->addStretch(1); buttons->addWidget(back); buttons->addWidget(next);
 
   Service chosen; QString made; bool busy = false;
-  auto niceName = [&] { const Known * k = knownService(chosen.type); return k ? QString(k->name) : chosen.description.section(" (", 0, 0); };
+  auto niceName = [&] {
+    const Known * k = knownService(chosen.type);
+    return k ? *k->name ? QString(k->name) : T(k->what) : chosen.description.section(" (", 0, 0).section(" including ", 0, 0).section(", ", 0, 0).section(" - ", 0, 0); };
   auto syncDetails = [&] {
     const bool expert = everything->isChecked(), google = wantsClientId(chosen.type), own = !google || withId->isChecked();
     const Known * k = knownService(chosen.type);
@@ -588,6 +604,8 @@ Added wizard(QWidget * parent)
       if (k) only = k->fields;
       else if (!chosen.browser) for (const Option & o : chosen.options) { if (!o.advanced && !only.contains(o.name)) only << o.name; }
       else for (const Option & o : chosen.options) if (o.required && o.value.isEmpty()) only << o.name;
+      // (never something that has to be there and cannot be seen)
+      for (const Option & o : chosen.options) if (o.required && !o.advanced && o.value.isEmpty() && o.provider.isEmpty() && !only.contains(o.name)) only << o.name;
       if (!own) only.clear();
       if (only.isEmpty()) only << "-";                         // (none: an empty list means all)
     }
@@ -595,6 +613,7 @@ Added wizard(QWidget * parent)
     for (QWidget * w : { (QWidget *)withId, (QWidget *)without, (QWidget *)withoutText }) w->setVisible(google);
     steps->setVisible(google && own);
     form->setVisible(expert || only != QStringList("-"));
+    reveal->setVisible(form->showPasswords(reveal->isChecked()));
     next->setText(chosen.browser ? T("&Sign In") : T("&Connect"));
   };
   auto show = [&](int page) {
@@ -606,6 +625,7 @@ Added wizard(QWidget * parent)
     mnemonics::resolve(&d);
   };
   QObject::connect(withId, &QRadioButton::toggled, &d, [&] { syncDetails(); });
+  QObject::connect(reveal, &QCheckBox::toggled, &d, [&](bool on) { form->showPasswords(on); });
   QObject::connect(everything, &QCheckBox::toggled, &d, [&] { syncDetails(); });
   auto choose = [&] {
     QListWidgetItem * i = list->currentItem();
@@ -614,8 +634,19 @@ Added wizard(QWidget * parent)
     if (type != chosen.type)
     {
       for (const Service & s : all) if (s.type == type) chosen = s;
-      form->setOnly({ "-" }); form->load(chosen, {}); everything->setChecked(false); withId->setChecked(true); nameEdit->clear(); nameEdit->setModified(false);
-      intro->setText(type == "google photos" ? T("Google only shows a program the photos that were uploaded with it. The ones you have already will not be there. For everything else there is Google Drive.")
+      // On top of another storage: those there are, to choose from
+      try
+      {
+        const Json names = daemon->call("config/listremotes", Json::object());
+        for (Option & o : chosen.options)
+          if (o.name == "remote" && !o.advanced && o.examples.isEmpty()) for (const Json & n : names["remotes"].items()) { o.examples << std::make_pair(u8(n.string()) + ":" + (chosen.type == "crypt" ? T("encrypted") : QString()), QString()); o.exampleFor << QString(); }
+      }
+      catch (const rclone::Error &) {}
+      form->setOnly({ "-" }); form->load(chosen, {}); everything->setChecked(false); reveal->setChecked(false); withId->setChecked(true); nameEdit->clear(); nameEdit->setModified(false);
+      static const QMap<QString, const char *> ours = { { "sftp", "SFTP" }, { "ftp", "FTP" }, { "webdav", "WebDAV" }, { "s3", TN("Amazon S3") } };
+      intro->setText(ours.contains(type) ? T("FreeSCP can do this by itself, with more of its features: close this window and choose the protocol %1.", T(ours[type]))
+        : type == "crypt" ? T("Files are encrypted before they leave this computer. Choose a storage you have set up, and a directory in it. Without the password nobody can read the files again, not even you: write it down.")
+        : type == "google photos" ? T("Google only shows a program the photos that were uploaded with it. The ones you have already will not be there. For everything else there is Google Drive.")
         : wantsClientId(type) ? T("Google wants to know which program reaches your files. For that it gives you an identifier: free, and needed once.")
         : type == "iclouddrive" ? T("Apple sends a code to your devices afterwards, which is asked for here. An account with Advanced Data Protection may not let other programs in.")
         : chosen.browser ? T("Your browser opens in the next step. Sign in there as always and allow the access. FreeSCP does not get to see your password.")
@@ -625,7 +656,7 @@ Added wizard(QWidget * parent)
     problem->clear(); problem->hide();
     if (!nameEdit->isModified())
     {
-      QStringList taken; const QString base = goodName(niceName()) ? niceName() : chosen.type;
+      QStringList taken; QString base = niceName().remove('/').simplified(); if (!goodName(base) || base.size() > 28) base = chosen.type;
       try { const Json names = daemon->call("config/listremotes", Json::object()); for (const Json & n : names["remotes"].items()) taken << u8(n.string()); } catch (const rclone::Error &) {}
       QString n = base; for (int k = 2; taken.contains(n); ++k) n = base + " " + QString::number(k);
       nameEdit->setText(n);

@@ -2,11 +2,11 @@
 """Is every text a person sees translated? (ctest and CI)
 
  1. No visible literal in native/ui-qt without T() or TN() (translate.h). What is not for people is in NOT_SHOWN and EXCEPTIONS, with the reason.
- 2. Spanish is complete: every text has an entry in i18n/ES.json (WinSCP's) or i18n/own_ES.json (ours). A text that is the same in
-    Spanish is in own_ES.json, too: somebody has looked at it.
+ 2. Spanish and Catalan are complete: every text has an entry in i18n/ES.json (WinSCP's) or i18n/own_ES.json (ours), and in CA.json or
+    own_CA.json. A text that is the same in that language is in own_*.json, too: somebody has looked at it.
  3. Placeholders (%1, %L2, and %s of the engine's messages, in this order) are the same in every translation, and so are the patterns
     like !S and \\n that a text explains. A mnemonic is there where the English text has one.
- 4. Nothing in own_ES.json that is not used (or that WinSCP's own translation says as well).
+ 4. Nothing in own_*.json that is not used (or that WinSCP's own translation says as well).
 
 Usage: native/tools/checktexts.py [--coverage | --missing | --list]
 """
@@ -28,6 +28,7 @@ NOT_SHOWN = {
     'styles of Qt': 'QProxyStyle create',
     'compile time': 'static_assert',
 }
+COMPLETE = {'ES': 'Spanish', 'CA': 'Catalan'}          # the languages every text has to be in
 QUIET = {name for names in NOT_SHOWN.values() for name in names.split()}
 
 # (call, which argument): a name in the settings of the toolbars; what is shown is beside it
@@ -211,7 +212,8 @@ def explained(text):
 
 def main():
     texts, bare = scan()
-    spanish = Language('ES')
+    complete = {code: Language(code) for code in COMPLETE}
+    spanish = complete['ES']
     if '--list' in sys.argv:
         print('\n'.join(sorted(texts)))
         return
@@ -226,13 +228,13 @@ def main():
                 print(f'{code}: {n} of {len(texts)} texts of the interface ({100 * n // len(texts)} %), {len(lang.winscp["engine"])} messages of the engine')
         return
     wrong = [f'{f}:{n}: not in T(): {t!r}' for f, n, t in bare]
-    for t, places in texts.items():
-        found = spanish.find(t)
-        if found is None:
-            wrong.append(f'{places[0]}: no Spanish: {t!r}')
-        else:
-            if explained(t) != explained(found):
-                wrong.append(f'{places[0]}: {explained(t)} but {explained(found)} in Spanish: {t!r}')
+    for code, language in complete.items():
+        for t, places in texts.items():
+            found = language.find(t)
+            if found is None:
+                wrong.append(f'{places[0]}: no {COMPLETE[code]}: {t!r}')
+            elif explained(t) != explained(found):
+                wrong.append(f'{places[0]}: {explained(t)} but {explained(found)} in {COMPLETE[code]}: {t!r}')
     for path in sorted(glob.glob(os.path.join(I18N, '*.json'))):
         for k, v in json.load(open(path, encoding='utf-8')).get('ui', {}).items():
             if slots(k) != slots(v):
@@ -240,14 +242,15 @@ def main():
     used = {words(t) for t in texts}
     ids, english = gen.resource_ids()
     messages = {str(ids[n]): t for n, t in english.items() if n in ids}
-    for k, v in spanish.own.get('ui', {}).items():
-        if k not in used:
-            wrong.append(f'own_ES.json: not used: {k!r}')
-        if spanish.winscp['ui'].get(k) == v:
-            wrong.append(f"own_ES.json: WinSCP's translation is the same: {k!r}")
-    for k, v in spanish.own.get('engine', {}).items():
-        if k not in messages or gen.placeholders(messages[k]) != gen.placeholders(v):
-            wrong.append(f'own_ES.json: message {k}: not one of the engine, or with other arguments')
+    for code, language in complete.items():
+        for k, v in language.own.get('ui', {}).items():
+            if k not in used:
+                wrong.append(f'own_{code}.json: not used: {k!r}')
+            if language.winscp['ui'].get(k) == v:
+                wrong.append(f"own_{code}.json: WinSCP's translation is the same: {k!r}")
+        for k, v in language.own.get('engine', {}).items():
+            if k not in messages or gen.placeholders(messages[k]) != gen.placeholders(v):
+                wrong.append(f'own_{code}.json: message {k}: not one of the engine, or with other arguments')
     print('\n'.join(wrong))
     print(f'{len(texts)} texts, {len(wrong)} problems')
     sys.exit(1 if wrong else 0)

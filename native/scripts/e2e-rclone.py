@@ -263,6 +263,23 @@ def window():
     c.check("Google Drive without an identifier: said, nothing is made", b"[gd]" not in read(conf) and "that Google gives you" in out, out + read(conf).decode())
     out = assistant("encrypt", ["cloudName=enc", "cloud_remote=My box:secret", "cloud_password=geheim"])
     c.check("a password is not written readably", b"[enc]" in read(conf) and b"geheim" not in read(conf) and rclone("reveal", re.search(r"password = (\S+)", read(conf).decode()).group(1)) == "geheim" if b"password = " in read(conf) else False, out + read(conf).decode())
+    bad = []
+    for lang in ("EN", "ES", "CA"):
+        for find, more in (("", []), ("dropbox", ["dialogOk=1"]), ("google drive", ["dialogOk=1"]), ({"EN": "encrypt", "ES": "cifrar", "CA": "encripta"}[lang], ["dialogOk=1"]), ("amazon s3 comp", ["dialogOk=1", "cloudAdvanced=1"]), ("alias", ["dialogOk=1", "cloud_remote=" + L + "/box", "dialogOk=1"])):
+            out = login("cloudnew", FREESCP_LANG=lang, WINSCP_DIALOG_DUMP="1", WINSCP_DIALOG_SET=";".join("cloudwizard." + x for x in ["cloudFind=" + find, *more]))
+            for l in out.splitlines():
+                if ("[mnemonics] cloudwizard" in l or "[cutoff] cloudwizard" in l) and "<>" not in l: bad.append("%s %s: %s" % (lang, find, l))
+            if find and re.search(r"cloudwizard\.cloudName=<.+>", out) is None: bad.append("%s %s: not found" % (lang, find))
+            if "[cutoff] cloudwizard" not in out: bad.append("%s %s: did not open" % (lang, find))
+            subprocess.run([R, "config", "delete", "Alias for an existing remote"], env=dict(ENV, RCLONE_CONFIG=conf)); subprocess.run([R, "config", "delete", "alias"], env=dict(ENV, RCLONE_CONFIG=conf))
+    c.check("every page of the assistant in three languages: nothing cut off, no mnemonic twice", not bad, "\n".join(bad))
+    no_net = {"HTTPS_PROXY": "http://127.0.0.1:1", "https_proxy": "http://127.0.0.1:1"}          # (nothing is asked of Apple)
+    out = assistant("icloud", ["cloud_apple_id=a@example.invalid", "cloud_password=x"], accept="", **no_net)
+    c.check("a setting that has to be there, but has a value already, is not asked for", "Please enter" not in out and "That did not work" in out and b"iCloud" not in read(conf), out)
+    out = login("cloudnew", WINSCP_DIALOG_DUMP="1", WINSCP_DIALOG_SET="cloudwizard.cloudFind=box;cloudwizard.dialogOk=1")
+    c.check("searching: the name that begins with it comes before one that has it inside", "cloudwizard.cloudName=<Box>" in out, out)
+    out = login("cloudnew", WINSCP_DIALOG_DUMP="1", WINSCP_DIALOG_SET="cloudwizard.cloudFind=encrypt;cloudwizard.dialogOk=1")
+    c.check("on top of another storage: those there are can be chosen", re.search(r"cloud_remote=<[^\n]*items=<[^\n]*My box:encrypted", out) is not None, out)
     # Signing in with a browser: a "browser" that is a script, and a service that is a server here
     write(L + "/bin/open", b"#!/bin/sh\nfor a; do case $a in http*) exec curl -sL -o \"$PAGE\" \"$a\";; esac; done\n"); shutil.copy(L + "/bin/open", L + "/bin/xdg-open")
     for n in ("open", "xdg-open"): os.chmod(L + "/bin/" + n, 0o755)
