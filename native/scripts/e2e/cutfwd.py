@@ -23,7 +23,7 @@ def pump(a, b, most):
         try: s.shutdown(socket.SHUT_RDWR)
         except OSError: pass
 
-server = socket.create_server(("127.0.0.1", port)); number = 0
+server = socket.create_server(("127.0.0.1", port)); number = 0; print("ready", flush=True)
 while True:
     client, _ = server.accept(); number += 1; up = socket.create_connection(("127.0.0.1", target))
     threading.Thread(target=pump, args=(client, up, limit if number == which else 0), daemon=True).start()

@@ -10,6 +10,10 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   [rclone](https://rclone.org/), which comes with FreeSCP. *File protocol: Cloud storage (rclone)* in the Login dialog; then it is a session like the others, with the
   queue, synchronizing and editing. WinSCP does not have this. How to set it up, and what is different: [cloud-storage.md](docs/cloud-storage.md).
 
+### Fixed
+- An open FTP session used a whole processor core while nothing was happening.
+- SCP: a file with a line break in its name kept the session busy for over a minute and left a piece on the server. It is refused at once now.
+
 ## 0.9.0 - 2026-12-30
 
 ### Added
