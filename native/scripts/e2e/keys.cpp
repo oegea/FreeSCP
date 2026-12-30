@@ -23,6 +23,7 @@
 //   mark <text>                  prints it
 //   shot <file>, mainshot <file> a picture of the window in front / of the main window
 //   resize <w>x<h>
+//   openmenu Files[>New]         opens a menu of the main window's menu bar (or one in it)
 //   allmenus                     every menu of the main window is about to be shown (macOS opens them also while a dialog waits)
 //
 // A line that waits gives up after 20 s and prints TIMEOUT. "[keys] end" is the last line of a run that has reached its end; a run in which
@@ -50,19 +51,20 @@ QMainWindow * mainWindow()
   for (QWidget * w : QApplication::topLevelWidgets()) if (auto * m = qobject_cast<QMainWindow *>(w); m != nullptr && m->isVisible() && m->findChild<QSplitter *>() != nullptr) return m;
   return nullptr;
 }
+QPointer<QWidget> lastWindow;
 QWidget * top()
 {
   if (auto * p = QApplication::activePopupWidget()) return p;
   if (auto * m = QApplication::activeModalWidget()) return m;
-  if (auto * a = QApplication::activeWindow()) return a;
-  return mainWindow();
+  if (auto * a = QApplication::activeWindow()) { lastWindow = a; return a; }
+  return lastWindow != nullptr && lastWindow->isVisible() ? lastWindow.data() : mainWindow();       // (the window a dialog belonged to gets the focus back)
 }
 QString plain(QString s) { return s.remove('&'); }
 bool isPanel(QTableView * v) { for (QWidget * p = v; p != nullptr; p = p->parentWidget()) if (qobject_cast<QDockWidget *>(p) != nullptr) return false; return true; }
 QList<QTableView *> panels()
 {
   QList<QTableView *> r;
-  if (QMainWindow * m = mainWindow()) for (QTableView * v : m->findChildren<QTableView *>()) if (v->isVisible() && isPanel(v)) r << v;
+  if (QMainWindow * m = mainWindow()) for (QTableView * v : m->findChildren<QTableView *>()) if (v->isVisible() && v->window() == m && isPanel(v)) r << v;
   std::sort(r.begin(), r.end(), [](QWidget * a, QWidget * b) { return a->mapToGlobal(QPoint()).x() < b->mapToGlobal(QPoint()).x(); });
   return r;
 }
@@ -73,7 +75,7 @@ QString described(QWidget * w)
   if (auto * b = qobject_cast<QAbstractButton *>(w)) t = plain(b->text());
   if (auto * e = qobject_cast<QLineEdit *>(w)) t = e->text() + (e->hasSelectedText() ? " [sel:" + e->selectedText() + "]" : QString());
   if (auto * v = qobject_cast<QAbstractItemView *>(w)) t = v->currentIndex().sibling(v->currentIndex().row(), 0).data().toString();
-  if (auto * c = qobject_cast<QComboBox *>(w)) t = c->currentText();
+  if (auto * c = qobject_cast<QComboBox *>(w)) t = c->currentText() + (c->lineEdit() != nullptr && c->lineEdit()->hasSelectedText() ? " [sel:" + c->lineEdit()->selectedText() + "]" : QString());
   if (auto * v = qobject_cast<QTableView *>(w)) if (const int i = (int)panels().indexOf(v); i >= 0) return QString("%1 panel <%2>").arg(i == 0 ? "left" : "right", t);
   return QString("%1#%2 <%3>").arg(w->metaObject()->className(), w->objectName(), t);
 }
@@ -245,6 +247,17 @@ void step()
     if (m == nullptr) { out("[menu] none"); return; }
     QStringList s; for (QAction * x : m->actions()) if (!x->isSeparator()) s << (x->isEnabled() ? "" : "-") + plain(x->text()).section('\t', 0, 0);
     out("[menu] " + s.join(" | ")); return;
+  }
+  if (c == "openmenu")
+  {
+    QMainWindow * m = mainWindow(); QList<QAction *> in = m != nullptr ? m->menuBar()->actions() : QList<QAction *>(); QMenu * found = nullptr;
+    for (const QString & part : a.split('>'))
+    {
+      found = nullptr; for (QAction * x : in) if (x->menu() != nullptr && plain(x->text()).section('\t', 0, 0) == part) found = x->menu();
+      if (found == nullptr) { out("[openmenu] no " + part); return; }
+      emit found->aboutToShow(); in = found->actions();
+    }
+    found->popup(m->mapToGlobal(QPoint(20, 40))); return;
   }
   if (c == "allmenus")
   {

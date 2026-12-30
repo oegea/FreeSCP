@@ -118,7 +118,7 @@ public:
   explicit PathCaption(QWidget * parent = nullptr) : QStackedWidget(parent)
   {
     FLabel = new QLabel; FLabel->setTextFormat(Qt::PlainText);
-    FLabel->setToolTip("Click to type a path (Ctrl+O opens the Open Directory dialog)");
+    FHint = "Click to type a path (Ctrl+O opens the Open Directory dialog)";
     FLabel->setCursor(Qt::IBeamCursor);
     FLabel->installEventFilter(this);
     FEdit = new QLineEdit; FEdit->setFrame(false);
@@ -132,7 +132,13 @@ public:
     });
     setActive(false);
   }
-  void setPath(const QString & path) { FPath = path; FLabel->setText(path); if (currentWidget() == FLabel) FEdit->setText(path); }
+  void setPath(const QString & path) { FPath = path; elide(); if (currentWidget() == FLabel) FEdit->setText(path); }
+  // The end of a long path is what tells directories apart (WinSCP)
+  void elide()
+  {
+    const QString shown = FLabel->fontMetrics().elidedText(FPath, Qt::ElideLeft, qMax(40, width() - 12));
+    FLabel->setText(shown); FLabel->setToolTip(shown == FPath ? FHint : plainTip(FPath + "\n\n" + FHint));
+  }
   void setActive(bool a)
   {
     FLabel->setStyleSheet(QString("QLabel { padding:2px 5px; color:%1; background:%2; }")
@@ -144,6 +150,7 @@ public:
   QSize minimumSizeHint() const override { return QSize(20, FLabel->sizeHint().height()); }
 
 protected:
+  void resizeEvent(QResizeEvent * ev) override { QStackedWidget::resizeEvent(ev); elide(); }
   bool eventFilter(QObject * obj, QEvent * ev) override
   {
     if (obj == FLabel && ev->type() == QEvent::MouseButtonRelease) { if (onClicked) onClicked(); startEdit(); return true; }
@@ -154,7 +161,7 @@ protected:
   }
 
 private:
-  QLabel * FLabel; QLineEdit * FEdit; QString FPath;
+  QLabel * FLabel; QLineEdit * FEdit; QString FPath, FHint;
 };
 
 class FilePanel : public QWidget
@@ -345,14 +352,14 @@ public:
     FDirCombo->setMaximumWidth(230);
     FDirCombo->setToolTip("Current directory: its parent directories and the directories visited recently");
     auto * openBtn = toolBtn("opendir", "Open directory / bookmark (Ctrl+O)");
-    FFilterBtn = toolBtn("filter", "Filter: show only the files matching a mask"); FFilterBtn->setCheckable(true);
+    FFilterBtn = toolBtn("filter", "Filter: show only the files matching a mask (Ctrl+Alt+F)"); FFilterBtn->setCheckable(true);
     FBackBtn = toolBtn("back", "Back (Alt+Left)");
     FFwdBtn = toolBtn("forward", "Forward (Alt+Right)");
     auto * upBtn = toolBtn("parent", "Parent directory (Backspace)");
     auto * rootBtn = toolBtn("root", "Root directory (Ctrl+\\)");
     auto * homeBtn = toolBtn("home", "Home directory");
     auto * rfBtn = toolBtn("refresh", "Refresh (Ctrl+R)");
-    FFindBtn = toolBtn("find", "Find files (Ctrl+Alt+F)", "Find Files");
+    FFindBtn = toolBtn("find", "Find files (Alt+F7)", "Find Files");
     FTreeBtn = toolBtn("tree", "Directory tree"); FTreeBtn->setCheckable(true);
     navLay->addWidget(FDirCombo, 1); navLay->addWidget(openBtn); navLay->addWidget(FFilterBtn); navLay->addWidget(sep());
     navLay->addWidget(FBackBtn); navLay->addWidget(FFwdBtn); navLay->addWidget(sep());
@@ -547,7 +554,7 @@ public:
     FDirCombo->setEditable(true); FDirCombo->setInsertPolicy(QComboBox::NoInsert); FDirCombo->setCompleter(nullptr);
     FDirCombo->setMaximumWidth(QWIDGETSIZE_MAX); FDirCombo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); FDirCombo->setFocusPolicy(Qt::ClickFocus);
     FDirCombo->setToolTip("Current directory: type another one, or choose one of its parent directories or of those visited recently");
-    FDirCombo->lineEdit()->installEventFilter(this);
+    FDirCombo->installEventFilter(this);
     QObject::connect(FDirCombo->lineEdit(), &QLineEdit::returnPressed, [this] {
       const QString p = FDirCombo->lineEdit()->text().trimmed();
       FView->setFocus();
@@ -560,6 +567,7 @@ public:
   QSplitter * splitter() const { return FSplit; }
   QString addressText() const { return gUi.explorerFullPath || FPath == "/" ? FPath : FPath.section('/', -1); }
   void refreshAddress() { fillDirCombo(); }
+  void focusAddress() { if (FExplorer && !FOff) { FDirCombo->setFocus(); FDirCombo->lineEdit()->selectAll(); } }
   // No panel at all, but where files are downloaded to when nothing else is said (WinSCP's LastLocalTargetDirectory): it is never read nor
   // shown, and nothing is ever selected in it.
   void setStandIn() { FStandIn = true; hide(); }
@@ -1170,9 +1178,10 @@ protected:
   }
   bool eventFilter(QObject * obj, QEvent * ev) override
   {
-    if (FExplorer && ev->type() == QEvent::FocusOut && obj == FDirCombo->lineEdit()) { FDirCombo->setEditText(addressText()); return false; }     // what was typed and not entered
-    if (FExplorer && obj == FDirCombo->lineEdit())
+    // (the combo box has the focus and hands the keys on to its field past the event filters)
+    if (FExplorer && obj == FDirCombo)
     {
+      if (ev->type() == QEvent::FocusOut && static_cast<QFocusEvent *>(ev)->reason() != Qt::PopupFocusReason) FDirCombo->setEditText(addressText());      // what was typed and not entered
       if (ev->type() == QEvent::FocusIn && !gUi.explorerFullPath) FDirCombo->lineEdit()->setText(FPath);
       if (ev->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(ev)->key() == Qt::Key_Escape) { FView->setFocus(); return true; }
       return false;

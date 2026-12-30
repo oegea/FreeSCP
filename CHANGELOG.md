@@ -106,6 +106,15 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   run after you have confirmed them.
 
 ### Changed
+- **More keys are those of WinSCP** ([the whole table](docs/keyboard-shortcuts.md)): Ctrl+T New Tab (it was Open Terminal, now Ctrl+Shift+T), Ctrl+Shift+D and
+  Ctrl+W Close Tab, Alt+F7 Find Files (it was Ctrl+Alt+F, now *Filter*), Alt+F1 and Alt+F2 the paths of the two panels, Ctrl+Alt+P Preferences, Ctrl+Alt+B
+  Synchronize Browsing, Escape and F10 close the editor (it asks if something was changed), Ctrl+L and Alt+D the address bar of the Explorer interface.
+  Compare Files has Ctrl+Shift+F. On macOS Cmd+T, Cmd+W and Cmd+, do what they do everywhere, and the queue has Control+Q: Cmd+Q quits.
+- The queue commands (Execute Now, Suspend, Resume, Cancel, Move Up / Down...) are in Commands > Queue, too.
+- After a login that failed or was cancelled the Login dialog is there again with what you typed. The session log no longer opens by itself.
+- When a password is asked for again, the window says that it was not accepted, and of which user and server.
+- Commands in the menus that cannot be used now - no session, no file - are gray. Hints name the keys as they are on a Mac's keyboard. A long path above a panel is
+  shortened at its beginning.
 - **Local files are deleted to the recycle bin** (the Trash), as in WinSCP; the question says so. Shift+Delete deletes them for good, and Preferences > Panels >
   Local turns it off. On a disk without one you are asked - nothing is deleted for good without saying so.
 - **Deleting, moving, duplicating on the server and changing properties** show WinSCP's progress window with *Cancel*, and the window does not stop meanwhile.
@@ -134,6 +143,9 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
 
 ### Fixed
+- Find Files: Enter started the search and stopped it at once.
+- Escape in the question whether a file may be overwritten when renaming did nothing.
+- The Explorer interface: Escape did not leave the address bar.
 - **The place in the list**: Backspace focuses the directory you come from; after deleting, the next file is focused; a renamed or new file or folder is focused;
   and the list stays where it is instead of going to its beginning.
 - A file that could not be renamed or created is told in a window with the reason, not only in the status bar.

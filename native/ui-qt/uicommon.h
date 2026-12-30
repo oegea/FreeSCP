@@ -146,7 +146,7 @@ inline int askQuery(QWidget * parent, const QueryView & q)
   else if (q.defaultIndex >= 0 && q.defaultIndex < pushed.size()) box.setDefaultButton(pushed[q.defaultIndex]);
   else if (q.timeoutIndex >= 0) box.setDefaultButton(pushed[q.timeoutIndex]);
   else if (!pushed.isEmpty()) box.setDefaultButton(pushed[0]);
-  if (q.cancelIndex >= 0) box.setEscapeButton(pushed[q.cancelIndex]);
+  if (q.cancelIndex >= 0) box.setEscapeButton(pushed[q.cancelIndex]); else if (pushed.size() == 1) box.setEscapeButton(pushed[0]);
   int result = -1;
   // the countdown on the button that presses itself, and the poll that can close the question
   QTimer countdown, poller;

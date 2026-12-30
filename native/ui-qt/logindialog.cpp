@@ -771,6 +771,9 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     const QString last = QSettings().value("login/last").toString();
     if (!last.isEmpty()) selectNode(last.section(':', 0, 0).toInt(), last.section(':', 1));
   }
+  // Nothing to choose from: straight to the name of the server
+  if (kindOf(sites->currentItem()) == NodeNewSite && host->text().isEmpty() && sites->topLevelItemCount() < 2) host->setFocus();
+  else if (preset != nullptr) { if (pass->text().isEmpty() && !user->text().isEmpty()) pass->setFocus(); else host->setFocus(); }
   // Dev/test affordances (scripted runs only): select a saved site, or save the form as one.
   if (!qEnvironmentVariableIsEmpty("WINSCP_LOGIN_SELECT_SITE")) selectNode(NodeSite, qEnvironmentVariable("WINSCP_LOGIN_SELECT_SITE"));
   // WINSCP_LOGIN_ACTIONS="select|<site>;folder|<path>;rename|<name>;..." : the tree's actions, then what it shows
@@ -834,8 +837,10 @@ int askServerQuery(QWidget * parent, const engine::ServerQuery & q)
           : q.kind == engine::ServerQuery::Error ? "Error" : q.kind == engine::ServerQuery::Information ? "Information"
           : q.kind == engine::ServerQuery::Confirmation ? "Confirm" : "Warning";
   v.changed = q.changed;
-  v.mainInstruction = u8(q.mainInstruction);
-  v.message = u8(q.message);
+  // (the engine's texts are WinSCP's: the keys are in the cache of this program)
+  auto ours = [](const std::string & s) { return u8(s).replace("WinSCP's cache", "FreeSCP's cache"); };
+  v.mainInstruction = ours(q.mainInstruction);
+  v.message = ours(q.message);
   for (const std::string & b : q.buttons) v.buttons << u8(b);
   v.cancelIndex = q.cancelIndex;
   if (q.careful) v.defaultIndex = q.cancelIndex;
@@ -873,6 +878,16 @@ bool showAuthPrompt(QWidget * parent, const engine::PromptRequest & rq, std::vec
   if (rq.forTunnel)
   {
     auto * tl = new QLabel("<b>SSH tunnel</b>"); lay->addWidget(tl);
+  }
+  // Whose password, and that the one before was wrong: the engine writes that to its log only
+  if (rq.prompts.size() == 1 && !rq.echo[0] && !rq.account.empty())
+  {
+    const QString who = u8(rq.account), prompt = plain(rq.prompts[0]);
+    const bool passphrase = prompt.startsWith("Passphrase");
+    auto * wl = new QLabel(rq.rejected ? (passphrase ? QString("Wrong passphrase. Enter the passphrase of the key for %1 again.") : QString("Access denied. The server did not accept the password of %1. Enter it again.")).arg(who)
+                                       : (passphrase ? QString("Enter the passphrase of the key for %1.") : QString("Enter the password of %1.")).arg(who));
+    wl->setObjectName("account"); wl->setWordWrap(true); wl->setTextFormat(Qt::PlainText);
+    lay->addWidget(wl);
   }
   if (!rq.instructions.empty())
   {

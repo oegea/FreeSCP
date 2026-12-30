@@ -191,6 +191,7 @@ struct Sess {
   std::vector<std::string> tempKeys;   // converted private keys (see PrepareKey), kept as long as the session:
                                        // the engine logs in again by itself (a broken transfer, a shell session)
   ~Sess() { RemoveTempKeys(tempKeys); }
+  std::map<int, int> asked;            // kind of a prompt (2x + 1 for the tunnel's) -> how often it has come up in this login
   int autoAnswers = 0;                 // prompts answered without a user (headless), per connect
   std::string newPassword, retyped;    // a new password typed at the server's demand, see NoteNewPassword
   bool lostReported = false;           // engine::idle() has reported this session lost
@@ -424,7 +425,7 @@ unsigned int AskServerQuery(const UnicodeString & Query, TStrings * MoreMessages
     for (unsigned int i = 0; (Params != nullptr) && (i < Params->AliasesCount); i++)
       if ((Params->Aliases[i].Button == B.Answer) && !Params->Aliases[i].Alias.IsEmpty())
         Label = ToU8(Params->Aliases[i].Alias);
-    if ((B.Answer == qaCancel) || ((B.Answer == qaAbort) && !(Answers & qaCancel))) Q.cancelIndex = (int)Map.size();
+    if (B.Answer == CancelAnswer(Answers)) Q.cancelIndex = (int)Map.size();         // Escape: Cancel, else No, else Abort
     if (Timed && (Params->Timeout > 0) && (B.Answer == Params->TimeoutAnswer)) Q.timeoutIndex = (int)Map.size();
     Q.buttons.push_back(WithoutHotkey(Label));
     Map.push_back(B.Answer);
@@ -457,7 +458,7 @@ unsigned int AskServerQuery(const UnicodeString & Query, TStrings * MoreMessages
     return (Params->TimeoutResponse != 0) ? Params->TimeoutResponse : Params->TimeoutAnswer;
   }
   const unsigned int Answer = ((Chosen >= 0) && (Chosen < (int)Map.size())) ? Map[Chosen]
-                            : ((Answers & qaCancel) ? qaCancel : (Answers & qaAbort) ? qaAbort : Map.empty() ? 0 : Map.back());
+                            : CancelAnswer(Answers);
   // Giving up on a host that stopped communicating ends the session with the engine's "Terminated
   // by user": the reason worth showing is the silence
   if ((Answer == qaAbort) && (Params != nullptr) && (ToU8(Params->HelpKeyword) == "message_host_is_not_communicating"))
@@ -1555,6 +1556,14 @@ ConnectResult connect(const ConnectOptions & requested)
         {
           PromptRequest rq;
           rq.kind = (int)Kind; rq.forTunnel = forTunnel; rq.newPassword = (Kind == pkNewPassword);
+          {
+            // (the engine tries the stored one before it asks)
+            const ConnectOptions & po = self->params.o;
+            const std::string & stored = forTunnel ? po.tunnelPassword : po.password;
+            const bool again = self->asked[2 * (int)Kind + (forTunnel ? 1 : 0)]++ > 0;
+            rq.rejected = (Kind == pkPassword || Kind == pkPassphrase) && Results->Count == 1 && (again || !stored.empty());
+            rq.account = forTunnel ? (po.tunnelUser.empty() ? "" : po.tunnelUser + "@") + po.tunnelHost : (po.user.empty() ? "" : po.user + "@") + po.host;
+          }
           rq.name = ToU8(Name); rq.instructions = ToU8(Instructions);
           for (int i = 0; i < Results->Count; i++)
           {
@@ -1630,11 +1639,8 @@ ConnectResult connect(const ConnectOptions & requested)
           else
           {
             g_lastTransferError = ToU8(Query);
-            if (g_many != nullptr && g_many->first.empty())
-            {
-              g_many->first = g_lastTransferError;
-              for (int i = 0; MoreMessages != nullptr && i < MoreMessages->Count; i++) g_many->first += "\n" + ToU8(MoreMessages->Strings[i]);
-            }
+            for (int i = 0; MoreMessages != nullptr && i < MoreMessages->Count; i++) g_lastTransferError += "\n" + ToU8(MoreMessages->Strings[i]);      // (the reason)
+            if (g_many != nullptr && g_many->first.empty()) g_many->first = g_lastTransferError;
             Answer = (Answers & qaSkip) ? qaSkip : ((Answers & qaAbort) ? qaAbort : Answers);
           }
         }
@@ -2612,6 +2618,8 @@ bool remoteDelete(const std::string & nameUtf8, std::string * error, bool altern
   catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
   catch (...) { if (error) *error = "unknown error"; return false; }
 }
+
+bool userDeclined() { return g_userDeclined; }
 
 bool remoteRename(const std::string & oldNameUtf8, const std::string & newNameUtf8, std::string * error)
 {

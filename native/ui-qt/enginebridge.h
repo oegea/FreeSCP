@@ -302,6 +302,8 @@ struct PromptRequest
   std::string instructions;             // server-supplied text, may be empty
   std::vector<std::string> prompts;     // one label per field
   std::vector<bool> echo;               // per field: false = hide typing (password-style)
+  bool rejected = false;                // the password (passphrase) stored, or entered before, was not accepted
+  std::string account;                  // whose: user@host, of the jump host for the tunnel
   bool newPassword = false;             // the server wants the password changed: current, new, new again
 };
 // Asked on the thread that called connect() (the UI thread). Fill `answers` (one per prompt) and
@@ -558,6 +560,8 @@ bool remoteMakeDir(const std::string & nameUtf8, std::string * error = nullptr);
 bool remoteDelete(const std::string & nameUtf8, std::string * error = nullptr, bool alternative = false);
 // Would that move the files of the current directory to the recycle bin (the text of the question)?
 bool deleteRecycles(bool alternative = false);
+// The last operation was not done because the user said no to a question of it (the error says so, too)
+bool userDeclined();
 bool remoteRename(const std::string & oldNameUtf8, const std::string & newNameUtf8,
                   std::string * error = nullptr);
 

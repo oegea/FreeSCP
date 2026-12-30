@@ -2,6 +2,7 @@
 
 | | |
 |---|---|
+| [keyboard-shortcuts.md](keyboard-shortcuts.md) | every key, with what differs on macOS and from WinSCP |
 | [architecture.md](architecture.md) | how the parts fit together |
 | [development.md](development.md) | build, run, debug |
 | [testing.md](testing.md) | the test suites, the test servers, CI |

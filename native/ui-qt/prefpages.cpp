@@ -31,6 +31,7 @@
 #include "colorbutton.h"
 #include "editor.h"
 #include "filepanel.h"
+#include "keys.h"
 #include "preferences.h"
 #include "uicommon.h"
 #include "uioptions.h"
@@ -162,7 +163,7 @@ PrefPage panelsPage(QDialog *)
 {
   auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
   auto * common = new QGroupBox("Common"); auto * cl = new QVBoxLayout(common);
-  auto * hidden = new QCheckBox("&Show hidden files (" + QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_H).toString(QKeySequence::NativeText) + ")"); hidden->setObjectName("showHidden"); hidden->setChecked(gShowHidden);
+  auto * hidden = new QCheckBox("&Show hidden files (" + QKeySequence(keys::hiddenFiles()).toString(QKeySequence::NativeText) + ")"); hidden->setObjectName("showHidden"); hidden->setChecked(gShowHidden);
   auto * alt = new QCheckBox("Alternating row colors"); alt->setObjectName("altColors"); alt->setChecked(gAltColors);
   auto * size = new QComboBox; size->setObjectName("sizeFormat"); size->addItems({ "Bytes", "Kilobytes", "Short format" }); size->setCurrentIndex(gUi.sizeFormat);
   auto * sizeLabel = new QLabel("Show file si&zes in:"); sizeLabel->setBuddy(size);

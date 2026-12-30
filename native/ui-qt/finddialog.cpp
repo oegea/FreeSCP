@@ -156,6 +156,7 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
     if (!err.empty()) msg += " \xE2\x80\x94 " + u8(err).section('\n', 0, 0);
     status->setText(msg);
     if (model->rowCount() > 0 && !table->currentIndex().isValid()) table->selectRow(0);
+    if (model->rowCount() > 0) table->setFocus(); else { mask->setFocus(); mask->selectAll(); }
     if (!autoMask.isEmpty())
     {
       // scripted: report and leave
@@ -211,12 +212,15 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
   auto stop = [&] { if (state) state->cancel.store(true); status->setText("Stopping\xE2\x80\xA6"); };
 
   QObject::connect(startBtn, &QPushButton::clicked, &d, [&] { if (running) stop(); else start(); });
-  QObject::connect(mask, &QLineEdit::returnPressed, &d, [&] { if (!running) start(); });
+  // Enter: Start, from the two fields (it is the default button - a second connection stopped the search it had just started); on a file of the
+  // list, Focus
+  auto syncDefault = [=] { if (table->hasFocus() && focusBtn->isEnabled()) focusBtn->setDefault(true); else if (mask->hasFocus() || dirEdit->hasFocus()) startBtn->setDefault(true); };
+  QObject::connect(qApp, &QApplication::focusChanged, &d, syncDefault);
   QObject::connect(table->selectionModel(), &QItemSelectionModel::selectionChanged, &d,
                    [&] {
                      const auto rows = table->selectionModel()->selectedRows();
                      const bool one = rows.size() == 1, file = one && !shown[(size_t)rows.first().row()].isDir;
-                     focusBtn->setEnabled(one && bool(ctx.focus)); editBtn->setEnabled(file); downBtn->setEnabled(one); delBtn->setEnabled(one); });
+                     focusBtn->setEnabled(one && bool(ctx.focus)); editBtn->setEnabled(file); downBtn->setEnabled(one); delBtn->setEnabled(one); syncDefault(); });
   auto doAct = [&](FindContext::Action what) {
     const auto rows = table->selectionModel()->selectedRows();
     if (rows.size() != 1) return;

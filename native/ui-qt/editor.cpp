@@ -143,8 +143,12 @@ EditorWindow::EditorWindow(QWidget * parent, const QString & title) : QMainWindo
   FWrap = wrap;
   applyOptions();
   auto * esc = new QAction(this); esc->setShortcut(Qt::Key_Escape);
-  connect(esc, &QAction::triggered, this, [this] { if (FFindBar->isVisible()) { FFindBar->hide(); FEdit->setFocus(); } });
+  // As in WinSCP Escape and F10 close it (after the question, if it was changed) - the search bar first, if it is there
+  connect(esc, &QAction::triggered, this, [this] { if (FFindBar->isVisible()) { FFindBar->hide(); FEdit->setFocus(); } else close(); });
   addAction(esc);
+  auto * leave = new QAction(this); leave->setShortcuts({ QKeySequence(Qt::Key_F10), QKeySequence(Qt::CTRL | Qt::Key_W) });
+  connect(leave, &QAction::triggered, this, [this] { close(); });
+  addAction(leave);
 
   // --- status bar: position on the left, encoding and line endings on the right ---
   FPos = new QLabel; FEnc = new QLabel;

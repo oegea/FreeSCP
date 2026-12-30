@@ -3998,7 +3998,7 @@ if want advanced; then
   chk "the question says what happens: to the recycle bin, or deleted (Shift+Delete, and in the bin itself)" "ghas \"move file 'g.txt' to recycle bin\" && ghas \"delete file 'g.txt'\" && ghas \"delete file 'g-20\""
   chk "and that is what happens" "[ \"\$(C1 $A/gbin/g-20*.txt)\" = G ] && [ ! -e $A/g/g.txt ] && [ ! -e $A/g/h.txt ] && ! ls $A/gbin/h-* >/dev/null 2>&1"
   gui WINSCP_UITEST="siteopts|v2|recyclePath=/nope;connectsite|v2;nav|right|/config/e2e-adv/g;select|right|i.txt;delete|right"
-  chk "a bin that does not work: said so, and the file is still there" "ghas 'they were not deleted' && [ -f $A/g/i.txt ]"
+  chk "a bin that does not work: said so, and the file is still there" "ghas 'They were not deleted' && [ -f $A/g/i.txt ]"
   echo "== advanced: directories - caches"
   grepn() { grep -ac -- "$1" "$2"; }
   export WINSCP_SESSIONLOG=1
@@ -5307,7 +5307,7 @@ if want keys; then
     # (the variable for the loader is set last: macOS takes it away from the programs of the system on the way)
     ( unset XDG_CONFIG_HOME XDG_DATA_HOME; tmo "${TMO:-120}" env HOME="$KH" FREESCP_TRASH="$X/trash" FREESCP_KEYCHAIN=off WINSCP_UPDATE_URL=http://127.0.0.1:9/ QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_SETTINGS_ORG="$org" \
         FREESCP_KEYS="$X/script" "$@" perl -e 'my ($so, $run, $app) = @ARGV; if ($run) { exec(split(" ", $run), "-e", "DYLD_INSERT_LIBRARIES=$so", $app) } $ENV{DYLD_INSERT_LIBRARIES} = $ENV{LD_PRELOAD} = $so; exec($app)' \
-        "$KSO" "${E2E_RUN:-}" "$APPBIN" ) 2>&1 | grep -v 'propagateSizeHints\|qt.qpa' > "$OUT"
+        "$KSO" "${E2E_RUN:-}" "$APPBIN" ) 2>&1 | grep -v 'propagateSizeHints\|qt.qpa\|This plugin does not' > "$OUT"
   }
   # The script has come to its end, and nothing in it waited in vain
   kend() { has '^.keys. end' && ! has 'TIMEOUT\|HANG\|^.click. no\|^.clickrow. no\|^.keys. unknown'; }
@@ -5769,6 +5769,207 @@ K
     chk "$side: after deleting, the next file - the list does not go to its beginning" "[ \"\$(nth place 3 | cut -d, -f1)\" = '<0201.txt> seen' ] && [ \"\$(nth place 4 | cut -d, -f1)\" = '<0215.txt> seen' ] && ! nth place 4 | grep -q 'first <[.][.]>'"
     chk "$side: what was renamed, a new directory, a new file" "[ \"\$(nth place 5 | cut -d, -f1)\" = '<0220b.txt> seen' ] && [ \"\$(nth place 6 | cut -d, -f1)\" = '<0150dir> seen' ] && [ \"\$(nth place 7 | cut -d, -f1)\" = '<0250new.txt> seen' ] && [ -f $T/0250new.txt ] && [ -d $T/0150dir ] && [ ! -e $T/0214.txt ]"
     chk "$side: Refresh changes nothing" "[ \"\$(nth place 7)\" = \"\$(nth place 8)\" ]"
+  done
+
+  echo "== keys: Find Files, Login, errors"
+  far; { there; cat; } <<K | kb
+key Alt+F7
+until Find
+key Ctrl+A
+type file*
+key Return
+until Find
+wait 1200
+text
+where
+key Return
+gone Find
+where
+K
+  chk "Enter starts the search, once; then Enter on a result shows it in the panel" "kend && has '6 file(s) found' && has '^.where. window=<Find.*QTableView.* default=<Focus>' && [ \"\$(nth where 1 | sed 's/.*QTableView# <\(file.*txt\)>.*/\1/')\" = \"\$(nth where 2 | sed 's/.*right panel <\(.*\)>.*/\1/')\" ]"
+  { cat; } <<K | kb
+where
+key Ctrl+N
+until Login
+where
+type 127.0.0.1
+key Tab
+key Ctrl+A
+type 1
+key Tab
+type nobody
+key Tab
+type s3cret
+key Return
+until QMessageBox
+key Return
+until Login
+text
+key Esc
+gone Login
+text
+mark again
+key Ctrl+N
+until Login
+click host
+key Ctrl+A
+type 127.0.0.1
+key Tab
+key Ctrl+A
+type 2223
+key Tab
+type winscp
+key Tab
+type wrong
+key Return
+until Password
+text
+type winscp123
+key Return
+until @127.0.0.1 –
+title
+K
+  chk "Login without sites: the keyboard is in the host name" "has '^.where. window=<Login> focus=QLineEdit#host'"
+  chk "a login that failed: the dialog is there again with what was typed; the log does not open" "kend && [ \"\$(grep -a '^.text.' $OUT | sed -n 1p | grep -c '{127.0.0.1}.*{nobody}.*{s3cret}')\" = 1 ] && ! nth text 2 | grep -q 'Connecting to 127.0.0.1'"
+  chk "a wrong password: it says so, whose, and where; the right one logs in" "has 'did not accept the password of winscp@127.0.0.1' && has '^.title. config – winscp@127.0.0.1'"
+  { there; cat; } <<K | kb
+clickrow file1.txt
+key F2
+until Rename
+type no/such/dir
+key Return
+until Error renaming
+text
+key Return
+clickrow file1.txt
+key F2
+until Rename
+type file2.txt
+key Return
+until QMessageBox
+text
+key Esc
+until e2e-keys
+status
+key Shift+F4
+until file
+type a/b
+key Return
+until QMessageBox
+text
+key Return
+list
+K
+  chk "Rename and New File that do not work: a window with the reason" "kend && nth text 1 | grep -q \"Error renaming file 'file1.txt' to 'no/such/dir'.*No such file\" && nth text 2 | grep -q 'already exists. Overwrite' && has '^.status. Rename failed' && nth text 3 | grep -q 'cannot contain' && [ \"\$(cat $H/file1.txt $H/file2.txt | tr '\n' ,)\" = 'file 1,file 2,' ]"
+  LONGD="$X/$(printf 'directory-with-a-long-name-%.0s' 1 2 3 4 5)end"; mkdir -p "$LONGD"
+  { cat; } <<K | kb
+openmenu Files
+menu
+key Esc
+openmenu Commands
+menu
+key Esc
+openmenu Commands>Queue
+menu
+key Esc
+tip Refresh
+tip Find files
+$(login)
+until @127.0.0.1 –
+$(goto right "$R")
+until e2e-keys 
+clickrow file1.txt
+openmenu Files
+menu
+key Esc
+openmenu Commands
+menu
+key Esc
+$(goto left "$LONGD")
+wait 200
+text
+K
+  chk "without a session and without a file the commands that need them are gray" "nth menu 1 | grep -q -- '-Open | -Edit | -Edit With | .*-Copy.* | -Move.* | -Duplicate.* | -Delete | -Rename' && nth menu 2 | grep -q -- 'Compare Directories | -Synchronize.* | -Keep Remote.*-Open Terminal' && nth menu 3 | grep -q -- '-Execute Now | -Suspend | -Resume | -Cancel .*| -Suspend All | -Resume All | -Delete All Completed | Go To'"
+  chk "...with them they are not" "nth menu 4 | grep -q '^New | Open | Edit | Edit With' && nth menu 5 | grep -q '| Synchronize.* | Keep Remote' && nth menu 5 | grep -q '| Open Terminal |'"
+  if [ "$(uname)" = Darwin ]; then chk "hints name the keys of a Mac's keyboard" "has '^.tip. Refresh (⌘R)' && has '^.tip. Find files (⌥F7)'"; else chk "hints name the keys" "has '^.tip. Refresh (Ctrl+R)'"; fi
+  chk "a long path is shortened at its beginning" "kend && has '^.text.* | …[^|]*directory-with-a-long-name-end | '"
+
+  echo "== keys: the keys of WinSCP"
+  far; { there; cat; } <<K | kb
+mark New Tab
+key Ctrl+T
+until Login
+key Esc
+key Ctrl+N
+until Login
+key Esc
+mark filter
+key Ctrl+Alt+F
+until Filter
+key Esc
+key Ctrl+Alt+P
+until Preferences
+key Esc
+mark paths
+key Alt+F1
+wait 200
+where
+key Esc
+wait 200
+where
+key Alt+F2
+wait 200
+key Esc
+wait 200
+where
+mark editor
+clickrow file1.txt
+key F4
+until file1.txt
+type X
+key Esc
+until QMessageBox
+text
+key Esc
+until file1.txt
+key F10
+until QMessageBox
+click Discard
+until e2e-keys
+clickrow file2.txt
+key F4
+until file2.txt
+key Esc
+until e2e-keys
+mark close
+key Ctrl+W
+until FreeSCP
+gone @127.0.0.1
+title
+$(login)
+until @127.0.0.1 –
+key Ctrl+Shift+D
+gone @127.0.0.1
+title
+K
+  chk "Ctrl+T, Ctrl+Alt+F, Ctrl+Alt+P open what they do in WinSCP" "kend"
+  chk "Alt+F1 and Alt+F2: the paths of the left and the right panel" "nth where 1 | grep -qv 'panel' && nth where 2 | grep -q 'left panel' && nth where 3 | grep -q 'right panel'"
+  chk "the editor closes with Escape and F10, after asking if it was changed" "has '^.text. .*was modified. Save the changes' && [ \"\$(cat $H/file1.txt)\" = 'file 1' ]"
+  chk "Ctrl+W and Ctrl+Shift+D close the tab" "[ \"\$(nth title 1)\$(nth title 2)\" = FreeSCPFreeSCP ]"
+  kset interface/explorer true; { login; cat; } <<K | kb
+until @127.0.0.1 –
+key Ctrl+L
+where
+key Esc
+where
+key Alt+D
+where
+K
+  chk "Explorer: Ctrl+L$([ "$(uname)" = Darwin ] || echo ' and Alt+D') go to the address bar, Escape back to the list" "kend && nth where 1 | grep -q 'QComboBox.*sel:/config' && nth where 2 | grep -q 'panel <' $([ "$(uname)" = Darwin ] || echo "&& nth where 3 | grep -q 'QComboBox.*sel:/config'")"; kclean
+  for e in false true; do
+    sclean() { if [ "$(uname)" = Darwin ]; then defaults delete "${DOM:?}" >/dev/null 2>&1; else rm -f "${HOME:?}/.config/${ORG:?}/WinSCP.conf"; fi; true; }; sclean
+    env QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_UITEST="setting|interface/explorer|$e" "$APP" >/dev/null 2>&1; env QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_UITEST="clashes" "$APP" > "$OUT" 2>&1; sclean
+    chk "no key is used twice, no letter of a menu either (Explorer: $e)" "has '^.clashes. keys=<>' && has '^.clashes. mnemonics=<>'"
   done
 
   rm -rf "${H:?}"
