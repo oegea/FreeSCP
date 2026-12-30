@@ -159,16 +159,16 @@ QStringList showImportSites(QWidget * parent)
     const engine::ImportedKeys keys = engine::importHostKeys(s8(file->text().trimmed()), original);
     auto list = [](const std::vector<std::string> & l) { QStringList r; for (const std::string & h : l) r << u8(h); return r.mid(0, 12).join(", ") + (r.size() > 12 ? QString(", \xE2\x80\xA6") : QString()); };
     if (!keys.refused.empty())
-      appMessage(parent, T("Import sites"), T("The file has other host keys than the ones you have accepted for: %1.\n\nThey were not imported. If a server has a new key, "
+      appWarning(parent, T("Import sites"), T("The file has other host keys than the ones you have accepted for: %1.\n\nThey were not imported. If a server has a new key, "
                                                  "you are asked when you connect.", list(keys.refused)));
     if (!keys.added.empty())
-      appMessage(parent, T("Import sites"), T("The host keys of these servers were taken from the file, and you are not asked about them when you connect: %1.\n\nThat is right "
+      appInformation(parent, T("Import sites"), T("The host keys of these servers were taken from the file, and you are not asked about them when you connect: %1.\n\nThat is right "
                                                  "if the file is your own.", list(keys.added)));
   }
   if (refused > 0)
     appMessage(parent, T("Import sites"), T("%1 site(s) were not imported: their passwords could not be stored (master password / keychain).", refused));
   if (!warnings.isEmpty())
-    appMessage(parent, T("Import sites"), T("%1 site(s) imported. Not everything could be taken over:", added.size()) + "\n\n"
+    appWarning(parent, T("Import sites"), T("%1 site(s) imported. Not everything could be taken over:", added.size()) + "\n\n"
                + warnings.mid(0, 12).join("\n") + (warnings.size() > 12 ? "\n" + T("\xE2\x80\xA6 and %1 more", warnings.size() - 12) : QString()));
   return added;
 }

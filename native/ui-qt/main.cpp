@@ -803,7 +803,7 @@ int main(int argc, char ** argv)
     if (!r.newPassword.empty())                  // it had expired
     {
       const QString note = passwordChanged(o, r.newPassword);
-      if (!note.isEmpty()) appMessage(&cw, T("New password"), note);
+      if (!note.isEmpty()) appWarning(&cw, T("New password"), note);
     }
     const QString shots = qEnvironmentVariable("WINSCP_DIALOG_SHOTS");
     if (!shots.isEmpty()) cw.grab().save(shots + "/connecting.png");
@@ -1011,7 +1011,7 @@ int main(int argc, char ** argv)
       for (size_t i = 0; i < sources.size(); ++i)
         if (std::find(conflicts.begin(), conflicts.end(), i) != conflicts.end()) busyNames << names[(int)i];
         else { freeNames << names[(int)i]; freeSources.push_back(sources[i]); }
-      appMessage(&window, T("Transfer"), T("Not added to the queue, because an unfinished transfer is using the same file or folder:\n\n%1\n\nTry again when it has finished.", busyNames.mid(0, 10).join("\n") + (busyNames.size() > 10 ? "\n\xE2\x80\xA6" : "")));
+      appWarning(&window, T("Transfer"), T("Not added to the queue, because an unfinished transfer is using the same file or folder:\n\n%1\n\nTry again when it has finished.", busyNames.mid(0, 10).join("\n") + (busyNames.size() > 10 ? "\n\xE2\x80\xA6" : "")));
       return freeNames.isEmpty() ? false : queueTransfer(from, to, freeNames, freeSources, fromDir, upload, move, toDir, xfer);
     }
     std::string err;
@@ -1534,7 +1534,7 @@ int main(int argc, char ** argv)
       }
       absPathsFrom = kept;
       if (!others.isEmpty())
-        appMessage(&window, T("Copy"), T("There are several files with the same name. Only the first one of each is copied, these are not:\n\n%1%2\n\nCopy them to another directory, or rename them.", others.mid(0, 10).join("\n"), others.size() > 10 ? QString("\n\xE2\x80\xA6") : QString()));
+        appWarning(&window, T("Copy"), T("There are several files with the same name. Only the first one of each is copied, these are not:\n\n%1%2\n\nCopy them to another directory, or rename them.", others.mid(0, 10).join("\n"), others.size() > 10 ? QString("\n\xE2\x80\xA6") : QString()));
     }
     // overwrite confirmation by basename
     QStringList baseNames; for (const QString & p : absPathsFrom) baseNames << QFileInfo(p).fileName();
@@ -1618,7 +1618,7 @@ int main(int argc, char ** argv)
     if (told.contains(session)) return;
     told.insert(session);
     QTimer::singleShot(0, &window, [&, n] { afterEngine(&window, [&, n] {
-      appMessage(&window, T("Encryption"), T("The names of %1 file(s) or directories here cannot be decrypted with the encryption key of this site.\n\n"
+      appWarning(&window, T("Encryption"), T("The names of %1 file(s) or directories here cannot be decrypted with the encryption key of this site.\n\n"
         "Either the key is not the right one, or they were encrypted with another key. They are shown with the names they have on the server, and "
         "they are downloaded as they are there: still encrypted.\n\nIf the key is wrong, do not upload anything: it would be encrypted with the wrong key.", n));
     }); });
@@ -1646,7 +1646,7 @@ int main(int argc, char ** argv)
     window.statusBar()->showMessage(T("Upload failed: %1", why));
     log("Not uploaded: " + name + ": " + why);
     QTimer::singleShot(0, &window, [&, localPath, name, why] { afterEngine(&window, [&, localPath, name, why] {
-      appMessage(&window, T("Edit"), T("\"%1\" was saved in the editor, but it is not on the server.\n\n%2\n\nYour changes are in\n%3\nuntil FreeSCP is closed. Save it again to try once more.", name, why.trimmed(), localPath)); }); });
+      appWarning(&window, T("Edit"), T("\"%1\" was saved in the editor, but it is not on the server.\n\n%2\n\nYour changes are in\n%3\nuntil FreeSCP is closed. Save it again to try once more.", name, why.trimmed(), localPath)); }); });
   };
   sendSave = [&, enqueueUpload](const QString & localPath) {
     if (!outside.contains(localPath)) return;
@@ -1831,7 +1831,7 @@ int main(int argc, char ** argv)
     presetNote = a.title + "\n\n" + a.details;
     if (!waiting) QTimer::singleShot(0, &window, [&] { afterEngine(&window, [&] {
       const QString text = presetNote; presetNote.clear();
-      if (uiScripted()) { appMessage(&window, T("Information"), text); return; }
+      if (uiScripted()) { appInformation(&window, T("Information"), text); return; }
       QMessageBox box(&window); ownMessageBox(box); box.setWindowTitle(T("Information")); box.setIcon(QMessageBox::Information); box.setTextFormat(Qt::PlainText);
       box.setText(text.section("\n\n", 0, 0)); setPlainInformativeText(box, text.section("\n\n", 1));
       auto * never = new QCheckBox(T("Never show this message a&gain")); box.setCheckBox(never);
@@ -1947,11 +1947,11 @@ int main(int argc, char ** argv)
   auto mayEndTransfers = [&](int session) -> bool {
     if (session == 0 && gTransferRunning.load())
     {
-      if (appMessage(&window, T("Confirm"), T("A transfer is running. Do you want to close FreeSCP anyway?\n\nWarning: Pressing 'OK' will terminate it immediately."),
+      if (appWarning(&window, T("Confirm"), T("A transfer is running. Do you want to close FreeSCP anyway?\n\nWarning: Pressing 'OK' will terminate it immediately."),
                      QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) != QMessageBox::Ok) return false;
     }
     if (!engine::queueBusy(session)) return true;
-    return appMessage(&window, T("Confirm"), T("There are still some background transfers in queue. Do you want to disconnect anyway?\n\n"
+    return appWarning(&window, T("Confirm"), T("There are still some background transfers in queue. Do you want to disconnect anyway?\n\n"
                       "Warning: Pressing 'OK' will terminate all transfers immediately."), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) == QMessageBox::Ok;
   };
   auto closeTab = [&](int i) {
@@ -2268,7 +2268,7 @@ int main(int argc, char ** argv)
     if (!ok) { if (!error.empty()) appMessage(&window, T("Change password"), u8(error)); return; }       // (cancelled: nothing to say)
     takeSession();
     const QString note = passwordChanged(before, now);
-    appMessage(&window, T("Change password"), T("Password has been changed.") + (note.isEmpty() ? QString() : "\n\n" + note));
+    appInformation(&window, T("Change password"), T("Password has been changed.") + (note.isEmpty() ? QString() : "\n\n" + note));
   };
   auto doInstallKey = [&] {
     if (busy() || curTab < 0 || !engine::remoteConnected()) return;
@@ -2411,7 +2411,7 @@ int main(int argc, char ** argv)
   // What became of it, as far as there is something to say. `cancelled`, `failed`: whole sentences marked with TN(), %1 of %2 item(s)
   auto reportOperation = [&](const QString & title, const char * cancelled, const char * failed, const engine::ManyResult & r, int total, const QString & more = QString()) {
     const QString why = u8(r.error).trimmed();
-    if (r.cancelled) appMessage(&window, title, T("The operation was cancelled.") + "\n\n" + T(cancelled, r.done, total) + (why.isEmpty() ? QString() : "\n\n" + why));
+    if (r.cancelled) appInformation(&window, title, T("The operation was cancelled.") + "\n\n" + T(cancelled, r.done, total) + (why.isEmpty() ? QString() : "\n\n" + why));
     else if (r.done < total && engine::sessionLost()) offerReconnect(QString());
     else if (r.done < total)
     {
@@ -2917,7 +2917,7 @@ int main(int argc, char ** argv)
     if (const QStringList files = fileclipboard::local(); !files.isEmpty())
     {
       QStringList there, gone; for (const QString & f : files) (QFileInfo(f).exists() || QFileInfo(f).isSymLink() ? there : gone) << f;
-      if (!gone.isEmpty()) appMessage(&window, T("Paste"), T("These files do not exist anymore:\n\n%1", gone.mid(0, 10).join("\n")));
+      if (!gone.isEmpty()) appWarning(&window, T("Paste"), T("These files do not exist anymore:\n\n%1", gone.mid(0, 10).join("\n")));
       if (!there.isEmpty() && panel->onDropExternal) panel->onDropExternal(panel, there, QString());
       return;
     }
@@ -3142,7 +3142,7 @@ int main(int argc, char ** argv)
     panel->refresh(); panel->focusName(name);
     window.statusBar()->showMessage(ok ? T("Changed link %1", name) : T("The link was not changed"));
     if (!ok) appMessage(&window, T("Edit Link"), T("Error changing link \"%1\".\n\n%2", name, error.isEmpty() ? QString(T("The operation failed.")) : error));
-    else if (!error.isEmpty()) appMessage(&window, T("Edit Link"), error);
+    else if (!error.isEmpty()) appWarning(&window, T("Edit Link"), error);
   };
 
   // Duplicate (Shift+F5) / Move To (Shift+F6): copy or move within the same side - on the server for
@@ -3414,7 +3414,7 @@ int main(int argc, char ** argv)
     if (!compared) { shown(); window.statusBar()->showMessage(T("Synchronize cancelled")); return; }
     if (!err.empty()) { shown(); if (engine::sessionLost()) offerReconnect(u8(err)); else appMessage(&window, T("Synchronize"), u8(err)); return; }
     if (items.empty() || (!rq.preview && std::none_of(items.begin(), items.end(), [](const engine::SyncItem & i) { return i.checked; })))
-    { shown(); appMessage(&window, T("Synchronize"), T("The directories are already synchronized. No differences were found.")); return; }
+    { shown(); appInformation(&window, T("Synchronize"), T("The directories are already synchronized. No differences were found.")); return; }
     if (rq.preview && !showSynchronizeChecklist(&window, items)) { shown(); window.statusBar()->showMessage(T("Synchronize cancelled")); return; }
     engine::SyncStatistics st; bool ok = false; err.clear();
     const bool finished = work(T("Synchronizing"), [&](const std::function<bool(const QString &)> & step) {
@@ -3427,9 +3427,9 @@ int main(int argc, char ** argv)
     auto summary = [&](const QString & text) { return translate::format(text, { st.uploaded, u8(engine::formatSize(st.uploadedBytes)), st.downloaded, u8(engine::formatSize(st.downloadedBytes)), st.deletedLocal, st.deletedRemote }); };
     const QString done = summary(T(kDone));
     log("Synchronize: " + summary(kDone).replace('\n', ", "));
-    if (!finished) appMessage(&window, T("Synchronize"), T("Synchronization was cancelled.\n\n%1", done));
+    if (!finished) appInformation(&window, T("Synchronize"), T("Synchronization was cancelled.\n\n%1", done));
     else if (!ok) { if (engine::sessionLost()) offerReconnect(u8(err)); else appMessage(&window, T("Synchronize"), T("Not everything was synchronized.\n\n%1\n\n%2", u8(err), done)); }
-    else if (gUi.syncSummary) { operationComplete(took); appMessage(&window, T("Synchronize"), T("Synchronization was completed.\n\n%1", done)); }
+    else if (gUi.syncSummary) { operationComplete(took); appInformation(&window, T("Synchronize"), T("Synchronization was completed.\n\n%1", done)); }
     else { operationComplete(took); window.statusBar()->showMessage(T("Synchronization was completed.")); }
   };
 
@@ -3543,7 +3543,7 @@ int main(int argc, char ** argv)
     if (l.isEmpty() && rr.isEmpty())
     {
       window.statusBar()->showMessage(T("Compare directories: no differences (by %1)", how));
-      appMessage(&window, T("Compare Directories"), T("No differences found (compared by %1).", how));
+      appInformation(&window, T("Compare Directories"), T("No differences found (compared by %1).", how));
     }
     else
       window.statusBar()->showMessage(T("Compare directories (by %1): %2 file(s) marked on the left, %3 on the right", how, l.size(), rr.size()));
@@ -4032,7 +4032,7 @@ int main(int argc, char ** argv)
       if (told) return;
       told = true;
       log(u8(why));
-      afterEngine(&window, [&, why] { appMessage(&window, T("Logging"), T("%1\n\nThe session goes on without it. The log is set up in Preferences > Logging.", u8(why))); told = false; });
+      afterEngine(&window, [&, why] { appWarning(&window, T("Logging"), T("%1\n\nThe session goes on without it. The log is set up in Preferences > Logging.", u8(why))); told = false; });
     }, Qt::QueuedConnection);
   });
   preferences::applyLogging();
@@ -4937,14 +4937,14 @@ int main(int argc, char ** argv)
     if (leaving) return true;
     if (opwindow::running())
     {
-      if (appMessage(&window, T("Confirm"), T("An operation on files is still running. Do you want to stop it and close FreeSCP?"), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) == QMessageBox::Ok)
+      if (appWarning(&window, T("Confirm"), T("An operation on files is still running. Do you want to stop it and close FreeSCP?"), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) == QMessageBox::Ok)
       { closeWhenStopped = true; opwindow::stop(); }
       return false;                            // (closed when it has stopped)
     }
     const bool transfers = gTransferRunning.load() || engine::queueBusy(0);
     if (!mayEndTransfers(0)) return false;
     QStringList unsent; for (auto i = outside.constBegin(); i != outside.constEnd(); ++i) if (!i->problem.isEmpty()) unsent << i.key();
-    if (!unsent.isEmpty() && appMessage(&window, T("Confirm"), T("These files were changed in another application, and could not be uploaded:\n\n%1\n\nThe changes are lost when FreeSCP is closed. "
+    if (!unsent.isEmpty() && appWarning(&window, T("Confirm"), T("These files were changed in another application, and could not be uploaded:\n\n%1\n\nThe changes are lost when FreeSCP is closed. "
                                         "Do you want to close it anyway?", unsent.mid(0, 10).join("\n")), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return false;
     // (what has just been asked about the transfers says it already)
     if (gUi.confirmClosing && !transfers)
@@ -4993,7 +4993,7 @@ int main(int argc, char ** argv)
   if (!presetProblems.isEmpty())
   {
     for (const QString & p : presetProblems) log(p);
-    appMessage(&window, T("Transfer settings"), T("%1\n\nCheck Preferences > Transfer before you transfer files.", presetProblems.join("\n\n")));
+    appWarning(&window, T("Transfer settings"), T("%1\n\nCheck Preferences > Transfer before you transfer files.", presetProblems.join("\n\n")));
   }
 
   // Dev affordances (scripted runs).

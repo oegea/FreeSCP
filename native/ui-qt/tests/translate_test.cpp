@@ -9,6 +9,7 @@
 #include <QRegularExpression>
 #include <cassert>
 #include <cstdio>
+#include "../messagetext.h"
 #include "../mnemonics.h"
 #include "../translate.h"
 
@@ -20,6 +21,11 @@ int main(int c, char ** v)
   QCoreApplication app(c, v);
   using namespace translate;
   assert(key("&Find Files...") == "Find Files" && key("Search && &replace:") == "Search & replace" && key("a: b") == "a: b" && key("") == "");
+  // the first sentence of a message, but not the end of a sentence in a file's name
+  auto parts = [](const char * t) { QString m, r; splitMessage(QString::fromUtf8(t), m, r); return m + "|" + r; };
+  assert(parts("Failed.") == "Failed.|" && parts("File 'a. B? C' exists. Overwrite?") == "File 'a. B? C' exists.|Overwrite?" && parts("It doesn't exist. Create?") == "It doesn't exist.|Create?");
+  assert(parts("Cannot read \"it's. No\":\nWhy.\nMore.") == "Cannot read \"it's. No\":|Why.\nMore." && parts("«A. B» no existe. ¿Crear?") == "«A. B» no existe.|¿Crear?" && parts("Version 1.2 is out, e.g. here.") == "Version 1.2 is out, e.g. here.|");
+  assert(parts("Failed.\nUsing x.\nDenied.\n\nFailed.") == "Failed.|Using x.\nDenied." && parts("a 'quote. Never ends\nNext") == "a 'quote. Never ends|Next");
   // English: everything as it is
   setup("EN"); assert(current() == "EN" && T("&Queue") == "&Queue" && winscp_translate_resstr == nullptr);
   setup("ES"); assert(current() == "ES");

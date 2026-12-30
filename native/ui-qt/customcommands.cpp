@@ -103,7 +103,7 @@ bool editDialog(QWidget * parent, Command & c, Mode mode, const List & list, con
     "!`command`\toutput of local command\n\nLocal command patterns:\n!\\\tcurrent local path\n!^!\tfile name from local panel\n\n"
     "Example:\ngrep \"!?Pattern:?!\" !&");
   hint->setToolTip(patterns);
-  QObject::connect(hint, &QLabel::linkActivated, &d, [&d, patterns] { appMessage(&d, T("Patterns"), patterns); });
+  QObject::connect(hint, &QLabel::linkActivated, &d, [&d, patterns] { appInformation(&d, T("Patterns"), patterns); });
   auto * remote = new QRadioButton(T("&Remote command")); remote->setObjectName("remote");
   auto * local = new QRadioButton(T("&Local command")); local->setObjectName("local");
   auto * dirs = new QCheckBox(T("&Apply to directories")); dirs->setObjectName("directories");

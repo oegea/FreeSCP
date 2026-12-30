@@ -179,7 +179,7 @@ bool installPublicKey(QWidget * parent, const engine::ConnectOptions * site, QSt
   QApplication::setOverrideCursor(Qt::WaitCursor);
   const bool ok = engine::installPublicKey(k.line, &message, &error);
   QApplication::restoreOverrideCursor();
-  appMessage(parent, title, u8(ok ? message : error));
+  if (ok) appInformation(parent, title, u8(message)); else appMessage(parent, title, u8(error));
   if (ok) keyFile = file;
   return ok;
 }

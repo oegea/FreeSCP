@@ -101,7 +101,7 @@ void keychainRefused(const QString & error, QWidget * parent)
   gKeychainLost = true;
   fprintf(stderr, "[keychain] %s\n", error.toUtf8().constData());
   if (!gKeychainWarned && !uiScripted())
-    appMessage(parent, T("Saved passwords"), T("The saved password could not be read from %1. Type the password when you connect.\n\n%2",
+    appWarning(parent, T("Saved passwords"), T("The saved password could not be read from %1. Type the password when you connect.\n\n%2",
                                                 keychain::configured() ? keychain::describe() : T("the keychain"), sentence(error)));
   gKeychainWarned = true;
 }
@@ -115,7 +115,7 @@ void removeItem(const keychain::Item & item, QWidget * parent)
   gKeychainRefusedWrite = true;
   fprintf(stderr, "[keychain] the item \"%s\" was not deleted: %s\n", item.label.toUtf8().constData(), error.toUtf8().constData());
   if (!gLeftWarned && !uiScripted())
-    appMessage(parent, T("Saved passwords"), T("A password that is not needed any more could not be deleted from %1. You can delete it there (\"%2\").\n\n%3", keychain::describe(), item.label, sentence(error)));
+    appWarning(parent, T("Saved passwords"), T("A password that is not needed any more could not be deleted from %1. You can delete it there (\"%2\").\n\n%3", keychain::describe(), item.label, sentence(error)));
   gLeftWarned = true;
 }
 
@@ -304,7 +304,7 @@ void startup(QWidget * parent)
   {
     fprintf(stderr, "[keychain] the saved passwords stay as they were: %s\n", error.toUtf8().constData());
     if (!uiScripted())
-      appMessage(parent, T("Saved passwords"), T("The passwords of the saved sites could not be moved to %1, they are stored as before.\n\n%2", keychain::describe(), error));
+      appWarning(parent, T("Saved passwords"), T("The passwords of the saved sites could not be moved to %1, they are stored as before.\n\n%2", keychain::describe(), error));
     keychain::retry();
   }
 }

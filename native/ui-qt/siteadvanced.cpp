@@ -407,7 +407,7 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   QObject::connect(tnOn, &QCheckBox::toggled, &d, syncGss); QObject::connect(cbGss, &QCheckBox::toggled, &d, syncGss); syncGss();
   // WinSCP says so when either is clicked
   auto gssMissing = [&d, cbGss] {
-    if (cbGss->isChecked() && !engine::gssapiAvailable()) appMessage(&d, "GSSAPI", T("GSSAPI/SSPI with Kerberos is not supported on this system.")); };
+    if (cbGss->isChecked() && !engine::gssapiAvailable()) appWarning(&d, "GSSAPI", T("GSSAPI/SSPI with Kerberos is not supported on this system.")); };
   QObject::connect(cbGss, &QCheckBox::clicked, &d, gssMissing); QObject::connect(cbGssFwd, &QCheckBox::clicked, &d, gssMissing);
   auLay->addWidget(opBox); auLay->addWidget(auBox); auLay->addWidget(gsBox); auLay->addStretch(1);
   tabs->addPage(auTab, TN("Authentication"));
