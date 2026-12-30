@@ -8,6 +8,8 @@
 #include <QMenu>
 #include <QPainter>
 
+#include "translate.h"
+
 static QIcon swatch(int color, const QWidget * w)
 {
   QPixmap pm(32, 32); pm.setDevicePixelRatio(2); pm.fill(Qt::transparent);
@@ -49,17 +51,17 @@ bool ColorButton::event(QEvent * ev)
 void ColorButton::fill()
 {
   static const struct { const char * name; int rgb; } kColors[] = {
-    { "Black", 0x000000 }, { "White", 0xFFFFFF }, { "Gray", 0x808080 }, { "Red", 0xD02020 }, { "Orange", 0xD07000 }, { "Yellow", 0xB09000 }, { "Green", 0x208020 },
-    { "Turquoise", 0x108888 }, { "Blue", 0x1060D0 }, { "Purple", 0x8030B0 }, { "Pink", 0xC83080 }, { "Brown", 0x804820 } };
+    { TN("Black"), 0x000000 }, { TN("White"), 0xFFFFFF }, { TN("Gray"), 0x808080 }, { TN("Red"), 0xD02020 }, { TN("Orange"), 0xD07000 }, { TN("Yellow"), 0xB09000 }, { TN("Green"), 0x208020 },
+    { TN("Turquoise"), 0x108888 }, { TN("Blue"), 0x1060D0 }, { TN("Purple"), 0x8030B0 }, { TN("Pink"), 0xC83080 }, { TN("Brown"), 0x804820 } };
   QMenu * m = menu(); m->clear();
   auto add = [&](const QString & text, int rgb) {
     auto * a = m->addAction(swatch(rgb, this), text, this, [this, rgb] { setColor(rgb); });
     a->setCheckable(true); a->setChecked(rgb == FColor); a->setIconVisibleInMenu(true);
   };
-  if (FWithDefault) { add("&Default", -1); m->addSeparator(); }
-  for (const auto & c : kColors) add(c.name, c.rgb);
+  if (FWithDefault) { add(T("&Default"), -1); m->addSeparator(); }
+  for (const auto & c : kColors) add(T(c.name), c.rgb);
   m->addSeparator();
-  m->addAction("&More Colors\xE2\x80\xA6", this, [this] {
+  m->addAction(T("&More Colors\xE2\x80\xA6"), this, [this] {
     const QColor c = QColorDialog::getColor(FColor < 0 ? QColor(Qt::gray) : QColor(QRgb(FColor)), FDialog, FText);
     if (c.isValid()) setColor(int(c.rgb() & 0xFFFFFF));
   });

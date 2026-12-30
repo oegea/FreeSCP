@@ -62,6 +62,7 @@ private:
   bool visible(const Item & item) const;
   void load();
   void addItem(Item item);
+  void fit(const Row & row);                     // no texts where they would be cut off
 
   QString FKey;
   QList<Bar> FBars; QList<Row> FRows; QStringList FHidden; QList<QPointer<QAbstractButton>> FSized; bool FLoaded = false; QList<QToolBar *> FLines; bool FPlaced = false;

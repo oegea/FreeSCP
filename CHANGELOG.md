@@ -9,6 +9,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - Properties of files on the server have a *Checksum* tab, as in WinSCP. Over SFTP that usually needs a separate shell session, for which you are asked.
 - **Synchronize only the selected files**: *Selected files only* in the Synchronize dialog, as in WinSCP, when files are marked in one of the panels. Nothing else is
   compared, transferred or deleted.
+- **FreeSCP speaks your language.** It follows the system's, or the one you choose in Preferences > Environment > Languages (from the next
+  start on). Spanish is complete; 31 more languages have WinSCP's own translations, and what is new in FreeSCP is in English there.
 - **WinSCP's Explorer interface**: the remote panel alone, with the directory tree beside it, an address bar, its own menus and toolbars, and
   the keys of a file explorer (F5 refreshes, Ctrl+T downloads, Ctrl+D makes a folder). Downloads go to the directory you say, the last one is
   proposed. Choose it in Preferences > Environment > Interface; it applies on the next start. The Commander stays the default.
@@ -165,6 +167,7 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - FreeSCP could stop responding for ever when a menu was opened while the question about an existing file was waiting, on a connection with one-time
   codes; and opening a menu during a long transfer there stopped the window until the end of the transfer. A transfer you cancel is no longer
   reported as failed there.
+- The question whether to overwrite a file said "3e+06 bytes" for sizes from a million on.
 - **Files that could be lost or end up in the wrong place** (found by a review; most of it was in 0.8.1, too):
   - Names with `:` or `\` (a "/" typed in Finder is stored as ":") were cut on upload: `a:x.txt` and `b:x.txt` both became `x.txt`, one over the
     other, over the `x.txt` of the server, and moving them deleted both. Also in Synchronize and in the editors.

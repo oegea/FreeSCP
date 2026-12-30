@@ -5,6 +5,7 @@
 
 #include <QAbstractButton>
 #include <QAction>
+#include <QEvent>
 #include <QLabel>
 #include <QMainWindow>
 #include <QMenu>
@@ -14,6 +15,7 @@
 #include <QToolButton>
 #include <QWidget>
 
+#include "translate.h"
 #include "uioptions.h"
 
 int Toolbars::iconPixels() { return gUi.toolbarSize >= 2 ? 24 : gUi.toolbarSize == 1 ? 20 : 16; }      // WinSCP: the images of 100, 125 and 150 %
@@ -42,9 +44,21 @@ void Toolbars::addRow(QToolBar * row)
   addRow(static_cast<QWidget *>(row));
 }
 
+namespace {
+struct OnResize : QObject
+{
+  OnResize(QWidget * w, const std::function<void()> & f) : QObject(w), run(f) { w->installEventFilter(this); }
+  bool eventFilter(QObject *, QEvent * ev) override { if (ev->type() == QEvent::Resize) run(); return false; }
+  std::function<void()> run;
+};
+}
+
 void Toolbars::addRow(QWidget * row)
 {
   FRows << Row { row, {} };
+  // (the English texts have room at every size of the window)
+  if (qobject_cast<QToolBar *>(row) == nullptr && translate::current() != "EN")
+    new OnResize(row, [this, row] { for (const Row & r : FRows) if (r.widget == row) fit(r); });
   row->setContextMenuPolicy(Qt::CustomContextMenu);
   QObject::connect(row, &QWidget::customContextMenuRequested, row, [this, row](const QPoint & at) { QMenu m; fillContextMenu(&m, row); m.exec(row->mapToGlobal(at)); });
 }
@@ -80,6 +94,21 @@ void Toolbars::setButtonShown(const QString & bar, const QString & name, bool on
 
 bool Toolbars::visible(const Item & i) const { return shown(i.bar) && buttonShown(i.bar, i.name); }
 
+void Toolbars::fit(const Row & row)
+{
+  if (!gUi.toolbarText || row.widget.isNull()) return;
+  int needs = 0;
+  for (const Item & i : row.items)
+  {
+    QWidget * w = i.widget.data();
+    if (w == nullptr || w->isHidden()) continue;
+    if (auto * b = qobject_cast<QToolButton *>(w); b != nullptr && i.text) b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    needs += (qobject_cast<QToolButton *>(w) != nullptr ? w->sizeHint().width() : qMin(110, w->sizeHint().width())) + 1;
+  }
+  if (needs <= row.widget->width()) return;
+  for (const Item & i : row.items) if (auto * b = qobject_cast<QToolButton *>(i.widget.data()); b != nullptr && i.text) b->setToolButtonStyle(Qt::ToolButtonIconOnly);
+}
+
 void Toolbars::apply()
 {
   const QSize size(iconPixels(), iconPixels());
@@ -108,6 +137,7 @@ void Toolbars::apply()
       if (pending != nullptr) { show(*pending, true); pending = nullptr; }
       before = any = true;
     }
+    if (bar == nullptr && translate::current() != "EN") fit(row);
     if (bar == nullptr) row.widget->setVisible(any); else if (any) lines << bar;
   }
   // The rows of the main window, one below the other. Only those shown are in it: a hidden one still counts as a line for the style.
@@ -136,13 +166,13 @@ void Toolbars::fillMenu(QMenu * menu, const QStringList & bars, bool options)
   }
   if (!options) return;
   menu->addSeparator();
-  QAction * t = menu->addAction("Sho&w Selective Text Labels", [this] { gUi.toolbarText = !gUi.toolbarText; QSettings().setValue("toolbars/text", gUi.toolbarText); apply(); });
+  QAction * t = menu->addAction(T("Sho&w Selective Text Labels"), [this] { gUi.toolbarText = !gUi.toolbarText; QSettings().setValue("toolbars/text", gUi.toolbarText); apply(); });
   t->setCheckable(true); t->setChecked(gUi.toolbarText);
-  QMenu * s = menu->addMenu("T&oolbar Icons Size");
-  static const char * const sizes[] = { "&Normal", "&Large", "&Very Large" };
+  QMenu * s = menu->addMenu(T("T&oolbar Icons Size"));
+  static const char * const sizes[] = { TN("&Normal"), TN("&Large"), TN("&Very Large") };
   for (int i = 0; i < 3; ++i)
   {
-    QAction * a = s->addAction(sizes[i], [this, i] { gUi.toolbarSize = i; QSettings().setValue("toolbars/size", i); apply(); });
+    QAction * a = s->addAction(T(sizes[i]), [this, i] { gUi.toolbarSize = i; QSettings().setValue("toolbars/size", i); apply(); });
     a->setCheckable(true); a->setChecked(gUi.toolbarSize == i);
   }
 }
@@ -175,7 +205,7 @@ void Toolbars::fillContextMenu(QMenu * menu, QWidget * row)
   QStringList all;
   for (const Bar & b : FBars) if (panel ? b.key.startsWith(prefix) : !b.key.contains('/')) all << b.key;
   fillMenu(menu, all);
-  fillButtons(menu->addMenu("&Customize Toolbar"), row);
+  fillButtons(menu->addMenu(T("&Customize Toolbar")), row);
   if (moreMenu) { menu->addSeparator(); moreMenu(menu, row); }
 }
 

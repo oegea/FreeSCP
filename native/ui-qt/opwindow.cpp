@@ -40,7 +40,7 @@ struct Window : QDialog
   void reject() override
   {
     if (state->stop.exchange(true)) return;
-    if (auto * b = findChild<QPushButton *>("operationCancel")) { b->setEnabled(false); b->setText("Cancelling\xE2\x80\xA6"); }
+    if (auto * b = findChild<QPushButton *>("operationCancel")) { b->setEnabled(false); b->setText(T("Cancelling\xE2\x80\xA6")); }
   }
 };
 }
@@ -60,7 +60,7 @@ opwindow::Outcome opwindow::run(QWidget * parent, const QString & title, const Q
   auto * bar = new QProgressBar; bar->setRange(0, total > 1 ? total : 0); bar->setFormat(total > 1 ? "%v / %m" : QString());
   auto * buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
   auto * cancel = buttons->button(QDialogButtonBox::Cancel); cancel->setObjectName("operationCancel"); cancel->setAutoDefault(false);
-  grid->addWidget(new QLabel("File:"), 0, 1); grid->addWidget(file, 0, 2); grid->addWidget(bar, 1, 1, 1, 2); grid->addWidget(buttons, 2, 0, 1, 3);
+  grid->addWidget(new QLabel(T("File:")), 0, 1); grid->addWidget(file, 0, 2); grid->addWidget(bar, 1, 1, 1, 2); grid->addWidget(buttons, 2, 0, 1, 3);
   QObject::connect(cancel, &QPushButton::clicked, &w, &QDialog::reject);
   auto show = [&] {
     QString at; int finished = 0; { std::lock_guard<std::mutex> lk(state->mtx); at = state->file; finished = state->finished; }

@@ -78,7 +78,7 @@ void notify(const QString & title, const QString & text)
   Listener & l = listener();
   QDBusMessage m = QDBusMessage::createMethodCall(kService, kPath, kService, "Notify");
   m << QString("FreeSCP") << (l.open ? l.shown : 0u) << QString("freescp") << title << text.toHtmlEscaped()
-    << QStringList{ "default", "Open" } << QVariantMap{ { "desktop-entry", "FreeSCP" }, { "category", "transfer.complete" } } << -1;
+    << QStringList{ "default", T("Open") } << QVariantMap{ { "desktop-entry", "FreeSCP" }, { "category", "transfer.complete" } } << -1;
   auto * w = new QDBusPendingCallWatcher(bus().asyncCall(m), &l);
   QObject::connect(w, &QDBusPendingCallWatcher::finished, &l, [&l, w] {
     const QDBusPendingReply<uint> r = *w;

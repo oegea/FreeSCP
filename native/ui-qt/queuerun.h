@@ -8,6 +8,8 @@
 #include <map>
 #include <string>
 
+#include "textmark.h"
+
 struct QueueRun
 {
   enum State { Unfinished, Done, Failed, Cancelled, Skipped };     // Skipped: left out by the transfer settings
@@ -28,14 +30,14 @@ struct QueueRun
     for (const auto & i : items) sum += i.second.state == Unfinished ? i.second.percent : 100;
     return (int)(sum / (long)items.size());
   }
-  // "" = nothing worth telling (everything was cancelled)
-  std::string summary() const
+  // "" = nothing worth telling (everything was cancelled). `text`: the English text and its number, in the user's language
+  template <class Text> std::string summary(const Text & text) const
   {
     const int ok = count(Done), failed = count(Failed), skipped = count(Skipped);
     if (ok + failed + skipped == 0) return std::string();
-    std::string s = std::to_string(ok) + (ok == 1 ? " item transferred" : " items transferred");
-    if (failed > 0) s += ", " + std::to_string(failed) + " failed";
-    if (skipped > 0) s += ", " + std::to_string(skipped) + " skipped";
+    std::string s = text(ok == 1 ? TN("%1 item transferred") : TN("%1 items transferred"), ok);
+    if (failed > 0) s += ", " + text(TN("%1 failed"), failed);
+    if (skipped > 0) s += ", " + text(TN("%1 skipped"), skipped);
     return s + ".";
   }
 };

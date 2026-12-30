@@ -36,7 +36,7 @@ engine::PublicKeyLine publicKeyOf(QWidget * parent, const QString & title, const
   {
     QString pass; bool given = true;
     if (uiScripted()) { pass = qEnvironmentVariable("WINSCP_KEY_PASSPHRASE"); given = attempt == 0 && !pass.isEmpty(); }
-    else pass = QInputDialog::getText(parent, title, (attempt == 0 ? QString() : QString("Wrong passphrase.\n\n")) + QString("Passphrase for key \"%1\":").arg(QFileInfo(keyFile).fileName()),
+    else pass = QInputDialog::getText(parent, title, (attempt == 0 ? QString() : T("Wrong passphrase.") + "\n\n") + T("Passphrase for key \"%1\":", QFileInfo(keyFile).fileName()),
                                       QLineEdit::Password, QString(), &given);
     if (!given) return k;
     k = engine::publicKeyLine(s8(keyFile), s8(pass));
@@ -54,9 +54,9 @@ bool canGenerate() { return !keygenPath().isEmpty(); }
 
 QString generateKeyPair(QWidget * parent)
 {
-  const QString title = "Generate New Key Pair";
+  const QString title = T("Generate New Key Pair");
   struct Kind { const char * text; const char * type; const char * bits; const char * file; };
-  static const Kind kinds[] = { { "EdDSA (Ed25519)", "ed25519", "", "id_ed25519" }, { "RSA (4096 bits)", "rsa", "4096", "id_rsa" }, { "ECDSA (NIST P-521)", "ecdsa", "521", "id_ecdsa" } };
+  static const Kind kinds[] = { { TN("EdDSA (Ed25519)"), "ed25519", "", "id_ed25519" }, { TN("RSA (4096 bits)"), "rsa", "4096", "id_rsa" }, { TN("ECDSA (NIST P-521)"), "ecdsa", "521", "id_ecdsa" } };
   QDialog d(parent);
   d.setWindowTitle(title); d.setMinimumWidth(460);
   auto * lay = new QVBoxLayout(&d);
@@ -68,9 +68,9 @@ QString generateKeyPair(QWidget * parent)
   pass->setEchoMode(QLineEdit::Password); again->setEchoMode(QLineEdit::Password);
   auto * fileRow = new QWidget; auto * fileLay = new QHBoxLayout(fileRow); fileLay->setContentsMargins(0, 0, 0, 0);
   auto * browse = new QToolButton; browse->setText("\xE2\x80\xA6"); fileLay->addWidget(file, 1); fileLay->addWidget(browse);
-  form->addRow("Key &type:", type); form->addRow("Private &key file:", fileRow); form->addRow("Key &comment:", comment);
-  form->addRow("Key &passphrase:", pass); form->addRow("C&onfirm passphrase:", again);
-  auto * hint = new QLabel("The public key is saved beside the private one, with the extension .pub. The passphrase protects the private key if somebody gets hold of the file; it cannot be recovered.");
+  form->addRow(T("Key &type:"), type); form->addRow(T("Private &key file:"), fileRow); form->addRow(T("Key &comment:"), comment);
+  form->addRow(T("Key &passphrase:"), pass); form->addRow(T("C&onfirm passphrase:"), again);
+  auto * hint = new QLabel(T("The public key is saved beside the private one, with the extension .pub. The passphrase protects the private key if somebody gets hold of the file; it cannot be recovered."));
   hint->setWordWrap(true); hint->setStyleSheet("color: gray;"); lay->addWidget(hint); lay->addStretch(1);
   auto propose = [=] {           // a name that is free
     const QString base = QDir::homePath() + "/.ssh/" + kinds[type->currentIndex()].file;
@@ -79,23 +79,23 @@ QString generateKeyPair(QWidget * parent)
   propose();
   QObject::connect(type, &QComboBox::currentIndexChanged, &d, [=](int) { if (QFileInfo(file->text()).path() == QDir::homePath() + "/.ssh") propose(); });
   QObject::connect(browse, &QToolButton::clicked, &d, [&d, file] {
-    const QString f = QFileDialog::getSaveFileName(&d, "Save private key", file->text(), QString(), nullptr, QFileDialog::DontConfirmOverwrite);
+    const QString f = QFileDialog::getSaveFileName(&d, T("Save private key"), file->text(), QString(), nullptr, QFileDialog::DontConfirmOverwrite);
     if (!f.isEmpty()) file->setText(f); });
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-  bb->button(QDialogButtonBox::Ok)->setText("&Generate"); bb->button(QDialogButtonBox::Ok)->setObjectName("dialogOk"); lay->addWidget(bb);
+  bb->button(QDialogButtonBox::Ok)->setText(T("&Generate")); bb->button(QDialogButtonBox::Ok)->setObjectName("dialogOk"); lay->addWidget(bb);
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   QString made;
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
     auto refuse = [&](const QString & text, QWidget * w) { appMessage(&d, title, text); w->setFocus(); };
     QString f = file->text().trimmed(); if (f.startsWith("~/")) f = QDir::homePath() + f.mid(1);
-    if (!f.startsWith('/')) { refuse("Enter the full path of the private key file.", file); return; }
-    for (const QString & x : { f, f + ".pub" }) if (QFileInfo::exists(x) || QFileInfo(x).isSymLink()) { refuse(QString("\"%1\" already exists. Choose another name.").arg(x), file); return; }
-    if (pass->text() != again->text()) { refuse("The two passphrases are not the same.", again); return; }
-    if (!pass->text().isEmpty() && pass->text().size() < 5) { refuse("The passphrase needs at least five characters.", pass); return; }
+    if (!f.startsWith('/')) { refuse(T("Enter the full path of the private key file."), file); return; }
+    for (const QString & x : { f, f + ".pub" }) if (QFileInfo::exists(x) || QFileInfo(x).isSymLink()) { refuse(T("\"%1\" already exists. Choose another name.", x), file); return; }
+    if (pass->text() != again->text()) { refuse(T("The two passphrases are not the same."), again); return; }
+    if (!pass->text().isEmpty() && pass->text().size() < 5) { refuse(T("The passphrase needs at least five characters."), pass); return; }
     const QString dir = QFileInfo(f).path();
     if (!QFileInfo(dir).isDir())
     {
-      if (dir != QDir::homePath() + "/.ssh" || !QDir().mkdir(dir)) { refuse(QString("The directory \"%1\" does not exist.").arg(dir), file); return; }
+      if (dir != QDir::homePath() + "/.ssh" || !QDir().mkdir(dir)) { refuse(T("The directory \"%1\" does not exist.", dir), file); return; }
       QFile::setPermissions(dir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     }
     const Kind & k = kinds[type->currentIndex()];
@@ -112,7 +112,7 @@ QString generateKeyPair(QWidget * parent)
     if (!ended) { p.kill(); p.waitForFinished(2000); }
     QApplication::restoreOverrideCursor();
     if (!ended || p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0 || !QFileInfo::exists(f) || !QFileInfo::exists(f + ".pub"))
-    { refuse("The key pair could not be made.\n\n" + QString::fromUtf8(p.readAll()).trimmed(), file); return; }
+    { refuse(T("The key pair could not be made.\n\n%1", QString::fromUtf8(p.readAll()).trimmed()), file); return; }
     made = f; d.accept();
   });
   if (execDialog(d, "generatekey") != QDialog::Accepted) return QString();
@@ -122,18 +122,18 @@ QString generateKeyPair(QWidget * parent)
 
 void displayPublicKey(QWidget * parent, const QString & keyFile)
 {
-  const engine::PublicKeyLine k = publicKeyOf(parent, "Display Public Key", keyFile);
+  const engine::PublicKeyLine k = publicKeyOf(parent, T("Display Public Key"), keyFile);
   if (k.line.empty()) return;
   QDialog d(parent);
-  d.setWindowTitle("Information"); d.resize(560, 240);
+  d.setWindowTitle(T("Information")); d.resize(560, 240);
   auto * lay = new QVBoxLayout(&d);
-  auto * caption = new QLabel(k.certificate ? "This key contains an OpenSSH certificate.\nIt is not supposed to be added to OpenSSH authorized_keys file."
-                                            : "Public key for pasting into OpenSSH authorized_keys file:");
+  auto * caption = new QLabel(k.certificate ? T("This key contains an OpenSSH certificate.\nIt is not supposed to be added to OpenSSH authorized_keys file.")
+                                            : T("Public key for pasting into OpenSSH authorized_keys file:"));
   QFont bold = caption->font(); bold.setBold(true); caption->setFont(bold); lay->addWidget(caption);
   auto * text = new QPlainTextEdit(u8(k.line)); text->setObjectName("publicKey"); text->setReadOnly(true);
   text->setWordWrapMode(QTextOption::WrapAnywhere); text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont)); lay->addWidget(text, 1);
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok);
-  auto * copy = bb->addButton("&Copy Key", QDialogButtonBox::ActionRole); copy->setObjectName("copyKey");
+  auto * copy = bb->addButton(T("&Copy Key"), QDialogButtonBox::ActionRole); copy->setObjectName("copyKey");
   lay->addWidget(bb);
   QObject::connect(copy, &QPushButton::clicked, &d, [&] { QApplication::clipboard()->setText(u8(k.line)); });
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
@@ -143,15 +143,15 @@ void displayPublicKey(QWidget * parent, const QString & keyFile)
 
 bool installPublicKey(QWidget * parent, const engine::ConnectOptions * site, QString & keyFile)
 {
-  const QString title = "Install Public Key into Server";
+  const QString title = T("Install Public Key into Server");
   QString file = keyFile;
   if (uiScripted()) { if (!qEnvironmentVariableIsEmpty("WINSCP_KEY_FILE")) file = qEnvironmentVariable("WINSCP_KEY_FILE"); }
-  else file = QFileDialog::getOpenFileName(parent, "Select key to install into server", file.isEmpty() ? QDir::homePath() + "/.ssh" : file, "All Files (*)");
+  else file = QFileDialog::getOpenFileName(parent, T("Select key to install into server"), file.isEmpty() ? QDir::homePath() + "/.ssh" : file, T("All Files (*)"));
   if (file.isEmpty()) return false;
   const engine::PublicKeyLine k = publicKeyOf(parent, title, file);
   if (k.line.empty()) return false;
   if (k.certificate)
-  { appMessage(parent, title, "This key contains an OpenSSH certificate.\nIt is not supposed to be added to OpenSSH authorized_keys file."); return false; }
+  { appMessage(parent, title, T("This key contains an OpenSSH certificate.\nIt is not supposed to be added to OpenSSH authorized_keys file.")); return false; }
 
   // The site's account: over a session of its own, which nobody sees and which is gone afterwards
   struct Own { int before = -1; bool open = false; ~Own() { if (open) { engine::closeSession(engine::activeSession()); if (before >= 0) engine::switchSession(before); } } } own;
@@ -174,8 +174,7 @@ bool installPublicKey(QWidget * parent, const engine::ConnectOptions * site, QSt
     own.open = true;
   }
   if (!engine::sshIsOpenSsh()
-      && appMessage(parent, title, "Install public key to non-OpenSSH server?\n\nInstalling public key is supported for OpenSSH server only (authorized_keys file).\n\nYour server is "
-                    + u8(engine::sshImplementation()) + ".", QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) != QMessageBox::Ok) return false;
+      && appMessage(parent, title, T("Install public key to non-OpenSSH server?\n\nInstalling public key is supported for OpenSSH server only (authorized_keys file).\n\nYour server is %1.", u8(engine::sshImplementation())), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) != QMessageBox::Ok) return false;
   std::string message, error;
   QApplication::setOverrideCursor(Qt::WaitCursor);
   const bool ok = engine::installPublicKey(k.line, &message, &error);

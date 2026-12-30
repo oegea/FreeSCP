@@ -22,6 +22,7 @@ class NavPages : public QWidget
 {
 public:
   NavPages();
+  // `name`: its English text; that is also its name for arrange(), in every language
   void addPage(QWidget * w, const QString & name);
   // the tree: top level pages, "Parent/Child" below another page
   void arrange(const QStringList & order);

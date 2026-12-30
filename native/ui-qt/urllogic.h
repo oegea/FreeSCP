@@ -7,6 +7,8 @@
 
 #include <cstdint>
 #include <string>
+
+#include "textmark.h"
 #include <vector>
 
 namespace urllogic {
@@ -81,17 +83,17 @@ const size_t kMaxUrl = 8192, kMaxHost = 255, kMaxUser = 1024;
 // Why this URL is not opened, "" = it may be shown to the user. `pasted`: by the user, who may also paste a https:// address of a WebDAV server
 inline std::string problem(const std::string & url, bool pasted = false)
 {
-  if (url.size() > kMaxUrl) return "The address is too long.";
-  if (pasted ? url.find("://") == std::string::npos : !isSessionUrl(url)) return "The address is not one of a protocol that FreeSCP can open.";
+  if (url.size() > kMaxUrl) return TN("The address is too long.");
+  if (pasted ? url.find("://") == std::string::npos : !isSessionUrl(url)) return TN("The address is not one of a protocol that FreeSCP can open.");
   const std::string rest = url.substr(url.find("://") + 3);
   const std::string authority = rest.substr(0, rest.find('/'));
   const size_t at = authority.rfind('@');
   const std::string host = decoded(at == std::string::npos ? authority : authority.substr(at + 1)), user = at == std::string::npos ? std::string() : decoded(authority.substr(0, at));
-  if (!harmlessText(host, true) || !harmlessText(user, true) || !harmlessText(decoded(rest), false)) return "The address contains characters that cannot be displayed.";
-  if (host.empty() || host[0] == ':') return "The address does not name a host.";
-  if (host.size() > kMaxHost || user.size() > kMaxUser) return "The address is too long.";
-  for (char c : host) if (c == ' ' || c == '/' || c == '\\' || c == '"' || c == '\'' || c == '<' || c == '>' || c == '`' || c == '$' || c == ';' || c == '|' || c == '&') return "The address does not name a valid host.";
-  if (host[0] == '-') return "The address does not name a valid host.";
+  if (!harmlessText(host, true) || !harmlessText(user, true) || !harmlessText(decoded(rest), false)) return TN("The address contains characters that cannot be displayed.");
+  if (host.empty() || host[0] == ':') return TN("The address does not name a host.");
+  if (host.size() > kMaxHost || user.size() > kMaxUser) return TN("The address is too long.");
+  for (char c : host) if (c == ' ' || c == '/' || c == '\\' || c == '"' || c == '\'' || c == '<' || c == '>' || c == '`' || c == '$' || c == ';' || c == '|' || c == '&') return TN("The address does not name a valid host.");
+  if (host[0] == '-') return TN("The address does not name a valid host.");
   return std::string();
 }
 

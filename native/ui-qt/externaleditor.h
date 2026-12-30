@@ -15,6 +15,8 @@
 #include <string>
 #include <vector>
 
+#include "textmark.h"
+
 namespace exteditor
 {
 enum Kind { Internal = 0, External = 1, Associated = 2 };
@@ -99,7 +101,7 @@ inline bool commandFor(const std::string & command, const std::string & file, bo
                        std::string & program, std::vector<std::string> & args, std::string * error = nullptr)
 {
   std::vector<std::string> words = splitCommand(command);
-  if (words.empty()) { if (error) *error = "No editor command is set."; return false; }
+  if (words.empty()) { if (error) *error = TN("No editor command is set."); return false; }
   bool placed = false;
   for (size_t i = 1; i < words.size(); i++)
   {
@@ -128,8 +130,8 @@ inline bool commandFor(const std::string & command, const std::string & file, bo
 // How an editor is shown in the list ("Internal editor", the command, "Associated application").
 inline std::string describe(const Editor & e)
 {
-  if (e.kind == Internal) return "Internal editor";
-  if (e.kind == Associated) return "Associated application";
+  if (e.kind == Internal) return TN("Internal editor");
+  if (e.kind == Associated) return TN("Associated application");
   return e.command;
 }
 }

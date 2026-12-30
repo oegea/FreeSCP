@@ -44,6 +44,7 @@ int main()
   assert(s.SubString(2, 3) == UnicodeString(L"ell"));
   assert(s.Pos(L"llo") == 3);
   assert(s.Pos(L"xyz") == 0);
+  assert(FormatFloat(L"#,##0", 3000000) == L"3000000" && FormatFloat(L"#,##0", 0) == L"0" && FormatFloat(L"#,##0", 12345678901.0) == L"12345678901");
 
   UnicodeString joined = s + L", " + UnicodeString(L"world");
   assert(joined == UnicodeString(L"Hello, world"));

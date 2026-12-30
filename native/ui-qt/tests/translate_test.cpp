@@ -9,6 +9,7 @@
 #include <QRegularExpression>
 #include <cassert>
 #include <cstdio>
+#include "../mnemonics.h"
 #include "../translate.h"
 
 extern const wchar_t * (*winscp_translate_resstr)(int id);
@@ -29,7 +30,30 @@ int main(int c, char ** v)
   assert(T("Hostname:").endsWith(':') && T("Hostname").endsWith(':') == false);
   assert(T("A text nobody has translated") == "A text nobody has translated" && T("") == "");
   assert(T("Import Sites") == "Importar sitios");            // own_ES.json
-  assert(engine(104).startsWith("La conexi") && engine(999999).isNull());
+  // other capitals, but not another first letter; "&" to be read; the tab of a table is not a shortcut's
+  assert(T("WORD WRAP") == T("Word Wrap") && T("word wrap") == "word wrap" && T("queue") == "queue");
+  assert(key("Privacy & &Security && more") == "Privacy & Security & more" && !T("Privacy & Security").contains("&&"));
+  assert(T("%1: %2 bytes\n%3: %4 bytes", "a", 1, "b", 2) == "a: 1 bytes\nb: 2 bytes");
+  assert(T("Destination directory already contains file '%1'.\nChoose, if you want to overwrite the file or skip this transfer and keep existing file.\n \nNew:\t%2\nExisting:\t%3", "x", "y", "z").endsWith("\ty\nExistente:\tz"));
+  // filled in in one pass: what a file is called is never taken for a placeholder
+  assert(T("Move '%1' to '%2'?", "%2", "100%1") == QString::fromUtf8("\xC2\xBFMover \xC2\xAB%2\xC2\xBB a \xC2\xAB" "100%1\xC2\xBB?"));
+  assert(filled("%L1 %1 %3 %", 5, "b") == "5 5 %3 %" && filled("%2%1", "a", "b") == "ba");
+  // a mnemonic where the English text has one, also if the translation has none; and none where it has none
+  assert(T("&Stop") == "&Detener" && T("Stop") == "Detener");
+  // Qt's own
+  translate::installForQt();
+  assert(QCoreApplication::translate("QPlatformTheme", "&Yes") == QString::fromUtf8("&S\xC3\xAD") && QCoreApplication::translate("QPlatformTheme", "Discard") == "Descartar" && QCoreApplication::translate("X", "Something else") == "Something else");
+  // mnemonics.h: the first one keeps its letter, no letter twice, nothing lost
+  {
+    QString taken = "Z";
+    const QStringList r = mnemonics::distinct({ "&Copiar", "&Cortar\tCtrl+X", "&Zeta", "Sin", "&A && B", "&A" }, taken);
+    assert(r[0] == "&Copiar" && r[1] == "C&ortar\tCtrl+X" && r[2] == "Z&eta" && r[3] == "Sin");
+    QString all; for (QString t : r) { t.remove("&&"); if (const qsizetype i = t.indexOf('&'); i >= 0) { assert(!all.contains(t[i + 1].toUpper())); all += t[i + 1].toUpper(); } }
+    assert(all.size() == 5 && QString(r[4]).replace("&&", "+").remove('&') == "A + B");
+    QString none; assert(mnemonics::distinct({ "&a", "&a" }, none) == QStringList({ "&a", "&a" }));       // no other letter: as it was
+    QString more; assert(mnemonics::distinct({ "&ab", "&a" }, more) == QStringList({ "a&b", "&a" }));      // the first one can take another
+  }
+  assert(engine(104).startsWith("La conexi") && engine(499) == "&Reanudar" && engine(999999).isNull());
   setup("XX"); setup("EN"); assert(T("Synchronize") == "Synchronize" && engine(104).isNull());
   // the system's language
   assert(choose({ "es-ES", "en" }) == "ES" && choose({ "ca_ES" }) == "CA" && choose({ "pt-BR" }) == "PT" && choose({ "pt-PT" }) == "PTG" && choose({ "pt-AO" }) == "PTG");

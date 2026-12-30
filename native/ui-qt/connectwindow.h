@@ -43,7 +43,7 @@ public:
     FElapsed = new QLabel(this);
     FElapsed->setObjectName("connectElapsed");
     h->addWidget(FElapsed, 1);
-    FCancel = new QPushButton("Cancel", this);
+    FCancel = new QPushButton(T("Cancel"), this);
     FCancel->setObjectName("connectCancel");
     h->addWidget(FCancel);
     v->addLayout(h);
@@ -74,7 +74,7 @@ public:
     if (FCancelled) return;
     FCancelled = true;
     FCancel->setEnabled(false);
-    addStep("Cancelling\xE2\x80\xA6");
+    addStep(T("Cancelling\xE2\x80\xA6"));
     if (FOnCancel) FOnCancel();
   }
 
@@ -86,7 +86,7 @@ private:
   void showElapsed()
   {
     const qint64 s = FClock.elapsed() / 1000;
-    FElapsed->setText(QString("Elapsed: %1:%2").arg(s / 60).arg(s % 60, 2, 10, QChar('0')));
+    FElapsed->setText(T("Elapsed: %1:%2", s / 60, QString::number(s % 60).rightJustified(2, '0')));
   }
 
   std::function<void()> FOnCancel;
