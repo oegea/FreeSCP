@@ -121,6 +121,9 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
 
 ### Fixed
+- FreeSCP could stop responding for ever when a menu was opened while the question about an existing file was waiting, on a connection with one-time
+  codes; and opening a menu during a long transfer there stopped the window until the end of the transfer. A transfer you cancel is no longer
+  reported as failed there.
 - **Files that could be lost or end up in the wrong place** (found by a review; most of it was in 0.8.1, too):
   - Names with `:` or `\` (a "/" typed in Finder is stored as ":") were cut on upload: `a:x.txt` and `b:x.txt` both became `x.txt`, one over the
     other, over the `x.txt` of the server, and moving them deleted both. Also in Synchronize and in the editors.

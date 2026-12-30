@@ -118,6 +118,14 @@ target_link_libraries(freescp-bridge-cli PRIVATE
   neon expat libs3 winscpfilezilla
   OpenSSL::SSL OpenSSL::Crypto)
 
+# A user at the keyboard for the end-to-end tests (e2e-features.sh, section keys): loaded into the application, never part of it.
+find_package(Qt6 COMPONENTS Test QUIET)
+if(Qt6Test_FOUND)
+  add_library(freescp-e2e-keys SHARED ${CMAKE_SOURCE_DIR}/scripts/e2e/keys.cpp)
+  target_link_libraries(freescp-e2e-keys PRIVATE Qt6::Widgets Qt6::Test)
+  set_target_properties(freescp-e2e-keys PROPERTIES AUTOMOC OFF PREFIX "" SUFFIX ".so")
+endif()
+
 # Pure UI logic (no Qt, no engine): text comparison and Compare Directories, with unit tests.
 add_library(uilogic STATIC textdiff.cpp)
 target_include_directories(uilogic PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

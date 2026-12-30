@@ -534,7 +534,32 @@ struct ReentryCheck
       LogLine(std::string("REENTRANT engine call during the GUI pump: ") + Function);
   }
 };
-#define ENGINE_LOCK std::lock_guard<std::recursive_mutex> _elk(g_engineMutex); ReentryCheck _erc(__func__)
+// A transfer on the session itself holds the engine, and its question is asked on the UI thread, for which it waits. Whatever the UI
+// thread wanted from the engine meanwhile waited for that transfer, and both for ever (macOS lets the menus be opened while a dialog
+// waits: "File Custom Commands" was enough). The thread that asks is at rest in its question, so it lends the engine to the UI thread -
+// which is "inside the engine" then, as with the questions of a login: it may look, and puts off what works with the session.
+std::atomic<bool> g_lent(false);
+struct Lent { Lent() { g_lent = true; } ~Lent() { g_lent = false; } };
+struct EngineLock
+{
+  bool Locked = true;
+  EngineLock()
+  {
+    if (std::this_thread::get_id() != g_pumpThread) { g_engineMutex.lock(); return; }
+    // (not simply lock(): the question may come while this waits)
+    while (!g_engineMutex.try_lock())
+    {
+      if (g_lent.load()) { Locked = false; return; }
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+  }
+  ~EngineLock() { if (Locked) g_engineMutex.unlock(); }
+  EngineLock(const EngineLock &) = delete;
+};
+#define ENGINE_LOCK EngineLock _elk; ReentryCheck _erc(__func__)
+// The list of the sessions, and with which options each was opened, are changed on the UI thread only: it reads them without waiting for
+// a transfer. (Opening a menu during a long one used to stop the whole window until its end.)
+#define SESSIONS_LOCK std::unique_lock<std::recursive_mutex> _slk(g_engineMutex, std::defer_lock); if (std::this_thread::get_id() != g_pumpThread) _slk.lock()
 
 void GuiPump()
 {
@@ -1568,7 +1593,8 @@ ConnectResult connect(const ConnectOptions & requested)
           if (Answer == 0)
           {
             if (g_directFolder) Answers &= ~qaIgnore;       // see HookQueue
-            const TransferAnswer a = g_transferQuestions(MakeQuestion(Query, what, Answers, Params));
+            const TransferQuestion question = MakeQuestion(Query, what, Answers, Params);
+            const TransferAnswer a = [&] { const Lent lent; return g_transferQuestions(question); }();
             Answer = (a.answer & Answers) ? a.answer : what == Asks::DeleteFirst ? qaSkip : qaCancel;
             if (a.neverAgain && Answer == qaYes && what == Asks::Overwrite) g_confirmOverwrite = false;
             if (a.neverAgain && Answer == qaYes && what == Asks::Resume) Answer = qaNeverAskAgain;
@@ -1929,15 +1955,18 @@ void setGuiPump(const std::function<void()> & pump)
   g_pumpThread = std::this_thread::get_id();
   FreeSCPGuiPump = pump ? &GuiPump : nullptr;
 }
-bool insideEngine() { return g_uiInside; }
+bool insideEngine() { return g_uiInside || g_lent.load(); }
 long pumpCount() { return g_pumpCount; }
 void cancelConnect() { if (g_connecting) g_cancelConnect = true; }
 void setInformationCallback(const std::function<void(const std::string &)> & cb) { g_informationCb = cb; }
 
-bool remoteConnected() { ENGINE_LOCK; return g_terminal && g_terminal->Active; }
+// (a session that somebody works with at this moment is a connected one)
+static bool HeldByOther() { return std::this_thread::get_id() == g_pumpThread && !g_uiInside && !engineFree(); }
+bool remoteConnected() { if (HeldByOther()) return !sessionDormant(); ENGINE_LOCK; return g_terminal && g_terminal->Active; }
 
 bool sessionLost()
 {
+  if (HeldByOther()) return false;
   ENGINE_LOCK;
   return g_active >= 0 && g_active < (int)g_sess.size() && AS().params.valid && !AS().dormant && !(g_terminal && g_terminal->Active);
 }
@@ -2016,7 +2045,7 @@ std::vector<LostSession> idle()
   return lost;
 }
 
-std::string sessionLostReason() { ENGINE_LOCK; return AS().lostReason; }
+std::string sessionLostReason() { SESSIONS_LOCK; return AS().lostReason; }
 void acknowledgeLost() { ENGINE_LOCK; if (g_active >= 0 && g_active < (int)g_sess.size()) g_sess[g_active]->lostReported = true; }
 
 void debugDropConnection()
@@ -3092,7 +3121,7 @@ std::unique_ptr<TFileCustomCommand> FileCommand(bool local, const UnicodeString 
 
 CommandTraits commandTraits(const std::string & command, bool local)
 {
-  ENGINE_LOCK;
+  // (no lock: this is about the text only, and menus must not wait for a transfer)
   CommandTraits r;
   try
   {
@@ -4617,8 +4646,8 @@ bool queueBusy(int session)
   return false;
 }
 
-int sessionCount() { ENGINE_LOCK; return (int)g_sess.size(); }
-int activeSession() { ENGINE_LOCK; return g_active; }
+int sessionCount() { SESSIONS_LOCK; return (int)g_sess.size(); }
+int activeSession() { SESSIONS_LOCK; return g_active; }
 int shownSessionId() { return (g_active >= 0 && g_active < (int)g_sess.size()) ? g_sess[g_active]->id : 0; }
 bool engineFree()
 {
@@ -4626,9 +4655,9 @@ bool engineFree()
   std::unique_lock<std::recursive_mutex> lk(g_engineMutex, std::try_to_lock);
   return lk.owns_lock();
 }
-int sessionIdAt(int i) { ENGINE_LOCK; return (i >= 0 && i < (int)g_sess.size()) ? g_sess[i]->id : 0; }
-int activeSessionId() { ENGINE_LOCK; return (g_active >= 0 && g_active < (int)g_sess.size()) ? g_sess[g_active]->id : 0; }
-std::string sessionLabel(int i) { ENGINE_LOCK; return (i >= 0 && i < (int)g_sess.size()) ? g_sess[i]->label : std::string(); }
+int sessionIdAt(int i) { SESSIONS_LOCK; return (i >= 0 && i < (int)g_sess.size()) ? g_sess[i]->id : 0; }
+int activeSessionId() { SESSIONS_LOCK; return (g_active >= 0 && g_active < (int)g_sess.size()) ? g_sess[g_active]->id : 0; }
+std::string sessionLabel(int i) { SESSIONS_LOCK; return (i >= 0 && i < (int)g_sess.size()) ? g_sess[i]->label : std::string(); }
 void switchSession(int i) { ENGINE_LOCK; if (i >= 0 && i < (int)g_sess.size()) g_active = i; }
 void closeSession(int i)
 {
@@ -4663,7 +4692,7 @@ int addDormantSession(const ConnectOptions & o)
   return (int)g_sess.size() - 1;
 }
 bool sessionDormant(int i)
-{ ENGINE_LOCK; if (i < 0) i = g_active; return i >= 0 && i < (int)g_sess.size() && g_sess[i]->dormant; }
+{ SESSIONS_LOCK; if (i < 0) i = g_active; return i >= 0 && i < (int)g_sess.size() && g_sess[i]->dormant; }
 void disconnectSession()
 {
   ENGINE_LOCK;
@@ -4696,7 +4725,7 @@ void moveSession(int from, int to)
 }
 void setSiteName(const std::string & name) { ENGINE_LOCK; if (g_active >= 0 && g_active < (int)g_sess.size()) g_sess[g_active]->params.o.siteName = name; }
 ConnectOptions sessionOptions(int i)
-{ ENGINE_LOCK; if (i < 0) i = g_active; return (i >= 0 && i < (int)g_sess.size()) ? g_sess[i]->params.o : ConnectOptions(); }
+{ SESSIONS_LOCK; if (i < 0) i = g_active; return (i >= 0 && i < (int)g_sess.size()) ? g_sess[i]->params.o : ConnectOptions(); }
 
 //--- public keys on the server ---
 namespace {

@@ -801,3 +801,13 @@ through the application, too.
 - A text from a server proves nothing: "Authenticating tunnel through ..." can be written by anybody.
 - Scripted hooks that call functions directly do not see what keys do. Real key events found half of the defects of the interface.
 - Tests that run at the same time: no fixed ports, no shared file names on a server, and every section leaves the environment as it found it.
+
+## 30. With real keys (2026-12-30)
+
+- `scripts/e2e/keys.cpp` is a user at the keyboard: it is loaded into the application, presses real keys and lets the dialogs open and wait
+  (section `keys` of the suite). A new command needs a check there, not only a `uiCmd`.
+- **A question of a transfer on the session itself is asked while its thread holds the engine.** Anything the UI thread wanted from the engine in that
+  moment waited for ever; macOS lets the menus be opened while a dialog waits. The thread lends the engine now (`Lent`, `EngineLock` in
+  `enginebridge.cpp`). A menu must not ask the engine anything without `engineFree()`, except what is in the list of the sessions (`SESSIONS_LOCK`).
+- **A test driver must not process events by itself.** `processEvents()` in a step let a question open *inside* that step, which then never came to its end. It
+  looked like a hang of the application, one run in twenty.

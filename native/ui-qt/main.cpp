@@ -1432,14 +1432,14 @@ int main(int argc, char ** argv)
       }
 
       int ok = okCount->load(), left = leftCount->load(), total = (int)names.size();
-      QMetaObject::invokeMethod(&window, [&, ok, left, leftOutNote, total, isMove, from, to]{ afterEngine(&window, [&, ok, left, leftOutNote, total, isMove, from, to]{
+      QMetaObject::invokeMethod(&window, [&, ok, left, leftOutNote, total, isMove, from, to, cancel]{ afterEngine(&window, [&, ok, left, leftOutNote, total, isMove, from, to, cancel]{
         engine::setProgressSink(nullptr); engine::setTransferQuestions(nullptr);
         gTransferRunning = false;
         btnCancel->setEnabled(false);
         to->refresh(); if (isMove) from->refresh();
         window.statusBar()->showMessage(QString("Transferred %1/%2 item(s)").arg(ok).arg(total) + leftOutNote(left));
         if (ok + left < total && engine::sessionLost()) offerReconnect(QString());     // the reason they failed
-        else if (ok + left < total) appMessage(&window, "Transfer",
+        else if (ok + left < total && !cancel->load()) appMessage(&window, "Transfer",
           QString("%1 of %2 item(s) failed. See the Transfer queue for the error.").arg(total - ok - left).arg(total));
       }); }, Qt::QueuedConnection);
     }).detach();
@@ -1538,16 +1538,16 @@ int main(int argc, char ** argv)
         engine::LeftOut left;
         std::string err; bool r = toRemote ? engine::uploadToRemote(srcs[i], destDir, &err, false, &xfer, false, &left)
                                             : engine::copyFile(srcs[i], engine::joinPath(destDir, nm[i]));
-        QString status = r && left.any ? leftOutText(left.folder, left.kept) : r ? "done" : ("failed" + (err.empty() ? QString() : (": " + u8(err))));
+        QString status = !r && cancel->load() ? QString("cancelled") : r && left.any ? leftOutText(left.folder, left.kept) : r ? "done" : ("failed" + (err.empty() ? QString() : (": " + u8(err))));
         QMetaObject::invokeMethod(&window, [&, rowVal, status, r]{ queueStatus(rowVal, status); if (status == "done") queuePercent(rowVal, 100); }, Qt::QueuedConnection);
         if (r && left.any) ++leftOut; else if (r) ++ok;
       }
       int total = (int)srcs.size();
-      QMetaObject::invokeMethod(&window, [&, ok, leftOut, leftOutNote, total, dest]{ afterEngine(&window, [&, ok, leftOut, leftOutNote, total, dest]{
+      QMetaObject::invokeMethod(&window, [&, ok, leftOut, leftOutNote, total, dest, cancel]{ afterEngine(&window, [&, ok, leftOut, leftOutNote, total, dest, cancel]{
         engine::setProgressSink(nullptr); engine::setTransferQuestions(nullptr); gTransferRunning = false; btnCancel->setEnabled(false);
         dest->refresh(); window.statusBar()->showMessage(QString("Imported %1/%2 item(s)").arg(ok).arg(total) + leftOutNote(leftOut));
         if (ok + leftOut < total && engine::sessionLost()) offerReconnect(QString());
-        else if (ok + leftOut < total) appMessage(&window, "Import",
+        else if (ok + leftOut < total && !cancel->load()) appMessage(&window, "Import",
           QString("%1 of %2 item(s) failed. See the Transfer queue for the error.").arg(total - ok - leftOut).arg(total));
       }); }, Qt::QueuedConnection);
     }).detach();
@@ -1664,7 +1664,10 @@ int main(int argc, char ** argv)
   // the Connecting window is up: it is application-modal, so only it (its Cancel) and the prompts
   // opened on top of it take input. Nothing that runs here may call the engine (see afterEngine).
   engine::setGuiPump([] {
-    QCoreApplication::processEvents(gConnectWindow != nullptr ? QEventLoop::AllEvents : QEventLoop::ExcludeUserInputEvents);
+    const bool input = gConnectWindow != nullptr;
+    qApp->setProperty("inputHeld", !input);             // (for scripts/e2e/keys.cpp, whose keys do not come from the system)
+    QCoreApplication::processEvents(input ? QEventLoop::AllEvents : QEventLoop::ExcludeUserInputEvents);
+    qApp->setProperty("inputHeld", false);
   });
 
   //--- session tabs -------------------------------------------------------
@@ -3501,7 +3504,9 @@ int main(int argc, char ** argv)
     const engine::CommandTraits t = engine::commandTraits(s8(c.command), c.local);
     if (!t.error.empty()) return files ? 0 : -1;
     if (t.file != files) return -1;
-    const bool session = right->isRemote() && engine::remoteConnected();
+    // (a transfer on the session itself holds the engine: a menu that asked it would open when the transfer has ended)
+    if (gTransferRunning.load() && (!c.local || t.session || t.localFile)) return c.local || !t.file || active->isRemote() ? 0 : -1;
+    const bool session = !gTransferRunning.load() && right->isRemote() && engine::remoteConnected();
     if (!c.local)
     {
       if (t.file && !active->isRemote()) return -1;

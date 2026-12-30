@@ -77,6 +77,8 @@
 #            imported sites and host keys, and that a question shows what it asks about
 #   losses   files that were lost, mixed or written to the wrong place, as an independent review found them: names with ":" and line
 #            breaks, long paths, two files of one name, links, protected files, times, unreadable directories, outside editors
+#   keys     as somebody at the keyboard uses it (e2e/keys.cpp): real key presses, dialogs that really open and wait - questions while a
+#            transfer waits, marks and focus, the place in the list, deleting, the keys of WinSCP
 #   toolbars the toolbars and their buttons shown and hidden, icon sizes, texts, tabs and status bar, the menu of a tab
 #   review   regressions found by code review: editor vs. panel directory / other tabs / failed
 #            uploads / closing the window, relative and typed targets, tab changes during a
@@ -92,7 +94,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses keys}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -100,7 +102,7 @@ else APP="$BUILD/ui-qt/winscp-qt"; fi
 W="${E2E_WORK:-/tmp/freescp-e2e}"; rm -rf "$W"; mkdir -p "$W/dl" "$W/shots"     # E2E_WORK: another work directory
 # E2E_RUN="arch -x86_64" runs both binaries through a launcher (the universal macOS build under
 # Rosetta); E2E_CLI / E2E_APP name other binaries than the build tree's.
-C="${E2E_CLI:-$C}"; APP="${E2E_APP:-$APP}"
+C="${E2E_CLI:-$C}"; APP="${E2E_APP:-$APP}"; APPBIN="$APP"
 if [ -n "${E2E_RUN:-}" ]; then
   mkdir -p "$W/bin"
   printf '#!/bin/sh\nexec %s "%s" "$@"\n' "$E2E_RUN" "$C" > "$W/bin/cli"; printf '#!/bin/sh\nexec %s "%s" "$@"\n' "$E2E_RUN" "$APP" > "$W/bin/app"
@@ -5282,6 +5284,72 @@ if want losses; then
   lx 'rm -rf /tmp/e2e-loss; mkdir -m 755 /tmp/e2e-loss; echo original > /tmp/e2e-loss/f.txt'; R0=$R; R=/tmp/e2e-loss; outside "paths;wait|4000;queueprint;closewindow"; R=$R0
   chk "it cannot be uploaded: a message with the place of the copy, and a question before leaving" "ghas 'was saved in the editor, but it is not on the server' && ghas 'could not be uploaded'"
   lx 'rm -rf /tmp/e2e-loss'; for p in ftp dav sftp; do far $p; rm -rf "${HR:?}"; done; sclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+if want keys; then
+  X="${W:?}/keys"; SH="$X/shots"; rm -rf "$X"; mkdir -p "$X" "$SH"; H="$DATA/sshhome/e2e-keys"; R=/config/e2e-keys
+  KSO="${E2E_KEYS:-$BUILD/ui-qt/freescp-e2e-keys.so}"; [ -f "$KSO" ] || bad "the driver was not built (Qt's Test module is missing): $KSO"
+  far() { rm -rf "${H:?}"; mkdir -p "$H/docs" "$H/web"; for i in 1 2 3 4 5 6; do echo "file $i" > "$H/file$i.txt"; done; chmod -R 777 "$H"; }
+  # A home directory and settings of its own for each run. kset <setting> <value>, before kb: from then on (kclean forgets it)
+  KPRE=""; kset() { KPRE="$KPRE;setting|$1|$2"; }; kclean() { KPRE=""; }
+  # kb [VAR=value ...] < script : the application, with somebody at the keyboard (KEEP=1: with the home directory and the settings of the run before)
+  kb() {
+    KH="$X/home"; local org="fse-k-$(echo "$ORG" | tr -cd 'A-Za-z0-9')"
+    if [ -z "${KEEP:-}" ]; then
+      rm -rf "$KH"; mkdir -p "$KH/Documents"; for i in 1 2 3; do echo "note $i" > "$KH/note$i.txt"; done
+      [ "$(uname)" = Darwin ] && defaults delete "com.$org.WinSCP" >/dev/null 2>&1
+      env -u XDG_CONFIG_HOME HOME="$KH" QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_SETTINGS_ORG="$org" WINSCP_UITEST="setting|prefs/notifications|false;setting|ui/welcomeShown|true$KPRE" "$APP" >/dev/null 2>&1
+    fi
+    cat > "$X/script"
+    # (the variable for the loader is set last: macOS takes it away from the programs of the system on the way)
+    ( unset XDG_CONFIG_HOME XDG_DATA_HOME; tmo "${TMO:-120}" env HOME="$KH" FREESCP_KEYCHAIN=off WINSCP_UPDATE_URL=http://127.0.0.1:9/ QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_SETTINGS_ORG="$org" \
+        FREESCP_KEYS="$X/script" "$@" perl -e 'my ($so, $run, $app) = @ARGV; if ($run) { exec(split(" ", $run), "-e", "DYLD_INSERT_LIBRARIES=$so", $app) } $ENV{DYLD_INSERT_LIBRARIES} = $ENV{LD_PRELOAD} = $so; exec($app)' \
+        "$KSO" "${E2E_RUN:-}" "$APPBIN" ) 2>&1 | grep -v 'propagateSizeHints\|qt.qpa' > "$OUT"
+  }
+  # The script has come to its end, and nothing in it waited in vain
+  kend() { has '^.keys. end' && ! has 'TIMEOUT\|HANG\|^.click. no\|^.clickrow. no\|^.keys. unknown'; }
+  n() { grep -ac -- "$1" "$OUT"; }
+  nth() { grep -a "^.$1. " "$OUT" | sed -n "$2p" | sed "s/^.$1. //"; }      # nth list 2 : what the second "list" has printed
+  login() { printf '%s\n' "key Ctrl+N" "until Login" "click host" "key Ctrl+A" "type 127.0.0.1" "key Tab" "key Ctrl+A" "type ${1:-2223}" "key Tab" "type ${2:-winscp}" "key Tab" "type ${3:-winscp123}" "key Return"; }
+  goto() { printf '%s\n' "panel $1" "key Ctrl+O" "until Open" "key Ctrl+A" "type $2" "key Return" "untilrow .."; }
+  there() { login; printf '%s\n' "until @127.0.0.1 –"; goto right "$R"; printf '%s\n' "until e2e-keys "; }
+  # the server's key is known: the question about it is what `hostkey` is for
+  run $SSH -- ls; [ "${E2E_HAVE_KBDINT:-0}" = 1 ] && run port=2231 user=twofa pass=pw-secret "answers=pw-secret|246810" -- ls
+
+  echo "== keys: a question while a transfer waits for its answer"
+  far
+  { there; cat; } > "$X/ask" <<K
+clickrow file1.txt
+key F5
+until Download
+key Return
+untilqueue 1
+clickrow file1.txt
+key F5
+until Download
+key Return
+until Confirm
+where
+allmenus
+wait 1500
+lag
+key Esc
+untilqueue 2
+queue
+K
+  kb < "$X/ask"; chk "a transfer in the queue: the window lives on, Esc answers" "kend && has 'window=<Confirm>' && has '^.queue. Cancelled=1 Completed=1'"
+  if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
+    # a login with a one-time code has one connection: the transfer holds the engine while it asks
+    KR="$DATA/kbroot/e2e-keys"; rm -rf "$KR"; mkdir -p "$KR"; echo one > "$KR/file1.txt"; echo two > "$KR/file2.txt"; mkdir -p "$X/big"; [ -f "$X/big/big.bin" ] || head -c 700000000 /dev/zero > "$X/big/big.bin"
+    { login 2231 twofa pw-secret; printf '%s\n' "until Server prompt" "type pw-secret" "key Tab" "type 246810" "key Return" "until @127.0.0.1 –"; goto right /e2e-keys; sed '1,/^until e2e-keys /d' "$X/ask"; printf '%s\n' status "clickrow file2.txt" "key F5" "until Download" "key Return" "untilqueue 3" queue; } > "$X/ask1"
+    kb < "$X/ask1"; chk "on the session itself, with the menus opened meanwhile (it hung for ever): Esc answers, no error is reported, the next one works" "kend && has 'window=<Confirm>' && has '^.allmenus. ' && has '^.queue. Cancelled=1 Completed=2'"
+    { sed '/^clickrow file1/,$d' "$X/ask1"; goto left "$X/big"; printf '%s\n' "clickrow big.bin" "key F5" "until Upload" "key Return" "wait 500" queue lag allmenus lag queue; } > "$X/long"
+    kb < "$X/long"; chk "a menu opened during a long transfer on the session itself does not wait for its end ($(nth lag 2))" "kend && [ \"\$(nth lag 2 | cut -d' ' -f1)\" -lt 1000 ] && has '^.queue. [0-9]*%=1'"
+    rm -rf "${KR:?}" "$X/big"
+  else skip "the server with one-time codes is not available (asyncssh)"; fi
+
+  rm -rf "${H:?}"
 fi
 
 echo
