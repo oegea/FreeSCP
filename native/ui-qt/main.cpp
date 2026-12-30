@@ -157,12 +157,13 @@
 #endif
 
 static ConnectWindow * gConnectWindow = nullptr;   // up while a session opens (see the GUI pump)
-// Runs fn now - or, when called while the engine is busy on this thread (inside its GUI pump: a
-// timer, a finished worker, a file watcher), as soon as the engine is free. Work that calls the
-// engine must never run inside the pump.
 #ifdef Q_OS_MACOS
 std::string winscp_local_key(const std::string & name, bool foldCase);       // rtlcompat, LocalKey.cpp: names that are one file
 #endif
+
+// Runs fn now - or, when called while the engine is busy on this thread (inside its GUI pump: a
+// timer, a finished worker, a file watcher), as soon as the engine is free. Work that calls the
+// engine must never run inside the pump.
 static void afterEngine(QObject * context, std::function<void()> fn)
 {
   if (!engine::insideEngine()) { fn(); return; }
