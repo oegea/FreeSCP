@@ -711,6 +711,24 @@ struct CommandScope { bool directories = false, recursive = false; };
 bool runRemoteCommand(const std::string & command, const std::vector<std::string> & names, const CommandScope & scope,
                       std::vector<std::string> & output, std::string * error);
 
+//--- the console (WinSCP's TConsoleDialog) ---
+// Any command, in the current remote directory: of the shell, with FTP one of the protocol. consoleReady: it can run now; else
+// openShellSession first.
+bool consolePossible();
+bool consoleReady();
+struct ConsoleResult
+{
+  bool ok = false;
+  bool cancelled = false;     // stopped by closing the connection it ran on: there is no other way. The server may go on with it.
+  bool lost = false;          // ...which was that of the session itself (SCP, FTP), or the command has ended it
+  std::string error;          // what WinSCP shows in a message ("Command 'x' failed with return code 1...")
+  std::string directory;      // the current one afterwards ("cd"), if the session is still there
+};
+// Waits for its end, on any thread; `cancelled` is asked about ten times a second. Neither the command nor what it prints goes into a log
+// (they may hold passwords), unless passwords are logged, too (LogSettings::sensitive).
+ConsoleResult consoleCommand(const std::string & command, const std::function<void(const std::string & line, bool error)> & output,
+                             const std::function<bool()> & cancelled);
+
 // Can this client certificate be used (a wrong or missing passphrase is no error here: `encrypted`)?
 bool checkClientCertificate(const std::string & file, bool * encrypted, std::string * error);
 

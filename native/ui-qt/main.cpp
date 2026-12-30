@@ -133,6 +133,7 @@
 #include "connectwindow.h"
 #include "localnetwork.h"
 #include "customcommands.h"
+#include "console.h"
 #include "queuespeed.h"
 #include "launcherenv.h"
 #include <cstring>
@@ -379,6 +380,9 @@ int main(int argc, char ** argv)
   centralLay->addWidget(tabRow);
   centralLay->addWidget(splitter, 1);
 
+  auto * commandLine = new CommandLine;       // (Commander only, off by default: Options > Command Line)
+  commandLine->hide();
+  centralLay->addWidget(commandLine);
   // Bottom function-key bar (the iconic WinSCP/Norton-Commander row).
   auto * fkeys = new QWidget;
   auto * fkLay = new QHBoxLayout(fkeys);
@@ -3602,10 +3606,10 @@ int main(int argc, char ** argv)
   static customcommands::Command lastCommand;    // Enter... / Last
   static std::function<void()> commandsChanged;  // renews the keyboard shortcuts
   // A remote command over SFTP needs a shell session of its own: ask first, as WinSCP does.
-  auto ensureShell = [&]() -> bool {
+  auto ensureShell = [&](const QString & title = T("Custom Command"), bool ask = true) -> bool {
     if (engine::shellAvailable()) return true;
-    if (!engine::shellPossible()) { appMessage(&window, T("Custom Command"), T("The server does not support this operation.")); return false; }
-    if (QSettings().value("prefs/confirmCommandSession", true).toBool())
+    if (!engine::shellPossible()) { appMessage(&window, title, T("The server does not support this operation.")); return false; }
+    if (ask && QSettings().value("prefs/confirmCommandSession", true).toBool())
     {
       const QString proto = sessProtocol.section('-', 0, 0);
       const QString main = T("Do you want to open a separate shell session?");
@@ -3625,9 +3629,63 @@ int main(int argc, char ** argv)
     std::string err;
     if (engine::openShellSession(&err)) { window.statusBar()->clearMessage(); return true; }
     window.statusBar()->clearMessage();
-    appMessage(&window, T("Custom Command"), T("The shell session could not be opened.\n\n%1", u8(err)));
+    appMessage(&window, title, T("The shell session could not be opened.\n\n%1", u8(err)));
     return false;
   };
+  // WinSCP's console and command line (console.h). False: the command was not run.
+  auto openConsole = [&](const QString & command) -> bool {
+    if (busy() || !right->isRemote() || !engine::remoteConnected()) return false;
+    if (!engine::consolePossible()) { appMessage(&window, T("Console"), T("The server does not support this operation.")); return false; }
+    if (!engine::consoleReady() && !ensureShell(T("Console"))) return false;
+    console::Host host; host.directory = right->path();
+    host.ready = [&] { return engine::consoleReady() || ensureShell(T("Console"), false); };
+    host.busy = [](bool on) { gTransferRunning = on; };
+    const console::Outcome o = console::show(&window, command, host);
+    if (closeWhenStopped) { closeWhenStopped = false; QTimer::singleShot(0, &window, [&] { window.close(); }); return true; }
+    if (engine::sessionLost()) offerReconnect(QString(), o.directory);
+    else if (o.ran && !o.directory.isEmpty() && o.directory != right->path()) right->navigate(o.directory);
+    else if (o.ran) right->refresh();
+    return true;
+  };
+  auto syncCommandLine = [&] {
+    if (gTransferRunning.load() || !engine::engineFree()) return;
+    const bool remote = active->isRemote();
+    commandLine->setSide(remote, !active->isOff() && (!remote || engine::consolePossible())); };
+  commandLine->onLeave = [&] { active->view()->setFocus(); };
+  commandLine->onExecute = [&](const QString & command, bool remote) -> bool {
+    if (remote) return openConsole(command);
+    // As WinSCP: started, and that is all. (What it prints is for a terminal; a program that is not there is told of.)
+    const QString first = command.trimmed().section(' ', 0, 0);
+    static const QRegularExpression name("^[\\w./+-]+$");
+    if (name.match(first).hasMatch())
+    {
+      QProcess look; look.setWorkingDirectory(active->path()); look.start("/bin/sh", { "-c", "command -v -- \"$1\"", "sh", first });
+      if (look.waitForFinished(3000) && look.exitCode() != 0) { appMessage(&window, T("Command"), T("The command could not be run: %1", first)); return false; }
+    }
+    engine::LocalCommandLine line; line.command = s8(command);
+    if (customcommands::startLocal(line, active->path()))
+    {
+      window.statusBar()->showMessage(T("Started: %1", first));
+      // (it may well have made a file)
+      QTimer::singleShot(1000, &window, [panel = active, dir = active->path()] { if (!panel->isRemote() && !panel->isOff() && panel->path() == dir) panel->refresh(); });
+      return true;
+    }
+    appMessage(&window, T("Command"), T("The command could not be run: %1", first));
+    return false; };
+  auto * actCommandLine = new QAction(T("Comma&nd Line"), &window); actCommandLine->setCheckable(true);
+  if (!explorer)
+  {
+    actCommandLine->setChecked(QSettings().value("view/commander/commandLine", false).toBool()); commandLine->setVisible(actCommandLine->isChecked());
+    QObject::connect(actCommandLine, &QAction::toggled, commandLine, [&, commandLine](bool on) { commandLine->setVisible(on); QSettings().setValue("view/commander/commandLine", on); if (on) syncCommandLine(); });
+    auto * follow = new QTimer(&window);
+    QObject::connect(follow, &QTimer::timeout, &window, [&, commandLine] { if (commandLine->isVisible() && QApplication::activeModalWidget() == nullptr) syncCommandLine(); });
+    follow->start(300);
+  }
+  auto goToCommandLine = [&, commandLine] { actCommandLine->setChecked(true); syncCommandLine(); commandLine->enter(); };
+  auto doInsertNames = [&, commandLine] {
+    const QStringList names = active->operandItems();
+    if (names.isEmpty()) return;
+    actCommandLine->setChecked(true); syncCommandLine(); commandLine->insert(names); };
   // TCustomScpExplorerForm::CustomCommandState: -1 = not in this menu, 0 = disabled, 1 = enabled.
   // `files`: the menu of the commands that work on files, else the one of those that do not.
   auto commandState = [&](const customcommands::Command & c, bool files) -> int {
@@ -3899,10 +3957,11 @@ int main(int argc, char ** argv)
   const char * const kMoveKey = "Ctrl+M", * const kHomeKey = "Ctrl+H";
 #endif
   std::function<void()> ctxOpen, ctxEdit, ctxMove, ctxNewFile;   // set below, once those operations exist
-  auto fillFileNames = [&, doCopyNames](QMenu * m) {
+  auto fillFileNames = [&, doCopyNames, doInsertNames](QMenu * m) {
     m->addAction(T("Copy to &Clipboard\tCtrl+Shift+C"), [doCopyNames]{ doCopyNames(false); });
     m->addAction(T("Copy to Clipboard (Include &Paths)\tCtrl+Alt+C"), [doCopyNames]{ doCopyNames(true); });
     m->addAction(T("Generate File &URL\xE2\x80\xA6"), doFileUrl)->setEnabled(active->isRemote());
+    if (!explorer) m->addAction(T("Insert to Command &Line\tCtrl+Enter"), doInsertNames);
   };
   std::function<void(QMenu *, FilePanel *)> fillPlaceMenu;       // the empty part of a list
   auto installContextMenu = [&](FilePanel * panel) {
@@ -4324,8 +4383,9 @@ int main(int argc, char ** argv)
       };
       fillList(); QObject::connect(mList, &QMenu::aboutToShow, fillList);
       mCommands->addSeparator();
+      auto * mConsole = mCommands->addAction(appIcon("terminal"), T("Open C&onsole"), [&] { openConsole(QString()); }); mConsole->setObjectName("console");
       auto * mTerminal = mCommands->addAction(appIcon("terminal"), T("Open &Terminal\tCtrl+Shift+T"), doOpenTerminal);
-      needs(mCommands, { { mSync, withSession }, { mKeep, withSession }, { mTerminal, [withSession] { return withSession() && connSsh; } } });
+      needs(mCommands, { { mSync, withSession }, { mKeep, withSession }, { mConsole, [withSession] { return withSession() && engine::engineFree() && engine::consolePossible(); } }, { mTerminal, [withSession] { return withSession() && connSsh; } } });
       auto * mStatic = mCommands->addMenu(T("Static &Custom Commands"));
       QObject::connect(mStatic, &QMenu::aboutToShow, [&, mStatic]{ fillCommandMenu(mStatic, false); });
       mCommands->addSeparator();
@@ -4396,7 +4456,8 @@ int main(int argc, char ** argv)
         fill(); QObject::connect(m, &QMenu::aboutToShow, fill);
       }
       mOptions->addSeparator();
-      mOptions->addAction(actTabs); mOptions->addAction(actStatusBar);
+      mOptions->addAction(actTabs); mOptions->addAction(actCommandLine); mOptions->addAction(actStatusBar);
+      actCommandLine->setText(T("Comma&nd Line\tCtrl+Shift+M"));
       mOptions->addAction(actHidden);
       actTree->setText(T("Directory Tre&e in Both Panels\tCtrl+Alt+T"));
       mOptions->addAction(actTree);
@@ -4475,11 +4536,12 @@ int main(int argc, char ** argv)
       c->addAction(appIcon("bookmark"), T("&Add Path to Bookmarks\tCtrl+B"), addBookmark);
       c->addAction(T("Copy &Path to Clipboard\tCtrl+Shift+P"), [&, copyPanelPath]{ copyPanelPath(right); });
       c->addSeparator();
+      auto * console = c->addAction(appIcon("terminal"), T("Open C&onsole"), [&] { openConsole(QString()); });
       auto * term = c->addAction(appIcon("terminal"), T("Open &Terminal\tCtrl+Shift+T"), doOpenTerminal);
       c->addSeparator();
       auto * caches = c->addAction(T("Clea&r Caches"), doClearCaches);
-      auto showCommands = [&, each, c, queue, fixed, term, caches] {
-        each(c, [&](QAction * a) { return a == queue->menuAction() || a == fixed->menuAction() || (a == caches ? engine::engineFree() && !engine::cachesEmpty() : a == term ? connSsh && !right->isOff() : !right->isOff()); }); };
+      auto showCommands = [&, each, c, queue, fixed, term, caches, console] {
+        each(c, [&](QAction * a) { return a == queue->menuAction() || a == fixed->menuAction() || (a == caches ? engine::engineFree() && !engine::cachesEmpty() : a == term ? connSsh && !right->isOff() : a == console ? !right->isOff() && engine::engineFree() && engine::consolePossible() : !right->isOff()); }); };
       showCommands(); QObject::connect(c, &QMenu::aboutToShow, showCommands);
 
       markMenu(); tabsMenu();
@@ -4849,6 +4911,11 @@ int main(int argc, char ** argv)
     shortcut(Qt::CTRL | Qt::ALT | Qt::Key_T, [&]{ right->setTreeVisible(!right->treeVisible()); });
   }
   shortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_T, doOpenTerminal);
+  if (!explorer)
+  {
+    shortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_M, goToCommandLine);
+    shortcut(Qt::CTRL | Qt::Key_Return, doInsertNames); shortcut(Qt::CTRL | Qt::Key_Enter, doInsertNames);
+  }
   shortcut(Qt::CTRL | Qt::ALT | Qt::Key_P, showPreferences);
 #ifdef Q_OS_MACOS
   shortcut(QKeySequence(keys::preferences()), showPreferences);
@@ -4942,6 +5009,12 @@ int main(int argc, char ** argv)
       if (appMessage(&window, T("Confirm"), T("An operation on files is still running. Do you want to stop it and close FreeSCP?"), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) == QMessageBox::Ok)
       { closeWhenStopped = true; opwindow::stop(); }
       return false;                            // (closed when it has stopped)
+    }
+    if (console::running())
+    {
+      if (appMessage(&window, T("Confirm"), T("A command is still running on the server. Do you want to stop it and close FreeSCP?"), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) == QMessageBox::Ok)
+      { closeWhenStopped = true; console::stop(); }
+      return false;
     }
     const bool transfers = gTransferRunning.load() || engine::queueBusy(0);
     if (!mayEndTransfers(0)) return false;
@@ -5189,6 +5262,8 @@ int main(int argc, char ** argv)
     int n = 0; for (QWidget * w : QApplication::allWidgets()) if (auto * l = qobject_cast<QLabel *>(w); l != nullptr && l->isVisible() && l->textFormat() == Qt::AutoText) ++n;
     fprintf(stdout, "[labels] guessing=%d\n", n); fflush(stdout);
   };
+  uiCmd["console"] = [&](const QStringList & a) { openConsole(a.join('|')); };      // console[|command]
+  uiCmd["commandline"] = [&](const QStringList & a) { goToCommandLine(); if (a.isEmpty()) return; const bool ok = commandLine->onExecute(a.join('|'), active->isRemote()); fprintf(stdout, "[commandline] ok=%d\n", ok ? 1 : 0); fflush(stdout); };
   uiCmd["terminal"] = [&](const QStringList &) { doOpenTerminal(); };   // offscreen: writes the script, opens nothing
   // connect|host:port:user:pass:proto[|utf8|encrypt=<key>] : open ANOTHER session (a new tab);  tab|<index> : switch;  closetab|<index>
   uiCmd["connect"] = [&](const QStringList & a) {

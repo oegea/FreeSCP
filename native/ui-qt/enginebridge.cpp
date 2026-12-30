@@ -28,6 +28,9 @@
 #include "Interface.h"
 #include "RemoteFiles.h"
 #include "S3FileSystem.h"     // S3EnvUserName, GetS3Profiles
+#include "SessionInfo.h"      // TSessionLog, TActionLog (the console's commands are not logged)
+#include "SecureShell.h"
+#include "ScpFileSystem.h"    // the shell of the console
 #include <openssl/evp.h>
 #include <openssl/x509.h>
 #include "FileSystems.h"      // dfAlternative
@@ -560,6 +563,39 @@ unsigned int NoUserTimedAnswer(unsigned int Answers, const TQueryParams * Params
   // as WinSCP's dialog when its time runs out (ConsoleRunner / InitiateDialogTimeout)
   return (Params->TimeoutResponse != 0) ? Params->TimeoutResponse : Params->TimeoutAnswer;
 }
+// A command of the console (engine::consoleCommand) and the thread that waits for its end
+struct ConsoleRun
+{
+  TTerminal * term = nullptr;               // that it runs on: the session's own, or its shell session
+  const std::function<bool()> * cancelled = nullptr;
+  bool stopped = false;
+  std::function<void()> cut;                // no more data from the server
+  bool wanted() { if (!stopped && *cancelled && (*cancelled)()) { stopped = true; return true; } return false; }
+};
+thread_local ConsoleRun * g_console = nullptr;       // (of this thread only: those of the queue come by here, too)
+ConsoleRun * ConsoleHere() { return g_console; }
+
+// What the engine asks while a command of the console runs
+unsigned int ConsoleAnswer(ConsoleRun * c, const UnicodeString & Query, TStrings * More, unsigned int Answers, const TQueryParams * Params, TQueryType Type)
+{
+  const unsigned int GiveUp = (Answers & qaAbort) ? qaAbort : (Answers & qaCancel) ? qaCancel : (Answers & qaNo) ? qaNo : qaOK;
+  if (IsIdentityQuery(Params)) return AskServerQuery(Query, More, Answers, Params, Type, false);
+  if (Params != nullptr && Params->TimerEvent != nullptr)
+  {
+    // "Host is not communicating": a command may be silent for as long as it likes. Whoever does not want to wait cancels it.
+    for (unsigned int R = 0;;)
+    {
+      Params->TimerEvent(R);
+      if (R != 0) return R;
+      if (c->stopped || c->wanted()) return GiveUp;
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+  }
+  // (a connection that is lost is not opened again here: the command would run a second time)
+  g_lastTransferError = ToU8(RemoveMainInstructionsTag(Query));
+  for (int i = 0; More != nullptr && i < More->Count; i++) g_lastTransferError += "\n" + ToU8(More->Strings[i]);
+  return (Type == qtError && (Answers & qaSkip)) ? qaSkip : GiveUp;
+}
 // The host key (and certificate) the user verified for a session, so that the connections opened
 // for it without a user - parallel transfers, reconnects - accept exactly that server and no other
 // (WinSCP: TTerminal::FillSessionDataForCode). Matters for "Connect Once", whose key is not cached.
@@ -628,6 +664,8 @@ struct EngineLock
 
 void GuiPump()
 {
+  // Cancel in the console. A shell without a terminal cannot be sent Ctrl+C: closing its connection is what there is.
+  if (ConsoleRun * c = ConsoleHere()) { if (c->wanted()) { LogLine("console: cancelled"); c->cut(); c->term->FatalAbort(); } return; }
   if (!g_pumpCb || g_uiInside || (std::this_thread::get_id() != g_pumpThread)) return;
   ++g_pumpCount;
   {
@@ -665,6 +703,7 @@ std::string ExceptionToU8(Exception & E);
 void EnsureEngineInited()
 {
   if (g_engineInited) return;
+  FreeSCPGuiPump = &GuiPump;          // (for Cancel in the console also without an interface)
   RemoveStaleKeys();
   ApplicationLog = new TApplicationLog();          // AppLog macro derefs this unguarded
   Configuration = new BridgeConfiguration();
@@ -1709,7 +1748,7 @@ ConnectResult connect(const ConnectOptions & requested)
             else if (certificate) rq.instructions = po.tlsCert;
             else rq.account = forTunnel ? (po.tunnelUser.empty() ? "" : po.tunnelUser + "@") + po.tunnelHost : (po.user.empty() ? "" : po.user + "@") + po.host;
           }
-          rq.name = ToU8(Name); rq.instructions = ToU8(Instructions);
+          rq.name = ToU8(Name); if (rq.instructions.empty()) rq.instructions = ToU8(Instructions);
           for (int i = 0; i < Results->Count; i++)
           {
             const bool has = (Prompts != nullptr) && (i < Prompts->Count);
@@ -1749,6 +1788,7 @@ ConnectResult connect(const ConnectOptions & requested)
     g_terminal->OnQueryUser =
       [](TObject *, const UnicodeString & Query, TStrings * MoreMessages, unsigned int Answers, const TQueryParams * Params, unsigned int & Answer, TQueryType Type, void *)
       {
+        if (ConsoleRun * c = ConsoleHere()) { Answer = ConsoleAnswer(c, Query, MoreMessages, Answers, Params, Type); return; }
         LogLine("  OnQueryUser type=" + std::to_string((int)Type) + " answers=" + std::to_string(Answers) + " msg='" + ToU8(Query) + "'");
         if (const Asks what = TransferQuery(Params); what != Asks::No && g_transferQuestions && std::this_thread::get_id() != g_queryThread)
         {
@@ -1845,7 +1885,7 @@ ConnectResult connect(const ConnectOptions & requested)
       {
         if ((E == nullptr) || IsLoggingFailure(*E)) return;
         g_lastTransferError = ExceptionToU8(*E);
-        LogLine("  engine error: " + g_lastTransferError);
+        if (ConsoleHere() == nullptr) LogLine("  engine error: " + g_lastTransferError);      // (the console's has the command in it)
       };
 
     g_terminal->OnInformation =
@@ -2135,7 +2175,6 @@ void setGuiPump(const std::function<void()> & pump)
 {
   g_pumpCb = pump;
   g_pumpThread = std::this_thread::get_id();
-  FreeSCPGuiPump = pump ? &GuiPump : nullptr;
 }
 bool insideEngine() { return g_uiInside || g_lent.load(); }
 long pumpCount() { return g_pumpCount; }
@@ -3553,6 +3592,9 @@ bool openShellSession(std::string * error)
   {
     g_lastTransferError.clear();
     TTerminal * shell = g_terminal->CommandSession;
+    // Names in the encoding SFTP has shown them in. Left to itself the engine asks the shell for its LANG, and without one takes everything
+    // for Latin-1: a command with "ñ" in it found no file, and what it printed was garbled.
+    if (AS().params.o.protocol == Protocol::Sftp && AS().params.o.utf8Names != 2) shell->SessionData->NotUtf = asOff;
     PinVerifiedKeys(shell->SessionData, AS().params);     // the server verified when the session was opened, and no other
     // as while connecting: a second factor or a password that was typed is asked for again
     g_cancelConnect = false; g_connectCancelled = false;
@@ -3563,6 +3605,133 @@ bool openShellSession(std::string * error)
     return true;
   }
   catch (Exception & E) { if (error) *error = ExceptionToU8(E); LogLine("  separate shell session: " + ExceptionToU8(E)); return false; }
+}
+
+//--- the console ---
+namespace {
+// Members of the engine's classes that have no way in. (That an explicit instantiation may name them is standard C++.)
+template <class Tag, typename Tag::Type Member> struct Reveal { friend typename Tag::Type MemberOf(Tag) { return Member; } };
+struct LogSwitch { typedef bool TSessionLog::* Type; friend Type MemberOf(LogSwitch); };
+struct ShellOutput { typedef TStrings * TSCPFileSystem::* Type; friend Type MemberOf(ShellOutput); };
+template struct Reveal<LogSwitch, &TSessionLog::FLogging>;
+template struct Reveal<ShellOutput, &TSCPFileSystem::FOutput>;
+struct FileSystemOf : TTerminal { static TCustomFileSystem * get(TTerminal * t) { return t->*(&FileSystemOf::FFileSystem); } };
+
+struct ShellOfScp { typedef TSecureShell * TSCPFileSystem::* Type; friend Type MemberOf(ShellOfScp); };
+struct ShellSocket { typedef int TSecureShell::* Type; friend Type MemberOf(ShellSocket); };
+template struct Reveal<ShellOfScp, &TSCPFileSystem::FSecureShell>;
+template struct Reveal<ShellSocket, &TSecureShell::FSocket>;
+// Closing a connection the engine waits for as long as something still comes: for ever, with "yes" at the other end.
+void CutShell(TTerminal * term)
+{
+  auto * scp = dynamic_cast<TSCPFileSystem *>(FileSystemOf::get(term));
+  TSecureShell * const shell = scp != nullptr ? scp->*MemberOf(ShellOfScp()) : nullptr;
+  if (shell != nullptr && shell->*MemberOf(ShellSocket()) >= 0) ::shutdown(shell->*MemberOf(ShellSocket()), SHUT_RDWR);
+}
+
+// The logs of a session say nothing while a command of the console runs. (That of its shell session writes into the session's.)
+struct ConsoleQuiet
+{
+  TTerminal * term; bool log = false, actions = false;
+  explicit ConsoleQuiet(TTerminal * t) : term(t)
+  {
+    if (Configuration->LogSensitive) return;
+    if (t->Log->Logging) t->LogEvent(L"A command of the console. Neither it nor its output is logged, as passwords are not.");
+    log = t->Log->*MemberOf(LogSwitch()); t->Log->*MemberOf(LogSwitch()) = false;
+    actions = t->ActionLog->Enabled; t->ActionLog->Enabled = false;
+  }
+  ~ConsoleQuiet() { if (log) term->Log->*MemberOf(LogSwitch()) = true; if (actions) term->ActionLog->Enabled = true; }
+};
+}
+bool consoleReady()
+{
+  ENGINE_LOCK;
+  if (!remoteConnected() || g_terminal->IsEncryptingFiles()) return false;
+  try { return g_terminal->IsCapable[fcAnyCommand] || g_terminal->CommandSessionOpened; } catch (...) { return false; }
+}
+bool consolePossible()
+{
+  ENGINE_LOCK;
+  if (!remoteConnected() || g_terminal->IsEncryptingFiles()) return false;
+  try { return g_terminal->IsCapable[fcAnyCommand] || g_terminal->IsCapable[fcSecondaryShell]; } catch (...) { return false; }
+}
+ConsoleResult consoleCommand(const std::string & command, const std::function<void(const std::string &, bool)> & output, const std::function<bool()> & cancelled)
+{
+  ConsoleResult r;
+  ENGINE_LOCK;
+  if (!consoleReady()) { r.error = T("not connected"); r.lost = !remoteConnected(); return r; }
+  // (one line: the rest of several would run without anybody waiting for it)
+  std::string line = command;
+  for (char & c : line) if (c == '\n' || c == '\r' || c == '\0') c = ' ';
+  TTerminal * const term = g_terminal.get();
+  try
+  {
+    ConsoleRun run;
+    run.term = term->IsCapable[fcAnyCommand] ? term : term->CommandSession;
+    run.cancelled = &cancelled;
+    run.cut = [&run] { CutShell(run.term); };
+    ConsoleQuiet quiet(term);
+    struct Running
+    {
+      TTerminal * term; bool read;
+      Running(TTerminal * t, ConsoleRun * c) : term(t), read(t->AutoReadDirectory)
+      { term->AutoReadDirectory = false; term->ExceptionOnFail = true; g_console = c; }
+      ~Running() { g_console = nullptr; term->ExceptionOnFail = false; term->AutoReadDirectory = read; }
+    };
+    TStrings * kept = nullptr;
+    if (auto * shell = dynamic_cast<TSCPFileSystem *>(FileSystemOf::get(run.term))) kept = shell->*MemberOf(ShellOutput());
+    TCaptureOutputEvent capture = [&](const UnicodeString & Line, TCaptureOutputType Type)
+    {
+      if (Type != cotOutput && Type != cotError) return;
+      // The engine keeps all of it, and asks afterwards only whether there was any: a command that never stops would fill the memory
+      if (kept != nullptr && kept->Count > 10000) { kept->Clear(); kept->Add(UnicodeString(L" ")); }
+      output(ToU8(Line), Type == cotError);
+    };
+    g_lastTransferError.clear();
+    {
+      Running running(term, &run);
+      try { term->AnyCommand(FromU8(line), capture); r.ok = true; }
+      catch (Exception & E) { r.error = ExceptionToU8(E); }
+      catch (...) { r.error = T("unknown error"); }
+      if (r.ok && !g_lastTransferError.empty()) { r.ok = false; r.error = g_lastTransferError; }
+      // FTP: the engine does not notice a CWD of ours. It went on with the directory it knew, and took the listing of the new one for that of
+      // the former one.
+      if (term->Active && !run.stopped && term->SessionData->FSProtocol == fsFTP)
+      {
+        std::string answer;
+        try { term->AnyCommand(L"PWD", [&](const UnicodeString & Line, TCaptureOutputType Type) { if (Type == cotOutput) answer = ToU8(Line); }); } catch (...) { answer.clear(); }
+        const size_t from = answer.find('"'), to = answer.rfind('"');
+        std::string now = (from != std::string::npos && to > from) ? answer.substr(from + 1, to - from - 1) : std::string();
+        for (size_t i = now.find("\"\""); i != std::string::npos; i = now.find("\"\"", i + 1)) now.erase(i, 1);        // (a quote in the name is doubled)
+        try { if (!now.empty() && now[0] == '/' && !UnixSamePath(FromU8(now), term->CurrentDirectory)) term->ChangeDirectory(FromU8(now)); } catch (...) {}
+      }
+      // (as WinSCP: also when it has failed)
+      if (term->Active && !run.stopped) { try { term->ReadCurrentDirectory(); } catch (...) {} }
+    }
+    if (run.stopped) { r.ok = false; r.cancelled = true; r.error.clear(); }
+  }
+  catch (Exception & E) { r.ok = false; r.error = ExceptionToU8(E); }
+  catch (...) { r.ok = false; r.error = T("unknown error"); }
+  r.lost = !term->Active;
+  try { if (!r.lost) { r.directory = ToU8(term->CurrentDirectory); term->ClearCaches(); } } catch (...) {}      // it may have changed any directory
+  g_lastTransferError.clear();
+  LogLine(std::string("console: a command has ended") + (r.cancelled ? " (cancelled)" : r.ok ? "" : " (failed)") + (r.lost ? ", the connection is closed" : ""));
+  return r;
+}
+
+bool checkClientCertificate(const std::string & file, bool * encrypted, std::string * error)
+{
+  ENGINE_LOCK;
+  EnsureEngineInited();
+  if (encrypted) *encrypted = false;
+  try
+  {
+    bool wrong = false;
+    ReadCertificate(file, std::string(), wrong);
+    if (encrypted) *encrypted = wrong;
+    return true;
+  }
+  catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
 }
 
 bool runRemoteCommand(const std::string & command, const std::vector<std::string> & names, const CommandScope & scope,
@@ -3596,21 +3765,6 @@ bool runRemoteCommand(const std::string & command, const std::vector<std::string
   }
   catch (Exception & E) { if (error) *error = OpError(E); return false; }
   catch (...) { if (error) *error = g_lastTransferError.empty() ? T("unknown error") : g_lastTransferError; return false; }
-}
-
-bool checkClientCertificate(const std::string & file, bool * encrypted, std::string * error)
-{
-  ENGINE_LOCK;
-  EnsureEngineInited();
-  if (encrypted) *encrypted = false;
-  try
-  {
-    bool wrong = false;
-    ReadCertificate(file, std::string(), wrong);
-    if (encrypted) *encrypted = wrong;
-    return true;
-  }
-  catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
 }
 
 bool remoteSpaceAvailable(const std::string & pathUtf8, SpaceInfo & info, std::string * error)

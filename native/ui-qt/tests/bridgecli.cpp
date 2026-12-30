@@ -377,6 +377,27 @@ int main(int argc, char ** argv)
     else if (cmd == "qsuspend") ok = engine::queueSuspend(std::atoi(arg(a, 1).c_str()));
     else if (cmd == "qresume") ok = engine::queueResume(std::atoi(arg(a, 1).c_str()));
     else if (cmd == "qcancel") ok = engine::queueCancel(std::atoi(arg(a, 1).c_str()));
+    else if (cmd == "qspeed")     // qspeed|<id>[|<KB/s>] : the speed limit of an item; without a number only shown
+    { const int id = std::atoi(arg(a, 1).c_str()); int limit = -1; if (a.size() > 2) ok = engine::queueSetSpeed(id, std::atoi(arg(a, 2).c_str()));
+      const bool known = engine::queueSpeed(id, limit); ok = ok && known; std::printf("QSPEED %d %d\n", id, limit); }
+    else if (cmd == "con")        // con|<cancel after ms, 0 = never>|<command> : the console
+    {
+      const auto from = std::chrono::steady_clock::now(); const int limit = std::atoi(arg(a, 1).c_str());
+      auto ms = [&] { return (int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - from).count(); };
+      std::string command = arg(a, 2); for (size_t i = 3; i < a.size(); ++i) command += "|" + a[i];
+      if (!engine::consoleReady()) { ok = engine::openShellSession(&err); std::printf("SHELL %d\n", ok ? 1 : 0); }
+      long lines = 0;
+      const engine::ConsoleResult r = engine::consoleCommand(command, [&](const std::string & line, bool error) { if (++lines <= 200) std::printf("%s %s\n", error ? "ERR" : "OUT", line.c_str()); },
+                                                             [&] { return limit > 0 && ms() >= limit; });
+      std::printf("CON ok=%d cancelled=%d lost=%d dir=%s lines=%ld ms=%d\n", r.ok ? 1 : 0, r.cancelled ? 1 : 0, r.lost ? 1 : 0, r.directory.c_str(), lines, ms());
+      ok = r.ok; err = r.error;
+    }
+    else if (cmd == "listening")  // listening|<port> : somebody has that port of 127.0.0.1 (not by connecting: that would wait for this very thread)
+    {
+      const int s = ::socket(AF_INET, SOCK_STREAM, 0); sockaddr_in at{}; at.sin_family = AF_INET; at.sin_port = htons((unsigned short)std::atoi(arg(a, 1).c_str())); at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+      ok = ::bind(s, reinterpret_cast<sockaddr *>(&at), sizeof(at)) != 0; ::close(s); std::printf("LISTENING %d\n", ok ? 1 : 0);
+    }
+    else if (cmd == "certcheck") { bool enc = false; ok = engine::checkClientCertificate(arg(a, 1), &enc, &err); std::printf("CERT encrypted=%d\n", enc ? 1 : 0); }
     else if (cmd == "qexec") ok = engine::queueExecute(std::atoi(arg(a, 1).c_str()));
     else if (cmd == "qmove") ok = engine::queueMove(std::atoi(arg(a, 1).c_str()), arg(a, 2) == "up");
     else if (cmd == "qremove") engine::queueRemove(std::atoi(arg(a, 1).c_str()));
