@@ -520,7 +520,7 @@ if want xfer; then
   run $SSH -- "checkmask|*.txt; *.htm ^ *.bak"; chk "a valid mask is accepted" "[ $RC -eq 0 ]"
   run $SSH -- "checkmask|*>12zz";               chk "a malformed mask is rejected" "[ $RC -eq 2 ]"
   rm -rf "$H"; mkdir -p "$H"; echo OLD > "$X/n.txt"; touch -t 202001010000 "$X/n.txt"
-  docker exec freescp-e2e-sshd sh -c 'echo NEWER-ON-SERVER > /config/e2e-x/n.txt' 2>/dev/null || echo NEWER-ON-SERVER > "$H/n.txt"
+  docker exec freescp-e2e-sshd sh -c 'echo NEWER-ON-SERVER > /config/e2e-x/n.txt; chown winscp /config/e2e-x/n.txt' 2>/dev/null || echo NEWER-ON-SERVER > "$H/n.txt"
   sleep 2; run $SSH -- "set|newer=1" "put|$X/n.txt|$R"
   chk "newer only: an older local file does not replace a newer remote one" "grep -q NEWER-ON-SERVER $H/n.txt"
   sleep 2; touch "$X/n.txt"; run $SSH -- "set|newer=1" "put|$X/n.txt|$R"
