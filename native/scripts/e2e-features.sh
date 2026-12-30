@@ -4527,6 +4527,7 @@ if want authtools; then
   export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
   ghas() { grep -aq -- "$1" "$GO"; }
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null       # Login opens on the site used last, read-only: no Advanced
   echo "== authtools: key pairs"
   gui WINSCP_DIALOG_SHOTS=$SH WINSCP_LOGIN_ACTIONS="host|h.example.com;advanced" WINSCP_ADVANCED_TAB=3 WINSCP_UITEST="login" WINSCP_DIALOG_ACCEPT=generatekey \
       WINSCP_DIALOG_SET="advanced.generateKeyPair=1;generatekey.keyFile=$L/k ed;generatekey.comment=e2e key;generatekey.passphrase=geheim \$1;generatekey.passphrase2=geheim \$1"
