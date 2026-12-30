@@ -353,3 +353,8 @@ All `#ifndef _WIN32`. Section `losses` of `e2e-features.sh`.
 - **source/core/HierarchicalStorage.cpp**, `#ifndef _WIN32`: `TIniFileStorage::Flush()` writes the INI (accepted host keys, certificates) with
   `winscp_replace_file` (rtlcompat `IniFiles.cpp`): a new file with mode 0600 that takes the place of the old one when all of it is on the disk. Written
   in place, a full disk or a crash left it cut off. If the directory takes no new files, the code of WinSCP goes on as before.
+
+## Names that are one file on a Mac
+
+- **source/core/Terminal.cpp**, `#ifdef __APPLE__`: `TSynchronizeData::MatchLeftFile()` finds a local file also under another spelling of its name (composed or
+  not, upper or lower case where the disk does not distinguish them; `winscp_local_key`, rtlcompat `LocalKey.cpp`), and calls it as the server does.

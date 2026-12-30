@@ -69,7 +69,15 @@ std::string formatPanelSize(std::int64_t bytes);   // "29 KB": the Size column o
 void setPanelSizeFormat(int format);               // ... or 0 = bytes "28,672", 2 = short "28.0 KB" (1 = kilobytes, the default)
 
 // Copy a local file (real file operation via the platform layer). Returns true on success.
-bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8, bool move = false);      // with times, permissions, links as links
+// With times, permissions, links as links. `over`: a file that is there is replaced (whoever says so has asked); else that is an error.
+bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8, bool move = false, bool over = false, std::string * error = nullptr);
+// Would `file` go to the directory it is in already, or a directory into itself?
+bool ontoItself(const std::string & file, const std::string & dir);
+// Two ways to write one entry of a directory ("File" and "file" on a disk that does not distinguish them)
+bool sameLocalEntry(const std::string & a, const std::string & b);
+std::int64_t localSeconds(std::int64_t unixTime);           // as DirEntry::mtimeSecs
+// Renames, and replaces nothing. 0, or an error number (EEXIST)
+int renameToNew(const std::string & from, const std::string & to);
 
 // Local file operations (std::filesystem). `dir` is the directory; `name`/`old`/`new` are entries.
 bool localMakeDir(const std::string & dirUtf8, const std::string & nameUtf8, std::string * error = nullptr);
@@ -358,6 +366,8 @@ void setGuiPump(const std::function<void()> & pump);
 // True while the UI runs inside an engine call on its thread (the pump, a question, a prompt):
 // nothing may call the engine then - such work is deferred until it is false.
 bool insideEngine();
+// A question asked from another thread has been answered, on the UI thread: the engine is not lent to it any more, before that thread goes on.
+void questionAnswered();
 long pumpCount();   // how many times the pump ran (tests)
 // Cancel of the Connecting window: the session being opened is aborted at the engine's next wait.
 void cancelConnect();

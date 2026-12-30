@@ -1163,6 +1163,7 @@ int main(int argc, char ** argv)
         a = askTransferQuestion(&window, q, [&](const QString & n) {
           return upload ? right->path() != toDir || right->contains(n) : QFileInfo(toDir + "/" + n).exists() || QFileInfo(toDir + "/" + n).isSymLink(); });       // (not known counts as taken)
         rememberNever(q, a);
+        engine::questionAnswered();
       }, Qt::BlockingQueuedConnection);
       if (a.answer == engine::TransferAnswer::Cancel) cancel->store(true);
       return a;
@@ -1195,14 +1196,28 @@ int main(int argc, char ** argv)
     }
     return go;
   };
-  auto askUpfront = [&, askExisting](FilePanel * dest, const QString & toDir, const QStringList & names, const std::function<ExistingFile(const QString &)> & source) -> QStringList {
-    if (!gConfirmOverwrite) return names;
+  // `over`: those that are to replace something. What comes to the others' names afterwards is not to be replaced.
+  auto askUpfront = [&, askExisting](FilePanel * dest, const QString & toDir, const QStringList & names, const std::function<ExistingFile(const QString &)> & source, QSet<QString> * over = nullptr) -> QStringList {
+    if (!gConfirmOverwrite) { if (over != nullptr) *over = QSet<QString>(names.cbegin(), names.cend()); return names; }
+    if (!dest->isRemote())
+    {
+      // Each is looked up now, on the disk: the panel does not know what has come since it was read, nor that "File.txt" is "file.txt" there
+      std::vector<engine::DirEntry> there;
+      for (const QString & n : names)
+      {
+        struct stat st; const QByteArray path = QFile::encodeName(toDir + "/" + n);
+        if (::lstat(path.constData(), &st) != 0) continue;
+        engine::DirEntry e; e.name = s8(n); e.isDir = QFileInfo(toDir + "/" + n).isDir(); e.size = st.st_size; e.mtimeSecs = engine::localSeconds(st.st_mtime);
+        there.push_back(e); if (over != nullptr) over->insert(n);
+      }
+      return askExisting(there, false, names, source);
+    }
     std::string err, back;
-    const bool remote = dest->isRemote(), shown = toDir == dest->path() && !dest->isStandIn();
-    const std::vector<engine::DirEntry> list = shown ? dest->allEntries() : remote ? engine::listRemoteDir(s8(toDir), &err) : engine::listLocalDir(s8(toDir));
-    if (remote && !shown) engine::listRemoteDir(s8(dest->path()), &back);
+    const bool shown = toDir == dest->path() && !dest->isStandIn();
+    const std::vector<engine::DirEntry> list = engine::listRemoteDir(s8(toDir), &err);           // (read again, for the same reason)
+    if (!shown) engine::listRemoteDir(s8(dest->path()), &back);
     if (!err.empty()) { appMessage(&window, T("Transfer"), T("The folder cannot be read, nothing was transferred.\n\n%1", u8(err))); return QStringList(); }
-    return askExisting(list, remote, names, source);
+    return askExisting(list, true, names, source);
   };
   // Many files can fail for one reason at the same moment: one message
   static QList<std::pair<QString, QString>> exportFailures;
@@ -1414,9 +1429,16 @@ int main(int argc, char ** argv)
     { appMessage(&window, T("Transfer"), T("Remote-to-remote is not supported yet.")); return; }
     if (busy()) return;
     const bool srcRemote = from->isRemote(), dstRemote = to->isRemote();
+    if (!srcRemote && !dstRemote)
+    {
+      QStringList can; for (const QString & f : files) if (!engine::ontoItself(engine::joinPath(s8(from->path()), s8(f)), s8(toDir))) can << f;
+      if (can.isEmpty()) { appMessage(&window, isMove ? T("Move") : T("Copy"), T("The source and the target are the same.")); return; }
+      files = can;
+    }
+    QSet<QString> over;
     if ((!srcRemote && !dstRemote) || (dstRemote && connOpts.protocol == engine::Protocol::Scp))
       files = askUpfront(to, toDir, files, [from](const QString & n) {
-        ExistingFile f; if (const engine::DirEntry * e = from->entryNamed(n)) { f.folder = e->isDir; f.newSize = e->size; f.newTime = e->mtimeSecs; f.newSeconds = e->mtimeHasSeconds; } return f; });
+        ExistingFile f; if (const engine::DirEntry * e = from->entryNamed(n)) { f.folder = e->isDir; f.newSize = e->size; f.newTime = e->mtimeSecs; f.newSeconds = e->mtimeHasSeconds; } return f; }, &over);
     if (files.isEmpty()) { window.statusBar()->showMessage(T("Transfer cancelled")); return; }
     const std::string srcDir = s8(from->path()), dstDir = s8(toDir);
     if (srcRemote != dstRemote && engine::queueSupported())
@@ -1457,7 +1479,7 @@ int main(int argc, char ** argv)
     auto okCount = std::make_shared<std::atomic<int>>(0), leftCount = std::make_shared<std::atomic<int>>(0);
 
     // On a worker thread, then the completion is marshaled to the UI thread.
-    std::thread([&, rows, names, srcDir, dstDir, srcRemote, dstRemote, isMove, from, to, xfer, cancel, nextIdx, okCount, leftCount, leftOutText, transferred, markActive, markDone, progressFor]{
+    std::thread([&, over, rows, names, srcDir, dstDir, srcRemote, dstRemote, isMove, from, to, xfer, cancel, nextIdx, okCount, leftCount, leftOutText, transferred, markActive, markDone, progressFor]{
       {
         auto curRow = std::make_shared<std::atomic<int>>(-1);
         engine::setProgressSink([&, curRow](const engine::TransferProgress & tp){ return progressFor(curRow->load(), tp); });
@@ -1470,7 +1492,7 @@ int main(int argc, char ** argv)
           curRow->store(rowVal); markActive(rowVal);
           std::string src = engine::joinPath(srcDir, names[i]);
           std::string err; bool r; engine::LeftOut left;
-          if (!srcRemote && !dstRemote) r = engine::copyFile(src, engine::joinPath(dstDir, names[i]), isMove);
+          if (!srcRemote && !dstRemote) r = engine::copyFile(src, engine::joinPath(dstDir, names[i]), isMove, over.contains(u8(names[i])), &err);
           else r = srcRemote ? engine::downloadFromRemote(src, dstDir, &err, false, &xfer, isMove, &left) : engine::uploadToRemote(src, dstDir, &err, false, &xfer, isMove, &left);
           bool cancelled = cancel->load();
           if (r && !cancelled && left.any) { markDone(rowVal, leftOutText(left.folder, left.kept), false); leftCount->fetch_add(1); continue; }
@@ -1524,7 +1546,7 @@ int main(int argc, char ** argv)
     {
       const QFileInfo f(p);
       const QString real = f.isDir() ? f.canonicalFilePath() : QString();
-      if (toRemote || (QFileInfo(f.absolutePath()).canonicalFilePath() != here && (real.isEmpty() || (here != real && !here.startsWith(real + "/"))))) absPathsFrom << p;
+      if (toRemote || (QFileInfo(f.absolutePath()).canonicalFilePath() != here && (real.isEmpty() || (here != real && !here.startsWith(real + "/"))) && !engine::ontoItself(s8(p), s8(toDir)))) absPathsFrom << p;
     }
     if (absPathsFrom.isEmpty()) { if (!absPathsIn.isEmpty()) appMessage(&window, T("Copy"), T("The source and the target are the same.")); return; }
     // Files of one name from several directories (a search in Finder): they would become one file. The first one is taken.
@@ -1544,13 +1566,13 @@ int main(int argc, char ** argv)
     }
     // overwrite confirmation by basename
     QStringList baseNames; for (const QString & p : absPathsFrom) baseNames << QFileInfo(p).fileName();
-    QStringList keepNames = baseNames;
+    QStringList keepNames = baseNames; QSet<QString> over;
     if (!toRemote || connOpts.protocol == engine::Protocol::Scp)
       keepNames = askUpfront(dest, toDir, baseNames, [&](const QString & n) {
         ExistingFile f;
         for (const QString & p : absPathsFrom) if (QFileInfo(p).fileName() == n)
           for (const engine::DirEntry & e : engine::listLocalDir(s8(QFileInfo(p).absolutePath()))) if (u8(e.name) == n) { f.folder = e.isDir; f.newSize = e.size; f.newTime = e.mtimeSecs; f.newSeconds = e.mtimeHasSeconds; }
-        return f; });
+        return f; }, &over);
     if (keepNames.isEmpty()) { window.statusBar()->showMessage(T("Import cancelled")); return; }
     QStringList absPaths; for (const QString & p : absPathsFrom) if (keepNames.contains(QFileInfo(p).fileName())) absPaths << p;
     if (toRemote && engine::queueSupported() && !absPaths.isEmpty())
@@ -1578,7 +1600,7 @@ int main(int argc, char ** argv)
       QMetaObject::invokeMethod(&window, [&, rowVal, pct, cps, eta]{ queuePercent(rowVal, pct); queueCell(rowVal, 5, fmtSpeed(cps)); queueCell(rowVal, 4, fmtEta(eta)); }, Qt::QueuedConnection);
       return cancel->load();
     });
-    std::thread([&, rows, srcs, nm, destDir, toRemote, dest, xfer, cancel, curRow, leftOutText]{
+    std::thread([&, over, rows, srcs, nm, destDir, toRemote, dest, xfer, cancel, curRow, leftOutText]{
       int ok = 0, leftOut = 0;
       for (size_t i = 0; i < srcs.size(); ++i) {
         if (cancel->load()) { QMetaObject::invokeMethod(&window, [&, r = rows[i]]{ queueStatus(r, "cancelled"); }, Qt::QueuedConnection); continue; }
@@ -1586,7 +1608,7 @@ int main(int argc, char ** argv)
         QMetaObject::invokeMethod(&window, [&, rowVal]{ queueStatus(rowVal, "active"); }, Qt::QueuedConnection);
         engine::LeftOut left;
         std::string err; bool r = toRemote ? engine::uploadToRemote(srcs[i], destDir, &err, false, &xfer, false, &left)
-                                            : engine::copyFile(srcs[i], engine::joinPath(destDir, nm[i]));
+                                            : engine::copyFile(srcs[i], engine::joinPath(destDir, nm[i]), false, over.contains(u8(nm[i])), &err);
         QString status = !r && cancel->load() ? QString("cancelled") : r && left.any ? leftOutText(left.folder, left.kept) : r ? "done" : ("failed" + (err.empty() ? QString() : (": " + u8(err).section('\n', 0, 0))));
         QMetaObject::invokeMethod(&window, [&, rowVal, status, r]{ queueStatus(rowVal, status); if (status == "done") queuePercent(rowVal, 100); }, Qt::QueuedConnection);
         if (r && left.any) ++leftOut; else if (r) ++ok;
@@ -1635,6 +1657,7 @@ int main(int argc, char ** argv)
   // is said in a window (this one is behind the editor), kept, and asked about before leaving.
   auto * watcher = new QFileSystemWatcher(&window);
   struct OutsideEdit { QString dir; int session = 0, upload = 0; bool again = false; QString problem; };
+  static const int kSaveWaits = -2;                      // OutsideEdit::upload: saved, and to be uploaded when the session is free (-1: on the session itself)
   static QHash<QString, OutsideEdit> outside;            // by the path of the copy
   static std::function<void(const QString &)> sendSave;
   static auto saveEnded = [&](const QString & localPath, bool ok, const QString & why) {
@@ -1657,7 +1680,18 @@ int main(int argc, char ** argv)
   sendSave = [&, enqueueUpload](const QString & localPath) {
     if (!outside.contains(localPath)) return;
     OutsideEdit & e = outside[localPath];
-    if (e.upload != 0) { e.again = true; return; }
+    if (e.upload > 0 || e.upload == -1) { e.again = true; return; }
+    // The session works for something else (a long delete, a move): asked now, the engine would answer at its end, and the window would stop until then
+    if (!engine::engineFree())
+    {
+      if (e.upload == kSaveWaits) return;
+      e.upload = kSaveWaits; window.statusBar()->showMessage(T("\"%1\" is uploaded when the session is free.", QFileInfo(localPath).fileName()));
+      auto * t = new QTimer(&window);
+      QObject::connect(t, &QTimer::timeout, &window, [localPath, t] {
+        if (outside.contains(localPath) && (!engine::engineFree() || engine::insideEngine())) return;
+        t->deleteLater(); t->stop(); if (outside.contains(localPath)) { outside[localPath].upload = 0; sendSave(localPath); } });
+      t->start(300); return;
+    }
     if (engine::sessionQueues(e.session))
     {
       std::string err;
@@ -1687,12 +1721,24 @@ int main(int argc, char ** argv)
         saveEnded(path, ok, q.state == engine::QueueItem::Cancelled ? T("The transfer was cancelled.") : q.error.empty() ? T("It was not transferred.") : u8(q.error));
       }
   };
-  auto reupload = [&, watcher](const QString & localPath) {
+  static QSet<QString> gone;
+  static std::function<void(const QString &)> reupload; reupload = [&, watcher](const QString & localPath) {
     if (!outside.contains(localPath)) return;
+    // Some editors delete the file and write a new one. There is nothing to upload in between, and nothing to watch: looked at again until it is there
+    if (!QFileInfo::exists(localPath))
+    {
+      if (gone.contains(localPath)) return;
+      gone.insert(localPath); auto * t = new QTimer(&window);
+      QObject::connect(t, &QTimer::timeout, &window, [localPath, t] {
+        if (outside.contains(localPath) && !QFileInfo::exists(localPath)) return;
+        t->stop(); t->deleteLater(); gone.remove(localPath);
+        QTimer::singleShot(200, t->parent(), [localPath] { reupload(localPath); }); });        // (a moment for its content)
+      t->start(300); return;
+    }
     if (QFileInfo::exists(localPath) && !watcher->files().contains(localPath)) watcher->addPath(localPath);  // editors that save-by-rename drop the watch
     sendSave(localPath);
   };
-  QObject::connect(watcher, &QFileSystemWatcher::fileChanged, &window, [&window, reupload](const QString & p) { afterEngine(&window, [reupload, p] { reupload(p); }); });
+  QObject::connect(watcher, &QFileSystemWatcher::fileChanged, &window, [&window](const QString & p) { afterEngine(&window, [p] { reupload(p); }); });
 
   // Host-key verification: show the engine's message (fingerprint) + Yes/No instead of auto-accepting.
   // Questions of a login: above all the server's identity (an SSH host key that is not cached or
@@ -1700,7 +1746,7 @@ int main(int argc, char ** argv)
   engine::setQueryCallback([&](const engine::ServerQuery & q) -> int {
     if (QThread::currentThread() == window.thread()) return askServerQuery(&window, q);
     int answer = -1;                         // an operation with a progress window: its thread waits
-    QMetaObject::invokeMethod(&window, [&] { QWidget * front = QApplication::activeModalWidget(); answer = askServerQuery(front != nullptr ? front : &window, q); }, Qt::BlockingQueuedConnection);
+    QMetaObject::invokeMethod(&window, [&] { QWidget * front = QApplication::activeModalWidget(); answer = askServerQuery(front != nullptr ? front : &window, q); engine::questionAnswered(); }, Qt::BlockingQueuedConnection);
     return answer;
   });
 
@@ -2408,7 +2454,7 @@ int main(int argc, char ** argv)
   auto fileOperation = [&](const QString & title, const QString & icon, int total, const std::function<void(const opwindow::Step &)> & work) -> opwindow::Outcome {
     const bool was = gTransferRunning.exchange(true);        // (local files can be moved while a transfer runs on the session itself)
     const opwindow::Outcome o = opwindow::run(&window, title, icon, total, work);
-    gTransferRunning = was;
+    if (!was) gTransferRunning = false;                      // (else it is that transfer's: it may have ended meanwhile)
     if (closeWhenStopped) { closeWhenStopped = false; QTimer::singleShot(0, &window, [&] { window.close(); }); }
     return o;
   };
@@ -5018,7 +5064,7 @@ int main(int argc, char ** argv)
     }
     const bool transfers = gTransferRunning.load() || engine::queueBusy(0);
     if (!mayEndTransfers(0)) return false;
-    QStringList unsent; for (auto i = outside.constBegin(); i != outside.constEnd(); ++i) if (!i->problem.isEmpty()) unsent << i.key();
+    QStringList unsent; for (auto i = outside.constBegin(); i != outside.constEnd(); ++i) if (!i->problem.isEmpty() || i->upload == kSaveWaits) unsent << i.key();
     if (!unsent.isEmpty() && appMessage(&window, T("Confirm"), T("These files were changed in another application, and could not be uploaded:\n\n%1\n\nThe changes are lost when FreeSCP is closed. "
                                         "Do you want to close it anyway?", unsent.mid(0, 10).join("\n")), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return false;
     // (what has just been asked about the transfers says it already)
@@ -5705,6 +5751,7 @@ int main(int argc, char ** argv)
       QMap<QString, QString> set; for (const QString & kv : a.mid(1)) set[kv.section('=', 0, 0)] = kv.section('=', 1);
       std::string bad; for (auto i = set.constBegin(); i != set.constEnd(); ++i)
         if (i.key() == "certPass") o.certPass = s8(i.value());
+        else if (i.key() == "tunnelHost") { o.tunnel = !i.value().isEmpty(); o.tunnelHost = s8(i.value()); }
         else if (i.key() == "encryptKey") { o.encryptFiles = !i.value().isEmpty(); o.encryptKey = s8(i.value()); }
         else if (!engine::setSiteOption(o, s8(i.key()), s8(i.value()))) bad += s8(i.key()) + " ";
       if (!bad.empty()) fprintf(stdout, "[siteopts] unknown: %s\n", bad.c_str());

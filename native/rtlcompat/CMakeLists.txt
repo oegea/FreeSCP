@@ -11,6 +11,7 @@ add_library(rtlcompat STATIC
   src/StrUtils.cpp
   src/Format.cpp
   src/SysExtra.cpp
+  src/LocalKey.cpp
   src/WinTime.cpp
   src/Threading.cpp
   src/IniFiles.cpp
@@ -23,6 +24,9 @@ add_library(rtlcompat STATIC
 )
 target_include_directories(rtlcompat PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_features(rtlcompat PUBLIC cxx_std_17)
+if(APPLE)
+  target_link_libraries(rtlcompat PUBLIC "-framework CoreFoundation")      # winscp_local_key
+endif()
 # PUBLIC so the UTF-16 ABI + property syntax are consistent across the engine + UI.
 # -fno-builtin-wcslen: with -fshort-wchar the compiler assumes the C library's wcslen also works on
 # 2-byte characters and (LLVM 20+, e.g. Xcode 26) turns any hand-written `while (*p) ++p` loop over

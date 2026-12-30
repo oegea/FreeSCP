@@ -6092,6 +6092,9 @@ struct TSynchronizeFileData
 };
 //---------------------------------------------------------------------------
 const int sfFirstLevel = 0x01;
+#ifdef __APPLE__
+std::string winscp_local_key(const std::string & Name, bool FoldCase); // native/rtlcompat/src/LocalKey.cpp
+#endif
 struct TSynchronizeData
 {
   UnicodeString Directory1;
@@ -6102,12 +6105,19 @@ struct TSynchronizeData
   TSynchronizeDirectory OnSynchronizeDirectory;
   TSynchronizeOptions * Options;
   TStringList * LeftFileList;
+#ifdef __APPLE__
+  std::map<std::string, int> LeftKeys; // see MatchLeftFile
+  bool FoldCase = true;
+#endif
   int Flags;
   TSynchronizeChecklist * Checklist;
 
   void ClearLevelSpecific()
   {
     LeftFileList = NULL;
+#ifdef __APPLE__
+    LeftKeys.clear();
+#endif
   }
 
   TSynchronizeData CloneFor(const UnicodeString & ADirectory1, const UnicodeString & ADirectory2)
@@ -6141,6 +6151,31 @@ struct TSynchronizeData
   {
     int Index = LeftFileList->IndexOf(FileName);
     TSynchronizeFileData * Result = NULL;
+#ifdef __APPLE__
+    // WINSCP-NATIVE-PORT: the same file under another spelling of its name. Taken for two, it was downloaded over the local one, and then
+    // deleted as "obsolete". Its name is from here on the one that the server has (the disk finds it under both), or an upload would add a second one.
+    if (Index < 0)
+    {
+      if (LeftKeys.empty())
+      {
+        FoldCase = (pathconf(UTF8String(Directory1).c_str(), _PC_CASE_SENSITIVE) != 1);
+        for (int I = 0; I < LeftFileList->Count; I++)
+        {
+          LeftKeys[winscp_local_key(UTF8String(LeftFileList->Strings[I]).c_str(), FoldCase)] = I;
+        }
+      }
+      std::map<std::string, int>::const_iterator Key = LeftKeys.find(winscp_local_key(UTF8String(FileName).c_str(), FoldCase));
+      if (Key != LeftKeys.end())
+      {
+        Index = Key->second;
+        TSynchronizeFileData * Data = reinterpret_cast<TSynchronizeFileData *>(LeftFileList->Objects[Index]);
+        if (Data->New)
+        {
+          Data->Info.FileName = FileName;
+        }
+      }
+    }
+#endif
     if (Index >= 0)
     {
       Result = reinterpret_cast<TSynchronizeFileData *>(LeftFileList->Objects[Index]);

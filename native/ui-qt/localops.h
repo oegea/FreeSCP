@@ -23,6 +23,7 @@
 #include <unistd.h>
 
 #include <QStandardPaths>
+#include "enginebridge.h"
 #include "uicommon.h"
 
 // A directory only this user can read, for the copies of remote files the app works on (edit, open,
@@ -175,7 +176,7 @@ inline bool localCopyOrMove(const QString & src, const QString & dst, bool move,
   const fs::path fromN = from.lexically_normal(), toN = to.lexically_normal();
   if (fromN == toN) return fail(T("The source and the target are the same file."));
   // (on a case-insensitive volume "File.txt" exists when "file.txt" does: renaming to another case is fine)
-  const bool sameEntry = move && fs::equivalent(from, to, ec) && fromN.parent_path() == toN.parent_path();
+  const bool sameEntry = move && engine::sameLocalEntry(from.string(), to.string());        // (not by what links point to)
   ec.clear();
   if (!sameEntry && fs::exists(fs::symlink_status(to, ec))) return fail(T("\"%1\" already exists.", dst));
   if (!fs::is_directory(to.parent_path(), ec)) return fail(T("The directory \"%1\" does not exist.", QFile::decodeName(to.parent_path().c_str())));
@@ -185,10 +186,12 @@ inline bool localCopyOrMove(const QString & src, const QString & dst, bool move,
     const std::string a = fromN.string() + "/", b = toN.string() + "/";
     if (b.compare(0, a.size(), a) == 0) return fail(T("A directory cannot be copied or moved into itself."));
   }
+  if (isDir && engine::ontoItself(from.string(), to.parent_path().string()) && !(fromN.parent_path() == toN.parent_path() || fs::equivalent(from.parent_path(), to.parent_path(), ec)))
+    return fail(T("A directory cannot be copied or moved into itself."));             // (through a link)
+  ec.clear();
   if (move)
   {
-    fs::rename(from, to, ec);
-    if (!ec) return true;
+    if (const int e = engine::renameToNew(from.string(), to.string()); e == 0) return true; else ec = std::error_code(e, std::generic_category());
     if (ec != std::errc::cross_device_link) return fail(QString::fromLocal8Bit(ec.message().c_str()));
     ec.clear();       // another file system: copy, then remove the original
   }
