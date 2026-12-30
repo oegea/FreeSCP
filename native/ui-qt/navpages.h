@@ -27,6 +27,7 @@ public:
   // the tree: top level pages, "Parent/Child" below another page
   void arrange(const QStringList & order);
   void setCurrentIndex(int i);
+  void showPageOf(QWidget * control);
   int count() const { return FItems.size(); }
 
   struct Found { QWidget * control; QString text, where; int page; };

@@ -143,6 +143,19 @@ struct SiteOptions
   std::string listingCommand = "ls -la";
   bool clearAliases = true, clearNationalVars = true, ignoreLsWarnings = true, lsFullTime = true, scp1 = false;
   int lookupGroups = 0;           // automatic switch
+  // SSH > Authentication. noUserAuth: "Bypass authentication entirely" - nothing is given to the server
+  bool noUserAuth = false, authKi = true, authKiPassword = true;
+  std::string sshCert;            // "Certificate to use with the private key": an OpenSSH certificate (.pub) beside the key file
+  bool sshLegacyDes = false;      // "Enable legacy use of single-DES"
+  // SSH > Bugs (automatic switches, also of the tunnel's connection)
+  int bugHmac = 0, bugDeriveKey = 0, bugRsaPad = 0, bugPkSessId = 0, bugRekey = 0, bugMaxPkt = 0, bugIgnore = 0, bugWinAdj = 0;
+  int tunnelLocalPort = 0;        // Connection > Tunnel: 0 = one that is free
+  // Connection > TLS/SSL: 0 = TLS 1.0 ... 3 = TLS 1.3. The certificate is for FTP and WebDAV; its passphrase is a secret of ConnectOptions.
+  int tlsMin = 2, tlsMax = 3;
+  bool tlsReuse = true;           // FTP: the data connections continue the TLS session of the control connection
+  std::string tlsCert;            // client certificate with its key: .pfx, .p12, .pem, .key (and the certificate beside it, .cer or .crt)
+  // Environment > WebDAV
+  bool davLiberalEscaping = false, davRedirects = false;
   // S3
   std::string s3Region;           // empty = us-east-1
   bool s3VirtualHost = false;     // the bucket in the host name (WinSCP: on) instead of in the path
@@ -205,6 +218,26 @@ template <class O, class F> void eachSiteOption(O & o, F f)
   f("lsFullTime", o.lsFullTime);
   f("scp1", o.scp1);
   f("lookupGroups", o.lookupGroups, 0, 2);
+  f("noUserAuth", o.noUserAuth);
+  f("authKi", o.authKi);
+  f("authKiPassword", o.authKiPassword);
+  f("sshCert", o.sshCert);
+  f("sshLegacyDes", o.sshLegacyDes);
+  f("bugHmac", o.bugHmac, 0, 2);
+  f("bugDeriveKey", o.bugDeriveKey, 0, 2);
+  f("bugRsaPad", o.bugRsaPad, 0, 2);
+  f("bugPkSessId", o.bugPkSessId, 0, 2);
+  f("bugRekey", o.bugRekey, 0, 2);
+  f("bugMaxPkt", o.bugMaxPkt, 0, 2);
+  f("bugIgnore", o.bugIgnore, 0, 2);
+  f("bugWinAdj", o.bugWinAdj, 0, 2);
+  f("tunnelLocalPort", o.tunnelLocalPort, 0, 65535);
+  f("tlsMin", o.tlsMin, 0, 3);
+  f("tlsMax", o.tlsMax, 0, 3);
+  f("tlsReuse", o.tlsReuse);
+  f("tlsCert", o.tlsCert);
+  f("davLiberalEscaping", o.davLiberalEscaping);
+  f("davRedirects", o.davRedirects);
   f("s3Region", o.s3Region);
   f("s3VirtualHost", o.s3VirtualHost);
   f("s3RequesterPays", o.s3RequesterPays);
@@ -230,6 +263,7 @@ struct ConnectOptions : SiteOptions
   std::string user, password;
   std::string s3Token;            // S3: session token of temporary credentials (a secret, kept as the passwords are)
   std::string encryptKey;         // encryptFiles: the AES-256 key, 64 hexadecimal digits (a secret, too)
+  std::string certPass;           // tlsCert: the passphrase of its private key (a secret, too; never sent to anybody)
   Protocol protocol = Protocol::Sftp;
   bool tls = false;               // WebDAV/S3: HTTPS. FTP: TLS (see ftpExplicitTls)
   bool ftpExplicitTls = true;     // FTP + tls: explicit (AUTH TLS, port 21) vs implicit (port 990)
@@ -676,6 +710,9 @@ bool openShellSession(std::string * error = nullptr);
 struct CommandScope { bool directories = false, recursive = false; };
 bool runRemoteCommand(const std::string & command, const std::vector<std::string> & names, const CommandScope & scope,
                       std::vector<std::string> & output, std::string * error);
+
+// Can this client certificate be used (a wrong or missing passphrase is no error here: `encrypted`)?
+bool checkClientCertificate(const std::string & file, bool * encrypted, std::string * error);
 
 // Disk space of the file system holding `path` (SFTP statvfs / space-available extensions, WebDAV quota).
 struct SpaceInfo { std::int64_t total = 0, unused = 0, totalForUser = 0, unusedForUser = 0; };

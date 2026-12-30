@@ -2251,10 +2251,10 @@ int main(int argc, char ** argv)
     engine::ConnectOptions o = currentAsSite();
     const QString from = savedSiteNames().contains(u8(o.siteName)) ? u8(o.siteName) : QString();
     QString name = !from.isEmpty() ? from : tabName(curTab).replace('/', '_');
-    const bool any = !o.password.empty() || !o.proxyPassword.empty() || !o.tunnelPassword.empty() || !o.s3Token.empty() || !o.ftpAccount.empty();
+    const bool any = !o.password.empty() || !o.proxyPassword.empty() || !o.tunnelPassword.empty() || !o.s3Token.empty() || !o.ftpAccount.empty() || !o.certPass.empty();
     bool savePassword = true;
     if (!askSiteName(&window, from, name, any ? &savePassword : nullptr)) return;
-    if (!savePassword) { o.password.clear(); o.proxyPassword.clear(); o.tunnelPassword.clear(); o.s3Token.clear(); o.ftpAccount.clear(); }
+    if (!savePassword) { o.password.clear(); o.proxyPassword.clear(); o.tunnelPassword.clear(); o.s3Token.clear(); o.ftpAccount.clear(); o.certPass.clear(); }
     if (!saveSite(name, o)) { appMessage(&window, T("Save session as site"), T("The site was not saved: its password could not be stored (master password / keychain).")); return; }
     engine::setSiteName(s8(name));
     tabInfo[curId].name = name; updateTabs();
@@ -5021,6 +5021,7 @@ int main(int argc, char ** argv)
     {
       const QString k = kv.section('=', 0, 0), v = kv.section('=', 1);
       if (k == "s3Token") o.s3Token = s8(v);
+      else if (k == "certPass") o.certPass = s8(v);
       else if (!engine::setSiteOption(o, s8(k), s8(v))) fprintf(stderr, "no site option %s\n", k.toUtf8().constData());
     }
     // WINSCP_AC_TIMEOUT=<s>, WINSCP_AC_PING=<type>:<interval> (SSH 0 off / 1 null packets / 2 dummy commands; FTP 0/1/2)
@@ -5628,7 +5629,8 @@ int main(int argc, char ** argv)
     {
       QMap<QString, QString> set; for (const QString & kv : a.mid(1)) set[kv.section('=', 0, 0)] = kv.section('=', 1);
       std::string bad; for (auto i = set.constBegin(); i != set.constEnd(); ++i)
-        if (i.key() == "encryptKey") { o.encryptFiles = !i.value().isEmpty(); o.encryptKey = s8(i.value()); }
+        if (i.key() == "certPass") o.certPass = s8(i.value());
+        else if (i.key() == "encryptKey") { o.encryptFiles = !i.value().isEmpty(); o.encryptKey = s8(i.value()); }
         else if (!engine::setSiteOption(o, s8(i.key()), s8(i.value()))) bad += s8(i.key()) + " ";
       if (!bad.empty()) fprintf(stdout, "[siteopts] unknown: %s\n", bad.c_str());
       ok = saveSite(a.value(0), o) && loadSite(a.value(0), o);
@@ -5636,6 +5638,7 @@ int main(int argc, char ** argv)
     QStringList l; const QMap<QString, QVariant> m = changedSiteOptions(o);
     if (!o.s3Token.empty()) l << "s3Token=" + u8(o.s3Token);
     if (!o.ftpAccount.empty()) l << "ftpAccount=" + u8(o.ftpAccount);
+    if (!o.certPass.empty()) l << "certPass=" + u8(o.certPass);
     if (!o.encryptKey.empty()) l << "encryptKey=" + u8(o.encryptKey);        // (test data only)
     for (auto i = m.constBegin(); i != m.constEnd(); ++i) l << i.key() + "=" + i.value().toString().replace('\n', "\\n");
     fprintf(stdout, "[siteopts] %s ok=%d %s\n", a.value(0).toUtf8().constData(), ok ? 1 : 0, l.join(" ").toUtf8().constData()); fflush(stdout);

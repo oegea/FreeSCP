@@ -148,6 +148,7 @@ bool loadSite(const QString & name, engine::ConnectOptions & o)
   o.tunnelPassword = s8(secrets::fromStored(key, "tunnelPass", s.value("tunnelPass").toString(), top, nullptr));
   o.s3Token = s8(secrets::fromStored(key, "s3Token", s.value("s3Token").toString(), top, nullptr));
   o.ftpAccount = s8(secrets::fromStored(key, "ftpAccount", s.value("ftpAccount").toString(), top, nullptr));
+  o.certPass = s8(secrets::fromStored(key, "certPass", s.value("certPass").toString(), top, nullptr));
   o.encryptKey = s8(secrets::fromStored(key, "encryptKey", s.value("encryptKey").toString(), top, nullptr));
   s.endGroup();
   return true;
@@ -231,12 +232,13 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
     value = secrets::toStored(to, key, u8(plain), whoText, top, &ok, &undo);
     return ok;
   };
-  QString pass, proxyPass, tunnelPass, s3Token, encryptKey, ftpAccount;
+  QString pass, proxyPass, tunnelPass, s3Token, encryptKey, ftpAccount, certPass;
   if (!store("pass", o.password, who(o.user, o.host), pass, sameServer)
       || !store("proxyPass", o.proxyPassword, who(o.proxyUser, o.proxyHost), proxyPass, sameProxy)
       || !store("tunnelPass", o.tunnelPassword, who(o.tunnelUser, o.tunnelHost), tunnelPass, sameTunnel)
       || !store("s3Token", o.s3Token, who(o.user, o.host), s3Token, sameServer)
       || !store("ftpAccount", o.ftpAccount, who(o.user, o.host), ftpAccount, sameServer)
+      || !store("certPass", o.tlsCert.empty() ? std::string() : o.certPass, u8(o.tlsCert).section('/', -1), certPass, was("tlsCert").toString() == u8(o.tlsCert))      // (of that file, whatever the server is)
       || !store("encryptKey", o.encryptFiles ? o.encryptKey : std::string(), who(o.user, o.host), encryptKey, true))          // (never sent to anybody, and cannot be typed again)
   {
     secrets::undoStored(undo);               // not saved means none of it, also in the keychain
@@ -250,6 +252,7 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
   s.setValue("tunnelPass", tunnelPass);
   if (!s3Token.isEmpty()) s.setValue("s3Token", s3Token);
   if (!ftpAccount.isEmpty()) s.setValue("ftpAccount", ftpAccount);
+  if (!certPass.isEmpty()) s.setValue("certPass", certPass);
   if (!encryptKey.isEmpty()) s.setValue("encryptKey", encryptKey);
   s.endGroup();
   s.sync();                                  // persist immediately (survives an abrupt close)

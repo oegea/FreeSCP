@@ -35,7 +35,7 @@ const char * const kVerifierKey = "security/masterVerifier";
 const char * const kUseKeychainKey = "security/useKeychain";
 const char * const kKeychainUsedKey = "security/keychainUsed";   // a password was put in it: see secrets.h
 const char * const kKeychainMarker = "keychain:";
-const QStringList kPasswordKeys = { "pass", "proxyPass", "tunnelPass", "s3Token", "encryptKey", "ftpAccount" };
+const QStringList kPasswordKeys = { "pass", "proxyPass", "tunnelPass", "s3Token", "encryptKey", "ftpAccount", "certPass" };
 
 QString verifier() { return QSettings().value(kVerifierKey).toString(); }
 
@@ -51,6 +51,7 @@ QString keychainService(const QString & key)
   else if (key == "s3Token") service += " session token";
   else if (key == "encryptKey") service += " encryption key";
   else if (key == "ftpAccount") service += " FTP account";
+  else if (key == "certPass") service += " client certificate";
   const QString org = QCoreApplication::organizationName();
   if (org != "WinSCP-native-port") service += " [" + org + "]";
   return service;
@@ -61,7 +62,7 @@ keychain::Item keychainItem(const QString & site, const QString & key, const QSt
   keychain::Item item;
   item.service = keychainService(key);
   item.account = site;
-  const QString what = (key == "proxyPass") ? " - proxy" : (key == "tunnelPass") ? " - SSH tunnel" : (key == "s3Token") ? " - session token" : (key == "encryptKey") ? " - encryption key" : (key == "ftpAccount") ? " - FTP account" : "";
+  const QString what = (key == "proxyPass") ? " - proxy" : (key == "tunnelPass") ? " - SSH tunnel" : (key == "s3Token") ? " - session token" : (key == "encryptKey") ? " - encryption key" : (key == "ftpAccount") ? " - FTP account" : (key == "certPass") ? " - client certificate" : "";
   // English in every language: they name an item that is there already
   item.label = "FreeSCP: " + QString(site).replace("%2F", "/") + what + (who.isEmpty() ? QString() : " (" + who + ")");
   item.description = "FreeSCP saved site password";

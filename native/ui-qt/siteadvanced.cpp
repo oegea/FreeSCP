@@ -4,6 +4,7 @@
 //---------------------------------------------------------------------------
 #include "siteadvanced.h"
 #include "keytools.h"
+#include "enginebridge.h"
 #include "logindialog.h"
 #include "navpages.h"
 #include "uicommon.h"
@@ -51,6 +52,19 @@ QWidget * keyRow(QWidget * dlg, QLineEdit * edit)
   return row;
 }
 
+
+// ... for any other file
+QWidget * fileRow(QWidget * dlg, QLineEdit * edit, const QString & title, const QString & filter, const std::function<bool(const QString &)> & accept = nullptr)
+{
+  auto * row = new QWidget; auto * lay = new QHBoxLayout(row); lay->setContentsMargins(0, 0, 0, 0);
+  auto * btn = new QToolButton; btn->setText("\xE2\x80\xA6");
+  lay->addWidget(edit, 1); lay->addWidget(btn);
+  QObject::connect(btn, &QToolButton::clicked, dlg, [=] {
+    const QString f = QFileDialog::getOpenFileName(dlg, title, edit->text().isEmpty() ? QDir::homePath() : edit->text(), filter);
+    if (!f.isEmpty() && (!accept || accept(f))) edit->setText(f);
+  });
+  return row;
+}
 
 // A page of group boxes, one below the other, each a grid of fields. A field is written back by save(),
 // so that what a page shows and what it stores cannot come apart.
@@ -338,10 +352,15 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   auto * tnHint = new QLabel(T("The session is opened from the tunnel's SSH server: the hostname on the Login "
                              "dialog is resolved and reached from there. FTP data connections cannot be tunnelled."));
   tnHint->setWordWrap(true); tnHint->setStyleSheet("color: gray;");
-  tnLay->addWidget(tnOn); tnLay->addWidget(tnBox); tnLay->addWidget(tnAuth); tnLay->addWidget(tnHint); tnLay->addStretch(1);
+  auto * tnOptions = new QGroupBox(T("Tunnel options")); auto * tnOptLay = new QHBoxLayout(tnOptions);
+  auto * tnLocal = new QSpinBox; tnLocal->setObjectName("tunnelLocalPort"); tnLocal->setRange(0, 65535); tnLocal->setSpecialValueText(T("Autoselect")); tnLocal->setValue(o.tunnelLocalPort);
+  auto * tnLocalLabel = new QLabel(T("&Local tunnel port:")); tnLocalLabel->setBuddy(tnLocal);
+  tnOptLay->addWidget(tnLocalLabel); tnOptLay->addWidget(tnLocal); tnOptLay->addStretch(1);
+  onSave << [&o, tnLocal] { o.tunnelLocalPort = tnLocal->value(); };
+  tnLay->addWidget(tnOn); tnLay->addWidget(tnBox); tnLay->addWidget(tnOptions); tnLay->addWidget(tnAuth); tnLay->addWidget(tnHint); tnLay->addStretch(1);
   auto syncTunnel = [=] {
     bool on = tnOn->isChecked();
-    for (QWidget * w : { (QWidget *)tnHost, (QWidget *)tnPort, (QWidget *)tnUser, (QWidget *)tnPass, tnKeyRow }) w->setEnabled(on);
+    for (QWidget * w : { (QWidget *)tnHost, (QWidget *)tnPort, (QWidget *)tnUser, (QWidget *)tnPass, tnKeyRow, (QWidget *)tnOptions }) w->setEnabled(on);
   };
   QObject::connect(tnOn, &QCheckBox::toggled, &d, [=](bool) { syncTunnel(); });
   syncTunnel();
@@ -409,6 +428,26 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   auto gssMissing = [&d, cbGss] {
     if (cbGss->isChecked() && !engine::gssapiAvailable()) appMessage(&d, "GSSAPI", T("GSSAPI/SSPI with Kerberos is not supported on this system.")); };
   QObject::connect(cbGss, &QCheckBox::clicked, &d, gssMissing); QObject::connect(cbGssFwd, &QCheckBox::clicked, &d, gssMissing);
+  // WinSCP's first line of the page: then nothing below it is used
+  auto * cbBypass = new QCheckBox(T("&Bypass authentication entirely")); cbBypass->setObjectName("noUserAuth"); cbBypass->setChecked(o.noUserAuth);
+  auto * cbKi = new QCheckBox(T("Attempt 'keyboard-&interactive' authentication")); cbKi->setObjectName("authKi"); cbKi->setChecked(o.authKi);
+  auto * cbKiPass = new QCheckBox(T("Respond with a pass&word to the first prompt")); cbKiPass->setObjectName("authKiPassword"); cbKiPass->setChecked(o.authKiPassword);
+  auto * kiIndent = new QHBoxLayout; kiIndent->addSpacing(18); kiIndent->addWidget(cbKiPass);
+  opLay->addWidget(cbKi); opLay->addLayout(kiIndent);
+  auto * auCert = new QLineEdit(u8(o.sshCert)); auCert->setObjectName("sshCert"); auCert->setPlaceholderText(T("(none)"));
+  auto * auCertRow = fileRow(&d, auCert, T("Select certificate file"), T("Public key files (*.pub);;All files (*)"));
+  auto * auCertLabel = new QLabel(T("Certificate to &use with the private key:")); auCertLabel->setBuddy(auCert);
+  auBoxLay->insertWidget(auBoxLay->indexOf(auKeyRow) + 1, auCertLabel); auBoxLay->insertWidget(auBoxLay->indexOf(auCertLabel) + 1, auCertRow);
+  auto syncAuth = [=] {
+    const bool on = isSsh(o.protocol) && !cbBypass->isChecked(), any = isSsh(o.protocol) || tnOn->isChecked();
+    cbBypass->setEnabled(any); opBox->setEnabled(!cbBypass->isChecked()); auBox->setEnabled(!cbBypass->isChecked()); gsBox->setEnabled(!cbBypass->isChecked());
+    cbKi->setEnabled(any); cbKiPass->setEnabled(any && cbKi->isChecked());
+    auCertRow->setEnabled(on && !auKey->text().trimmed().isEmpty()); auCertLabel->setEnabled(auCertRow->isEnabled()); };
+  for (QCheckBox * c : { cbBypass, cbKi, tnOn }) QObject::connect(c, &QCheckBox::toggled, &d, syncAuth);
+  QObject::connect(auKey, &QLineEdit::textChanged, &d, syncAuth); syncAuth();
+  onSave << [&o, cbBypass, cbKi, cbKiPass, auCert] {
+    o.noUserAuth = cbBypass->isChecked(); o.authKi = cbKi->isChecked(); o.authKiPassword = cbKiPass->isChecked(); o.sshCert = s8(auCert->text().trimmed()); };
+  auLay->addWidget(cbBypass);
   auLay->addWidget(opBox); auLay->addWidget(auBox); auLay->addWidget(gsBox); auLay->addStretch(1);
   tabs->addPage(auTab, TN("Authentication"));
 
@@ -475,7 +514,9 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   //--- SSH: also the tunnel's connection, of any protocol ---
   Page sh(&onSave);
   sh.group(T("Protocol options")).check(T("&Enable compression"), "compression", o.compression);
-  algorithmList(sh.group(T("Encryption options")), T("Encryption cipher selection &policy:"), "cipherList", kCiphers, o.cipherList);
+  auto shE = sh.group(T("Encryption options"));
+  algorithmList(shE, T("Encryption cipher selection &policy:"), "cipherList", kCiphers, o.cipherList);
+  shE.check(T("Enable legacy use of single-&DES"), "sshLegacyDes", o.sshLegacyDes);
   sh.lay->addStretch(1);
   tabs->addPage(sh.w, "SSH");
 
@@ -622,6 +663,65 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   onSave << [&o, ecOn, keyOf] { o.encryptFiles = ecOn->isChecked(); o.encryptKey = o.encryptFiles ? keyOf() : std::string(); };
   tabs->addPage(ec.w, TN("Encryption"));
 
+  //--- SSH > Bugs ---
+  Page bg(&onSave);
+  auto bgG = bg.group(T("Detection of known bugs in SSH servers"));
+  bgG.autoSwitch(T("Miscomputes SSH H&MAC keys:"), "bugHmac", o.bugHmac);
+  bgG.autoSwitch(T("Miscomputes SSH &encryption keys:"), "bugDeriveKey", o.bugDeriveKey);
+  bgG.autoSwitch(T("Requires &padding on SSH RSA signatures:"), "bugRsaPad", o.bugRsaPad);
+  bgG.autoSwitch(T("Misuses the sessio&n ID in SSH PK auth:"), "bugPkSessId", o.bugPkSessId);
+  auto * bgRekey = bgG.autoSwitch(T("Handles SSH &key re-exchange badly:"), "bugRekey", o.bugRekey);
+  bgG.autoSwitch(T("Ignores SSH ma&ximum packet size:"), "bugMaxPkt", o.bugMaxPkt);
+  bgG.autoSwitch(T("Chokes on SSH i&gnore messages:"), "bugIgnore", o.bugIgnore);
+  bgG.autoSwitch(T("Chokes on WinSCP's SSH '&winadj' requests"), "bugWinAdj", o.bugWinAdj);
+  bg.lay->addStretch(1);
+  // (with "On" the keys are never exchanged again)
+  auto syncRekey = [box = kxR.box, bgRekey] { box->setEnabled(bgRekey->currentIndex() != 1); };
+  QObject::connect(bgRekey, &QComboBox::currentIndexChanged, &d, syncRekey); syncRekey();
+  tabs->addPage(bg.w, TN("Bugs"));
+
+  //--- Connection > TLS/SSL ---
+  const bool dav = o.protocol == engine::Protocol::WebDav, tlsUsed = o.tls && !isSsh(o.protocol), certUsed = tlsUsed && (ftp || dav);
+  Page tl(&onSave);
+  auto tlG = tl.group(T("TLS options"));
+  const QStringList versions = { "TLS 1.0", "TLS 1.1", "TLS 1.2", "TLS 1.3" };
+  auto * tlMin = tlG.combo(T("Mi&nimum TLS version:"), "tlsMin", versions, o.tlsMin), * tlMax = tlG.combo(T("Ma&ximum TLS version:"), "tlsMax", versions, o.tlsMax);
+  QObject::connect(tlMin, &QComboBox::currentIndexChanged, &d, [=](int i) { if (tlMax->currentIndex() < i) tlMax->setCurrentIndex(i); });
+  QObject::connect(tlMax, &QComboBox::currentIndexChanged, &d, [=](int i) { if (tlMin->currentIndex() > i) tlMin->setCurrentIndex(i); });
+  tlG.check(T("&Reuse TLS session ID for data connections"), "tlsReuse", o.tlsReuse)->setEnabled(ftp);
+  tlG.box->setEnabled(tlsUsed);
+  auto tlA = tl.group(T("Authentication parameters"));
+  auto * tlCert = new QLineEdit(u8(o.tlsCert)); tlCert->setObjectName("tlsCert"); tlCert->setPlaceholderText(T("(none)"));
+  auto certificateOk = [&d](const QString & f) {       // (WinSCP: Ignore or Abort)
+    std::string error;
+    return engine::checkClientCertificate(s8(f), nullptr, &error)
+      || appMessage(&d, T("TLS/SSL"), u8(error), QMessageBox::Ignore | QMessageBox::Abort, QMessageBox::Abort) == QMessageBox::Ignore; };
+  auto * tlCertRow = fileRow(&d, tlCert, T("Select client certificate file"), T("Certificates and private key files (*.pfx *.p12 *.key *.pem);;All files (*)"), certificateOk);
+  auto * tlCertLabel = new QLabel(T("&Client certificate file:")); tlCertLabel->setBuddy(tlCert);
+  tlA.grid->addWidget(tlCertLabel, 0, 0, 1, 2); tlA.grid->addWidget(tlCertRow, 1, 0, 1, 2);
+  auto * tlPass = new QLineEdit(u8(o.certPass)); tlPass->setEchoMode(QLineEdit::Password); tlPass->setPlaceholderText(T("(you are asked for it)")); tlPass->setMinimumWidth(230);
+  tlA.field(T("Pass&phrase of its private key:"), "certPass", tlPass);
+  auto syncCert = [=] { enable(tlPass, !tlCert->text().trimmed().isEmpty()); };
+  QObject::connect(tlCert, &QLineEdit::textChanged, &d, syncCert); syncCert();
+  // (of another file: not the one that was entered)
+  QObject::connect(tlCert, &QLineEdit::textChanged, tlPass, [=] { if (!tlPass->isModified()) tlPass->clear(); });
+  onSave << [&o, tlCert, tlPass] { o.tlsCert = s8(tlCert->text().trimmed()); o.certPass = o.tlsCert.empty() ? std::string() : s8(tlPass->text()); };
+  tlA.box->setVisible(certUsed); tl.lay->addStretch(1);
+  if (!tlsUsed)
+  {
+    auto * hint = new QLabel(T("Choose an encrypted connection on the Login dialog to use these."));
+    hint->setWordWrap(true); hint->setStyleSheet("color: gray;"); tl.lay->insertWidget(0, hint);
+  }
+  tabs->addPage(tl.w, "TLS/SSL");
+
+  //--- Environment > WebDAV ---
+  Page wd(&onSave);
+  auto wdG = wd.group(T("Protocol options"));
+  wdG.check(T("&Tolerate non-encoded special characters in filenames"), "davLiberalEscaping", o.davLiberalEscaping);
+  wdG.check(T("&Allow redirects to other hosts"), "davRedirects", o.davRedirects)->setToolTip(T("The other host gets your user name and password."));
+  wd.lay->addStretch(1);
+  tabs->addPage(wd.w, "WebDAV");
+
   auto syncTime = [=] {
     const bool ftpTimes = ftp && fpMlsd->currentIndex() == 2;
     tzAuto->setEnabled(ftpTimes);
@@ -634,8 +734,11 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   if (sftp) order << "Environment/Encryption" << "Environment/SFTP";
   if (sftp || scp) order << "Environment/" + shellPage;
   if (ftp) order << "Environment/FTP";
+  if (dav) order << "Environment/WebDAV";
   if (o.protocol == engine::Protocol::S3) order << "Environment/S3";
-  order << "Connection" << "Connection/Proxy" << "Connection/Tunnel" << "SSH" << "SSH/Key exchange" << "SSH/Authentication" << "Note";
+  order << "Connection" << "Connection/Proxy" << "Connection/Tunnel";
+  if (!isSsh(o.protocol)) order << "Connection/TLS/SSL";
+  order << "SSH" << "SSH/Key exchange" << "SSH/Authentication" << "SSH/Bugs" << "Note";
   tabs->arrange(order);
 
   // open on the page that has something set
@@ -643,6 +746,7 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   {
     bool okIdx = false; int forced = qEnvironmentVariable("WINSCP_ADVANCED_TAB").toInt(&okIdx);   // dev: render a given page
     if (okIdx) tabs->setCurrentIndex(qBound(0, forced, tabs->count() - 1));
+    if (auto * w = qEnvironmentVariableIsEmpty("WINSCP_ADVANCED_PAGE") ? nullptr : d.findChild<QWidget *>(qEnvironmentVariable("WINSCP_ADVANCED_PAGE"))) tabs->showPageOf(w);   // ...the one with this field
   }
 
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);

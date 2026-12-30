@@ -22,7 +22,10 @@
 #include <algorithm>
 #include <cstdio>
 #include <strings.h>
+#include <unistd.h>
 #include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <cstdlib>
 #include <deque>
 #include <map>
@@ -105,6 +108,7 @@ int main(int argc, char ** argv)
   for (const auto & kv : opt)
     if (kv.first.compare(0, 2, "x.") == 0 && !engine::setSiteOption(o, kv.first.substr(2), kv.second)) { std::fprintf(stderr, "no site option %s\n", kv.first.c_str()); return 3; }
   if (opt.count("encryptkey")) { o.encryptFiles = true; o.encryptKey = opt["encryptkey"]; }
+  o.certPass = opt["certpass"];                                         // certpass=<passphrase of x.tlsCert>
   o.s3Token = opt["s3token"];                                           // s3token=<session token>
   if (opt.count("forward")) o.agentForward = (opt["forward"] != "0");  // forward=1: agent forwarding
   if (opt.count("log") || opt.count("logxml"))       // log=<file> loglevel=-1..2 logsensitive=1 logappend=0 logmax=<bytes> logkeep=<n> logxml=<file>

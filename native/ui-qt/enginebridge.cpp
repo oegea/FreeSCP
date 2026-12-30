@@ -28,6 +28,8 @@
 #include "Interface.h"
 #include "RemoteFiles.h"
 #include "S3FileSystem.h"     // S3EnvUserName, GetS3Profiles
+#include <openssl/evp.h>
+#include <openssl/x509.h>
 #include "FileSystems.h"      // dfAlternative
 #include "Exceptions.h"
 #include "TextsCore.h"        // TUNNEL_INSTRUCTION2 (recognizing prompts asked by the tunnel)
@@ -59,6 +61,7 @@
 #include <unordered_set>
 #include <unistd.h>
 #include <sys/random.h>     // getentropy
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 extern "C" {
@@ -866,6 +869,17 @@ UnicodeString UploadedAs(const UnicodeString & dir, const std::string & source, 
   return cp.FileNameCase != ncNoChange ? dir : UnixIncludeTrailingBackslash(dir) + FromU8(s.substr(s.find_last_of('/') + 1));
 }
 
+const struct { TSshBug bug; int engine::SiteOptions::* option; } kSshBugs[] = {
+  { sbHMAC2, &engine::SiteOptions::bugHmac }, { sbDeriveKey2, &engine::SiteOptions::bugDeriveKey }, { sbRSAPad2, &engine::SiteOptions::bugRsaPad },
+  { sbPKSessID2, &engine::SiteOptions::bugPkSessId }, { sbRekey2, &engine::SiteOptions::bugRekey }, { sbMaxPkt2, &engine::SiteOptions::bugMaxPkt },
+  { sbIgnore2, &engine::SiteOptions::bugIgnore }, { sbWinAdj, &engine::SiteOptions::bugWinAdj } };
+const TTlsVersion kTlsVersions[] = { tls10, tls11, tls12, tls13 };
+int FromTlsVersion(TTlsVersion v) { return (v >= tls13) ? 3 : (v == tls12) ? 2 : (v == tls11) ? 1 : 0; }
+bool IsSsh(const engine::ConnectOptions & o) { return o.protocol == engine::Protocol::Sftp || o.protocol == engine::Protocol::Scp; }
+// (S3 has none, as in WinSCP)
+bool UsesCertificate(const engine::ConnectOptions & o)
+{ return o.tls && !o.tlsCert.empty() && (o.protocol == engine::Protocol::Ftp || o.protocol == engine::Protocol::WebDav); }
+
 // The options of Advanced Site Settings (engine::SiteOptions).
 void ConfigureSiteOptions(TSessionData * d, const engine::ConnectOptions & o)
 {
@@ -902,6 +916,24 @@ void ConfigureSiteOptions(TSessionData * d, const engine::ConnectOptions & o)
   d->SFTPRealPath = AutoSwitch(o.sftpRealPath);
   d->SFTPBug[sbSymlink] = AutoSwitch(o.sftpBugSymlink);
   d->SFTPBug[sbSignedTS] = AutoSwitch(o.sftpBugSignedTs);
+  d->SshNoUserAuth = o.noUserAuth;         // (this and what follows: the tunnel's session, too)
+  d->AuthKI = o.authKi;
+  d->AuthKIPassword = o.authKiPassword;
+  d->Ssh2DES = o.sshLegacyDes;
+  if (IsSsh(o) && !o.keyFile.empty()) d->DetachedCertificate = FromU8(o.sshCert);
+  for (const auto & b : kSshBugs) d->Bug[b.bug] = AutoSwitch(o.*b.option);
+  d->TunnelLocalPortNumber = std::max(0, std::min(65535, o.tunnelLocalPort));
+  const int lowest = std::max(0, std::min(3, o.tlsMin));
+  d->MinTlsVersion = kTlsVersions[lowest];
+  d->MaxTlsVersion = kTlsVersions[std::max(lowest, std::min(3, o.tlsMax))];
+  d->SslSessionReuse = o.tlsReuse;
+  if (UsesCertificate(o))
+  {
+    d->TlsCertificateFile = FromU8(o.tlsCert);
+    d->Passphrase = FromU8(o.certPass);    // (used for that file only: TTerminal::LoadTlsCertificate)
+  }
+  d->WebDavLiberalEscaping = o.davLiberalEscaping;
+  d->WebDavCrossDomainRedirects = o.davRedirects;
   // also for the shell session that SFTP opens for custom commands (TTerminal::OpenCommandSession)
   d->Shell = FromU8(o.shell);
   d->ReturnVar = FromU8(o.returnVar);
@@ -932,6 +964,7 @@ void NoCaches(TSessionData * d)
 {
   d->CacheDirectories = false;
   d->CacheDirectoryChanges = false;
+  d->TunnelLocalPortNumber = 0;             // the session itself has that port
 }
 
 // Session settings shared by the primary connection, the parallel-transfer connections and reconnects. The
@@ -1126,6 +1159,13 @@ bool IsTunnelPrompt(const TTerminal * t) { return t != nullptr && TunnelState::o
 bool StoredAnswer(TPromptKind Kind, bool forTunnel, const ConnParams & p, TStrings * Results)
 {
   if (Results == nullptr || Results->Count == 0) return Kind != pkProxyAuth;            // (it only tells something)
+  // The passphrase of the client certificate. It is asked for on this computer only, before anything is sent: no server can ask this question.
+  if (Kind == pkPassphrase && !forTunnel && UsesCertificate(p.o))
+  {
+    if (p.o.certPass.empty()) return false;
+    for (int i = 0; i < Results->Count; i++) Results->Strings[i] = FromU8(p.o.certPass);
+    return true;
+  }
   const bool key = !(forTunnel ? p.o.tunnelKeyFile : p.o.keyFile).empty();
   const std::string & kept = forTunnel ? p.o.tunnelPassword : p.o.password, & typed = forTunnel ? p.tunnelTyped : p.typed;
   std::string answer;
@@ -1529,6 +1569,52 @@ namespace { bool AskEncryptKey(ConnectOptions & o, ConnectResult & r)
   return true;
 } }
 
+// The client certificate can be read with this passphrase. `wrong`: it needs one, or another one. Throws when it is no certificate, or not there.
+namespace { void ReadCertificate(const std::string & file, const std::string & passphrase, bool & wrong)
+{
+  auto parse = [&](const UnicodeString & with) {
+    X509 * certificate = nullptr; EVP_PKEY * key = nullptr;
+    ParseCertificate(FromU8(file), with, certificate, key, wrong);
+    if (key != nullptr) EVP_PKEY_free(key);
+    if (certificate != nullptr) X509_free(certificate);
+  };
+  if (!passphrase.empty()) { parse(FromU8(passphrase)); return; }
+  try { parse(UnicodeString()); }
+  catch (Exception & E)
+  {
+    // OpenSSL 3 tries the empty passphrase and says "bad decrypt", which the engine does not take for a missing one: only when there was
+    // one does it recognize that as the wrong one.
+    const std::string why = ExceptionToU8(E);
+    wrong = false;
+    try { parse(UnicodeString(L" ")); } catch (...) {}
+    if (!wrong) throw Exception(FromU8(why));
+  }
+}
+// Its passphrase is asked for before anything is sent to the server.
+bool AskCertificate(ConnectOptions & o, ConnectResult & r)
+{
+  if (!UsesCertificate(o)) { o.certPass.clear(); return true; }
+  for (int i = 0; ; i++)
+  {
+    bool wrong = false;
+    try { ReadCertificate(o.tlsCert, o.certPass, wrong); }
+    catch (Exception & E) { r.error = ExceptionToU8(E); return false; }
+    if (!wrong) return true;
+    if (i == 3 || !g_promptCb || g_uiInside || (std::this_thread::get_id() != g_queryThread))
+    { r.error = o.certPass.empty() ? T("The client certificate has a passphrase, which is not known.") : T("The passphrase of the client certificate is wrong."); return false; }
+    PromptRequest rq;
+    rq.kind = (int)pkPassphrase; rq.passphrase = true; rq.rejected = !o.certPass.empty();
+    rq.name = ToU8(LoadStr(CERTIFICATE_PASSPHRASE_TITLE));
+    rq.instructions = (rq.rejected ? T("Wrong passphrase. Enter the passphrase of the client certificate again.") + "\n\n" : std::string()) + o.tlsCert;
+    rq.prompts = { ToU8(LoadStr(CERTIFICATE_PASSPHRASE_PROMPT)) }; rq.echo = { false };
+    std::vector<std::string> answers(1);
+    bool given;
+    { UiInside Inside; given = g_promptCb(rq, answers); }
+    if (!given) { r.cancelled = true; r.error = T("The connection was cancelled."); return false; }
+    o.certPass = answers.empty() ? std::string() : answers[0];
+  }
+} }
+
 std::string generateEncryptKey() { ENGINE_LOCK; EnsureEngineInited(); return ToU8(BytesToHex(GenerateEncryptKey())); }
 bool validateEncryptKey(const std::string & key, std::string * error)
 {
@@ -1561,6 +1647,8 @@ ConnectResult connect(const ConnectOptions & requested)
   { r.error = T("Telnet and local proxies are supported for SFTP and SCP only."); return r; }
   if (!ConfirmCommands(o, r)) return r;
   if (!AskEncryptKey(o, r)) return r;
+  EnsureEngineInited();
+  if (!AskCertificate(o, r)) return r;
   const int before = g_active;
   try
   {
@@ -1613,10 +1701,13 @@ ConnectResult connect(const ConnectOptions & requested)
           {
             // (the engine tries the stored one before it asks)
             const ConnectOptions & po = self->params.o;
-            const std::string & stored = forTunnel ? po.tunnelPassword : po.password;
+            const bool certificate = Kind == pkPassphrase && !forTunnel && UsesCertificate(po);
+            const std::string & stored = certificate ? po.certPass : forTunnel ? po.tunnelPassword : po.password;
             const bool again = self->asked[2 * (int)Kind + (forTunnel ? 1 : 0)]++ > 0;
             rq.rejected = (Kind == pkPassword || Kind == pkPassphrase) && Results->Count == 1 && (again || !stored.empty());
-            rq.account = forTunnel ? (po.tunnelUser.empty() ? "" : po.tunnelUser + "@") + po.tunnelHost : (po.user.empty() ? "" : po.user + "@") + po.host;
+            if (certificate && rq.rejected) rq.instructions = T("Wrong passphrase. Enter the passphrase of the client certificate again.");
+            else if (certificate) rq.instructions = po.tlsCert;
+            else rq.account = forTunnel ? (po.tunnelUser.empty() ? "" : po.tunnelUser + "@") + po.tunnelHost : (po.user.empty() ? "" : po.user + "@") + po.host;
           }
           rq.name = ToU8(Name); rq.instructions = ToU8(Instructions);
           for (int i = 0; i < Results->Count; i++)
@@ -1640,7 +1731,8 @@ ConnectResult connect(const ConnectOptions & requested)
           if ((Kind == pkPassword || Kind == pkPassphrase) && Results->Count == 1)
           {
             // (a password typed because the key was not enough, or refused, is not the key's passphrase)
-            if (Kind == pkPassword && !(forTunnel ? po.tunnelKeyFile : po.keyFile).empty()) (forTunnel ? self->params.tunnelTyped : self->params.typed) = answers[0];
+            if (Kind == pkPassphrase && !forTunnel && UsesCertificate(po)) po.certPass = answers[0];
+            else if (Kind == pkPassword && !(forTunnel ? po.tunnelKeyFile : po.keyFile).empty()) (forTunnel ? self->params.tunnelTyped : self->params.typed) = answers[0];
             else if (forTunnel) po.tunnelPassword = answers[0];
             else { po.password = answers[0]; self->password = FromU8(answers[0]); }
           }
@@ -2619,6 +2711,7 @@ std::vector<std::string> siteCommands(const ConnectOptions & o)
   const bool ssh = o.protocol == Protocol::Sftp || o.protocol == Protocol::Scp;
   if (o.agentForward && o.useAgent && (ssh || o.tunnel)) r.push_back(T("The server may use the keys of your SSH agent (agent forwarding)"));
   if (o.gssapiDelegate && o.gssapiAuth && (ssh || o.tunnel)) r.push_back(T("The server gets your Kerberos ticket (credential delegation)"));
+  if (o.davRedirects && o.protocol == Protocol::WebDav) r.push_back(T("The server may redirect the session to other hosts, which get your user name and password"));
   if (o.proxyMethod == 5 && !o.proxyLocalCommand.empty()) r.push_back(T("On this computer (local proxy command): %1", Visible(localProxyCommand(o, true))));
   if (o.proxyMethod == 4 && o.proxyTelnetCommand != defaults.proxyTelnetCommand) r.push_back(T("Sent to the proxy (Telnet command): %1", Visible(o.proxyTelnetCommand)));
   if (!o.sftpServer.empty()) r.push_back(T("On the server (SFTP server): %1", Visible(o.sftpServer)));
@@ -3503,6 +3596,21 @@ bool runRemoteCommand(const std::string & command, const std::vector<std::string
   }
   catch (Exception & E) { if (error) *error = OpError(E); return false; }
   catch (...) { if (error) *error = g_lastTransferError.empty() ? T("unknown error") : g_lastTransferError; return false; }
+}
+
+bool checkClientCertificate(const std::string & file, bool * encrypted, std::string * error)
+{
+  ENGINE_LOCK;
+  EnsureEngineInited();
+  if (encrypted) *encrypted = false;
+  try
+  {
+    bool wrong = false;
+    ReadCertificate(file, std::string(), wrong);
+    if (encrypted) *encrypted = wrong;
+    return true;
+  }
+  catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
 }
 
 bool remoteSpaceAvailable(const std::string & pathUtf8, SpaceInfo & info, std::string * error)
@@ -5557,6 +5665,23 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
     o.s3Env = d->S3CredentialsEnv; o.s3Profile = ToU8(d->S3Profile); o.s3Token = ToU8(d->S3SessionToken);
     if (!d->S3RoleArn.IsEmpty()) warn(T("Its role ARN is not supported and was not imported."));
   }
+  o.noUserAuth = d->SshNoUserAuth; o.authKi = d->AuthKI; o.authKiPassword = d->AuthKIPassword; o.sshLegacyDes = d->Ssh2DES;
+  for (const auto & b : kSshBugs) o.*b.option = FromAutoSwitch(d->Bug[b.bug]);
+  if (ssh && !d->DetachedCertificate.IsEmpty())
+  {
+    o.sshCert = ToU8(d->DetachedCertificate);
+    if (!FileExists(d->DetachedCertificate)) warn(T("The certificate file \"%1\" does not exist on this computer.", o.sshCert));
+  }
+  if (o.tunnel) o.tunnelLocalPort = d->TunnelLocalPortNumber;
+  o.tlsMin = FromTlsVersion(d->MinTlsVersion); o.tlsMax = std::max(o.tlsMin, FromTlsVersion(d->MaxTlsVersion)); o.tlsReuse = d->SslSessionReuse;
+  if (!d->TlsCertificateFile.IsEmpty() && (o.protocol == Protocol::Ftp || o.protocol == Protocol::WebDav))
+  {
+    o.tlsCert = ToU8(d->TlsCertificateFile);
+    if (!FileExists(d->TlsCertificateFile)) warn(T("The certificate file \"%1\" does not exist on this computer.", o.tlsCert));
+    // (WinSCP does not store its passphrase, but asks for it)
+    o.certPass = secret([&] { return d->Passphrase; }, o.user + o.host);
+  }
+  o.davLiberalEscaping = d->WebDavLiberalEscaping; o.davRedirects = d->WebDavCrossDomainRedirects;
   o.compression = d->Compression;
   {
     std::unique_ptr<TSessionData> Defaults(new TSessionData(L""));

@@ -120,6 +120,12 @@ void NavPages::arrange(const QStringList & order)
 
 void NavPages::setCurrentIndex(int i) { if (FItems[i]->treeWidget() != nullptr) { FTree->setCurrentItem(FItems[i]); showPage(FItems[i]); } }
 
+void NavPages::showPageOf(QWidget * control)
+{
+  for (int i = 0; i < FItems.size(); ++i)
+    if (QWidget * page = FStack->widget(i + 1); page != nullptr && page->isAncestorOf(control)) { setCurrentIndex(i); return; }
+}
+
 // WinSCP's ContainsTextSemiCaseSensitive: the case counts as soon as a capital is typed.
 bool NavPages::matches(const QString & text, const QString & what)
 { return !what.isEmpty() && text.contains(what, what == what.toLower() ? Qt::CaseInsensitive : Qt::CaseSensitive); }
