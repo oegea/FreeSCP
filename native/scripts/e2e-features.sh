@@ -3922,10 +3922,10 @@ if want toolbars; then
 
   echo "== toolbars: tabs, status bar, the queue's"
   gui $AC WINSCP_UITEST="wait|50;menu|Options|Tabs;menu|Options|Status Bar;connect|127.0.0.1:2223:winscp:winscp123:sftp;tabs;menu|Options;shot|$PX/bare.png;menu|Options|Right Panel|Status Bar;menu|Options|Queue|Toolbar;queuecolumns|1|99;queuecolumns|3|33;menu|Options|Queue|Reset Columns Layout;queuecolumns"
-  chk "hidden; another session does not bring the tabs back" "ghas 'tabs. count=2' && ghas 'menu Options. .*Right Panel(.*), Tabs, Status Bar, '"
+  chk "hidden; another session does not bring the tabs back" "ghas 'tabs. count=2' && ghas 'menu Options. .*Right Panel(.*), Tabs, Command Line, Status Bar, '"
   chk "the queue's columns: reset" "ghas 'queuecolumns. 80,99,250,90,80,80 toolbar=0' && [ \"\$(grep -a '^.queuecolumns' $GO | tail -1)\" = '[queuecolumns] 80,250,250,90,80,80 toolbar=0' ]"
   gui WINSCP_UITEST="wait|50;menu|Options;queuecolumns;menu|Options|Tabs;menu|Options"
-  chk "remembered, each for itself" "ghas 'Left Panel(.*\\*Status Bar), Right Panel(.*, Status Bar), Tabs, Status Bar, ' && ghas '), \\*Tabs, Status Bar, ' && ghas 'toolbar=0'"
+  chk "remembered, each for itself" "ghas 'Left Panel(.*\\*Status Bar), Right Panel(.*, Status Bar), Tabs, Command Line, Status Bar, ' && ghas '), \\*Tabs, Command Line, Status Bar, ' && ghas 'toolbar=0'"
   sclean
 
   echo "== toolbars: each interface its own"
