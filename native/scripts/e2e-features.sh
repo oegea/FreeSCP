@@ -3674,6 +3674,7 @@ turn
 
 #==============================================================================================
 if want explorer; then
+  DK=Ctrl+T; [ "$(uname)" = Darwin ] && DK=Ctrl+K             # Download (Cmd+T opens a tab on a Mac)
   GO="$W/gui.out"; SH="${W:?}/expshots"; rm -rf "$SH"; mkdir -p "$SH"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
   ghas() { grep -aq -- "$1" "$GO"; }
@@ -3686,7 +3687,7 @@ if want explorer; then
   xclean; fix; HM="$(cd "${TMPDIR:-/tmp}" && pwd)"
 
   echo "== explorer: without a session"
-  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_MESSAGE_OK=1 WINSCP_UITEST="wait|100;panels;whichpanel;bars;menu|Files;menu|Commands;menu|View;clashes;press|Ctrl+D;say;press|Ctrl+Shift+E;say;press|Ctrl+T;say;press|Ctrl+S;say;press|Ctrl+U;say;press|F3;say;press|Ctrl+O;say;press|Ctrl+B;say;press|Ctrl+V;say;press|F5;press|Del;press|Ctrl+\\;panels;address;shot|$SH/exp-off.png"
+  gui WINSCP_DIALOG_SHOTS=$SH WINSCP_MESSAGE_OK=1 WINSCP_UITEST="wait|100;panels;whichpanel;bars;menu|Files;menu|Commands;menu|View;clashes;press|Ctrl+D;say;press|Ctrl+Shift+E;say;press|$DK;say;press|Ctrl+S;say;press|Ctrl+U;say;press|F3;say;press|Ctrl+O;say;press|Ctrl+B;say;press|Ctrl+V;say;press|F5;press|Del;press|Ctrl+\\;panels;address;shot|$SH/exp-off.png"
   chk "only the remote panel, and it is off; the local one is not there" "ghas '^.panels. left=hidden right=off' && ghas '^.whichpanel. active=right'"
   chk "every command that needs a session is gray" "ghas 'RemoteBack- RemoteForward- | RemoteParentDir- RemoteRootDir- RemoteHomeDir- RemoteRefresh- | RemoteFindFiles+text- | RemoteCopy+text- | RemoteEdit+text- CurrentOpen- RemoteDelete- RemoteProperties+text- RemoteRename- | New+text- Console- | Synchronize- FullSynchronize+text-' && ghas 'menu Files. -New(.*-Open, -Edit, .*-Delete, -Rename, -Properties, -Calculate.*-Download, -Download and Delete, -Duplicate, -Move To, -Copy to Clipboard, -Paste.*-Close Tab, Quit\$' && ghas 'menu Commands. -Keep Remote.*, -Synchronize, -Find Files, .*-Add Path.*-Copy Path.*-Open Terminal, -Clear Caches\$'"
   chk "their keys do nothing but say so: no dialog, no folder made anywhere" "[ \$(grep -ac '^.say. Connect a remote session first' $GO) -ge 8 ] && ! ghas '^.dialog.' && ! ls $SH | grep -Eq '^(findfiles|find|synchronize|opendir|addbookmark|keepuptodate).png'"
@@ -3722,10 +3723,10 @@ if want explorer; then
     [ "$name" != "no queue" ] || [ "${E2E_HAVE_KBDINT:-0}" = 1 ] || { skip "explorer without a queue (asyncssh)"; continue; }
     P="WINSCP_AUTOCONNECT=$ac"; Q="WINSCP_PROMPT_ANSWERS=pw-secret|246810"; xclean; fix
     if [ "$rh" != "$H" ]; then rm -rf "${rh:?}"; mkdir -p "$rh"; cp -Rp "$H/." "$rh/"; chmod -R 777 "$rh"; fi
-    gui "$P" "$Q" WINSCP_DIALOG_ACCEPT=copy WINSCP_COPY_TARGET="$X/down" WINSCP_UITEST="go|right|$rd;select|right|a.txt, sub;press|Ctrl+T;waitidle;panels;print|right"
+    gui "$P" "$Q" WINSCP_DIALOG_ACCEPT=copy WINSCP_COPY_TARGET="$X/down" WINSCP_UITEST="go|right|$rd;select|right|a.txt, sub;press|$DK;waitidle;panels;print|right"
     chk "$name: into the directory of the dialog; the server keeps its files" "cmp -s $rh/a.txt $X/down/a.txt && [ \"\$(cat $X/down/sub/s.txt)\" = 'in sub' ] && [ -f $rh/sub/s.txt ] && [ ! -e $X/down/b.txt ] && ghas 'last local=<$X/down>'"
     echo "mine, and longer" > "$X/down/a.txt"; touch -t 202001010101 "$X/down/a.txt"
-    gui "$P" "$Q" WINSCP_DIALOG_ACCEPT=copy WINSCP_DIALOG_DUMP=1 "FREESCP_ASK=No" WINSCP_UITEST="go|right|$rd;select|right|a.txt, b.txt;press|Ctrl+T;waitidle"
+    gui "$P" "$Q" WINSCP_DIALOG_ACCEPT=copy WINSCP_DIALOG_DUMP=1 "FREESCP_ASK=No" WINSCP_UITEST="go|right|$rd;select|right|a.txt, b.txt;press|$DK;waitidle"
     chk "$name: the next start proposes that directory; a file there is asked about, No keeps it" "ghas 'field. copy.target=<$X/down>' && [ \"\$(cat $X/down/a.txt)\" = 'mine, and longer' ] && cmp -s $rh/b.txt $X/down/b.txt && [ \$(grep -ac '^.ask. [OD]' $GO) = 1 ]"
     gui "$P" "$Q" WINSCP_DIALOG_ACCEPT=copy "FREESCP_ASK=No;Yes" WINSCP_UITEST="setxfer|mask=^ *.hid;go|right|$rd;mkdir|right|m;select|right|a.txt, b.txt;menu|Files|Download and Delete;waitidle;queueprint"
     chk "$name: Download and Delete: what was kept here stays there, the other one is gone there and is here" "{ [ \"\$(cat $X/down/a.txt)\" = 'mine, and longer' ] && [ \"\$(cat $rh/a.txt)\" = 'remote a' ] && [ ! -e $rh/b.txt ] && [ \"\$(cat $X/down/b.txt)\" = 'remote b' ]; } || { [ -f $rh/b.txt ] && [ ! -e $rh/a.txt ] && [ \"\$(cat $X/down/a.txt)\" = 'remote a' ] && [ \"\$(cat $X/down/b.txt)\" = 'remote b' ]; }"
@@ -3735,17 +3736,17 @@ if want explorer; then
     [ "$rh" = "$H" ] || rm -rf "${rh:?}"
   done
   xclean; fix; D="WINSCP_DIALOG_ACCEPT=copy"; G="$N;select|right|a.txt"
-  gui $AC $D WINSCP_MESSAGE_OK=1 WINSCP_COPY_TARGET="$X/new/dir" WINSCP_UITEST="$G;press|Ctrl+T;waitidle;panels"
+  gui $AC $D WINSCP_MESSAGE_OK=1 WINSCP_COPY_TARGET="$X/new/dir" WINSCP_UITEST="$G;press|$DK;waitidle;panels"
   chk "a directory that does not exist: asked about and made" "ghas \"Directory '$X/new/dir' doesn't exist. Create?\" && cmp -s $H/a.txt $X/new/dir/a.txt"
-  gui $AC $D WINSCP_COPY_TARGET="$X/never" WINSCP_UITEST="$G;press|Ctrl+T;waitidle;queueprint;panels"
+  gui $AC $D WINSCP_COPY_TARGET="$X/never" WINSCP_UITEST="$G;press|$DK;waitidle;queueprint;panels"
   chk "...Cancel: nothing is made or transferred, the last directory is still the one before" "[ ! -e $X/never ] && ghas 'queuelist. \$' && ghas 'last local=<$X/new/dir>' && ! ls $X/new/dir | grep -v '^a.txt\$'"
   gui $AC $D WINSCP_MESSAGE_OK=1 WINSCP_COPY_TARGET="$X/new/dir/a.txt/below" WINSCP_UITEST="$N;select|right|b.txt;menu|Files|Download and Delete;waitidle;queueprint"
   chk "...one that cannot be made: said, nothing is transferred nor deleted" "ghas \"Can't create folder\" && [ -f $H/b.txt ] && ghas 'queuelist. \$'"
-  gui $AC WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="$G;press|Ctrl+T;waitidle;queueprint"; chk "the dialog cancelled: nothing" "ghas 'field. copy.target=' && ghas 'queuelist. \$'"
+  gui $AC WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="$G;press|$DK;waitidle;queueprint"; chk "the dialog cancelled: nothing" "ghas 'field. copy.target=' && ghas 'queuelist. \$'"
   rm -f "$X/new/dir"/*
-  gui $AC WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="setting|prefs/confirmTransfer|false;$G;press|Ctrl+T;waitidle"; chk "without the dialog (Preferences): into the last directory" "! ghas 'field. copy' && cmp -s $H/a.txt $X/new/dir/a.txt"
+  gui $AC WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="setting|prefs/confirmTransfer|false;$G;press|$DK;waitidle"; chk "without the dialog (Preferences): into the last directory" "! ghas 'field. copy' && cmp -s $H/a.txt $X/new/dir/a.txt"
   rm -rf "$X/new"
-  gui $AC WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="$G;press|Ctrl+T;waitidle;queueprint"; chk "...which is gone: the dialog comes all the same, instead of a transfer to somewhere else" "ghas 'field. copy.target=' && ghas 'queuelist. \$' && [ ! -e $X/new ]"
+  gui $AC WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="$G;press|$DK;waitidle;queueprint"; chk "...which is gone: the dialog comes all the same, instead of a transfer to somewhere else" "ghas 'field. copy.target=' && ghas 'queuelist. \$' && [ ! -e $X/new ]"
   gui $AC WINSCP_UITEST="setting|prefs/confirmTransfer|true;setting|panels/doubleClick|1"; mkdir -p "$X/dbl"
   gui $AC $D WINSCP_COPY_TARGET="$X/dbl" WINSCP_UITEST="$N;dblclick|right|b.txt;waitidle"; chk "a double click that copies: the dialog, too" "cmp -s $H/b.txt $X/dbl/b.txt"
   rm "$X/dbl/b.txt"; gui WINSCP_UITEST="setting|panels/confirmDoubleClickCopy|false"
@@ -3767,8 +3768,8 @@ if want explorer; then
   gui WINSCP_UITEST="setting|prefs/confirmDelete|false"; gui $AC WINSCP_UITEST="$N;press|Shift+Del;wait|50;focus|right|c.txt;press|Del;print|right;tree|right|click|$R/other;press|Del;wait|50;panels"; chk "Delete: the focused file, on the server only; from the tree nothing, also without the question" "[ ! -e $H/c.txt ] && [ -f $H/other/b.txt ] && [ -f $H/other/c.txt ] && [ -d $H/other/sub ] && [ -f $H/a.txt ] && [ -f $X/up/c.txt ]"
 
   echo "== explorer: what needs two panels is not there"
-  gui $AC WINSCP_UITEST="$N;menu|Files;menu|Commands;menu|View;press|Shift+F2;press|Ctrl+Shift+D;press|Ctrl+.;press|F6;press|F8;press|Ctrl+[;placemenu|right;customadd|Diff !|local|diff !^! !;custommenu|right"
-  chk "no Compare, Synchronize Browsing, local panel, nor their keys" "! ghas 'Compare\|Browsing\|Other Panel\|Explore Directory\|Hot Keys' && [ \$(grep -ac '^.press. .* 0\$' $GO) = 6 ]"
+  gui $AC WINSCP_UITEST="$N;menu|Files;menu|Commands;menu|View;press|Shift+F2;press|Ctrl+Shift+F;press|Ctrl+Alt+B;press|Ctrl+.;press|F6;press|F8;press|Ctrl+[;placemenu|right;customadd|Diff !|local|diff !^! !;custommenu|right"
+  chk "no Compare, Synchronize Browsing, local panel, nor their keys" "! ghas 'Compare\|Browsing\|Other Panel\|Explore Directory\|Hot Keys' && [ \$(grep -ac '^.press. .* 0\$' $GO) = 7 ]"
   chk "a custom command for a file of each panel is gray" "ghas 'custommenu. .*-Diff !'"
   # a site with a local directory and synchronized browsing, both remembered: they belong to the Commander
   gui WINSCP_UITEST="savesite|es|127.0.0.1:2223:winscp:winscp123||||$R|$X/up|sftp;siteopts|es|rememberDir=1|syncBrowsing=1"
@@ -6092,6 +6093,48 @@ K
   chk "so are target directories; not those of a dialog that was cancelled" "nth where 4 | grep -q \"<$X[ >]\" && ! nth where 4 | grep -q there-once"
   { there; printf '%s\n' "key Alt+F7" "until Find" "where" "key Down" "where"; } | KEEP=1 kb
   chk "...also after a restart, in Find Files" "kend && nth where 2 | grep -q '[*]5.txt'"
+
+  echo "== keys: Synchronize only the selected files"
+  sy() { far; rm -rf "$X/sy"; mkdir -p "$X/sy/docs" "$X/sy/web"; for i in 1 2 7 8; do echo "local $i" > "$X/sy/file$i.txt"; done; echo l > "$X/sy/docs/l.txt"; echo l > "$X/sy/web/l.txt"; echo r > "$H/docs/r.txt"; echo r > "$H/web/r.txt"
+         touch -t 202001010101 "$X/sy/file2.txt"; chmod -R 777 "$H"; find "$H" -name '*.txt' -exec touch -t 202101010101 {} +; touch "$X/sy/file1.txt"; }
+  { there; goto left "$X/sy"; cat; } <<K > "$X/syk"
+clickrow file1.txt
+clickrow ^file7.txt
+clickrow ^docs
+panel right
+clickrow file3.txt
+panel left
+key Ctrl+S
+until Synchronize
+click remote
+click mirror
+click delete
+K
+  sy; { cat "$X/syk"; cat; } <<K | kb
+click selectedOnly
+click preview
+key Return
+until completed
+text
+key Return
+K
+  chk "selected in one panel or the other: transferred, and deleted, even with Mirror and Delete files; everything else stays as it is" \
+    "kend && [ \"\$(cd $H && cat file1.txt file2.txt file4.txt file5.txt file6.txt file7.txt | tr '\n' ,)\" = 'local 1,file 2,file 4,file 5,file 6,local 7,' ] && [ ! -e $H/file3.txt ] && [ ! -e $H/file8.txt ] && [ \$(ls $H/docs) = l.txt ] && [ \$(ls $H/web) = r.txt ]"
+  sy; { cat "$X/syk"; cat; } <<K | kb
+text
+click localDir
+key Ctrl+A
+type $X
+text
+key Esc
+key Ctrl+Shift+L
+panel right
+key Ctrl+Shift+L
+key Ctrl+S
+until Synchronize
+text
+K
+  chk "...not offered without a selection, nor for other directories" "kend && nth text 1 | grep -q 'Selected files only[]]' && nth text 2 | grep -q 'Selected files only -' && nth text 3 | grep -q 'Selected files only -'"
 
   echo "== keys: a file that is not encrypted, in a session that encrypts files"
   EK=00112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210

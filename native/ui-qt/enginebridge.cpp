@@ -3589,7 +3589,16 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
     if (progress)
       step = [&](const UnicodeString & Local, const UnicodeString &, bool & Continue, bool, const TSynchronizeOptions *)
       { if (stopped || !progress(ToU8(Local))) { stopped = true; Continue = false; } };
-    g_checklist = g_terminal->SynchronizeCollect(FromU8(localDir), FromU8(remoteDir), m, &cp, params, step, nullptr);
+    TSynchronizeOptions options;                // (owns the filter)
+    if (o.selectedOnly)
+    {
+      auto * names = new TStringList(); options.Filter = names;
+      // (as they are written: WinSCP does not tell "A" from "a" here, and would take a file along that was not selected)
+      names->CaseSensitive = true; names->Duplicates = Types::dupAccept;
+      for (const std::string & n : o.selected) names->Add(FromU8(n));
+      names->Sort();
+    }
+    g_checklist = g_terminal->SynchronizeCollect(FromU8(localDir), FromU8(remoteDir), m, &cp, params, step, &options);
     if (stopped) { synchronizeRelease(); return out; }
     // With the wrong key every remote file has a name of its own: "Delete files" would have deleted all that is there
     // (or here), and the rest would have been uploaded once more.

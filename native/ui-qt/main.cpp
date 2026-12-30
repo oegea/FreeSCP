@@ -2363,9 +2363,9 @@ int main(int argc, char ** argv)
   // Deleting, moving, properties: with WinSCP's progress window (opwindow.h). Closing FreeSCP meanwhile asks, and waits for the end.
   static bool closeWhenStopped = false;
   auto fileOperation = [&](const QString & title, const QString & icon, int total, const std::function<void(const opwindow::Step &)> & work) -> opwindow::Outcome {
-    gTransferRunning = true;
+    const bool was = gTransferRunning.exchange(true);        // (local files can be moved while a transfer runs on the session itself)
     const opwindow::Outcome o = opwindow::run(&window, title, icon, total, work);
-    gTransferRunning = false;
+    gTransferRunning = was;
     if (closeWhenStopped) { closeWhenStopped = false; QTimer::singleShot(0, &window, [&] { window.close(); }); }
     return o;
   };
@@ -3329,6 +3329,7 @@ int main(int argc, char ** argv)
     if (busy()) return;
     SyncRequest rq; rq.local = lp->path(); rq.remote = rp->path();
     loadSyncOptions(rq);
+    for (FilePanel * p : { lp, rp }) for (const QString & n : p->selectedItems()) rq.options.selected.push_back(s8(n));      // (of both panels, WinSCP)
     rq.options.direction = explorer ? qBound(0, QSettings().value("explorer/syncDirection", 0).toInt(), 2)      // WinSCP: the last one
                                     : active->isRemote() ? 1 : 0;       // WinSCP: from the panel in use to the other one
     if (!showSynchronizeDialog(&window, rq, engine::remoteCapable(engine::Capability::TimestampChanging), engine::remoteCapable(engine::Capability::Checksum))) return;
@@ -4767,6 +4768,7 @@ int main(int argc, char ** argv)
     shortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_F, [&]{ doCompareFiles(); });       // compare files (diff). WinSCP has no such command
     shortcut(Qt::SHIFT | Qt::Key_F5, [&]{ doCopyOrMoveWithin(false); });       // duplicate
     shortcut(Qt::SHIFT | Qt::Key_F6, [&]{ doCopyOrMoveWithin(true); });        // move to
+    shortcut(Qt::CTRL | Qt::ALT | Qt::Key_B, [&]{ actSync->toggle(); });       // synchronize browsing
     shortcut(Qt::CTRL | Qt::ALT | Qt::Key_F6, doNewLink);                      // new link
     shortcut(Qt::CTRL | Qt::ALT | Qt::Key_T, [&]{ actTree->toggle(); });       // directory tree
   }
@@ -4840,7 +4842,6 @@ int main(int argc, char ** argv)
 #endif
   shortcut(Qt::CTRL | Qt::ALT | Qt::Key_F, doFilter);                        // filter
   shortcut(Qt::CTRL | Qt::ALT | Qt::Key_I, doFilter);                        // (as in former versions)
-  shortcut(Qt::CTRL | Qt::ALT | Qt::Key_B, [&]{ if (actSync->isEnabled()) actSync->toggle(); });      // synchronize browsing
   shortcut(Qt::CTRL | Qt::Key_Asterisk, [&]{ active->invertSelection(); });  // invert selection
   shortcut(Qt::CTRL | Qt::Key_I, doSessionInfo);                             // server/protocol information
   // close tab. (Without one there is nothing to close: "Disconnected" would only puzzle)

@@ -6,6 +6,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 ## Unreleased
 
 ### Added
+- **Synchronize only the selected files**: *Selected files only* in the Synchronize dialog, as in WinSCP, when files are marked in one of the panels. Nothing else is
+  compared, transferred or deleted.
 - **WinSCP's Explorer interface**: the remote panel alone, with the directory tree beside it, an address bar, its own menus and toolbars, and
   the keys of a file explorer (F5 refreshes, Ctrl+T downloads, Ctrl+D makes a folder). Downloads go to the directory you say, the last one is
   proposed. Choose it in Preferences > Environment > Interface; it applies on the next start. The Commander stays the default.

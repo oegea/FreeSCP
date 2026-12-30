@@ -900,6 +900,8 @@ struct SyncOptions
   int mode = 0;                // 0 = synchronize files, 1 = mirror files, 2 = synchronize timestamps
   bool del = false, existingOnly = false, subdirs = true;
   bool byTime = true, bySize = false, byChecksum = false, caseSensitive = false;
+  bool selectedOnly = false;                // only `selected`: names in the two directories themselves. What is not among them is not looked at, nor deleted
+  std::vector<std::string> selected;
 };
 // Compares the directories and keeps the checklist; every item WinSCP's checklist shows, also those that are not
 // checked. `progress` is called with the directory being read; it returns false to stop (the result is then empty

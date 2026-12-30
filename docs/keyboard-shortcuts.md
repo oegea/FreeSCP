@@ -58,7 +58,7 @@ section `keys` of the end-to-end tests checks that in both interfaces); a new ke
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab | the same | with the Control key |
 | Reconnect | Ctrl+Shift+R | the same | |
 | Open Terminal | Ctrl+Shift+T | the same | |
-| Synchronize / Keep up to Date / Synchronize Browsing | Ctrl+S / Ctrl+U / Ctrl+Alt+B | the same | |
+| Synchronize / Keep up to Date / Synchronize Browsing | Ctrl+S / Ctrl+U / Ctrl+Alt+B | Ctrl+S / Ctrl+U / - | |
 | Compare Directories / Compare Files | Shift+F2 / Ctrl+Shift+F | | |
 | Server information | Ctrl+I | the same | |
 | Queue / Process Queue | Ctrl+Q / Ctrl+Shift+Q | the same | Control+Q / Control+Shift+Q (Cmd+Q quits, Cmd+Shift+Q logs out) |

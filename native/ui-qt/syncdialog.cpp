@@ -77,7 +77,9 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
   auto * cbDelete = check("&Delete files", "delete", rq.options.del);
   auto * cbPreview = check("&Preview changes", "preview", rq.preview);
   auto * cbExisting = check("E&xisting files only", "existingOnly", rq.options.existingOnly);
-  optLay->addWidget(cbDelete); optLay->addWidget(cbPreview); optLay->addWidget(cbExisting); optLay->addStretch(1);
+  // (only for the directories it is selected in, and never kept for the next time: what is selected then is something else)
+  auto * cbSelected = check("Selected files o&nly", "selectedOnly", false);
+  optLay->addWidget(cbDelete); optLay->addWidget(cbPreview); optLay->addWidget(cbSelected); optLay->addWidget(cbExisting); optLay->addStretch(1);
   auto * cmpBox = new QGroupBox("Comparison criteria"); auto * cmpLay = new QVBoxLayout(cmpBox);
   auto * cbTime = check("Modification t&ime", "byTime", rq.options.byTime);
   auto * cbSize = check("File si&ze", "bySize", rq.options.bySize);
@@ -112,6 +114,8 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
     cbDelete->setEnabled(!both && !times); cbExisting->setEnabled(!times);
     cbTime->setEnabled(!both && !times); cbSize->setEnabled(!both); cbSum->setEnabled(checksum && !both && !times);
     cbSize->setText(times ? "Same si&ze only" : "File si&ze");
+    const bool here = !rq.options.selected.empty() && edLocal->text().trimmed() == rq.local && edRemote->text().trimmed() == rq.remote;
+    cbSelected->setEnabled(here); if (!here) cbSelected->setChecked(false);
     transfer->refresh();
     bb->button(QDialogButtonBox::Ok)->setEnabled(!edLocal->text().trimmed().isEmpty() && !edRemote->text().trimmed().isEmpty());
   };
@@ -134,6 +138,7 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
   o.mode = mode[2]->isChecked() ? 2 : mode[1]->isChecked() ? 1 : 0;
   o.del = cbDelete->isChecked(); o.existingOnly = cbExisting->isChecked();
   o.byTime = cbTime->isChecked(); o.bySize = cbSize->isChecked(); o.byChecksum = cbSum->isChecked(); o.caseSensitive = cbCase->isChecked();
+  o.selectedOnly = cbSelected->isChecked();
   rq.preview = cbPreview->isChecked(); rq.transfer = transfer->settings();
   if (cbSave->isChecked()) saveSyncOptions(rq);
   return true;
