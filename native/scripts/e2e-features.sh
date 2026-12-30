@@ -4746,9 +4746,9 @@ if want encrypt; then
   run $SSH proto=scp encryptkey=$EK -- "put|$L/lim|$ER/o"; chk "SCP cannot encrypt: refused instead of uploading readable files" "[ $RC -eq 1 ] && has 'SFTP protocol only' && [ ! -e $EH/o/lim ]"
   if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
     "$DATA/venv/bin/python" "$(dirname "$0")/e2e/nosftp_sshd.py" $EP1 "$W" freescp-e2e-sshd > "$W/nosftp-enc.log" 2>&1 & NOSFTP=$!; until_true 30 "grep -q ready $W/nosftp-enc.log"
-    run port=$EP1 user=shell pass=only-shell x.scpFallback=1 -- "ls|$ER/o"; FELL=$RC
+    run port=$EP1 user=shell pass=only-shell x.scpFallback=1 -- "ls|$ER/o"; FELL=$RC; SAID="$(grep -a "^FAIL\|FAILED" "$OUT" | head -2 | tr '\n"' '  ')"
     run port=$EP1 user=shell pass=only-shell x.scpFallback=1 encryptkey=$EK -- "put|$L/lim|$ER/o"; kill $NOSFTP 2>/dev/null; wait $NOSFTP 2>/dev/null
-    chk "\"Allow SCP fallback\" does not lead to readable files either" "[ $FELL -eq 0 ] && [ $RC -eq 1 ] && [ ! -e $EH/o/lim ]"
+    chk "\"Allow SCP fallback\" does not lead to readable files either [$FELL $SAID]" "[ $FELL -eq 0 ] && [ $RC -eq 1 ] && [ ! -e $EH/o/lim ]"
   else skip "encrypt: SCP fallback (asyncssh not available)"; fi
   fi
 
