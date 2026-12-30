@@ -78,7 +78,10 @@ overwrite confirmation · recursive chmod · file masks · Open Terminal.
 
 Also: saved sites, SSH tunnels, proxies, two-factor logins, ssh-agent, passwords in the macOS Keychain, the Linux keyring or behind a master
 password, transfer settings (masks, resume, speed limit), Find Files, Compare Directories and Files, Synchronize, Keep
-Remote Directory up to Date, automatic reconnect and custom commands. The [changelog](CHANGELOG.md) says what came when.
+Remote Directory up to Date, automatic reconnect and custom commands.
+
+Since 0.9.0: the Commander or the **Explorer** interface, **your language** (Spanish complete, 31 more with WinSCP's translations), copying **from one
+server to another**, a console and a command line, **file encryption**, Kerberos, client certificates and transfer settings presets. The [changelog](CHANGELOG.md) says what came when.
 
 What is still missing compared with WinSCP is tracked in
 [`docs/porting/ROADMAP.md`](docs/porting/ROADMAP.md).

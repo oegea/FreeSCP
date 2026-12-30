@@ -3,7 +3,7 @@
 What users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/); the
 [releases](https://github.com/oegea/FreeSCP/releases) have the full notes and the downloads.
 
-## Unreleased
+## 0.9.0 - 2026-12-30
 
 ### Added
 - **Console** (Commands > Open Console), as in WinSCP: commands in the shell of the server, or commands of the protocol with FTP, and what they print. After a `cd` the

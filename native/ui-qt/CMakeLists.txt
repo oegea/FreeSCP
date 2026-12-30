@@ -50,7 +50,7 @@ find_package(OpenSSL REQUIRED)
 set(WINSCP_ICNS ${CMAKE_CURRENT_SOURCE_DIR}/winscp.icns)
 set(CMAKE_AUTORCC ON)
 # Single source of truth for the app version (shown in About + baked into the bundle).
-set(FREESCP_VERSION "0.8.1")
+set(FREESCP_VERSION "0.9.0")
 if(APPLE)
   set(DESKTOP_SOURCES dragout_mac.mm desktopstatus_mac.mm sessionurl_mac.mm)
   set_source_files_properties(${DESKTOP_SOURCES} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
