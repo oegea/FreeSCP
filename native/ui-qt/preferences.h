@@ -37,6 +37,9 @@ inline bool gCompareBySize = false;
 
 namespace preferences {
 
+// Defaults that have changed, for those who start FreeSCP for the first time only: nothing is stored yet. The others keep what they have
+// always seen. Hidden files are not shown (WinSCP). Once, before anything is stored.
+void decideDefaults();
 void load();                              // the settings above, when the application starts
 
 void applyLogging();                      // gLogging -> the engine, as soon as it is free

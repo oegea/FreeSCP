@@ -209,6 +209,7 @@ int main(int argc, char ** argv)
   sessionurl::install(&app);
   std::vector<std::string> arguments; for (const QString & a : QCoreApplication::arguments().mid(1)) arguments.push_back(s8(a));
   const QString startUrl = u8(urllogic::fromArguments(arguments));
+  preferences::decideDefaults();
   if (!startUrl.isEmpty() && urllogic::problem(s8(startUrl)).empty() && sessionurl::handOver(startUrl)) return 0;
   presets::noteSettingsFile();                // before anything else reads the settings
   // The language (Preferences > Environment > Languages), before the first text. Scripted runs: English, whatever this computer or the

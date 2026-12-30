@@ -134,6 +134,14 @@ bool editEditorDialog(QWidget * parent, exteditor::Editor & e, bool adding)
 
 namespace preferences {
 
+void decideDefaults()
+{
+  QSettings s; s.setFallbacksEnabled(false);          // (macOS: not what all applications have in common)
+  // (a file that is damaged or cannot be read says nothing about who is new; load() takes the old default then)
+  if (s.status() != QSettings::NoError || s.contains("prefs/showHidden")) return;
+  s.setValue("prefs/showHidden", !s.allKeys().isEmpty());
+}
+
 void load()
 {
   QSettings s;
