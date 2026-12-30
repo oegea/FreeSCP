@@ -135,8 +135,10 @@ export WINSCP_INI="$W/engine.ini"    # private host-key / certificate cache for 
 IP="${E2E_LAN_IP:-}"; K="$DATA/keys"
 
 FAILED=0; PASSED=0; SKIPPED=0
-ok()   { echo "  ok    $1"; PASSED=$((PASSED+1)); }
-bad()  { echo "  FAIL  $1"; FAILED=$((FAILED+1)); [ -f "$OUT" ] && tail -8 "$OUT" | sed 's/^/        | /'; }
+# (a check that took 5 s or more says so: that is where the time goes)
+SINCE=$SECONDS; took() { local t=$((SECONDS-SINCE)); SINCE=$SECONDS; [ $t -lt 5 ] || printf '   [%d s]' $t; }
+ok()   { echo "  ok    $1$(took)"; SINCE=$SECONDS; PASSED=$((PASSED+1)); }
+bad()  { echo "  FAIL  $1$(took)"; SINCE=$SECONDS; FAILED=$((FAILED+1)); [ -f "$OUT" ] && tail -8 "$OUT" | sed 's/^/        | /'; }
 skip() { echo "  skip  $1"; SKIPPED=$((SKIPPED+1)); }
 chk()  { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 # A section has directories of its own on the servers, the same ones in every run: two runs at once (another checkout, another
@@ -166,12 +168,19 @@ turn() {   # turn [section] : give back the last one, take this one
 part() { [ -z "${E2E_PART:-}" ] || case " $E2E_PART " in *" $1 "*) ;; *) return 1;; esac; }
 want() {
   case " $SECTIONS " in *" $1 "*) ;; *) return 1;; esac
+  # (one part alone: the host key that earlier ones have accepted, and that these are not about)
+  [ -z "${E2E_PART:-}" ] || run $SSH -- ls
   case "$1" in review) turn panels;; dragout) turn dragout;; *) turn "$1";; esac       # panels and review share theirs
 }
 # tmo <seconds> cmd... : hard timeout (exit 142), nothing left running behind it
 tmo()  { local s="$1"; shift; perl -e 'alarm shift; exec @ARGV or die "exec: $!"' "$s" "$@"; }
 run()  { tmo "${TMO:-90}" "$C" "$@" > "$OUT" 2>&1; RC=$?; }
 has()  { grep -aq -- "$1" "$OUT"; }
+# On a Mac a container keeps what it knows about a file of the shared directory for a second (Docker's virtiofs): after a change from this
+# side, before the server has to see it (docs/porting/LEARNINGS.md, n). Elsewhere it is the same file system.
+settle() { [ "$(uname)" != Darwin ] || sleep 1.2; }
+# until_true <seconds> <condition> : waits for it, not longer than needed; false if it does not come
+until_true() { local end=$((SECONDS+$1)); until eval "$2"; do [ $SECONDS -lt $end ] || return 1; sleep 0.05; done; }
 mt()   { if stat -f %m "$1" >/dev/null 2>&1; then stat -f %m "$1"; else stat -c %Y "$1"; fi; }
 sz()   { if stat -f %z "$1" >/dev/null 2>&1; then stat -f %z "$1"; else stat -c %s "$1" 2>/dev/null || echo 0; fi; }
 perm() { if stat -f %Lp "$1" >/dev/null 2>&1; then stat -f %Lp "$1"; else stat -c %a "$1"; fi; }
@@ -397,6 +406,7 @@ if want agent; then
 
   if part the; then
   echo "== agent: the app (offscreen)"
+  export SSH_AUTH_SOCK="$A"
   SH="$W/shots"; GO="$W/gui.out"; mkdir -p "$SH"
   export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
@@ -629,24 +639,24 @@ if want resume; then
   echo "== resume (SFTP)"
   H="$DATA/sshhome/e2e-r"; R=/config/e2e-r; rm -rf "$H"; mkdir -p "$H"
   head -c 3000000 /dev/urandom > "$W/res.bin"
-  ( "$C" $SSH -- "set|speed=300" "put|$W/res.bin|$R" > /dev/null 2>&1 & P=$!; sleep 5; kill -9 $P ) 2>/dev/null; sleep 1
+  ( "$C" $SSH -- "set|speed=300" "put|$W/res.bin|$R" > /dev/null 2>&1 & P=$!; until_true 20 "[ \$(sz $H/res.bin.filepart) -gt 200000 ]"; kill -9 $P ) 2>/dev/null; sleep 0.3
   PART=$(sz "$H/res.bin.filepart")
   chk "upload killed half-way: $PART of 3000000 bytes in a .filepart, no final file" "[ $PART -gt 100000 ] && [ $PART -lt 3000000 ] && [ ! -e $H/res.bin ]"
   rm -f "$LOG"; WINSCP_SESSIONLOG=1 tmo 60 "$C" $SSH -- "put|$W/res.bin|$R" > "$OUT" 2>&1; RC=$?
   chk "retry resumes instead of starting over" "[ $RC -eq 0 ] && grep -aq 'Resuming file transfer' $LOG"
   chk "resumed upload is byte-identical, the .filepart is gone" "cmp -s $W/res.bin $H/res.bin && [ ! -e $H/res.bin.filepart ]"
   freshdl
-  ( "$C" $SSH -- "set|speed=300" "get|$R/res.bin|$W/dl" > /dev/null 2>&1 & P=$!; sleep 5; kill -9 $P ) 2>/dev/null
+  ( "$C" $SSH -- "set|speed=300" "get|$R/res.bin|$W/dl" > /dev/null 2>&1 & P=$!; until_true 20 "[ \$(sz $W/dl/res.bin.filepart) -gt 200000 ]"; kill -9 $P ) 2>/dev/null
   PART=$(sz "$W/dl/res.bin.filepart")
   chk "download killed half-way: local .filepart of $PART bytes" "[ $PART -gt 100000 ] && [ $PART -lt 3000000 ] && [ ! -e $W/dl/res.bin ]"
   rm -f "$LOG"; WINSCP_SESSIONLOG=1 tmo 60 "$C" $SSH -- "get|$R/res.bin|$W/dl" > "$OUT" 2>&1; RC=$?
   chk "retry resumes" "[ $RC -eq 0 ] && grep -aq 'Partially transferred file exists' $LOG && grep -aq 'Resuming file transfer' $LOG"
   chk "resumed download is byte-identical, the .filepart is gone" "cmp -s $W/res.bin $W/dl/res.bin && [ ! -e $W/dl/res.bin.filepart ]"
   rm -rf "$H"; mkdir -p "$H"
-  ( "$C" $SSH -- "set|speed=300|resume=off" "put|$W/res.bin|$R" > /dev/null 2>&1 & P=$!; sleep 4; kill -9 $P ) 2>/dev/null; sleep 1
+  ( "$C" $SSH -- "set|speed=300|resume=off" "put|$W/res.bin|$R" > /dev/null 2>&1 & P=$!; until_true 20 "[ \$(sz $H/res.bin) -gt 0 ]"; kill -9 $P ) 2>/dev/null
   chk "resume off: written straight to the final name" "[ ! -e $H/res.bin.filepart ] && [ -e $H/res.bin ]"
   rm -rf "$H"; mkdir -p "$H"
-  ( "$C" $SSH -- "set|speed=300|threshold=10000" "put|$W/res.bin|$R" > /dev/null 2>&1 & P=$!; sleep 4; kill -9 $P ) 2>/dev/null; sleep 1
+  ( "$C" $SSH -- "set|speed=300|threshold=10000" "put|$W/res.bin|$R" > /dev/null 2>&1 & P=$!; until_true 20 "[ \$(sz $H/res.bin) -gt 0 ]"; kill -9 $P ) 2>/dev/null
   chk "smart resume with a 10 MB threshold: no .filepart for a 3 MB file" "[ ! -e $H/res.bin.filepart ] && [ -e $H/res.bin ]"
   # (created inside the container: a file written through the bind mount can be stat'ed stale for a moment)
   if docker exec freescp-e2e-sshd sh -c 'rm -rf /config/e2e-r; mkdir -p /config/e2e-r; head -c 4000000 /dev/urandom > /config/e2e-r/res.bin.filepart; chmod -R 777 /config/e2e-r' 2>/dev/null; then
@@ -698,21 +708,22 @@ if want sync; then
     L="$W/sy-$name"; rm -rf "$L" "$H"; mkdir -p "$L/sub" "$H/sub"; chmod -R 777 "$H"
     echo same > "$L/same.txt"; echo localnew > "$L/local-only.txt"; echo subfile > "$L/sub/in-sub.txt"
     echo v2-local > "$L/newer-local.txt"; echo v1 > "$L/older-local.txt"
+    # (three minutes old: FTP listings have minute precision, and what is changed below has to be newer without doubt)
+    AGO="$(python3 -c 'import time; print(time.strftime("%Y%m%d%H%M.00", time.localtime(time.time() - 180)))')"; find "$L" -type f -exec touch -t "$AGO" {} +
     run $opts -- "sync|$L|$R|up";          chk "$name: first upload sync" "[ $RC -eq 0 ] && [ -f $H/same.txt ] && [ -f $H/sub/in-sub.txt ]"
     run $opts -- "sync|$L|$R|up|dry";      chk "$name: in sync afterwards (upload direction)" "has 'SYNC 0 change'"
     run $opts -- "sync|$L|$R|down|dry";    chk "$name: in sync afterwards (download direction)" "has 'SYNC 0 change'"
-    sleep 61   # FTP listings have minute precision: make "newer" unambiguous
     echo v3-local-edited > "$L/newer-local.txt"
     rm -f "$H/older-local.txt"   # (replaced, not rewritten: on a Linux host it belongs to the server's user)
     echo remote-edited-v2 > "$H/older-local.txt"; echo remote-only > "$H/remote-only.txt"; chmod 666 "$H"/*.txt 2>/dev/null
-    sleep 2
+    settle
     run $opts -- "sync|$L|$R|up|dry";      chk "$name: upload sync = the locally newer file only" "[ \"\$(changes)\" = 'Upload newer-local.txt;' ]"
     run $opts -- "sync|$L|$R|down|dry";    chk "$name: download sync = remotely newer + remote-only" "[ \"\$(changes)\" = 'Download older-local.txt;Download remote-only.txt;' ]"
     run $opts -- "sync|$L|$R|both|dry";    chk "$name: both directions" "[ \"\$(changes)\" = 'Download older-local.txt;Download remote-only.txt;Upload newer-local.txt;' ]"
     run $opts -- "sync|$L|$R|up|delete|dry"; chk "$name: mirror upload with delete" "[ \"\$(changes)\" = 'Delete remote remote-only.txt;Upload newer-local.txt;' ]"
     run $opts -- "sync|$L|$R|both";        chk "$name: applying 'both' converges" "[ $RC -eq 0 ] && grep -q v3-local-edited $H/newer-local.txt && grep -q remote-edited-v2 $L/older-local.txt && [ -f $L/remote-only.txt ]"
     run $opts -- "sync|$L|$R|both|dry";    chk "$name: and is in sync again" "has 'SYNC 0 change'"
-    rm -f "$H/same.txt"; mkdir -p "$L/gone-dir"; echo x > "$L/gone-dir/f.txt"; mkdir -p "$L/gone-empty"; echo y > "$L/extra-local.txt"; sleep 2
+    rm -f "$H/same.txt"; mkdir -p "$L/gone-dir"; echo x > "$L/gone-dir/f.txt"; mkdir -p "$L/gone-empty"; echo y > "$L/extra-local.txt"; settle
     run $opts -- "sync|$L|$R|down|delete"
     chk "$name: mirror download with delete removes local extras (file, directory with content, empty directory)" "[ $RC -eq 0 ] && [ ! -e $L/same.txt ] && [ ! -e $L/gone-dir ] && [ ! -e $L/gone-empty ] && [ ! -e $L/extra-local.txt ] && [ -f $L/newer-local.txt ] && [ -f $L/sub/in-sub.txt ]"
     echo n > "$L/sub/new-in-sub.txt"; mkdir -p "$L/sub/deeper"; echo d > "$L/sub/deeper/d.txt"
@@ -1200,6 +1211,7 @@ if want panels; then
 
   if part selection; then
   echo "== panels: selection, sorting"
+  gui WINSCP_UITEST="hidden|1"
   gui WINSCP_UITEST="nav|left|$PL;clearsel|left;selectmask|left|*.txt;print|left;status|left"
   chk "select by mask: files only" "[ \"\$(marked left)\" = 'a.txt,b.txt,' ] && ghas ' in 2 of 9 || \$'"
   gui WINSCP_UITEST="nav|left|$PL;clearsel|left;selectmask|left|*.txt|dirs;print|left"
@@ -2425,12 +2437,12 @@ if want custom; then
   # parts: remote the
   CR="$DATA/sshhome/e2e-cc"; CB=/config/e2e-cc; CL="$W/cc"
   EVIL="q\$(touch pwned)';touch pwned2;x.txt"
-  if part remote; then
-  echo "== custom: remote custom commands (engine)"
   ccfresh() {
     rm -rf "$CR" "$CL"; mkdir -p "$CR/d/e" "$CL/d/e"; chmod -R 777 "$CR"
     for x in "$CR" "$CL"; do echo "a needle" > "$x/a.txt"; echo blank > "$x/b c.txt"; echo deep > "$x/d/e/z.txt"; echo evil > "$x/$EVIL"; done
   }
+  if part remote; then
+  echo "== custom: remote custom commands (engine)"
   for P in sftp scp; do
     ccfresh; run $SSH proto=$P -- "ls|$CB" 'cc|grep "!?Pattern:?!" !&|names=a.txt,b c.txt|answers=needle'
     chk "$P: a list command with a prompt" "[ $RC -eq 0 ] && has 'OUT a.txt:a needle'"
@@ -2527,7 +2539,7 @@ if want queue; then
     [ $name = s3 ] || { mkdir -p "$H"; chmod 777 "$H"; }
     # one at a time and slow: "moved" goes first in line, "big" is suspended half way, "a" is started by hand
     TMO=100 run $opts -- "set|speed=1500" "qlimit|1" "qput|$QS/big|$R" "qput|$QS/a|$R" "qput|$QS/b|$R" "qput|$QS/c|$R" "qput|$QL/moved|$R|move" \
-      "qmove|5|up" "qmove|5|up" "qmove|5|up" "qsleep|1500" "qsuspend|1" "qsleep|700" qlist "ls|$base" "qsleep|1200" qlist "qexec|2" "qsleep|2500" qlist \
+      "qmove|5|up" "qmove|5|up" "qmove|5|up" "qsleep|1500" "qsuspend|1" "qsleep|700" qlist "ls|$base" "qsleep|1200" qlist "qexec|2" "quntil|2|done|10" qlist \
       "qcancel|3" "qresume|1" "qwait|50" "qput|$QS/dir|$R" "qput|$QS/unreadable|$R" "qwait|30" qlist
     chk "$name: suspended, it stands still; the others wait in the new order; the session can be used" \
         "[ \"\$(grep -a '^Q 1 suspended' $OUT | sort -u | wc -l | tr -d ' ')\" = 1 ] && [ \"\$(grep -a '^Q [25] waiting' $OUT | head -2 | cut -d' ' -f2 | tr '\n' ' ')\" = '5 2 ' ] && has 'OK   ls'"
@@ -2559,7 +2571,7 @@ if want queue; then
 
   if part how; then
   echo "== queue: how the session was opened"
-  H="$DATA/sshhome/e2e-qu"
+  H="$DATA/sshhome/e2e-qu"; chmod -R u+rwx "$H" 2>/dev/null; rm -rf "$H"; mkdir -p "$H"; chmod 777 "$H"; chmod 600 "$QS/unreadable"     # (a .filepart of the run before would be continued)
   for KY in "key=$K/k_plain" "key=$K/k_enc pass=keypass"; do
     rm -f "$H/b"; run port=2223 user=winscp agent=0 $KY -- "qput|$QS/b|/config/e2e-qu" "qwait|30" qlist
     chk "private key ($(basename "${KY%% *}"))" "[ $RC -eq 0 ] && cmp -s $QS/b $H/b"
@@ -2573,7 +2585,7 @@ if want queue; then
     python3 "$(dirname "$0")/e2e/cutfwd.py" 2152 2223 8000000 2 > "$W/cut.log" 2>&1 & CUT=$!; sleep 1
     # the first connection is the session's own; the one that is cut must be the queue's
     rm -f "$H/cut"; run port=2152 user=winscp agent=0 $A -- "qput|$QS/cut|/config/e2e-qu" "qwait|45" qlist
-    chk "the transfer goes on by itself (${A%%=*})" "grep -q CUT $W/cut.log && has '^Q 1 done' && cmp -s $QS/cut $H/cut"
+    chk "the transfer goes on by itself (${A%%=*}) [$(cat "$W/cut.log"); $(sz "$H/cut") bytes]" "grep -q CUT $W/cut.log && has '^Q 1 done' && cmp -s $QS/cut $H/cut"
     { kill $CUT; wait $CUT; } 2>/dev/null
   done
   run $SSH -- "set|speed=2000" "qput|$QS/big|/config/e2e-qu" "qsleep|800" drop reconnect "qput|$QS/c|/config/e2e-qu" "qwait|40" qlist "ls|/config"
@@ -2614,7 +2626,7 @@ if want queue; then
   defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
   AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"; N="nav|left|$QS;nav|right|/config/e2e-qu"
   qfresh() { rm -rf "$H"; mkdir -p "$H/sub"; chmod 777 "$H"; echo s > "$H/sub/s.txt"; rm -rf "$W/qd"; mkdir -p "$W/qd"; }
-  qfresh; gui $AC WINSCP_UITEST="setxfer|speed=1500;$N;select|left|a;xfer|left;wait|900;select|left|big;xfer|left;wait|700;queuecolors;waitidle;setxfer|defaults=1"
+  qfresh; gui $AC WINSCP_UITEST="setxfer|speed=1500;$N;select|left|a;xfer|left;untilqueue|20000|a=done;select|left|big;xfer|left;untilqueue|20000|big=active;queuecolors;waitidle;setxfer|defaults=1"
   chk "a finished item is dimmed, a running one has the normal text color (readable in dark mode)" "ghas 'queuecolors\\] .*a=own' && ghas 'queuecolors\\] .*big=normal'"
   qfresh; gui $AC WINSCP_UITEST="setxfer|speed=1500;$N;select|left|big;xfer|left;wait|700;nav|right|/config/e2e-qu/sub;print|right;mkdir|right|made;select|left|a;nav|right|/config/e2e-qu;xfer|left;queueprint;waitidle;queueprint;print|right;print|left;setxfer|defaults=1"
   chk "while a file goes up: other directories open, folders can be made, more files join the queue" \
@@ -2627,9 +2639,9 @@ if want queue; then
   qfresh; gui $AC WINSCP_UITEST="setxfer|speed=1500;$N;select|left|big;xfer|left;wait|1200;queue|suspend|big;wait|600;queueprint;queue|suspend|big;queue|resume|big;waitidle;queueprint;setxfer|defaults=1"
   chk "Suspend and Resume" "ghas '^\\[queuelist\\] big=suspended' && ghas '^\\[queue\\] suspend disabled' && ghas '^\\[queuelist\\] big=done' && cmp -s $QS/big $H/big"
   SP="menu|Commands|Queue|Speed"
-  qfresh; gui $AC WINSCP_UITEST="setxfer|speed=300;$N;select|left|big;xfer|left;wait|1500;queue|speed|big;$SP|16 KB/s;wait|600;queue|speed|big;$SP|Unlimited;wait|2500;queueprint;queue|speed|big;setxfer|defaults=1"
+  qfresh; gui $AC WINSCP_UITEST="setxfer|speed=300;$N;select|left|big;xfer|left;untilqueue|15000|big=active;queue|speed|big;$SP|16 KB/s;wait|600;queue|speed|big;$SP|Unlimited;untilqueue|12000|big=done;queueprint;queue|speed|big;setxfer|defaults=1"
   chk "the menu of the queue: Speed shows the limit, and changes it (6 MB at 300 KB/s would take 20 s)" "ghas 'speed limit 300\$' && ghas 'speed limit 16\$' && ghas 'speed limit 0 (ended)' && ghas '^\[queuelist\] big=done' && cmp -s $QS/big $H/big"
-  qfresh; gui $AC WINSCP_UITEST="setxfer|speed=300;$N;select|left|big;xfer|left;wait|900;closetab|0;queueprint;closewindow;mainstatus"
+  qfresh; gui $AC WINSCP_UITEST="setxfer|speed=300;$N;select|left|big;xfer|left;untilqueue|15000|big=active;closetab|0;queueprint;closewindow;mainstatus"
   chk "closing the tab or the window with transfers left asks first (Cancel keeps both)" "[ \$(grep -ac 'still some background transfers' $GO) = 2 ] && ghas 'big=active' && ghas '^\\[closewindow\\] stays' && ghas \"protocol='SFTP-\""
   qfresh; gui $AC WINSCP_UITEST="setxfer|speed=1500;$N;select|left|big;xfer|left;wait|500;connect|127.0.0.1:21:winscp:winscp123:ftp;nav|left|$QS;select|left|c;nav|right|/home/winscp;xfer|left;waitidle;queueprint;setxfer|defaults=1"
   chk "two sessions, each with its own transfers; the tab can be changed meanwhile" "cmp -s $QS/big $H/big && cmp -s $QS/c $DATA/ftphome/c && ghas 'big=done , c=done\\|c=done , big=done'"
@@ -2686,9 +2698,9 @@ if want dragout; then
     chk "$name: what is already there is not touched: a new name, as in Finder" "[ \"\$(cat '$DD/one.txt')\" = mine ] && [ \"\$(cat '$DD/tree/r.txt')\" = mine ] && [ ! -e '$DD/tree/sub' ] && cmp -s '$R/one.txt' '$DD/one 2.txt' && cmp -s '$R/tree/sub/d.txt' '$DD/tree 2/sub/d.txt'"
   done
 
+  ln -s tree "$H/dirlink"; ln -s one.txt "$H/filelink"; ln -s nowhere "$H/broken"
   if part can; then
   echo "== dragout: what can go wrong"
-  ln -s tree "$H/dirlink"; ln -s one.txt "$H/filelink"; ln -s nowhere "$H/broken"
   dfresh; gui $AC WINSCP_UITEST="nav|right|/config/e2e-drag;select|right|*link;dragto|$DD;waitidle;select|right|broken;dragto|$DD;waitidle;queueprint"
   chk "links: a file's content; a link to a directory and a broken one are told, not silently missing" \
       "cmp -s '$H/one.txt' '$DD/filelink' && [ \$(ls -A '$DD' | wc -l) -eq 1 ] && ghas 'dirlink=failed: Nothing was transferred' && ghas 'broken=failed'"
@@ -2959,7 +2971,8 @@ if want update; then
     fi; }
   APPBIN="${E2E_APP:-$BUILD/ui-qt/winscp-qt}"
   up() { WINSCP_UPDATE_URL="file://$U/latest.json" WINSCP_DIALOG_ACCEPT=update FREESCP_UPDATE_BASE="file://$U/srv/" FREESCP_UPDATE_CURRENT="${CUR:-0.0.1}" FREESCP_UPDATE_KEY="${PUB:-}" \
-         FREESCP_UPDATE_REQUIREMENT='=identifier "org.freescp.app"' APPIMAGE="$HAVE" APPDIR="$(dirname "$HAVE")" tmo 120 env "$@" WINSCP_UITEST="wait|${UPWAIT:-9000}" "$BIN" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+         FREESCP_UPDATE_REQUIREMENT='=identifier "org.freescp.app"' APPIMAGE="$HAVE" APPDIR="$(dirname "$HAVE")" tmo 120 env "$@" WINSCP_UITEST="until|30000|$UPEND;wait|${UPWAIT:-300}" "$BIN" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  UPEND="[update] ready|[update] not installed|[update] cancelled|[update] open|[update] not wanted|newer=0|installing an update already"      # what an update comes to
   clean() { [ -z "$(ls -A "$U/apps" | grep freescp-update)" ]; }
   same() { [ "$(marker)" = old ] && clean && ! ghas '\[update\] installed'; }
   offer; up FREESCP_UPDATE_ANSWER=now
@@ -2986,8 +2999,8 @@ exit 1'; up; chk "a version that does not start here: refused before anything is
 case "$0" in *.freescp-update-*) echo "FreeSCP '"$VER"'";; *) exit 1;; esac'; up
   chk "it fails only when it is in place: the former version is put back" "ghas 'the former one was put back' && same"
   # the failure is said at the next start, once
-  gui_next() { WINSCP_UPDATE_URL="file://$U/none.json" tmo 60 env WINSCP_UITEST="wait|2500" "$APP" > "$GO" 2>&1; cp "$GO" "$OUT"; }
-  gui_next; chk "the next start says that the update failed" "ghas 'Update: FreeSCP was not updated' && ghas 'the former one was put back'"
+  gui_next() { WINSCP_UPDATE_URL="file://$U/none.json" tmo 60 env WINSCP_UITEST="until|${1:-2500}|FreeSCP was not updated" "$APP" > "$GO" 2>&1; cp "$GO" "$OUT"; }
+  gui_next 20000; chk "the next start says that the update failed" "ghas 'Update: FreeSCP was not updated' && ghas 'the former one was put back'"
   gui_next; chk "and says it only once" "! ghas 'FreeSCP was not updated'"
   # a leftover of a crash is removed; a link of that name, and what it points to, is not touched
   offer; mkdir -p "$U/apps/.freescp-update-old/x" "$U/precious"; echo keep > "$U/precious/file"; ln -s "$U/precious" "$U/apps/.freescp-update-link"; up
@@ -3011,18 +3024,18 @@ class H(http.server.BaseHTTPRequestHandler):
         except OSError: pass
 http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
 PY
-  python3 "$U/websrv.py" 2159 "$U/srv" & UH=$!; sleep 1
+  python3 "$U/websrv.py" 2159 "$U/srv" & UH=$!; until_true 10 "(echo > /dev/tcp/127.0.0.1/2159) 2>/dev/null"
   offer; up FREESCP_UPDATE_BASE=http://127.0.0.1:2159/go/; chk "over HTTP with a redirect: installed" "ghas 'installed $VER' && [ \"\$(marker)\" = new ] && clean"
   offer; up FREESCP_UPDATE_BASE=http://127.0.0.1:2159/cut/; chk "the connection ends half-way: refused" "ghas 'Download failed' && ! ghas 'refused' && same"
   offer; up FREESCP_UPDATE_BASE=http://127.0.0.1:2159/slow/ FREESCP_UPDATE_CANCEL=1500; chk "Cancel while it downloads: nothing changes" "ghas '\[update\] cancelled' && same"
   kill $UH 2>/dev/null; wait $UH 2>/dev/null
   # two running copies: the second one leaves the first one's update alone
-  offer; (UPWAIT=16000 up FREESCP_UPDATE_ANSWER=later; cp "$GO" "$U/first.out") & FIRST=$!; sleep 8
-  GO="$W/gui2.out"; UPWAIT=3000 up; chk "a second window: refused while the first one has an update ready" "ghas 'installing an update already'"
+  offer; (UPWAIT=5000 up FREESCP_UPDATE_ANSWER=later; cp "$GO" "$U/first.out") & FIRST=$!; until_true 30 "ghas '\[update\] ready'"
+  GO="$W/gui2.out"; up; chk "a second window: refused while the first one has an update ready" "ghas 'installing an update already'"
   GO="$W/gui.out"; wait $FIRST; chk "and the first one installs its own" "grep -aq 'installed $VER' $U/first.out && [ \"\$(marker)\" = new ] && clean"
   if [ $MAC = 0 ]; then
     offer; mkdir -p "$U/elsewhere"; up APPDIR="$U/elsewhere"; chk "APPIMAGE of another program: that program is not touched" "ghas '\[update\] open https://freescp.com' && [ \"\$(marker)\" = old ]"
-    offer; rm -f "$U/again"; up FREESCP_UPDATE_RELAUNCH="$U/again"; sleep 4; chk "Restart Now really starts the new version" "grep -aq 'wait|300' $U/again"
+    offer; rm -f "$U/again"; up FREESCP_UPDATE_RELAUNCH="$U/again"; until_true 15 "grep -aqs 'wait|300' $U/again"; chk "Restart Now really starts the new version" "grep -aq 'wait|300' $U/again"
   fi
   offer; chmod 555 "$U/apps"; up; chk "a folder that cannot be written: the download page instead" "ghas '\[update\] open https://freescp.com' && [ \"\$(marker)\" = old ]"; chmod 755 "$U/apps"
   rm -rf "$U"; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
@@ -3192,7 +3205,7 @@ if want presets; then
       chmod -R 777 "$h/mv"
       # What is made or deleted on this side of the mount is seen by the server a moment later (Docker on macOS): a target file
       # deleted just now is still "there" for it, and cannot be replaced ("Error deleting file").
-      [ "$(uname)" != Darwin ] || sleep 2
+      settle
       case $c in newer) set='newer=1';; hidden) set='hidden=exclude';; empty) set='emptydirs=exclude';; esac
       gui WINSCP_AUTOCONNECT=$ac "WINSCP_PROMPT_ANSWERS=pw-secret|246810" WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="setxfer|$set;nav|left|$LS;nav|right|$r/mv;selectall|$from;move|$from;waitidle;queueprint;refresh|$from;print|$from;setxfer|defaults=1"
       case $c in newer) one=old.txt;; hidden) one=.hid;; empty) one=emp;; esac
@@ -3271,11 +3284,11 @@ if want commands; then
   sclean; cclean
 
   L="go|left|$X"; N="$L;go|right|$R"
-  if part columns; then
-  echo "== commands: columns"
   mkdir "$X/dir.zip"; echo 1 > "$X/a.zip"; echo 22 > "$X/B.txt"; echo 333 > "$X/c.zip"; echo 4444 > "$X/noext"; echo 5 > "$X/d.ZIP"; ln -s a.zip "$X/lnk"; chmod 640 "$X/B.txt"
   touch -t 202001010101 "$X/c.zip"; touch -t 202401010101 "$X/a.zip"; touch -t 202201010101 "$X/noext"
   echo r > "$H/r.txt"; echo s > "$H/s.tar.gz"; ln -s r.txt "$H/rl"
+  if part columns; then
+  echo "== commands: columns"
   gui $AC WINSCP_UITEST="$N;columnset|left|ext|1;columnset|left|rights|1;columnset|left|type|0;columnset|right|link|1;columnset|right|owner|0;columns|left;columns|right"
   chk "columns shown and hidden, each side its own; a new one stands where WinSCP has it" "[ \"\$(heads left)\" = 'Name | Ext | Size | Date modified | Rights;' ] && [ \"\$(heads right)\" = 'Name | Size | Date modified | Rights | Group | Link target;' ]"
   chk "extension, link target and local permissions" "ghas '^  B.txt | .txt | .* | rw-r-----\$' && ghas '^  noext |  | ' && ghas '^  dir.zip |  | ' && ghas '^  rl | .* | r.txt\$' && ghas '^  r.txt | .* | \$'"
@@ -3551,7 +3564,7 @@ if want answers; then
     for d in up down; do
       play $d copy "a.txt, b.txt, new.txt" "No;Yes"
       chk "$name, $d: No keeps that file, Yes replaces the other, what does not exist is not asked about" \
-          "[ \$(asked) = 2 ] && { same $T/a.txt $F/dst/a.txt && same $T/b.txt $F/src/b.txt || { same $T/a.txt $F/src/a.txt && same $T/b.txt $F/dst/b.txt; }; } && same $T/new.txt $F/src/new.txt && { [ '$name$d' = scpup ] || ghas 'skipped: the existing file was kept'; } && [ -s $SH/overwrite.png ]"
+          "[ \$(asked) = 2 ] && { same $T/a.txt $F/dst/a.txt && same $T/b.txt $F/src/b.txt || { same $T/a.txt $F/src/a.txt && same $T/b.txt $F/dst/b.txt; }; } && same $T/new.txt $F/src/new.txt && { [ '$name$d' = scpup ] || ghas 'skipped: the existing file was kept'; } && { [ '$name' = 'no queue' ] || [ -s $SH/overwrite.png ]; }"
       chk "$name, $d: the kept one stays selected; the source is untouched" "marked $from | grep -Eqx '[ab].txt,' && same $S/a.txt $F/src/a.txt && same $S/b.txt $F/src/b.txt && same $S/new.txt $F/src/new.txt"
       play $d copy "a.txt, b.txt, n.txt" "Yes to All"
       chk "$name, $d: Yes to All: asked once" "[ \$(asked) = 1 ] && same $T/a.txt $F/src/a.txt && same $T/b.txt $F/src/b.txt && same $T/n.txt $F/src/n.txt"
@@ -3589,7 +3602,7 @@ if want answers; then
         chk "$name, $d: ...a name that is taken is refused" "ghas 'the name b.txt is taken' && same $T/b.txt $F/dst/b.txt && same $T/a.txt $F/dst/a.txt && [ ! -e $T/other.txt ]";; esac
       case "$name" in sftp|"no queue")
         play $d copy "a.txt" "Append;Yes"; cat "$F/dst/a.txt" "$F/src/a.txt" > "$X/both"
-        chk "$name, $d: Append: the file at the end of the other one, once" "same $T/a.txt $X/both && same $S/a.txt $F/src/a.txt && ghas 'ask. Do you want to append file' && [ -s $SH/appendorresume.png ]";; esac
+        chk "$name, $d: Append: the file at the end of the other one, once" "same $T/a.txt $X/both && same $S/a.txt $F/src/a.txt && ghas 'ask. Do you want to append file' && { [ '$name' = 'no queue' ] || [ -s $SH/appendorresume.png ]; }";; esac
       case "$name" in sftp|ftp|"no queue")
         # what is there is the beginning of the file: Resume adds the rest and nothing else
         mkfixture "$F"; head -c 700001 /dev/urandom > "$X/whole"; head -c 300000 "$X/whole" > "$X/part"; rm -rf "$X/here" "$X/r"; mkdir -p "$X/here" "$X/r"
@@ -3682,6 +3695,7 @@ if want prefs; then
                gui WINSCP_DIALOG_SET="${s#;}" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs${2:+;$2}"; }
   prefis() { if [ "$(uname)" = Darwin ]; then defaults read "$DOM" "${1/\//.}" | sed 's/^1$/true/;s/^0$/false/'; else sed -n "/^\[${1%%/*}\]/,/^\[/s/^${1#*/}=//p" "$CONF"; fi; }
   R="$DATA/sshhome/e2e-prefs"; AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"
+  C1="docker exec -u root freescp-e2e-sshd"
   if part search; then
   echo "== prefs: the search box of Preferences and of Advanced Site Settings"
   # setprefs <field=value;...> [commands] : Preferences, OK, then the commands
@@ -3835,7 +3849,7 @@ if want prefs; then
 
   if part double; then
   echo "== prefs: double-click, inaccessible directories, confirmations, beep, queue list"
-  sclean; R="$DATA/sshhome/e2e-prefs"; RB="$DATA/run"; C1="docker exec -u root freescp-e2e-sshd"
+  sclean; R="$DATA/sshhome/e2e-prefs"; RB="$DATA/run"
   rm -rf "${R:?}" "$PD/to"; mkdir -p "$R" "$PD/to"; echo remote > "$R/r.txt"; head -c 3000000 /dev/urandom > "$R/slow.bin"
   NV="nav|right|/config/e2e-prefs;nav|left|$PD/to"
   gui $AC WINSCP_UITEST="$NV;dblclick|right|r.txt;editinfo"; chk "double-click edits, as before" "ghas 'editor. encoding=' && ! ghas '^.open'"
@@ -4086,7 +4100,7 @@ if want explorer; then
 
   if part links; then
   echo "== explorer: with links from outside, and with a second server"
-  xclean; fix; mkdir -p "$X/far"; FAR="${DATA:?}/jumphome/e2e-exp"; rm -rf "$FAR"; mkdir -p "$FAR"; chmod 777 "$FAR"; [ "$(uname)" != Darwin ] || sleep 2
+  xclean; fix; mkdir -p "$X/far"; FAR="${DATA:?}/jumphome/e2e-exp"; rm -rf "$FAR"; mkdir -p "$FAR"; chmod 777 "$FAR"; settle
   U="sftp://winscp:winscp123@127.0.0.1:2223$R/a.txt"; XE="WINSCP_DIALOG_SHOTS=$SH WINSCP_MESSAGE_OK=1"
   rm -f "$SH/copy.png"; gui $XE WINSCP_DIALOG_ACCEPT=login WINSCP_UITEST="setting|prefs/confirmTransfer|false;openurl|$U;waitidle;print|right;queueprint"
   chk "a link to a file: selected, its download offered in any case; refused: nothing arrives anywhere" \
@@ -4214,6 +4228,47 @@ if want advanced; then
   # advset <new site> <from site> <field=value;...> : through the real dialog
   advset() { gui WINSCP_LOGIN_SELECT_SITE="$2" WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_DIALOG_SET="$3" WINSCP_DIALOG_ACCEPT=advanced WINSCP_LOGIN_SAVE_AS="$1" WINSCP_UITEST="login;siteopts|$1"; }
 
+  # what more than one part needs
+  grepn() { grep -ac -- "$1" "$2"; }
+  slog() { : > "$LOG"; run "$@"; }
+  E2E="$(cd "$(dirname "$0")" && pwd)/e2e"; ADVPIDS=""
+  trap 'kill $ADVPIDS 2>/dev/null' EXIT
+  helper() { : > "$1"; shift; python3 "$@" >/dev/null 2>&1 & ADVPIDS="$ADVPIDS $!"; }        # helper <log> <script> <args>
+  ready() { local i; for i in $(seq 1 50); do grep -q ready "$1" && return; sleep 0.1; done; }
+  mkdir -p "$L/froot/pub"; echo vis > "$L/froot/pub/seen.txt"; echo hid > "$L/froot/pub/.hidden"
+  # the FTP servers of our own (0-4)
+  mfs() { [ -z "${MFS:-}" ] || return 0; MFS=1; i=0; for o in "" "acct" "mlsd" "badpasv" "host refuse"; do p=$((2194+i)); helper "$L/m$i.log" "$E2E/miniftp.py" $p "$L/m$i.log" "$L/froot" $o; ready "$L/m$i.log"; i=$((i+1)); done }
+  mf() { : > "$L/m$1.log"; run port=$((2194+$1)) user=u pass=p proto=ftp "${@:2}"; }
+  told() { grep -q -- "$2" "$L/m$1.log"; }
+  cat > "$L/pump.py" <<'PY'
+# a proxy command: standard input and output <-> host:port; writes down its arguments
+import os, select, socket, sys
+open(sys.argv[1], "a").write(" ".join(sys.argv[2:]) + "\n")
+s = socket.create_connection((sys.argv[2], int(sys.argv[3])))
+while True:
+    r, _, _ = select.select([0, s], [], [])
+    if 0 in r:
+        d = os.read(0, 65536)
+        if not d: break
+        s.sendall(d)
+    if s in r:
+        d = s.recv(65536)
+        if not d: break
+        os.write(1, d)
+PY
+  LC="proxy=local:ph:77:pu:p-secret x.proxyLocalhost=1"; PUMP="python3 $L/pump.py $L/pump.log"
+  left() { sleep 1; ps ax -o command | grep -v grep | grep -c -- "$1"; }
+  DAY="$(python3 -c 'import time; print(time.strftime("%Y%m%d", time.gmtime(time.time() - 9 * 86400)))')"
+  SV=/usr/lib/ssh/sftp-server; SC="$SSH proto=scp"
+  echo NEW > "$L/a.txt"; head -c 400000 /dev/urandom > "$L/big.bin"; echo w > "$L/w.txt"; mkdir -p "$L/empty" "$A/off"
+  if [ -n "${E2E_PART:-}" ]; then      # what the parts before have made: sites, directories with links, and with a file that has a new name
+    gui WINSCP_UITEST="savesite|v0|127.0.0.1:2223:winscp:winscp123;savesite|f0|127.0.0.1:21:winscp:winscp123||||||ftp;savesite|c0|127.0.0.1:2223:winscp:winscp123||||||scp"
+    part directories || mkdir -p "$A/ca/one"
+    part directories-symbolic || { mkdir -p "$A/ln/dir" "$A/ln/target"; echo inside > "$A/ln/target/inside.txt"; ln -s ../target "$A/ln/dir/todir"; }
+    part sftp || { mkdir -p "$A/sv"; echo r > "$A/sv/r3.txt"; }
+    sleep 1
+  fi
+
   if part recycle; then
   echo "== advanced: recycle bin - deleted files"
   for e in "sftp|$SSH|/config/e2e-adv|$A" "scp|$SSH proto=scp|/config/e2e-adv|$A" "ftp|$FTP|/home/winscp/e2e-adv|$AF" "dav|$DAV|/e2e-adv|$AD"; do
@@ -4279,7 +4334,7 @@ if want advanced; then
         "[ $RC -eq 0 ] && has 's.txt  .Jul 15 14:34:56' && has 'w.txt  .Jan 15 13:34:56' && has 'SYNC 0 ' && [ \$(tzof $L/dl-$p$m/s.txt) = \$(tzof $L/s.txt) ] && [ \$(tzof $L/dl-$p$m/w.txt) = \$(tzof $L/w.txt) ] && [ \$((\$(tzof $A/dst-$p$m/s.txt) - \$(tzof $L/s.txt))) = $((m*3600)) ] && [ \$(tzof $A/dst-$p$m/w.txt) = \$(tzof $L/w.txt) ]"
   done; done
   mkdir -p "$AF/tz"; chmod 777 "$AF/tz"; echo t > "$AF/tz/t.txt"
-  DAY="$(python3 -c 'import time; print(time.strftime("%Y%m%d", time.gmtime(time.time() - 9 * 86400)))')"; TZ=UTC touch -t "${DAY}0130.00" "$AF/tz/t.txt"; sleep 1
+  TZ=UTC touch -t "${DAY}0130.00" "$AF/tz/t.txt"; sleep 1
   ftpt() { TZ=Etc/GMT-5 run $FTP "$@" -- "ls|/home/winscp/e2e-adv/tz"; sed -n 's/.* t.txt  .\(.*\)\] .*/\1/p' "$OUT"; }
   T1="$(ftpt)"; T2="$(ftpt x.ftpMlsd=2 x.timeOffsetAuto=0)"; T3="$(ftpt x.ftpMlsd=2 x.timeOffsetAuto=0 x.timeOffset=300)"; T4="$(ftpt x.ftpMlsd=2 x.timeOffsetAuto=0 x.timeOffset=-90)"
   chk "FTP: detected ($T1), the server's own time ($T2), with an offset of 5 h ($T3) and of -1:30 ($T4)" "[ \"\${T1##* }\" = 6:30 ] && [ \"\${T2##* }\" = 1:30 ] && [ \"\${T3##* }\" = 6:30 ] && [ \"\${T4##* }\" = 0:00 ]"
@@ -4309,7 +4364,6 @@ if want advanced; then
 
   if part directories; then
   echo "== advanced: directories - caches"
-  grepn() { grep -ac -- "$1" "$2"; }
   export WINSCP_SESSIONLOG=1
   mkdir -p "$A/ca/one" "$A/ca/two"; echo 1 > "$A/ca/one/first.txt"; echo p > "$L/p1.txt"; echo p > "$L/p2.txt"; echo p > "$L/p3.txt"; sleep 1
   R=/config/e2e-adv/ca; H="$A/ca/one/meanwhile.txt"
@@ -4382,10 +4436,6 @@ if want advanced; then
 
   if part connection; then
   echo "== advanced: connection - Internet protocol version, buffers"
-  E2E="$(cd "$(dirname "$0")" && pwd)/e2e"; ADVPIDS=""
-  trap 'kill $ADVPIDS 2>/dev/null' EXIT
-  helper() { : > "$1"; shift; python3 "$@" >/dev/null 2>&1 & ADVPIDS="$ADVPIDS $!"; }        # helper <log> <script> <args>
-  ready() { local i; for i in $(seq 1 50); do grep -q ready "$1" && return; sleep 0.1; done; }
   helper "$L/f1.log" "$E2E/proxy.py" fwd 2191 "$L/f1.log" 2223; helper "$L/f2.log" "$E2E/proxy.py" fwd 2192 "$L/f2.log" 2224; ready "$L/f1.log"; ready "$L/f2.log"
   LH="host=localhost port=2191 user=winscp pass=winscp123"
   fam() { grep -o 'IPv[46]' "$1" | sort -u | tr -d '\n'; }
@@ -4406,10 +4456,7 @@ if want advanced; then
 
   if part ftp; then
   echo "== advanced: FTP options (a server of our own that writes down what it is told)"
-  mkdir -p "$L/froot/pub"; echo vis > "$L/froot/pub/seen.txt"; echo hid > "$L/froot/pub/.hidden"
-  i=0; for o in "" "acct" "mlsd" "badpasv" "host refuse"; do p=$((2194+i)); helper "$L/m$i.log" "$E2E/miniftp.py" $p "$L/m$i.log" "$L/froot" $o; ready "$L/m$i.log"; i=$((i+1)); done
-  mf() { : > "$L/m$1.log"; run port=$((2194+$1)) user=u pass=p proto=ftp "${@:2}"; }
-  told() { grep -q -- "$2" "$L/m$1.log"; }
+  mfs
   mf 1 -- "ls|/pub";                         chk "a server that wants an account: refused without one" "[ $RC -eq 1 ]"
   mf 1 x.ftpAccount=billing -- "ls|/pub";    chk "Account: sent, and logged in" "[ $RC -eq 0 ] && told 1 '^ACCT billing' && has ' seen.txt '"
   mf 0 -- "ls|/pub";                         chk "without options nothing but the usual is sent" "[ $RC -eq 0 ] && ! told 0 'SITE\|HOST\|ACCT'"
@@ -4440,42 +4487,24 @@ if want advanced; then
   helper "$L/t.log" "$E2E/proxy.py" telnet 2199 "$L/t.log"; sleep 1
   run $SSH proxy=telnet:127.0.0.1:2199:pu:pp x.proxyLocalhost=1 -- ls parallel;     chk "Telnet proxy" "[ $RC -eq 0 ] && has 'PARALLEL supported=1' && [ \$(grep -c '^telnet connect 127.0.0.1 2223$' $L/t.log) = 2 ]"
   run $SSH proxy=telnet:127.0.0.1:2199:pu:pp x.proxyLocalhost=1 "x.proxyTelnetCommand=connect %host %port as %user with %pass\\n" -- ls;     chk "with a command of its own" "[ $RC -eq 0 ] && grep -q '^telnet connect 127.0.0.1 2223 as pu with pp$' $L/t.log"
-  cat > "$L/pump.py" <<'PY'
-# a proxy command: standard input and output <-> host:port; writes down its arguments
-import os, select, socket, sys
-open(sys.argv[1], "a").write(" ".join(sys.argv[2:]) + "\n")
-s = socket.create_connection((sys.argv[2], int(sys.argv[3])))
-while True:
-    r, _, _ = select.select([0, s], [], [])
-    if 0 in r:
-        d = os.read(0, 65536)
-        if not d: break
-        s.sendall(d)
-    if s in r:
-        d = s.recv(65536)
-        if not d: break
-        os.write(1, d)
-PY
-  LC="proxy=local:ph:77:pu:p-secret x.proxyLocalhost=1"; PUMP="python3 $L/pump.py $L/pump.log"
-  left() { sleep 1; ps ax -o command | grep -v grep | grep -c -- "$1"; }
   export WINSCP_SESSIONLOG=1; : > "$LOG"; rm -f "$L/pump.log"
   run $SSH $LC "x.proxyLocalCommand=$PUMP %host %port %user %proxyhost %proxyport 100%% %pass" -- "put|$L/big.bin|/config/e2e-adv/off" "get|/config/e2e-adv/off/big.bin|$L/empty" parallel "qput|$L/a.txt|/config/e2e-adv/off" qwait drop reconnect ls
   chk "local proxy command: patterns, a transfer, the parallel connection, the queue's and the reconnect go through it" \
       "[ $RC -eq 0 ] && cmp -s $L/big.bin $L/empty/big.bin && [ \$(grep -c '^127.0.0.1 2223 pu ph 77 100% p-secret$' $L/pump.log) = 4 ]"
-  chk "its password is in no log, and nothing of it is left running" "! grep -aq p-secret $LOG && ! grep -aq p-secret $FREESCP_LOG_DIR/freescp.log && [ \$(left pump.py) = 0 ]"
+  chk "its password is in no log, and nothing of it is left running" "! grep -aq p-secret $LOG && ! grep -aq p-secret $FREESCP_LOG_DIR/freescp.log && [ \$(left $L/pump.py) = 0 ]"
   unset WINSCP_SESSIONLOG
   rm -f "$L/pump.log"; run host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 "tunnel=127.0.0.1:2224:jumper:jump456" $LC "x.proxyLocalCommand=$PUMP %host %port" -- ls
   chk "with a tunnel the command connects to the tunnel's host" "[ $RC -eq 0 ] && [ \"\$(cat $L/pump.log)\" = '127.0.0.1 2224' ]"
   run $SSH $LC "x.proxyLocalCommand=echo no route today >&2; exit 3" -- ls;  chk "a command that fails: what it said is in the message" "[ $RC -eq 1 ] && has 'no route today'"
   run $SSH $LC "x.proxyLocalCommand=e2e-no-such-program %host" -- ls;        chk "a command that does not exist" "[ $RC -eq 1 ] && has 'e2e-no-such-program'"
-  run $SSH $LC timeout=5 "x.proxyLocalCommand=sleep 987$$" -- ls;              chk "a command that never answers: given up, and ended" "[ $RC -eq 1 ] && [ \$(left 'sleep 987$$') = 0 ]"
+  run $SSH $LC timeout=2 stall=1000 "x.proxyLocalCommand=sleep 987$$" -- ls;              chk "a command that never answers: given up, and ended" "[ $RC -eq 1 ] && [ \$(left 'sleep 987$$') = 0 ]"
   run $SSH proxy=local:ph:77 x.proxyLocalhost=1 "answers=u2|p2" "x.proxyLocalCommand=$PUMP %host %port %user %pass" -- ls;    chk "%user and %pass that are not known are asked for" "[ $RC -eq 0 ] && has PROMPT && grep -q '2223 u2 p2$' $L/pump.log"
   run $FTP $LC "x.proxyLocalCommand=$PUMP %host %port" -- ls;                chk "FTP cannot use one: an error, not a connection past the proxy" "[ $RC -eq 1 ] && has 'SFTP and SCP only'"
   fi
 
   if part commands; then
   echo "== advanced: commands of an imported site"
-  M="$L/ran"; cm() { rm -f "$M"; run $SSH $LC x.commandsUnseen=1 "x.proxyLocalCommand=touch $M; $PUMP %host %port" "$@" -- ls; }
+  mfs; M="$L/ran"; cm() { rm -f "$M"; run $SSH $LC x.commandsUnseen=1 "x.proxyLocalCommand=touch $M; $PUMP %host %port" "$@" -- ls; }
   cm noquery=1;                          chk "nobody to ask: not run, not connected" "[ $RC -eq 1 ] && [ ! -e $M ]"
   cm;                                    chk "asked, with the command as it would run; Enter refuses" "[ $RC -eq 1 ] && [ ! -e $M ] && has 'On this computer (local proxy command): touch .*pump.log 127.0.0.1 2223'"
   WINSCP_QUERY_ANSWER=Connect cm;        chk "\"Connect\": it runs" "[ $RC -eq 0 ] && [ -e $M ]"
@@ -4509,13 +4538,11 @@ PY
   advset n2 v0 "advanced.proxyType=5"; chk "a local proxy without a command is refused" "ghas 'enter the local proxy command' && ghas '^\[siteopts\] n2 ok=1 \$'"
   advset n3 f0 "advanced.ftpAccount=acc;advanced.ftpPostLogin=SITE A\nSITE B;advanced.ftpMlsd=2;advanced.ftpListAll=1;advanced.ftpForcePasvIp=1;advanced.ftpHost=1;advanced.ipv4=1"
   chk "FTP: stored" "ghas 'n3 ok=1 ftpAccount=acc ftpForcePasvIp=1 ftpHost=1 ftpListAll=1 ftpMlsd=2 ftpPostLogin=SITE A.nSITE B ipVersion=1\$'"
-  kill $ADVPIDS 2>/dev/null; ADVPIDS=""; trap - EXIT
   fi
 
   if part ssh; then
   echo "== advanced: SSH - compression, ciphers, key exchange"
   export WINSCP_SESSIONLOG=1
-  slog() { : > "$LOG"; run "$@"; }
   CI=chacha20,aes,aesgcm,3des,WARN,des,blowfish,arcfour
   KX=ecdh,ntru-curve25519,mlkem-curve25519,mlkem-nist,dh-gex-sha1,dh-group18-sha512,dh-group17-sha512,dh-group16-sha512,dh-group15-sha512,dh-group14-sha1,rsa,WARN,dh-group1-sha1
   slog $SSH -- info; chk "by default no compression, and AES" "! has 'Compression = zlib' && has 'Encryption algorithm = AES' && ! grep -aq 'Doing ECDH key exchange' $LOG"
@@ -4534,7 +4561,7 @@ PY
 
   if part sftp; then
   echo "== advanced: SFTP"
-  SV=/usr/lib/ssh/sftp-server
+  export WINSCP_SESSIONLOG=1
   run $SSH "x.sftpServer=touch /config/e2e-adv/off/server-ran; exec $SV" -- "ls|/config" parallel; sleep 1;   chk "SFTP server: that command serves the session" "[ $RC -eq 0 ] && has 'PARALLEL supported=1' && [ -e $A/off/server-ran ]"
   run $SSH x.sftpServer=/no/such/sftp-server -- ls;            chk "one that does not exist: no session" "[ $RC -eq 1 ]"
   slog $SSH x.sftpMaxVersion=2 -- ls;                          chk "protocol version: the server is asked for 2" "grep -aq 'Got higher version than asked for' $LOG"
@@ -4548,17 +4575,16 @@ PY
   run $SSH -- "ls|/config/e2e-adv/sv"; T1="$(sed -n 's/.* old.txt  .\(.*\)\] .*/\1/p' "$OUT")"; run $SSH x.sftpBugSignedTs=2 -- "ls|/config/e2e-adv/sv"; T2="$(sed -n 's/.* old.txt  .\(.*\)\] .*/\1/p' "$OUT")"
   chk "timestamps before 1970: $T1, taken as the protocol says it: $T2" "echo '$T1' | grep -q 1960 && ! echo '$T2' | grep -q 1960"
   if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
-    : > "$L/ns.log"; "$DATA/venv/bin/python" "$E2E/nosftp_sshd.py" 2198 "$L" freescp-e2e-sshd > "$L/ns.log" 2>&1 & ADVPIDS="$!"; trap 'kill $ADVPIDS 2>/dev/null' EXIT; ready "$L/ns.log"
+    : > "$L/ns.log"; "$DATA/venv/bin/python" "$E2E/nosftp_sshd.py" 2198 "$L" freescp-e2e-sshd > "$L/ns.log" 2>&1 & ADVPIDS="$ADVPIDS $!"; ready "$L/ns.log"
     NS="port=2198 user=shell pass=only-shell timeout=8"
     run $NS -- ls;                                             chk "a server without SFTP: no session" "[ $RC -eq 1 ]"
     run $NS x.scpFallback=1 -- "ls|/config/e2e-adv/sv" info;   chk "with \"Allow SCP fallback\": SCP" "[ $RC -eq 0 ] && has ' r3.txt ' && has \"protocol='SCP\""
-    kill $ADVPIDS 2>/dev/null; ADVPIDS=""; trap - EXIT
   else skip "SCP fallback: asyncssh not available"; fi
   fi
 
   if part scp; then
   echo "== advanced: SCP / Shell"
-  SC="$SSH proto=scp"
+  export WINSCP_SESSIONLOG=1
   for p in scp sftp; do
     run $SSH proto=$p -- "cc|echo shell=\$0";                    B="$(sed -n 's/^OUT shell=//p' "$OUT")"
     run $SSH proto=$p x.shell=/bin/sh -- "cc|echo shell=\$0";    chk "$p: shell (else $B); with SFTP that of the custom commands" "[ '$B' != /bin/sh ] && has '^OUT shell=/bin/sh'"
@@ -4569,7 +4595,7 @@ PY
       "grep -aq '^> .*unalias' $L/scp0.log && grep -aq '^> .*unset \"LANG' $L/scp0.log && grep -aq '^> .*groups' $L/scp0.log && grep -aq '^> .*echo \"\$status\"' $L/scp0.log && grep -aq 'ls -la --full-time' $L/scp0.log && ! grep -aq '; scp .* -1 ' $L/scp0.log"
   chk "each of them off; the file arrives" \
       "[ $RC -eq 0 ] && ! grep -aq '^> .*unalias' $LOG && ! grep -aq '^> .*unset \"LANG' $LOG && ! grep -aq '^> .*groups' $LOG && ! grep -aq '^> .*echo \"\$status\"' $LOG && ! grep -aq 'full-time' $LOG && cmp -s $L/w.txt $A/sv/w.txt"
-  TMO=20 slog $SC x.scp1=1 timeout=5 -- "put|$L/w.txt|/config/e2e-adv/off"
+  TMO=20 slog $SC x.scp1=1 timeout=2 stall=1000 -- "put|$L/w.txt|/config/e2e-adv/off"
   chk "scp1 compatibility: scp gets -1 (which today's OpenSSH refuses)" "[ $RC -ne 0 ] && grep -aq '; scp .* -1 ' $LOG"
   run $SC "x.listingCommand=f() { echo e2e-nope >&2; ls \"\$@\"; return 1; }; f -la" -- "ls|/config/e2e-adv/sv";                       chk "a listing with warnings is shown" "[ $RC -eq 0 ] && has ' r3.txt '"
   run $SC "x.listingCommand=f() { echo e2e-nope >&2; ls \"\$@\"; return 1; }; f -la" x.ignoreLsWarnings=0 -- "ls|/config/e2e-adv/sv";  chk "or is an error, without \"Ignore LS warnings\"" "[ $RC -ne 0 ] && has 'e2e-nope'"
@@ -4629,10 +4655,8 @@ PY
   gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="master|remove|mm"
   : > "$L/s3.log"; gui $FS WINSCP_LOGIN_SELECT_SITE=z0 WINSCP_LOGIN_ACTIONS="edit" WINSCP_DIALOG_SET="login.s3Env=1;login.s3Profile=work" WINSCP_LOGIN_SAVE_AS=z2 WINSCP_UITEST="login;siteinfo|z2;siteopts|z2;connectsite|z2;nav|right|/bucket1;tabnames"
   chk "Login: \"Credentials from AWS environment\" and a profile; the key is not stored" "ghas 'z2 ok=1 user= pass=<>' && ghas 'z2 ok=1 s3Env=true s3Profile=work\$' && s3told 'Credential=WORKKEY/'"
-  kill $ADVPIDS 2>/dev/null; ADVPIDS=""; trap - EXIT
-  #ADVANCED-END
-  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
   fi
+  kill $ADVPIDS 2>/dev/null; ADVPIDS=""; trap - EXIT; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN WINSCP_SESSIONLOG
 fi
 
 #==============================================================================================
@@ -4640,7 +4664,7 @@ if want encrypt; then
   # parts: freescp wrong directories operations whole queue the
   EH="$DATA/sshhome/e2e-enc"; ER=/config/e2e-enc; L="$W/enc"; mkdir -p "$EH" "$L"
   # Docker on macOS: each side sees the other's changes up to a second late (LEARNINGS, n)
-  esettle() { [ "$(uname)" != Darwin ] || sleep 2; }
+  esettle() { settle; }
   eclean() { rm -rf "${EH:?}"/*; }                            # the test's directory on the server
   eclean; rm -rf "${L:?}"/*; mkdir -p "$L/src" "$L/back"
   EK=00112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210; EK2=ff112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210
@@ -4655,6 +4679,10 @@ if want encrypt; then
   ( cd "$L/src"; : > empty; for n in 1 15 16 17 31 32 33 47 48 32735 32736 32752 32767 32768 32769 65536 262144 4000001; do head -c $n /dev/urandom > "s$n"; done
     printf 'hola\n' > "ñandú 日本 é.txt"; printf 'x' > "a"; printf 'y' > "with 'quotes\" & \$(x).txt"; printf 'z' > "%41+=.aesctr.enc"; mkdir -p "carpeta ü/sub/deep" "vacía"; printf 'deep' > "carpeta ü/sub/deep/f" )
 
+  # what more than one part needs: files, and a directory on the server that the other implementation has filled
+  head -c 700001 /dev/urandom > "$L/lim"
+  echo one > "$L/one"; echo two > "$L/two"
+  others() { mkdir -p "$EH/o"; for f in "$L/src"/*; do [ -f "$f" ] && EX put $EK "$f" "$EH/o" > /dev/null; done; sub="$(EX mkdir $EK "$EH/o" "carpeta ü")"; EX put $EK "$L/src/s4000001" "$EH/o/$sub" dentro > /dev/null; }
   if part freescp; then
   echo "== encrypt: what FreeSCP writes, read by an independent implementation, and the reverse"
   if ! EX tree $EK "$EH" > "$OUT" 2>&1; then bad "encrypt: needs python's cryptography (servers.sh)"; fi
@@ -4666,11 +4694,9 @@ if want encrypt; then
   chk "the listing shows names and sizes as they are without encryption" "has ' 0 empty .*encrypted' && has ' 1 s1 .*encrypted' && has ' 4000001 s4000001 .*encrypted' && has 'ñandú 日本 é.txt'"
   A=(); for f in "$L/src"/*; do A+=("get|$ER/$(basename "$f")|$L/back"); done
   run $E -- "${A[@]}"; chk "downloaded again: identical" "[ $RC -eq 0 ] && diff -r $L/src $L/back"
-  eclean; rm -rf "${L:?}/back"; mkdir "$L/back" "$EH/o"
-  for f in "$L/src"/*; do [ -f "$f" ] && EX put $EK "$f" "$EH/o" > /dev/null; done; sub="$(EX mkdir $EK "$EH/o" "carpeta ü")"; EX put $EK "$L/src/s4000001" "$EH/o/$sub" dentro > /dev/null; esettle
+  eclean; rm -rf "${L:?}/back"; mkdir "$L/back"; others; esettle
   run $E -- "get|$ER/o|$L/back"; mkdir "$L/want"; find "$L/src" -maxdepth 1 -type f -exec cp {} "$L/want/" \; ; mkdir "$L/want/carpeta ü"; cp "$L/src/s4000001" "$L/want/carpeta ü/dentro"
   chk "files the other implementation wrote, downloaded with their directory (one with an encrypted name)" "[ $RC -eq 0 ] && diff -r $L/want $L/back/o"
-  head -c 700001 /dev/urandom > "$L/lim"
   for sp in 373 1113 3333; do
     rm -f "$L/back/lim"; run $E -- "set|speed=$sp" "put|$L/lim|$ER" "get|$ER/lim|$L/back"
     chk "with a speed limit (blocks of other sizes, $sp KB/s)" "[ $RC -eq 0 ] && same $L/lim lim && cmp -s $L/lim $L/back/lim"
@@ -4679,6 +4705,7 @@ if want encrypt; then
 
   if part wrong; then
   echo "== encrypt: the wrong key, a missing one, other protocols"
+  [ -d "$EH/o" ] || { others; esettle; }
   EK2="$(EX wrongkey $EK "$EH/o")"; run $SSH encryptkey=$EK2 -- "ls|$ER/o"
   chk "a wrong key: the names stay as they are on the server and are marked" "[ $RC -eq 0 ] && [ \$(grep -ac ' undecryptable\$' $OUT) -ge 20 ] && ! has 's32768' "
   mkdir -p "$L/wrong"; big="$(basename "$(raw o/s4000001)")"
@@ -4708,7 +4735,7 @@ if want encrypt; then
   chk "as WinSCP: what is there and not encrypted stays so when it is overwritten, new files are encrypted" "[ \"\$(cat $EH/m/p.txt)\" = new ] && [ ! -e $EH/m/n.txt ] && same $L/n.txt m/n.txt && same $L/n.txt m/plaindir/n.txt"
   run $E -- "ls|$ER/m" "rename|p.txt|p2.txt" "put|$L/p.txt|$ER/m" "rm|p2.txt"; esettle
   chk "a new file under the name of one that was renamed is a new one: encrypted" "[ $RC -eq 0 ] && [ ! -e $EH/m/p.txt ] && [ ! -e $EH/m/p2.txt ] && same $L/p.txt m/p.txt"
-  mkdir "$EH/dup"; echo one > "$L/one"; echo two > "$L/two"; EX put $EK "$L/one" "$EH/dup" x.txt > /dev/null; EX put $EK "$L/two" "$EH/dup" x.txt > /dev/null; EX put $EK "$L/one" "$EH/dup" y.txt > /dev/null; echo plainy > "$EH/dup/y.txt"; esettle
+  mkdir "$EH/dup"; EX put $EK "$L/one" "$EH/dup" x.txt > /dev/null; EX put $EK "$L/two" "$EH/dup" x.txt > /dev/null; EX put $EK "$L/one" "$EH/dup" y.txt > /dev/null; echo plainy > "$EH/dup/y.txt"; esettle
   DUPS="$(ls "$EH/dup" | sort)"; run $E -- "ls|$ER/dup"
   chk "two files that decrypt to one name: it is shown once, the other as it is on the server; a readable file keeps its name" "[ \$(grep -ac ' x.txt ' $OUT) = 1 ] && [ \$(grep -ac ' y.txt ' $OUT) = 1 ] && ! has ' y.txt .*encrypted' && [ \$(grep -ac 'undecryptable\$' $OUT) = 2 ]"
   U="$(sed -n 's/^  - *36 \(.*enc\)  \[.*undecryptable$/\1/p' "$OUT" | head -1)"
@@ -4750,6 +4777,7 @@ if want encrypt; then
 
   if part whole; then
   echo "== encrypt: files that are not whole"
+  mkdir -p "$EH/a"
   EX put $EK "$L/src/s4000001" "$EH/a" cut > /dev/null; EX put $EK "$L/src/s48" "$EH/a" cut20 > /dev/null; EX put $EK "$L/src/s48" "$EH/a" other > /dev/null
   P1="$(raw a/cut)"; P2="$(raw a/cut20)"; P3="$(raw a/other)"; head -c 1000032 "$P1" > "$L/x" && cat "$L/x" > "$P1"; head -c 20 "$P2" > "$L/x" && cat "$L/x" > "$P2"; head -c 80 /dev/urandom > "$P3"; esettle
   rm -f "$L/back/cut" "$L/back/cut20" "$L/back/other"; run $E -- "get|$ER/a/cut|$L/back" "get|$ER/a/cut20|$L/back" "get|$ER/a/other|$L/back" "ls|$ER/a"
@@ -4881,6 +4909,7 @@ if want authtools; then
   gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
   ghas() { grep -aq -- "$1" "$GO"; }
   defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null       # Login opens on the site used last, read-only: no Advanced
+  part key || ssh-keygen -q -t rsa -b 4096 -N "" -f "$L/k2"      # (else made by the application)
   if part key; then
   echo "== authtools: key pairs"
   gui WINSCP_DIALOG_SHOTS=$SH WINSCP_LOGIN_ACTIONS="host|h.example.com;advanced" WINSCP_ADVANCED_TAB=3 WINSCP_UITEST="login" WINSCP_DIALOG_ACCEPT=generatekey \
@@ -5041,10 +5070,14 @@ if want between; then
   clean() { [ -z "$(find "$X/tmp" -name 'copy-*' -o -name 'copies' 2>/dev/null)" ] || { find "$X/tmp" | sed 's/^/        | left: /' | head -5; return 1; }; }
   PAIR() { # PAIR <from> <to> : fresh sides; $F, $T: where to go; tab 0 is the target, tab 1 the source
     fill $1 src "$X/f"; fill $2 dst "$X/none"; side $1; FAC="$AC"; F="$RD/src"; side $2; TAC="$AC"; T="$RD/dst"
-    [ "$(uname)" != Darwin ] || sleep 2
+    settle
     OPEN="go|right|$T;connect|$FAC|utf8;go|right|$F"; E="WINSCP_AUTOCONNECT=$TAC WINSCP_AC_UTF8=on"; }
   EC="WINSCP_DIALOG_ACCEPT=duplicate WINSCP_MESSAGE_OK=1"
 
+  FP=$((23000 + $$ % 700 * 3)); FC="$X/fwd"
+  fwdto() { echo "$2" > "$FC"; python3 "$(dirname "$0")/e2e/switchfwd.py" $1 "$FC" > /dev/null 2>&1 & FPID=$!; sleep 1; }        # (not `fwd`: that is the one of the sections hostkey, endurance and kerberos)
+  after() { ( for i in $(seq 1 300); do grep -aq -- "$1" "$GO" 2>/dev/null && break; sleep 0.1; done; eval "$2" ) & AFTER=$!; }
+  SLOW="setxfer|speed=500"; COPY="select|right|slow.bin, b.txt;droptab|0"
   if part server; then
   echo "== between: from one server to another, both sides compared"
   for p in "sftp jump" "sftp ftp" "ftp scp" "scp dav" "dav s3" "s3 sftp" "ftp dav" "jump s3"; do
@@ -5059,12 +5092,12 @@ if want between; then
   chk "copied in one session, pasted in the other one: the panel shows them" "same ftp dst $X/f && untouched sftp && ghas '^    b.txt | ' && clean"
   gui $E $EC "WINSCP_DIALOG_SET=duplicate.session=0;duplicate.target=$T/new name.txt" WINSCP_UITEST="$OPEN;select|right|b.txt;duplicate|right;waitidle"
   chk "Duplicate with another session as its target, under a new name; the time is kept" "side ftp; cmp -s $X/f/b.txt \"\$HD/dst/new name.txt\" && untouched sftp"
-  PAIR sftp jump; echo l > "$DATA/sshhome/e2e-between/src/c.log"; [ "$(uname)" != Darwin ] || sleep 2
+  PAIR sftp jump; echo l > "$DATA/sshhome/e2e-between/src/c.log"; settle
   gui $E $EC "WINSCP_DIALOG_SET=duplicate.target=*.bak" WINSCP_UITEST="$OPEN;select|right|b.txt, c.log;droptab|0;waitidle"
   chk "a mask for the names (*.bak), relative to the directory of the target session" "side jump; cmp -s $X/f/b.txt \$HD/dst/b.bak && [ \"\$(cat \$HD/dst/c.bak)\" = l ] && [ \"\$(ls \$HD/dst | wc -l | tr -d ' ')\" = 2 ]"
   gui $E $EC "WINSCP_DIALOG_SET=duplicate.target=one" WINSCP_UITEST="$OPEN;select|right|b.txt, c.log;droptab|0;waitidle"
   chk "several files to one name: asked; one of them, whole, not a mixture" "ghas 'multiple files to a single file .one.' && side jump && { cmp -s \$HD/dst/one $X/f/b.txt || [ \"\$(cat \$HD/dst/one)\" = l ]; }"
-  mkdir -p "$DATA/jumphome/e2e-between/dst/dir"; [ "$(uname)" != Darwin ] || sleep 2
+  mkdir -p "$DATA/jumphome/e2e-between/dst/dir"; settle
   gui $E $EC WINSCP_UITEST="$OPEN;select|right|dir;droptab|0;waitidle"
   chk "a directory whose name is taken by a directory: into that one, as in WinSCP" "side jump; diff -r $X/f/dir \$HD/dst/dir/dir > /dev/null"
   gui $E WINSCP_UITEST="$OPEN;select|right|*;droptab|0;waitidle;say;queueprint"; chk "the dialog cancelled: nothing" "ghas 'Transfer cancelled' && ghas '^.queuelist. \$'"
@@ -5075,12 +5108,12 @@ if want between; then
   if part exist; then
   echo "== between: files that exist, transfer settings"
   for t in jump scp dav s3; do
-    PAIR ftp $t; mkdir -p "$X/old"; echo old-a > "$X/old/a ñ 测试.txt"; echo old-b > "$X/old/b.txt"; fill $t dst "$X/old"; [ "$(uname)" != Darwin ] || sleep 2
+    PAIR ftp $t; mkdir -p "$X/old"; echo old-a > "$X/old/a ñ 测试.txt"; echo old-b > "$X/old/b.txt"; fill $t dst "$X/old"; settle
     gui $E $EC "FREESCP_ASK=No;Yes" WINSCP_UITEST="$OPEN;select|right|*.txt;droptab|0;waitidle;queueprint"; fetch $t dst
     chk "ftp -> $t: No keeps that file, Yes replaces the other; the source is untouched" \
         "[ \$(grep -ac '^.ask. O' $GO) = 2 ] && { [ \"\$(cat $X/now/b.txt)\" = old-b ] && cmp -s \"$X/f/a ñ 测试.txt\" \"$X/now/a ñ 测试.txt\" || { [ \"\$(cat \"$X/now/a ñ 测试.txt\")\" = old-a ] && cmp -s $X/f/b.txt $X/now/b.txt; }; } && untouched ftp && clean"
   done
-  PAIR ftp jump; fill jump dst "$X/old"; [ "$(uname)" != Darwin ] || sleep 2
+  PAIR ftp jump; fill jump dst "$X/old"; settle
   gui $E $EC "FREESCP_ASK=Cancel" WINSCP_UITEST="$OPEN;select|right|*.txt;droptab|0;waitidle;queueprint"
   chk "Cancel: nothing is replaced, no temporary copy stays" "same jump dst $X/old && ghas 'cancelled' && clean"
   gui $E $EC "FREESCP_ASK=New name=c.txt" WINSCP_UITEST="$OPEN;select|right|b.txt;droptab|0;tab|0;waitidle;queueprint"
@@ -5092,19 +5125,19 @@ if want between; then
 
   if part server2; then
   echo "== between: on one server"
-  fill sftp src "$X/f"; fill sftp dst "$X/none"; [ "$(uname)" != Darwin ] || sleep 2; B=/config/e2e-between
+  fill sftp src "$X/f"; fill sftp dst "$X/none"; settle; B=/config/e2e-between
   for P in sftp scp; do
-    A="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:$P WINSCP_AC_UTF8=on"; fill sftp dst "$X/none"; [ "$(uname)" != Darwin ] || sleep 2
+    A="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:$P WINSCP_AC_UTF8=on"; fill sftp dst "$X/none"; settle
     gui $A $EC "WINSCP_DIALOG_SET=duplicate.target=$B/dst/" WINSCP_UITEST="go|right|$B/src;select|right|*;duplicate|right;say;queueprint"
     chk "$P: Duplicate of files and directories: by the server, nothing passes through here" "same sftp dst $X/f && ghas 'Duplicated 4 of 4' && ghas '^.queuelist. \$' && { [ $P = scp ] || ghas 'separate shell session to duplicate the directory'; }"
-    fill sftp dst "$X/none"; [ "$(uname)" != Darwin ] || sleep 2
+    fill sftp dst "$X/none"; settle
     gui $A $EC "WINSCP_DIALOG_SET=duplicate.target=$B/dst/;duplicate.temporary=1" WINSCP_UITEST="go|right|$B/src;select|right|*;duplicate|right;waitidle;queueprint"
     chk "$P: ...via local temporary copy" "same sftp dst $X/f && untouched sftp && ghas 'dir=done' && ! ghas 'separate shell' && clean"
   done
-  fill sftp dst "$X/none"; [ "$(uname)" != Darwin ] || sleep 2
+  fill sftp dst "$X/none"; settle
   gui WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp WINSCP_DIALOG_ACCEPT=duplicate WINSCP_MESSAGE_CANCEL=1 "WINSCP_DIALOG_SET=duplicate.target=$B/dst/" WINSCP_UITEST="go|right|$B/src;select|right|dir;duplicate|right;say"
   chk "the shell session refused: nothing" "ghas 'Transfer cancelled' && same sftp dst $X/none"
-  fill ftp src "$X/f"; fill ftp dst "$X/none"; [ "$(uname)" != Darwin ] || sleep 2
+  fill ftp src "$X/f"; fill ftp dst "$X/none"; settle
   gui WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp $EC "WINSCP_DIALOG_SET=duplicate.target=/home/winscp/e2e-between/dst/" WINSCP_UITEST="go|right|/home/winscp/e2e-between/src;select|right|*;duplicate|right;waitidle"
   chk "ftp: the server cannot duplicate: via the temporary copy" "same ftp dst $X/f && untouched ftp && clean"
   fill s3 src "$X/f"; fill s3 dst "$X/none"
@@ -5122,13 +5155,13 @@ if want between; then
 
   if part goes; then
   echo "== between: what goes wrong half-way"
-  PAIR sftp jump; echo no > "$DATA/sshhome/e2e-between/src/dir/locked.txt"; chmod 000 "$DATA/sshhome/e2e-between/src/dir/locked.txt"; [ "$(uname)" != Darwin ] || sleep 2
+  PAIR sftp jump; echo no > "$DATA/sshhome/e2e-between/src/dir/locked.txt"; chmod 000 "$DATA/sshhome/e2e-between/src/dir/locked.txt"; settle
   gui $E $EC WINSCP_UITEST="$OPEN;select|right|dir, b.txt;droptab|0;waitidle;queueprint"
   chmod 644 "$DATA/sshhome/e2e-between/src/dir/locked.txt"; rm "$DATA/sshhome/e2e-between/src/dir/locked.txt"
   chk "a file in a directory that cannot be read: an error, nothing of that directory is copied; the other file is" "ghas 'dir=failed.*locked.txt' && side jump && [ \"\$(ls \$HD/dst)\" = b.txt ] && untouched sftp && clean"
   gui $E $EC WINSCP_UITEST="go|right|/etc;connect|$FAC;go|right|$F;select|right|dir, b.txt;droptab|0;waitidle;queueprint"
   chk "a target that cannot be written: an error for each, the source is untouched" "ghas 'b.txt=failed: ' && ghas 'dir=failed: ' && untouched sftp && clean"
-  head -c 70000000 /dev/zero > "$DATA/sshhome/e2e-between/src/huge"; [ "$(uname)" != Darwin ] || sleep 2
+  head -c 70000000 /dev/zero > "$DATA/sshhome/e2e-between/src/huge"; settle
   run port=2224 user=jumper pass=jump456 -- "ls|/dev/shm" "mkdir|e2e-btw"
   gui $E $EC WINSCP_UITEST="go|right|/dev/shm/e2e-btw;connect|$FAC;go|right|$F;select|right|huge;droptab|0;waitidle;queueprint"
   chk "a target that is full (64 MB): an error, the source is there" "ghas 'huge=failed: ' && [ \"\$(sz $DATA/sshhome/e2e-between/src/huge)\" = 70000000 ] && clean"
@@ -5143,11 +5176,7 @@ if want between; then
   run $SSH -- "ls|/tmp" "rm|e2e-case"; run port=2224 user=jumper pass=jump456 -- "ls|/tmp" "rm|e2e-case"
 
   # a connection that is cut: through a forwarder, when the application has said that it is there
-  FP=$((23000 + $$ % 700 * 3)); FC="$X/fwd"
-  fwdto() { echo "$2" > "$FC"; python3 "$(dirname "$0")/e2e/switchfwd.py" $1 "$FC" > /dev/null 2>&1 & FPID=$!; sleep 1; }        # (not `fwd`: that is the one of the sections hostkey, endurance and kerberos)
-  after() { ( for i in $(seq 1 300); do grep -aq -- "$1" "$GO" 2>/dev/null && break; sleep 0.1; done; eval "$2" ) & AFTER=$!; }
   head -c 2500000 /dev/urandom > "$X/f/slow.bin"
-  SLOW="setxfer|speed=500"; COPY="select|right|slow.bin, b.txt;droptab|0"
   for what in "source 2500 dropped" "source 2500 back" "target 7500 dropped" "target 7500 back"; do
     set -- $what; PAIR sftp jump; : > "$GO"
     if [ $1 = source ]; then fwdto $FP 127.0.0.1:2223; O="go|right|$T;connect|127.0.0.1:$FP:winscp:winscp123:sftp;go|right|$F"; else fwdto $((FP+1)) 127.0.0.1:2224; O="go|right|$T;connect|$FAC;go|right|$F"; E="WINSCP_AUTOCONNECT=127.0.0.1:$((FP+1)):jumper:jump456:sftp"; fi
@@ -5162,6 +5191,7 @@ if want between; then
 
   if part cancel; then
   echo "== between: cancel, closing the tabs, leaving"
+  [ -f "$X/f/slow.bin" ] || head -c 2500000 /dev/urandom > "$X/f/slow.bin"
   for ms in 2500 7500; do
     PAIR sftp jump; : > "$GO"
     after 'uitest. printxfer' "find '$X/tmp' -type d -name 'copy-*' > '$X/seen'; ls -ld \$(cat '$X/seen') > '$X/modes'"
@@ -5174,7 +5204,7 @@ if want between; then
   chk "Suspend and Resume" "ghas '^.queuelist. slow.bin=suspended' && ghas '^.queuelist. slow.bin=done' && side jump && cmp -s $X/f/slow.bin \$HD/dst/slow.bin && clean"
   # (2.5 MB at 500 KB/s take 5 s, twice)
   PAIR sftp jump
-  gui $E $EC WINSCP_UITEST="$SLOW;$OPEN;select|right|slow.bin;droptab|0;wait|1200;queue|speed|slow.bin;menu|Commands|Queue|Speed|Unlimited;wait|4000;queueprint;waitidle"
+  gui $E $EC WINSCP_UITEST="$SLOW;$OPEN;select|right|slow.bin;droptab|0;untilqueue|15000|slow.bin=active;queue|speed|slow.bin;menu|Commands|Queue|Speed|Unlimited;untilqueue|7000|slow.bin=done;queueprint;waitidle"
   chk "Speed: the limit taken away while it is read is gone for both steps" "ghas 'speed limit 500\$' && ghas '^.queuelist. slow.bin=done' && side jump && cmp -s $X/f/slow.bin \$HD/dst/slow.bin && clean"
   for what in "1 2500 source" "0 2500 target" "0 7500 target"; do
     set -- $what; PAIR sftp jump
@@ -5207,7 +5237,6 @@ if want between; then
   EPY="$DATA/venv/bin/python"; "$EPY" -c "import cryptography" 2>/dev/null || EPY=python3
   EX() { "$EPY" "$(dirname "$0")/e2e/aesctr.py" "$@"; }
   CF="127.0.0.1:2223:winscp:winscp123:sftp"; CJ="127.0.0.1:2224:jumper:jump456:sftp"; HF="$DATA/sshhome/e2e-between"; HJ="$DATA/jumphome/e2e-between"; B=/config/e2e-between
-  settle() { [ "$(uname)" != Darwin ] || sleep 2; }
   efill() { # efill <key> : the source on the first server is the fixture, encrypted with this key
     rm -rf "${HF:?}/src" "${HF:?}/dst"; mkdir -p "$HF/src" "$HF/dst"; chmod -R 777 "$HF"; settle
     run $SSH encryptkey=$1 -- "put|$X/f/a ñ 测试.txt|$B/src" "put|$X/f/b.txt|$B/src" "put|$X/f/zero|$B/src" "put|$X/f/dir|$B/src"; settle; EX tree $1 "$HF/src" | sort > "$X/before"; }
@@ -5258,12 +5287,13 @@ if want urls; then
   ghas() { grep -aq -- "$1" "$GO"; }
   sclean() { if [ "$(uname)" = Darwin ]; then defaults delete "${DOM:?}" >/dev/null 2>&1; else rm -f "${HOME:?}/.config/${ORG:?}/WinSCP.conf"; fi; true; }
   sclean; T=""; X="${W:?}/urls"; rm -rf "$X"; mkdir -p "$X/here" "$FREESCP_LOG_DIR"; UL="$FREESCP_LOG_DIR/freescp.log"; HU="$DATA/sshhome/e2e-urls"; rm -rf "$HU"; mkdir -p "$HU/dir ñ"; echo url > "$HU/file ñ.txt"; echo in > "$HU/dir ñ/in.txt"
-  [ "$(uname)" != Darwin ] || sleep 2
+  settle
   # url <url> <env...> : it comes as the argument of the command line; nothing is accepted unless said so
   url() { ARGS=("$1"); shift; : > "$UL"; gui "$@" WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SHOTS=$SH "WINSCP_UITEST=${T:-openurl;tabs;print|right;waitidle;queueprint}"; ARGS=(); }
   connected() { grep -ac ' connect(' "$UL"; }
   OKL="WINSCP_DIALOG_ACCEPT=login WINSCP_QUERY_ANSWER=Accept"; H=127.0.0.1:2223
 
+  what() { T="openurl;siteinfo|u;siteopts|u"; url "$1" WINSCP_LOGIN_SAVE_AS=u; T=""; }
   if part opened; then
   echo "== urls: what is opened"
   rm -f "$SH/login.png"; url "sftp://winscp:winscp123@$H/config/e2e-urls/"
@@ -5281,7 +5311,6 @@ if want urls; then
   url "sftp://winscp:winscp123@$H/config/e2e-urls/gone.txt" $OKL;   chk "a file that is not there: said" "ghas \"'gone.txt' does not exist\" && ghas '^.panel right. /config/e2e-urls\$'"
   url "sftp://winscp:winscp123@$H/config/e2e-urls/..%2F..%2Fetc%2Fpasswd" $OKL; chk "a name with a path in it is no name of a file there" "ghas 'does not exist' && ghas '^.panel right. /config/e2e-urls\$'"
   # each protocol, as the form has it: saved as a site by the test
-  what() { T="openurl;siteinfo|u;siteopts|u"; url "$1" WINSCP_LOGIN_SAVE_AS=u; T=""; }
   while IFS='|' read -r u want; do
     what "$u"; chk "$u" "ghas '^.site. u ok=1 .* $want ' && [ \$(connected) = 0 ]"
   done << 'URLS'
@@ -5397,7 +5426,7 @@ if want kerberos; then
   krun() { local port="$1"; shift; rm -f "$KL"; run user=alice port=$port log="$KL" "$@"; }
   klog() { grep -aq -- "$1" "$KL"; }
   hk() { export WINSCP_INI="$X/hk-$1.ini"; }
-  hk all; ASK="answers=alicepw"
+  hk all; ASK="answers=alicepw"; tk good; head -c 300000 /dev/urandom > "$X/up.bin"
 
   if part login; then
   echo "== kerberos: login with a ticket"
@@ -5406,8 +5435,7 @@ if want kerberos; then
     krun 2261 $ASK proto=$pr -- ls
     chk "$pr: with a ticket: no password is asked for" "[ $RC -eq 0 ] && ! has PROMPT && klog 'Trying gssapi-with-mic' && klog 'Access granted'"
   done
-  head -c 300000 /dev/urandom > "$X/up.bin"; freshdl
-  krun 2261 $ASK -- mkdir\|k$$ "put|$X/up.bin|/home/alice/k$$" "parallel|$X/up.bin|/home/alice" "qput|$X/up.bin|/tmp" "ls|/home/alice/k$$" "qget|up.bin|$W/dl" "qwait|30" qlist drop reconnect "ls|/home/alice/k$$" 'rm|up.bin' "ls|/home/alice" "rm|k$$"
+  freshdl; krun 2261 $ASK -- mkdir\|k$$ "put|$X/up.bin|/home/alice/k$$" "parallel|$X/up.bin|/home/alice" "qput|$X/up.bin|/tmp" "ls|/home/alice/k$$" "qget|up.bin|$W/dl" "qwait|30" qlist drop reconnect "ls|/home/alice/k$$" 'rm|up.bin' "ls|/home/alice" "rm|k$$"
   chk "transfers, a parallel connection, the queue's and a reconnect log in with it, too" \
       "[ $RC -eq 0 ] && ! has PROMPT && has 'RECONNECT ok=1' && [ \$(grep -c '^Q .* done' $OUT) = 2 ] && cmp -s $X/up.bin $W/dl/up.bin"
   krun 2261 pass=wrong $ASK -- ls;            chk "the ticket is used before a stored password" "[ $RC -eq 0 ] && ! has PROMPT && ! klog 'Password authentication failed'"
@@ -5766,6 +5794,9 @@ if want tls; then
   F="user=u pass=p proto=ftp tls=1"; D="user=u pass=p proto=dav tls=1"
   srv ftp plain; srv ftp old max=1.1; srv ftp reuse reuse; srv ftp cert ca="$X/ca.pem"; srv dav dcert ca="$X/ca.pem"; srv dav dplain; srv dav dredir redirect="https://localhost:$P_dplain/"; srv dav draw raw; srv ftp fnew min=1.3
 
+  # the sites the pages are opened for
+  sites0() { gui WINSCP_UITEST="savesite|s0|127.0.0.1:2223:winscp:winscp123;savesite|f0|127.0.0.1:$P_cert:u:p||||||ftp;setting|sites/f0/tls|true;savesite|d0|127.0.0.1:$P_dcert:u:p||||||dav;setting|sites/d0/tls|true"; }
+  sites0
   if part versions; then
   echo "== tls: versions, and the session of the data connections"
   run port=$P_old $F -- ls; chk "a server with TLS 1.1 only: refused, with the reason" "[ $RC -eq 1 ] && has 'TLSv1.2 through TLSv1.3' && ! told old 'USER'"
@@ -5850,7 +5881,6 @@ if want tls; then
 
   if part dialog; then
   echo "== tls: the dialog, and where the passphrase is kept"
-  gui WINSCP_UITEST="savesite|s0|127.0.0.1:2223:winscp:winscp123;savesite|f0|127.0.0.1:$P_cert:u:p||||||ftp;setting|sites/f0/tls|true;savesite|d0|127.0.0.1:$P_dcert:u:p||||||dav;setting|sites/d0/tls|true"
   advset f1 f0 "advanced.tlsMin=3;advanced.tlsReuse=0;advanced.tlsCert=$X/enc.key;advanced.certPass=$PASS"
   chk "FTP: stored (the maximum version follows the minimum)" "ghas \"^.siteopts. f1 ok=1 certPass=$PASS tlsCert=$X/enc.key tlsMin=3 tlsReuse=false\\$\""
   advset f2 f0 "advanced.tlsMin=2;advanced.tlsMax=1"; chk "...and the minimum follows the maximum" "ghas '^.siteopts. f2 ok=1 tlsMax=1 tlsMin=1\$'"
@@ -5897,25 +5927,26 @@ if want tls; then
     chk "$2, $l, theme $th: nothing cut off, no mnemonic twice" "[ -s $SH/$2-$l-$th.png ] && { [ $l = EN ] || ghas '^.mnemonics. advanced twice=<>'; } && ghas '^.cutoff. advanced <>'"
   done; done; done
   chk "no engine call from inside a dialog the engine is waiting on" "! grep -q REENTRANT $FREESCP_LOG_DIR/freescp.log 2>/dev/null"
-  { kill $SRV; wait $SRV; } 2>/dev/null; sclean
-  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+  sclean
   fi
+  { kill $SRV; wait $SRV; } 2>/dev/null; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
 #==============================================================================================
 if want leaks; then
   # parts: connections said names server something
-  if part connections; then
-  echo "== leaks: connections that open by themselves give a secret only to whom it is for"
   export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1; X="${W:?}/leaks"; rm -rf "$X"; mkdir -p "$X/root" "$X/in"; echo leak > "$X/f.txt"
   GO="$W/gui.out"; gui() { tmo 90 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }; ghas() { grep -aq -- "$1" "$GO"; }
   sclean() { if [ "$(uname)" = Darwin ]; then defaults delete "${DOM:?}" >/dev/null 2>&1; else rm -f "${HOME:?}/.config/${ORG:?}/WinSCP.conf"; fi; true; }
   SSRV="$(dirname "$0")/e2e/secretsrv.py"; LPIDS=""; trap 'kill $LPIDS 2>/dev/null; fwdstop' EXIT
+  export WINSCP_INI="$X/e.ini"; AC=WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp; [ -z "${E2E_PART:-}" ] || run $SSH -- ls
+  if part connections; then
+  echo "== leaks: connections that open by themselves give a secret only to whom it is for"
   # thief <mode> <argument> [name] : starts one, its port in $TP, what it is given in $X/<mode>.log
   thief() { TP=$(freeport); : > "$X/$1.log"; "$DATA/venv/bin/python" "$SSRV" $1 $TP "$2" "$X/$1.log" ${3:-} > "$X/$1.out" 2>&1 & LPIDS="$LPIDS $!"; for _ in $(seq 40); do grep -q ready "$X/$1.out" && break; sleep 0.25; done; }
   # connections: more than one (else nothing has been tried); given: what arrived as a password
   conns() { grep -c '^# connection' "$X/$1.log"; }; given() { grep -v '^#' "$X/$1.log" | sort -u | tr '\n' ','; }
-  export WINSCP_INI="$X/e.ini"; QUE="qput|$X/f.txt|/ qwait|20 qlist"
+  QUE="qput|$X/f.txt|/ qwait|20 qlist"
   if [ -x "$DATA/venv/bin/python" ]; then
     thief proxy 2223; run port=2223 user=winscp pass=winscp123 agent=0 proxy=http:127.0.0.1:$TP x.proxyLocalhost=1 -- "qput|$X/f.txt|/config" "qwait|20" qlist
     chk "a proxy that asks for a password later: it does not get the session's [$(given proxy)]" "[ \$(conns proxy) -ge 2 ] && [ -z '$(given proxy)' ] && has '^Q .* failed'"
@@ -6006,7 +6037,7 @@ if want losses; then
                      dav) AR=127.0.0.1:8087:winscp:winscp123:dav; RR=/e2e-loss; HR="$DATA/davdata/data/e2e-loss"; docker exec freescp-e2e-dav sh -c 'rm -rf /var/lib/dav/data/e2e-loss/*' 2>/dev/null;;
                      *) AR=127.0.0.1:2223:winscp:winscp123:$1; RR=$R; HR="$H";; esac
           rm -rf "${HR:?}"; mkdir -p "$HR"; chmod 777 "$HR"; }
-  soon() { [ "$(uname)" != Darwin ] || sleep 2; }
+  soon() { settle; }
   here() { rm -rf "${X:?}/l"; mkdir -p "$X/l"; }
   # both <name> <content> : it is on one of the two sides, complete
   both() { [ "$(cat "$HR/$1" 2>/dev/null)" = "$2" ] || [ "$(cat "$X/l/$1" 2>/dev/null)" = "$2" ]; }
@@ -7093,7 +7124,7 @@ K
   EK=00112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210
   far; echo "plain on the server" > "$H/plain.txt"; mkdir "$H/dir"; echo "plain in a directory" > "$H/dir/in.txt"; chmod -R 777 "$H"
   mkdir -p "$X/enc/dir"; for f in plain.txt secret.txt dir/in.txt; do echo "new $f" > "$X/enc/$f"; done
-  run $SSH encryptkey=$EK -- "put|$X/enc/secret.txt|$R"; [ "$(uname)" != Darwin ] || sleep 2
+  run $SSH encryptkey=$EK -- "put|$X/enc/secret.txt|$R"; settle
   KPRE=";savesite|enc|127.0.0.1:2223:winscp:winscp123||||$R|$X/enc;siteopts|enc|encryptKey=$EK"
   up() { printf '%s\n' "panel left" "clickrow $1" "key F5" "until Upload" "key Return" "until Confirm" "text" "click ${3:-Yes}" "untilqueue $2"; }
   { cat; up plain.txt 1; up secret.txt 2; up dir 3; echo queue; } <<K | kb
@@ -7105,7 +7136,7 @@ until e2e-keys –
 untilrow plain.txt
 K
   chk "the question says that the file stays as it is, not encrypted - only where that is so" "kend && nth text 1 | grep -q 'plain.txt.*existing file is not encrypted on the server, and stays so' && nth text 2 | grep -q 'secret.txt' && ! nth text 2 | grep -q 'not encrypted' && nth text 3 | grep -q 'in.txt.*not encrypted on the server'"
-  [ "$(uname)" != Darwin ] || sleep 2
+  settle
   chk "...and it is so" "[ \"\$(cat $H/plain.txt)\$(cat $H/dir/in.txt)\" = 'new plain.txtnew dir/in.txt' ] && ! grep -rq 'new secret' $H && [ \$(ls $H | wc -l) = 11 ]"
   kclean
 

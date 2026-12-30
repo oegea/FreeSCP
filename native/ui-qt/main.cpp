@@ -5277,6 +5277,25 @@ int main(int argc, char ** argv)
   // Arguments are separated by '|'. Each command runs to completion before the next starts.
   static bool uiStop = false;              // see "go"
   uiCmd["wait"] = [&](const QStringList & a) { QEventLoop l; QTimer::singleShot(a.value(0).toInt(), &l, &QEventLoop::quit); l.exec(); };
+  // until|<ms>|<text>[|<text>...] : until the output of this run (a file) contains one of them, however long ago it was said; <ms> at the most.
+  // Instead of a "wait" that has to be long enough for the slowest computer.
+  uiCmd["until"] = [&](const QStringList & a) {
+    char path[1024] = "";
+#ifdef __APPLE__
+    if (fcntl(2, F_GETPATH, path) != 0) *path = 0;
+#else
+    if (const ssize_t n = readlink("/proc/self/fd/2", path, sizeof(path) - 1); n > 0) path[n] = 0;
+#endif
+    const auto said = [&] {
+      QFile f(QString::fromUtf8(path)); if (!f.open(QIODevice::ReadOnly)) return false;
+      for (const QByteArray & line : f.readAll().split('\n')) if (!line.startsWith("[uitest]"))
+        for (const QString & x : a.mid(1)) if (line.contains(x.toUtf8())) return true;
+      return false; };
+    QElapsedTimer t; t.start(); bool there = false;
+    fflush(stdout);
+    while (!(there = said()) && t.elapsed() < a.value(0).toInt()) { QEventLoop l; QTimer::singleShot(30, &l, &QEventLoop::quit); l.exec(); }
+    if (!there) fprintf(stderr, "[until] not said in %s ms\n", a.value(0).toUtf8().constData());
+  };
   uiCmd["waitidle"] = [&](const QStringList &) {   // until the background transfer batch has finished
     QEventLoop l; QTimer tm; QObject::connect(&tm, &QTimer::timeout, [&]{ if (!gTransferRunning.load() && !engine::queueBusy() && batches.isEmpty() && exportsWaiting.isEmpty()) l.quit(); });
     tm.start(50); l.exec();
@@ -5981,10 +6000,17 @@ int main(int argc, char ** argv)
     for (int r = 0; r < queueModel->rowCount(); ++r) out << queueModel->item(r, 0)->text() + "/" + queueModel->item(r, 6)->text();
     fprintf(stdout, "[queuetext] <%s> %s | %s\n", queueDock->windowTitle().toUtf8().constData(), head.join(",").toUtf8().constData(), out.join(" , ").toUtf8().constData()); fflush(stdout);
   };
-  uiCmd["queueprint"] = [&](const QStringList &) {
+  const auto queueText = [&] {
     pollQueue();
     QStringList out;
     for (int r = 0; r < queueModel->rowCount(); ++r) out << queueModel->item(r, 0)->data(QNameRole).toString() + "=" + queueModel->item(r, 0)->data(QStatusRole).toString();
+    return out; };
+  // untilqueue|<ms>|<name>=<status> : until an item is so far (at the most <ms>)
+  uiCmd["untilqueue"] = [&, queueText](const QStringList & a) {
+    QElapsedTimer t; t.start();
+    while (queueText().filter(a.value(1)).isEmpty() && t.elapsed() < a.value(0).toInt()) { QEventLoop l; QTimer::singleShot(20, &l, &QEventLoop::quit); l.exec(); } };
+  uiCmd["queueprint"] = [&, queueText](const QStringList &) {
+    const QStringList out = queueText();
     fprintf(stdout, "[queuelist] %s\n", out.join(" , ").toUtf8().constData()); fflush(stdout);
   };
   uiCmd["closewindow"] = [&](const QStringList &) { const bool closed = window.close(); fprintf(stdout, "[closewindow] %s\n", closed ? "closed" : "stays"); fflush(stdout); };
@@ -6038,7 +6064,7 @@ int main(int argc, char ** argv)
         if (name == "quit") break;
         auto it = uiCmd.find(name);
         if (it == uiCmd.end()) { fprintf(stderr, "[uitest] unknown command: %s\n", name.toUtf8().constData()); continue; }
-        fprintf(stderr, "[uitest] %s\n", step.toUtf8().constData());
+        fprintf(stderr, "[uitest] %s\n", name == "until" ? "until" : step.toUtf8().constData());      // (what it waits for would be found by the test itself)
         it->second(parts);
         QApplication::processEvents();
         if (uiStop) break;
