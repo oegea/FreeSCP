@@ -240,25 +240,41 @@ bool __fastcall TryStrToInt64(const UnicodeString & S, __int64 & Value)
   if (e==n.c_str()||*e) return false; Value=v; return true; }
 
 //=== paths ===
+// Only "/" divides a path here. ":" and "\\" can be in a name ("10:30.txt"; a "/" typed in Finder is stored as ":"): taken for the end of
+// a drive or directory, "a:x.txt" and "b:x.txt" were both uploaded as "x.txt", one over the other, and moving them deleted both.
 UnicodeString __fastcall ExtractFilePath(const UnicodeString & FileName)
-{ int p = FileName.LastDelimiter(UnicodeString(L"/\\:")); return (p > 0) ? FileName.SubString(1, p) : UnicodeString(); }
+{ int p = FileName.LastDelimiter(UnicodeString(L"/")); return (p > 0) ? FileName.SubString(1, p) : UnicodeString(); }
 UnicodeString __fastcall ExtractFileDir(const UnicodeString & FileName)
-{ int p = FileName.LastDelimiter(UnicodeString(L"/\\:")); if (p > 1) return FileName.SubString(1, p - 1);
+{ int p = FileName.LastDelimiter(UnicodeString(L"/")); if (p > 1) return FileName.SubString(1, p - 1);
   return (p == 1) ? FileName.SubString(1, 1) : UnicodeString(); }
 UnicodeString __fastcall ExtractFileDrive(const UnicodeString &) { return UnicodeString(); }
 UnicodeString __fastcall ChangeFileExt(const UnicodeString & FileName, const UnicodeString & Ext)
-{ int p = FileName.LastDelimiter(UnicodeString(L"./\\:"));
+{ int p = FileName.LastDelimiter(UnicodeString(L"./"));
   if (p > 0 && FileName[p] == L'.') return FileName.SubString(1, p - 1) + Ext;
   return FileName + Ext; }
 UnicodeString __fastcall IncludeTrailingBackslash(const UnicodeString & S)
-{ if (S.IsEmpty() || (S[S.Length()] != L'/' && S[S.Length()] != L'\\')) return S + UnicodeString(L"/"); return S; }
+{ if (S.IsEmpty() || S[S.Length()] != L'/') return S + UnicodeString(L"/"); return S; }
 UnicodeString __fastcall IncludeTrailingPathDelimiter(const UnicodeString & S) { return IncludeTrailingBackslash(S); }
 UnicodeString __fastcall ExcludeTrailingBackslash(const UnicodeString & S)
-{ if (!S.IsEmpty() && (S[S.Length()] == L'/' || S[S.Length()] == L'\\')) return S.SubString(1, S.Length() - 1); return S; }
+{ if (!S.IsEmpty() && S[S.Length()] == L'/') return S.SubString(1, S.Length() - 1); return S; }
 UnicodeString __fastcall ExpandFileName(const UnicodeString & FileName)
 { std::error_code ec; auto p = fs::absolute(ToU8(FileName), ec); return ec ? FileName : FromU8(p.string()); }
 UnicodeString __fastcall ExtractShortPathName(const UnicodeString & FileName) { return FileName; }
 UnicodeString __fastcall GetCurrentDir() { std::error_code ec; auto p = fs::current_path(ec); return FromU8(p.string()); }
+bool __fastcall winscp_is_symlink(const UnicodeString & Path)
+{ std::error_code ec; return fs::is_symlink(fs::symlink_status(ToU8(ExcludeTrailingBackslash(Path)), ec)); }
+// Does the link lead back to a directory it is in ("self -> .")? Whoever follows it never comes to an end.
+bool __fastcall winscp_link_is_loop(const UnicodeString & Path)
+{
+  std::error_code ec;
+  const fs::path link(ToU8(ExcludeTrailingBackslash(Path))), to = fs::canonical(link, ec);
+  if (ec) return true;
+  const fs::path in = fs::canonical(link.parent_path().empty() ? fs::path(".") : link.parent_path(), ec);
+  if (ec) return false;
+  auto a = to.begin(), b = in.begin();
+  while (a != to.end() && b != in.end() && *a == *b) { ++a; ++b; }
+  return a == to.end();
+}
 bool __fastcall DirectoryExists(const UnicodeString & Dir) { std::error_code ec; return fs::is_directory(ToU8(Dir), ec); }
 bool __fastcall FileExists(const UnicodeString & FileName) { std::error_code ec; return fs::exists(ToU8(FileName), ec) && !fs::is_directory(ToU8(FileName), ec); }
 bool __fastcall DeleteFile(const UnicodeString & FileName) { std::error_code ec; return fs::remove(ToU8(FileName), ec); }
@@ -406,7 +422,9 @@ int __fastcall FindFirst(const UnicodeString & Path, int /*Attr*/, TSearchRec & 
       UnicodeString name = FromU8(e.path().filename().string());
       if (FindMaskMatches(mask, name.raw())) st->entries.push_back(e);
     }
-    if (ec) { delete st; return ERROR_FILE_NOT_FOUND; }   // Delphi returns an OS error code, not -1
+    // Delphi returns an OS error code, not -1. A directory that cannot be read is not an empty one: "not found" is no error for the
+    // engine, and it was uploaded as empty, and Synchronize found nothing to do.
+    if (ec) { const bool gone = (ec == std::errc::no_such_file_or_directory); delete st; return gone ? ERROR_FILE_NOT_FOUND : ERROR_ACCESS_DENIED; }
   }
   { std::lock_guard<std::mutex> lock(g_findsMtx); int h = g_nextHandle++; g_finds[h] = st; F.FindHandle = h; }
   int r = FindNext(F);
@@ -774,9 +792,9 @@ std::FILE * __fastcall winscp_log_fopen(const wchar_t * Path, const wchar_t * Mo
 
 //=== additional bodies (overload/signature matches for Common.cpp) ===
 UnicodeString __fastcall ExtractFileName(const UnicodeString & FileName)
-{ int p = FileName.LastDelimiter(UnicodeString(L"/\\:")); return (p > 0) ? FileName.SubString(p + 1, FileName.Length()) : FileName; }
+{ int p = FileName.LastDelimiter(UnicodeString(L"/")); return (p > 0) ? FileName.SubString(p + 1, FileName.Length()) : FileName; }
 UnicodeString __fastcall ExtractFileExt(const UnicodeString & FileName)
-{ int p = FileName.LastDelimiter(UnicodeString(L"./\\:")); return (p > 0 && FileName[p] == L'.') ? FileName.SubString(p, FileName.Length()) : UnicodeString(); }
+{ int p = FileName.LastDelimiter(UnicodeString(L"./")); return (p > 0 && FileName[p] == L'.') ? FileName.SubString(p, FileName.Length()) : UnicodeString(); }
 DWORD __fastcall ExpandEnvironmentStrings(const wchar_t * Src, wchar_t * Dst, DWORD Size)
 { UnicodeString r = ExpandEnvironmentStrings(UnicodeString(Src));
   DWORD n = static_cast<DWORD>(r.Length()) + 1;

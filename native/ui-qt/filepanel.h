@@ -838,9 +838,9 @@ public:
         {
           case ColName:
             it = new QStandardItem(u8(e.name)); it->setIcon(e.encrypted ? lockedIconFor(e) : iconFor(e));
-            if (e.encrypted) it->setToolTip(u8(e.name) + "\nEncrypted on the server");
-            else if (e.undecryptable) it->setToolTip(u8(e.name) + "\nThis name cannot be decrypted with the encryption key of this session");
-            if (e.isLink && !e.linkTarget.empty()) it->setToolTip(u8(e.name) + " \xE2\x86\x92 " + u8(e.linkTarget));
+            if (e.encrypted) it->setToolTip(plainTip(u8(e.name) + "\nEncrypted on the server"));
+            else if (e.undecryptable) it->setToolTip(plainTip(u8(e.name) + "\nThis name cannot be decrypted with the encryption key of this session"));
+            if (e.isLink && !e.linkTarget.empty()) it->setToolTip(plainTip(u8(e.name) + " \xE2\x86\x92 " + u8(e.linkTarget)));
             break;
           case ColSize:
             it = new QStandardItem(e.isDir ? (FDirSizes.contains(u8(e.name)) ? u8(engine::formatPanelSize(FDirSizes.value(u8(e.name)))) : QString())

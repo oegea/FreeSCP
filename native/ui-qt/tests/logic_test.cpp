@@ -656,6 +656,9 @@ int main()
   // urllogic: session URLs from outside
   {
     using namespace urllogic;
+    assert(withoutSettings("sftp://user;x-hostname=evil.test@bank.example/dir;x/") == "sftp://user@bank.example/dir;x/");
+    assert(withoutSettings("sftp://u:p;fingerprint=a;x-b=c@h:22/") == "sftp://u:p@h:22/");
+    assert(withoutSettings("sftp://h/a;b@c") == "sftp://h/a;b@c" && withoutSettings("sftp://u@h") == "sftp://u@h" && withoutSettings("sftp://;x-a=b@h/") == "sftp://@h/");
     assert(isSessionUrl("sftp://h") && isSessionUrl("SFTP://h") && isSessionUrl("winscp-s3://h/") && isSessionUrl("winscp-https://h/"));
     for (const char * no : { "", "sftp:h", "http://h/", "https://h/", "file:///etc/passwd", "javascript:alert(1)//", "ssh://h", "-platform", "x sftp://h", "sftps://h", "://h" }) assert(!isSessionUrl(no));
     for (const char * ok : { "sftp://u:p%40@h:22/dir/", "ftp://h", "sftp://u@[::1]:22/", "dav://ñ@h/a%20b/%F0%9F%91%A8%E2%80%8D%F0%9F%91%A9.txt", "sftp://u;x-name=1@h/;save", "sftp://dom%5Cu@h" }) assert(problem(ok).empty());

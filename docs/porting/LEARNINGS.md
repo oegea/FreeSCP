@@ -791,3 +791,13 @@ through the application, too.
   pixels). `Toolbars::apply()` takes hidden ones out of the window.
 - `QAction::setVisible(false)` hides it in the menus, too. What a toolbar can hide needs an action of its own there.
 - Do not edit `e2e-features.sh` while it runs: the shell reads it piece by piece and goes on in the middle of a line. Run a copy.
+
+## 29. What the reviews found (2026-12-30)
+
+- **`\\` and `:` are ordinary characters of a name here.** Windows' path functions in rtlcompat divide at "/" only. When upstream code is taken over,
+  look for what it takes for impossible in a name: line breaks, NUL, a name that differs only in case.
+- **A handler that answers "Yes" for the user is a decision.** `RecoverWithYes` deleted protected files, and the prompt handlers gave the stored password to
+  whoever asked. `StoredAnswer()` is the only place that gives a secret away without the user; it looks at what is asked, not at the text.
+- A text from a server proves nothing: "Authenticating tunnel through ..." can be written by anybody.
+- Scripted hooks that call functions directly do not see what keys do. Real key events found half of the defects of the interface.
+- Tests that run at the same time: no fixed ports, no shared file names on a server, and every section leaves the environment as it found it.

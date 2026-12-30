@@ -1252,6 +1252,7 @@ UnicodeString __fastcall ApiPath(UnicodeString Path)
     Path = ExpandFileName(Path);
   }
 
+#ifdef _WIN32  // WINSCP-NATIVE-PORT: no such limit, and "\\?\" would be a directory of that name
   // Max path for directories is 12 characters shorter than max path for files
   if (Path.Length() >= MAX_PATH - 12)
   {
@@ -1261,6 +1262,7 @@ UnicodeString __fastcall ApiPath(UnicodeString Path)
     }
     Path = MakeUnicodeLargePath(Path);
   }
+#endif
   return Path;
 }
 //---------------------------------------------------------------------------

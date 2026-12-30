@@ -109,7 +109,7 @@ QStringList showImportSites(QWidget * parent)
       auto * it = new QTreeWidgetItem(list, QStringList(u8(x.name)));
       // as WinSCP: what is there already is not selected
       it->setCheckState(0, have.contains(cleanSiteName(u8(x.name))) ? Qt::Unchecked : Qt::Checked);
-      it->setToolTip(0, (o.user.empty() ? QString() : u8(o.user) + "@") + u8(o.host) + (x.warning.empty() ? QString() : "\n" + u8(x.warning)));
+      it->setToolTip(0, plainTip((o.user.empty() ? QString() : u8(o.user) + "@") + u8(o.host) + (x.warning.empty() ? QString() : "\n" + u8(x.warning))));
     }
     info->setText(u8(error));
     if (uiScripted()) fprintf(stderr, "[import] %d site(s) %s\n", (int)found.size(), error.c_str());
@@ -154,7 +154,16 @@ QStringList showImportSites(QWidget * parent)
     if (!x.warning.empty()) warnings << u8(name) + ": " + u8(x.warning).replace('\n', ' ');
   }
   if (kSources[source->currentIndex()] == engine::SiteSource::WinScpIni && !original.empty())
-    engine::importHostKeys(s8(file->text().trimmed()), original);
+  {
+    const engine::ImportedKeys keys = engine::importHostKeys(s8(file->text().trimmed()), original);
+    auto list = [](const std::vector<std::string> & l) { QStringList r; for (const std::string & h : l) r << u8(h); return r.mid(0, 12).join(", ") + (r.size() > 12 ? QString(", \xE2\x80\xA6") : QString()); };
+    if (!keys.refused.empty())
+      appMessage(parent, "Import sites", QString("The file has other host keys than the ones you have accepted for: %1.\n\nThey were not imported. If a server has a new key, "
+                                                 "you are asked when you connect.").arg(list(keys.refused)));
+    if (!keys.added.empty())
+      appMessage(parent, "Import sites", QString("The host keys of these servers were taken from the file, and you are not asked about them when you connect: %1.\n\nThat is right "
+                                                 "if the file is your own.").arg(list(keys.added)));
+  }
   if (refused > 0)
     appMessage(parent, "Import sites", QString("%1 site(s) were not imported: their passwords could not be stored (master password / keychain).").arg(refused));
   if (!warnings.isEmpty())

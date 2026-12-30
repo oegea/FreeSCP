@@ -47,7 +47,7 @@ bool confirmShell(QWidget * parent, bool directories)
   }
   QMessageBox box(parent); ownMessageBox(box);
   box.setWindowTitle("Confirm"); box.setIcon(QMessageBox::Question); box.setTextFormat(Qt::PlainText); box.setText(main);
-  box.setInformativeText(QString("Current session does not support direct duplication of remote %1. A separate shell session may be opened to process the duplication. "
+  setPlainInformativeText(box, QString("Current session does not support direct duplication of remote %1. A separate shell session may be opened to process the duplication. "
                                  "Alternatively you may duplicate the %1 via local temporary copy.").arg(what));
   box.setStandardButtons(QMessageBox::Ok | QMessageBox::Cancel); box.setDefaultButton(QMessageBox::Ok);
   auto * never = new QCheckBox("&Never ask me again"); box.setCheckBox(never);

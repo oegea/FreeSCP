@@ -375,6 +375,23 @@ int main(int argc, char ** argv)
     { for (int ms = std::atoi(arg(a, 1).c_str()); ms > 0; ms -= 50) { lookAfterQueue(); std::this_thread::sleep_for(std::chrono::milliseconds(50)); } }
     else if (cmd == "qwait")      // until everything has ended (at most <s>, default 60)
     { int ms = std::atoi(arg(a, 1, "60").c_str()) * 1000; do { lookAfterQueue(); if (!engine::queueBusy()) break; std::this_thread::sleep_for(std::chrono::milliseconds(50)); } while ((ms -= 50) > 0); ok = !engine::queueBusy(); if (!ok) err = "the queue did not finish"; }
+    else if (cmd == "qanswer")      // qanswer|<label>[|<s>] : answers every question of the queue so, until all has ended; says how many there were
+    {
+      int asked = 0;
+      for (int ms = std::atoi(arg(a, 2, "30").c_str()) * 1000; ms > 0 && engine::queueBusy(); ms -= 50)
+      {
+        lookAfterQueue();
+        for (const engine::QueueItem & i : engine::queueItems())
+        {
+          engine::TransferQuestion q; engine::TransferAnswer answer;
+          if (i.state != engine::QueueItem::Question || !engine::queueQuestion(i.id, q)) continue;
+          for (const auto & b : q.buttons) if (b.label == arg(a, 1)) answer.answer = b.answer;
+          ++asked; engine::queueAnswer(i.id, answer);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      }
+      ok = !engine::queueBusy(); std::printf("ASKED %d\n", asked);
+    }
     else if (cmd == "qlongest") std::printf("LONGEST %d ms\n", g_longestLook);   // one look at the queue: what the interface would stand still
     else if (cmd == "close") engine::closeSession(engine::activeSession());
     else if (cmd == "qlist")

@@ -65,7 +65,7 @@ std::string formatPanelSize(std::int64_t bytes);   // "29 KB": the Size column o
 void setPanelSizeFormat(int format);               // ... or 0 = bytes "28,672", 2 = short "28.0 KB" (1 = kilobytes, the default)
 
 // Copy a local file (real file operation via the platform layer). Returns true on success.
-bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8);
+bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8, bool move = false);      // with times, permissions, links as links
 
 // Local file operations (std::filesystem). `dir` is the directory; `name`/`old`/`new` are entries.
 bool localMakeDir(const std::string & dirUtf8, const std::string & nameUtf8, std::string * error = nullptr);
@@ -110,7 +110,8 @@ struct SiteOptions
   bool resolveLinks = true;
   bool followLinks = false;       // transfers go into links to directories
   // Environment > FTP (automatic switches, but for the first two)
-  std::string ftpAccount, ftpPostLogin;            // post login commands: one per line
+  std::string ftpAccount;                          // a second password (a secret, kept as the passwords are)
+  std::string ftpPostLogin;                        // post login commands: one per line
   int ftpListAll = 0, ftpMlsd = 0, ftpForcePasvIp = 0, ftpHost = 0;
   // Connection
   int ipVersion = 0;              // 0 = auto, 1 = IPv4, 2 = IPv6: SSH (also to the tunnel's host), FTP
@@ -166,7 +167,6 @@ template <class O, class F> void eachSiteOption(O & o, F f)
   f("cachePermanent", o.cachePermanent);
   f("resolveLinks", o.resolveLinks);
   f("followLinks", o.followLinks);
-  f("ftpAccount", o.ftpAccount);
   f("ftpPostLogin", o.ftpPostLogin);
   f("ftpListAll", o.ftpListAll, 0, 2);
   f("ftpForcePasvIp", o.ftpForcePasvIp, 0, 2);
@@ -288,7 +288,9 @@ enum class SiteSource { Putty, FileZilla, OpenSsh, WinScpIni };
 struct ImportedSite { std::string name; ConnectOptions o; std::string warning; };
 std::vector<ImportedSite> importSites(SiteSource source, const std::string & file, std::string * error);
 // The host keys a WinSCP.ini holds for these sites of it (as WinSCP does when it imports them).
-void importHostKeys(const std::string & iniFile, const std::vector<std::string> & names);
+// "host:port" each. refused: this computer knows another key of that host; it stays the one that counts.
+struct ImportedKeys { std::vector<std::string> added, refused; };
+ImportedKeys importHostKeys(const std::string & iniFile, const std::vector<std::string> & names);
 
 // An authentication prompt the server (or the tunnel's server) asks during connect:
 // password, key passphrase, keyboard-interactive / 2FA challenges, proxy credentials.
@@ -525,7 +527,7 @@ struct TransferQuestion
 };
 struct TransferAnswer
 {
-  enum : unsigned { Yes = 0x01, No = 0x04, Cancel = 0x10, YesToAll = 0x20, NoToAll = 0x40, Retry = 0x100, Rename = 0x200, Newer = 0x800 };     // the engine's
+  enum : unsigned { Yes = 0x01, No = 0x04, Cancel = 0x10, YesToAll = 0x20, NoToAll = 0x40, Retry = 0x100, Rename = 0x200, Newer = 0x800, Abort = 0x80, Skip = 0x400 };     // the engine's
   unsigned answer = Cancel;
   bool neverAgain = false;                     // "Never ask me again" (with Yes)
   std::string newName;                         // with Rename
@@ -789,7 +791,8 @@ bool queueSupported();
 // Adds transfers of the active session, one item each: local paths, or names of entries of the current
 // remote directory. They keep `settings` (null = the ones in use now), whatever is changed later. Returns their ids, or none.
 std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, bool move, std::string * error = nullptr,
-                          const TransferSettings * settings = nullptr, int held = 0, bool confirm = false);
+                          const TransferSettings * settings = nullptr, int held = 0, bool confirm = false, int session = 0, bool plain = false);
+// session: for uploads, of whichever session (0 = the active one). plain: this exact file, whatever the transfer settings are.
 // confirm: a file that exists is asked about (queueQuestion), else it is overwritten.
 // (held: names of entries kept by dragPrepare instead, of whichever session they are.)
 // Which of these transfers would write to (or read) what an unfinished one is still writing: two

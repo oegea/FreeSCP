@@ -8094,6 +8094,17 @@ void __fastcall TTerminal::Source(
     throw ESkipFile();
   }
 
+#ifndef _WIN32  // WINSCP-NATIVE-PORT: names that Windows does not have (see UPSTREAM-PATCHES.md)
+  // FTP and SCP end a command with the line: the rest of the name would be a command of its own ("x<CR><LF>DELE y"), or content
+  if (((FSProtocol == cfsFTP) || (FSProtocol == cfsSCP)) &&
+      ((FileName.Pos(L"\n") > 0) || (FileName.Pos(L"\r") > 0)))
+  {
+    Exception E(L"The name contains a line break, which this protocol cannot transfer.");
+    FileOperationLoopQuery(E, OperationProgress, L"The name contains a line break, which this protocol cannot transfer.", folAllowSkip);
+    throw ESkipFile();
+  }
+#endif
+
   TLocalFileHandle Handle;
   if (CopyParam->OnTransferIn == NULL)
   {
@@ -8112,6 +8123,26 @@ void __fastcall TTerminal::Source(
   if (Handle.Directory)
   {
     Action.Cancel();
+#ifndef _WIN32  // WINSCP-NATIVE-PORT: moving "project" with a link "docs -> ~/Documents" in it emptied ~/Documents
+    if ((CopyParam->OnTransferIn == NULL) && winscp_is_symlink(FileName))
+    {
+      if (winscp_link_is_loop(FileName))
+      {
+        LogEvent(FORMAT(L"Skipping \"%s\", a link to a directory it is in.", (FileName)));
+        throw ESkipFile();
+      }
+      DirectorySource(
+        IncludeTrailingBackslash(FileName), TargetDir, DestFileName, Handle.Attrs,
+        CopyParam, Params & ~cpDelete, OperationProgress, Flags);
+      Handle.Release();
+      if (FLAGSET(Params, cpDelete))
+      {
+        LogEvent(FORMAT(L"\"%s\" is a link: what it points to is copied, and stays.", (FileName)));
+        throw ESkipFile();
+      }
+      return;
+    }
+#endif
     DirectorySource(
       IncludeTrailingBackslash(FileName), TargetDir, DestFileName, Handle.Attrs,
       CopyParam, Params, OperationProgress, Flags);
@@ -8571,6 +8602,12 @@ void __fastcall TTerminal::Sink(
     else
     {
       LogEvent(FORMAT(L"Skipping symlink to directory \"%s\".", (FileName)));
+#ifndef _WIN32  // WINSCP-NATIVE-PORT: it has not been transferred; a move deleted it all the same
+      if (FLAGSET(Params, cpDelete) || FLAGSET(Flags, tfFirstLevel))
+      {
+        throw ESkipFile();
+      }
+#endif
     }
   }
   else
@@ -9473,6 +9510,15 @@ UnicodeString TTerminal::UploadPublicKey(const UnicodeString & FileName)
 //---------------------------------------------------------------------------
 bool TTerminal::IsValidFile(TRemoteFile * File)
 {
+#ifndef _WIN32  // WINSCP-NATIVE-PORT: "..<NUL>x" is no "..", but the system calls take it for one
+  for (int Index = 1; Index <= File->FileName.Length(); Index++)
+  {
+    if (File->FileName[Index] == L'\0')
+    {
+      return false;
+    }
+  }
+#endif
   return
     !File->FileName.IsEmpty() &&
     (IsUnixRootPath(File->FileName) || UnixExtractFileDir(File->FileName).IsEmpty());
