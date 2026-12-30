@@ -460,7 +460,7 @@ if want tunnel; then
   run $T pass=winscp123 $J -- ls "parallel|$W/$PAR|/config";        chk "parallel connection opens its own tunnel and uploads" "[ $RC -eq 0 ] && has 'PARALLEL supported=1'"
   run $T pass=winscp123 "tunnel=127.0.0.1:2224:jumper:keypass" "tunnelkey=$K/k_enc" -- ls; chk "jump host by (encrypted) key, target by password" "[ $RC -eq 0 ]"
   run $T "key=$K/k_plain" $J -- ls;                                    chk "jump host by password, target by key" "[ $RC -eq 0 ]"
-  freshdl; run host=freescp-e2e-dav port=80 user=winscp pass=winscp123 proto=dav $J -- "put|$W/tun.bin|/" "get|/tun.bin|$W/dl" "rm|tun.bin"
+  freshdl; run host=freescp-e2e-dav port=80 user=winscp pass=winscp123 proto=dav timeout=60 $J -- "put|$W/tun.bin|/" "get|/tun.bin|$W/dl" "rm|tun.bin"
   chk "WebDAV through the tunnel: 8 MB round trip" "[ $RC -eq 0 ] && cmp -s $W/tun.bin $W/dl/tun.bin"
   freshdl; run host=freescp-e2e-s3 port=9000 user=minioadmin pass=minioadmin123 proto=s3 $J -- "ls|/testbucket" "put|$W/tun.bin|/testbucket" "get|/testbucket/tun.bin|$W/dl"
   chk "S3 through the tunnel: 8 MB round trip (several forwarded connections)" "[ $RC -eq 0 ] && cmp -s $W/tun.bin $W/dl/tun.bin"
@@ -2275,6 +2275,7 @@ fi
 
 #==============================================================================================
 if want endurance; then
+  CP1=$(freeport)
   # parts: server preferences connecting cut broken transfer
   GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   gui() { tmo 150 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
@@ -2343,8 +2344,8 @@ if want endurance; then
     echo "== endurance: an upload whose connection is cut goes on after the engine logs in again"
     head -c 40000000 /dev/urandom > "$W/cut.bin"
     for A in "pass=winscp123" "key=$K/k_plain"; do
-      : > "$W/cut.log"; python3 "$(dirname "$0")/e2e/cutfwd.py" 2151 2223 10000000 > "$W/cut.log" 2>&1 & CUT=$!; until_true 10 "grep -q ready $W/cut.log"
-      rm -f "$DATA/sshhome/cut.bin"; run port=2151 user=winscp agent=0 $A -- "put|$W/cut.bin|/config"
+      : > "$W/cut.log"; python3 "$(dirname "$0")/e2e/cutfwd.py" $CP1 2223 10000000 > "$W/cut.log" 2>&1 & CUT=$!; until_true 10 "grep -q ready $W/cut.log"
+      rm -f "$DATA/sshhome/cut.bin"; run port=$CP1 user=winscp agent=0 $A -- "put|$W/cut.bin|/config"
       chk "logged in with ${A%%=*}: complete and identical" "[ $RC -eq 0 ] && grep -q CUT $W/cut.log && cmp -s $W/cut.bin $DATA/sshhome/cut.bin"
       { kill $CUT; wait $CUT; } 2>/dev/null
     done
@@ -2545,6 +2546,9 @@ fi
 
 #==============================================================================================
 if want queue; then
+  QP3=$(freeport)
+  QP2=$(freeport)
+  QP1=$(freeport)
   # parts: transfer speed how the
   QS="$W/qs"; mkdir -p "$QS"; head -c 6000000 /dev/urandom > "$QS/big"; for x in a b c; do head -c 1200000 /dev/urandom > "$QS/$x"; done
   mkdir -p "$QS/dir/in"; echo deep > "$QS/dir/in/deep.txt"; echo no > "$QS/unreadable"; chmod 000 "$QS/unreadable"
@@ -2575,9 +2579,9 @@ if want queue; then
   pc() { grep -a "^Q $1 " "$OUT" | sed -n "$2p" | sed 's/^Q [0-9]* [a-z]* [a-z]* \([0-9]*\)%.*/\1/'; }       # pc 1 2 : how far item 1 was at the second qlist
   for e in "${PROTOS[@]}"; do
     IFS='|' read -r name opts base hd <<< "$e"; R="$base/e2e-qu"; QL="$W/ql"; rm -rf "$QL"; mkdir -p "$QL"
-    TMO=100 run $opts "log=$W/speed-$name.log" -- "set|speed=800" "qput|$QS/big|$R" "qsleep|1200" "qspeed|1" "qspeed|1|200" "qsleep|3000" qlist "qsleep|3000" qlist "qspeed|1|0" "qwait|20" "ls|$R" "set|speed=0" \
+    TMO=100 run $opts timeout=60 "log=$W/speed-$name.log" -- "set|speed=800" "qput|$QS/big|$R" "qsleep|1200" "qspeed|1" "qspeed|1|200" "qsleep|3000" qlist "qsleep|3000" qlist "qspeed|1|0" "qwait|20" "ls|$R" "set|speed=0" \
       "qlimit|1" "qget|big|$QL" "qspeed|2|800" "qsleep|1500" "qspeed|2|200" "qsleep|3000" qlist "qsleep|3000" qlist "qspeed|2|0" "qwait|20" "qspeed|2"
-    # (dav failed twice on a busy computer, without a reason in the list, although the server had taken the file: what the log says of it)
+    # (dav failed on a computer so busy that the server did not answer for 15 s, the default: what the log says if it happens again)
     ! has '^Q . failed' || grep -a 'rror\|imed out\|imeout wait\|HTTP/1.1 [45]' "$W/speed-$name.log" | tail -8 | cut -c1-200 >> "$OUT"
     U=$(( $(pc 1 2) - $(pc 1 1) )); D=$(( $(pc 2 2) - $(pc 2 1) ))       # 3 s at 200 KB/s are 10% of the 6 MB, at 800 KB/s 40%
     # (3 s before it is measured: FTP takes the new limit from the next report of its progress, and its allowance is dealt out by the second)
@@ -2601,9 +2605,9 @@ if want queue; then
   fi
   head -c 30000000 /dev/urandom > "$QS/cut"
   for A in "pass=winscp123" "key=$K/k_plain"; do
-    : > "$W/cut.log"; python3 "$(dirname "$0")/e2e/cutfwd.py" 2152 2223 8000000 2 > "$W/cut.log" 2>&1 & CUT=$!; until_true 10 "grep -q ready $W/cut.log"
+    : > "$W/cut.log"; python3 "$(dirname "$0")/e2e/cutfwd.py" $QP1 2223 8000000 2 > "$W/cut.log" 2>&1 & CUT=$!; until_true 10 "grep -q ready $W/cut.log"
     # the first connection is the session's own; the one that is cut must be the queue's
-    rm -f "$H/cut"; run port=2152 user=winscp agent=0 $A -- "qput|$QS/cut|/config/e2e-qu" "qwait|45" qlist
+    rm -f "$H/cut"; run port=$QP1 user=winscp agent=0 $A -- "qput|$QS/cut|/config/e2e-qu" "qwait|45" qlist
     chk "the transfer goes on by itself (${A%%=*}) [$(cat "$W/cut.log"); $(sz "$H/cut") bytes]" "grep -q CUT $W/cut.log && has '^Q 1 done' && cmp -s $QS/cut $H/cut"
     { kill $CUT; wait $CUT; } 2>/dev/null
   done
@@ -2617,16 +2621,16 @@ if want queue; then
         "[ $RC -eq 0 ] && [ \$(grep -Eac '^Q . (failed|skipped)' $OUT) = 2 ] && [ \$(sed -n 's/^ASKED //p' $OUT) -le 8 ] && [ \"\$(cat $H/ro/one)\$(cat $H/ro/two)\" = oldold ]"
   done
   chmod 755 "$H/ro"
-  echo 127.0.0.1:2223 > "$W/hangctl"; python3 "$(dirname "$0")/e2e/switchfwd.py" 2153 "$W/hangctl" > /dev/null 2>&1 & HF=$!; listening 2153
+  echo 127.0.0.1:2223 > "$W/hangctl"; python3 "$(dirname "$0")/e2e/switchfwd.py" $QP2 "$W/hangctl" > /dev/null 2>&1 & HF=$!; listening $QP2
   ( sleep 5; echo hang > "$W/hangctl" ) & HW=$!
-  TMO=60 run port=2153 user=winscp pass=winscp123 timeout=5 -- "ls|/config/e2e-qu" "set|speed=1500" "qget|cut|$W" "qsleep|14000" qlongest "qcancel|1" "qsleep|2500" qlist
+  TMO=60 run port=$QP2 user=winscp pass=winscp123 timeout=5 -- "ls|/config/e2e-qu" "set|speed=1500" "qget|cut|$W" "qsleep|14000" qlongest "qcancel|1" "qsleep|2500" qlist
   chk "a network that hangs: the interface is not held up, Cancel works" "[ $RC -eq 0 ] && has '^Q 1 cancelled' && [ \$(sed -n 's/^LONGEST \([0-9]*\) ms/\1/p' $OUT) -lt 500 ]"
   { kill $HF $HW; wait $HF $HW; } 2>/dev/null
   # the same over and over: Cancel while the item waits for the answer to its question (crashed now and then)
   for i in 1 2 3 4 5 6 7 8; do
-    ( echo 127.0.0.1:2223 > "$W/hc$i"; python3 "$(dirname "$0")/e2e/switchfwd.py" $((2240+i)) "$W/hc$i" > /dev/null 2>&1 & HF=$!; listening $((2240+i))
+    ( echo 127.0.0.1:2223 > "$W/hc$i"; python3 "$(dirname "$0")/e2e/switchfwd.py" $((QP3+i)) "$W/hc$i" > /dev/null 2>&1 & HF=$!; listening $((QP3+i))
       ( sleep 4; echo hang > "$W/hc$i" ) & HW=$!
-      WINSCP_INI="$W/hc$i.ini" tmo 50 "$C" port=$((2240+i)) user=winscp pass=winscp123 timeout=5 -- "ls|/config/e2e-qu" "set|speed=1500" "qget|cut|$W/hcd$i" "qsleep|$((12500+i*150))" "qcancel|1" "qsleep|1500" > "$W/hc$i.out" 2>&1; echo $? > "$W/hc$i.rc"
+      WINSCP_INI="$W/hc$i.ini" tmo 50 "$C" port=$((QP3+i)) user=winscp pass=winscp123 timeout=5 -- "ls|/config/e2e-qu" "set|speed=1500" "qget|cut|$W/hcd$i" "qsleep|$((12500+i*150))" "qcancel|1" "qsleep|1500" > "$W/hc$i.out" 2>&1; echo $? > "$W/hc$i.rc"
       kill $HF $HW ) 2>/dev/null &
     HP="${HP:-} $!"; mkdir -p "$W/hcd$i"
   done; wait $HP; HP=""
@@ -2962,6 +2966,7 @@ fi
 #==============================================================================================
 # Updates: install the newer version over this one - and refuse whatever is not a genuine one
 if want update; then
+  UP1=$(freeport)
   echo "== update: install over the running copy (offscreen)"
   GO="$W/gui.out"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   ghas() { grep -aq -- "$1" "$GO"; }
@@ -3043,10 +3048,10 @@ class H(http.server.BaseHTTPRequestHandler):
         except OSError: pass
 http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), H).serve_forever()
 PY
-  python3 "$U/websrv.py" 2159 "$U/srv" & UH=$!; until_true 10 "(echo > /dev/tcp/127.0.0.1/2159) 2>/dev/null"
-  offer; up FREESCP_UPDATE_BASE=http://127.0.0.1:2159/go/; chk "over HTTP with a redirect: installed" "ghas 'installed $VER' && [ \"\$(marker)\" = new ] && clean"
-  offer; up FREESCP_UPDATE_BASE=http://127.0.0.1:2159/cut/; chk "the connection ends half-way: refused" "ghas 'Download failed' && ! ghas 'refused' && same"
-  offer; up FREESCP_UPDATE_BASE=http://127.0.0.1:2159/slow/ FREESCP_UPDATE_CANCEL=1500; chk "Cancel while it downloads: nothing changes" "ghas '\[update\] cancelled' && same"
+  python3 "$U/websrv.py" $UP1 "$U/srv" & UH=$!; until_true 10 "(echo > /dev/tcp/127.0.0.1/$UP1) 2>/dev/null"
+  offer; up FREESCP_UPDATE_BASE=http://127.0.0.1:$UP1/go/; chk "over HTTP with a redirect: installed" "ghas 'installed $VER' && [ \"\$(marker)\" = new ] && clean"
+  offer; up FREESCP_UPDATE_BASE=http://127.0.0.1:$UP1/cut/; chk "the connection ends half-way: refused" "ghas 'Download failed' && ! ghas 'refused' && same"
+  offer; up FREESCP_UPDATE_BASE=http://127.0.0.1:$UP1/slow/ FREESCP_UPDATE_CANCEL=1500; chk "Cancel while it downloads: nothing changes" "ghas '\[update\] cancelled' && same"
   kill $UH 2>/dev/null; wait $UH 2>/dev/null
   # two running copies: the second one leaves the first one's update alone
   offer; (UPWAIT=5000 up FREESCP_UPDATE_ANSWER=later; cp "$GO" "$U/first.out") & FIRST=$!; until_true 30 "ghas '\[update\] ready'"
@@ -4248,6 +4253,7 @@ if want advanced; then
   advset() { gui WINSCP_LOGIN_SELECT_SITE="$2" WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_DIALOG_SET="$3" WINSCP_DIALOG_ACCEPT=advanced WINSCP_LOGIN_SAVE_AS="$1" WINSCP_UITEST="login;siteopts|$1"; }
 
   # what more than one part needs
+  AP=$(freeport)      # the first of the ports of the helpers
   grepn() { grep -ac -- "$1" "$2"; }
   slog() { : > "$LOG"; run "$@"; }
   E2E="$(cd "$(dirname "$0")" && pwd)/e2e"; ADVPIDS=""
@@ -4256,8 +4262,8 @@ if want advanced; then
   ready() { local i; for i in $(seq 1 50); do grep -q ready "$1" && return; sleep 0.1; done; }
   mkdir -p "$L/froot/pub"; echo vis > "$L/froot/pub/seen.txt"; echo hid > "$L/froot/pub/.hidden"
   # the FTP servers of our own (0-4)
-  mfs() { [ -z "${MFS:-}" ] || return 0; MFS=1; i=0; for o in "" "acct" "mlsd" "badpasv" "host refuse"; do p=$((2194+i)); helper "$L/m$i.log" "$E2E/miniftp.py" $p "$L/m$i.log" "$L/froot" $o; ready "$L/m$i.log"; i=$((i+1)); done }
-  mf() { : > "$L/m$1.log"; run port=$((2194+$1)) user=u pass=p proto=ftp "${@:2}"; }
+  mfs() { [ -z "${MFS:-}" ] || return 0; MFS=1; i=0; for o in "" "acct" "mlsd" "badpasv" "host refuse"; do p=$((AP+5+i)); helper "$L/m$i.log" "$E2E/miniftp.py" $p "$L/m$i.log" "$L/froot" $o; ready "$L/m$i.log"; i=$((i+1)); done }
+  mf() { : > "$L/m$1.log"; run port=$((AP+5+$1)) user=u pass=p proto=ftp "${@:2}"; }
   told() { grep -q -- "$2" "$L/m$1.log"; }
   cat > "$L/pump.py" <<'PY'
 # a proxy command: standard input and output <-> host:port; writes down its arguments
@@ -4455,13 +4461,13 @@ PY
 
   if part connection; then
   echo "== advanced: connection - Internet protocol version, buffers"
-  helper "$L/f1.log" "$E2E/proxy.py" fwd 2191 "$L/f1.log" 2223; helper "$L/f2.log" "$E2E/proxy.py" fwd 2192 "$L/f2.log" 2224; ready "$L/f1.log"; ready "$L/f2.log"
-  LH="host=localhost port=2191 user=winscp pass=winscp123"
+  helper "$L/f1.log" "$E2E/proxy.py" fwd $((AP+2)) "$L/f1.log" 2223; helper "$L/f2.log" "$E2E/proxy.py" fwd $((AP+3)) "$L/f2.log" 2224; ready "$L/f1.log"; ready "$L/f2.log"
+  LH="host=localhost port=$((AP+2)) user=winscp pass=winscp123"
   fam() { grep -o 'IPv[46]' "$1" | sort -u | tr -d '\n'; }
   if grep -q '^no IPv6' "$L/f1.log"; then skip "IPv6: this machine has none"; else
     : > "$L/f1.log"; run $LH x.ipVersion=1 -- "ls" parallel; A4="$(fam "$L/f1.log")"; : > "$L/f1.log"; run $LH x.ipVersion=2 -- "ls" parallel; A6="$(fam "$L/f1.log")"
     chk "SFTP: IPv4 and IPv6 as chosen, also for parallel connections ($A4, $A6)" "[ '$A4' = IPv4 ] && [ '$A6' = IPv6 ]"
-    T="host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 tunnel=localhost:2192:jumper:jump456"
+    T="host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 tunnel=localhost:$((AP+3)):jumper:jump456"
     : > "$L/f2.log"; run $T x.ipVersion=1 -- ls; A4="$(fam "$L/f2.log")"; R4=$RC; : > "$L/f2.log"; run $T x.ipVersion=2 -- ls; A6="$(fam "$L/f2.log")"
     chk "with a tunnel it is the way to the tunnel's host ($A4, $A6)" "[ $R4 = 0 ] && [ $RC = 0 ] && [ '$A4' = IPv4 ] && [ '$A6' = IPv6 ]"
   fi
@@ -4503,9 +4509,9 @@ PY
   S5="host=localhost port=2223 user=winscp pass=winscp123 proxy=socks5:127.0.0.1:11080 x.proxyLocalhost=1"
   proxylog socks; run $S5 x.proxyDns=1 -- ls;          chk "DNS at the proxy end: the proxy gets the name" "[ $RC -eq 0 ] && inlog socks 'socks5 localhost:2223'"
   proxylog socks; run $S5 x.proxyDns=2 x.ipVersion=1 -- ls;  chk "not at the proxy: it gets the address" "[ $RC -eq 0 ] && inlog socks 'socks5 127.0.0.1:2223'"
-  helper "$L/t.log" "$E2E/proxy.py" telnet 2199 "$L/t.log"; sleep 1
-  run $SSH proxy=telnet:127.0.0.1:2199:pu:pp x.proxyLocalhost=1 -- ls parallel;     chk "Telnet proxy" "[ $RC -eq 0 ] && has 'PARALLEL supported=1' && [ \$(grep -c '^telnet connect 127.0.0.1 2223$' $L/t.log) = 2 ]"
-  run $SSH proxy=telnet:127.0.0.1:2199:pu:pp x.proxyLocalhost=1 "x.proxyTelnetCommand=connect %host %port as %user with %pass\\n" -- ls;     chk "with a command of its own" "[ $RC -eq 0 ] && grep -q '^telnet connect 127.0.0.1 2223 as pu with pp$' $L/t.log"
+  helper "$L/t.log" "$E2E/proxy.py" telnet $((AP+10)) "$L/t.log"; sleep 1
+  run $SSH proxy=telnet:127.0.0.1:$((AP+10)):pu:pp x.proxyLocalhost=1 -- ls parallel;     chk "Telnet proxy" "[ $RC -eq 0 ] && has 'PARALLEL supported=1' && [ \$(grep -c '^telnet connect 127.0.0.1 2223$' $L/t.log) = 2 ]"
+  run $SSH proxy=telnet:127.0.0.1:$((AP+10)):pu:pp x.proxyLocalhost=1 "x.proxyTelnetCommand=connect %host %port as %user with %pass\\n" -- ls;     chk "with a command of its own" "[ $RC -eq 0 ] && grep -q '^telnet connect 127.0.0.1 2223 as pu with pp$' $L/t.log"
   export WINSCP_SESSIONLOG=1; : > "$LOG"; rm -f "$L/pump.log"
   run $SSH $LC "x.proxyLocalCommand=$PUMP %host %port %user %proxyhost %proxyport 100%% %pass" -- "put|$L/big.bin|/config/e2e-adv/off" "get|/config/e2e-adv/off/big.bin|$L/empty" parallel "qput|$L/a.txt|/config/e2e-adv/off" qwait drop reconnect ls
   chk "local proxy command: patterns, a transfer, the parallel connection, the queue's and the reconnect go through it" \
@@ -4594,8 +4600,8 @@ PY
   run $SSH -- "ls|/config/e2e-adv/sv"; T1="$(sed -n 's/.* old.txt  .\(.*\)\] .*/\1/p' "$OUT")"; run $SSH x.sftpBugSignedTs=2 -- "ls|/config/e2e-adv/sv"; T2="$(sed -n 's/.* old.txt  .\(.*\)\] .*/\1/p' "$OUT")"
   chk "timestamps before 1970: $T1, taken as the protocol says it: $T2" "echo '$T1' | grep -q 1960 && ! echo '$T2' | grep -q 1960"
   if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
-    : > "$L/ns.log"; "$DATA/venv/bin/python" "$E2E/nosftp_sshd.py" 2198 "$L" freescp-e2e-sshd > "$L/ns.log" 2>&1 & ADVPIDS="$ADVPIDS $!"; ready "$L/ns.log"
-    NS="port=2198 user=shell pass=only-shell timeout=8"
+    : > "$L/ns.log"; "$DATA/venv/bin/python" "$E2E/nosftp_sshd.py" $((AP+9)) "$L" freescp-e2e-sshd > "$L/ns.log" 2>&1 & ADVPIDS="$ADVPIDS $!"; ready "$L/ns.log"
+    NS="port=$((AP+9)) user=shell pass=only-shell timeout=8"
     run $NS -- ls;                                             chk "a server without SFTP: no session" "[ $RC -eq 1 ]"
     run $NS x.scpFallback=1 -- "ls|/config/e2e-adv/sv" info;   chk "with \"Allow SCP fallback\": SCP" "[ $RC -eq 0 ] && has ' r3.txt ' && has \"protocol='SCP\""
   else skip "SCP fallback: asyncssh not available"; fi
@@ -4641,10 +4647,10 @@ PY
 
   if part s3; then
   echo "== advanced: S3"
-  helper "$L/s3.log" "$E2E/minis3.py" 2189 "$L/s3.log"; ready "$L/s3.log"
-  fs() { : > "$L/s3.log"; run host=127.0.0.1 port=2189 user=KEY1 pass=SECRET1 proto=s3 "$@" -- "ls|/bucket1"; }
+  helper "$L/s3.log" "$E2E/minis3.py" $((AP+0)) "$L/s3.log"; ready "$L/s3.log"
+  fs() { : > "$L/s3.log"; run host=127.0.0.1 port=$((AP+0)) user=KEY1 pass=SECRET1 proto=s3 "$@" -- "ls|/bucket1"; }
   s3told() { grep -q -- "$1" "$L/s3.log"; }
-  fs;                              chk "by default: region us-east-1, the bucket in the path, no token, nobody else pays" "[ $RC -eq 0 ] && has ' f.txt ' && s3told 'GET /bucket1.* host=127.0.0.1:2189 .*KEY1/[0-9]*/us-east-1/s3' && ! s3told 'payer=requester' && ! s3told 'token=[^-]'"
+  fs;                              chk "by default: region us-east-1, the bucket in the path, no token, nobody else pays" "[ $RC -eq 0 ] && has ' f.txt ' && s3told 'GET /bucket1.* host=127.0.0.1:$((AP+0)) .*KEY1/[0-9]*/us-east-1/s3' && ! s3told 'payer=requester' && ! s3told 'token=[^-]'"
   fs x.s3Region=eu-west-3;         chk "default region: it signs the requests" "[ $RC -eq 0 ] && s3told 'KEY1/[0-9]*/eu-west-3/s3' && ! s3told us-east-1"
   fs x.s3RequesterPays=1;          chk "requester pays" "[ $RC -eq 0 ] && s3told 'GET /bucket1.*x-amz-request-payer=requester'"
   fs s3token=TOKEN1;               chk "session token" "[ $RC -eq 0 ] && s3told 'x-amz-security-token=TOKEN1'"
@@ -4664,7 +4670,7 @@ PY
   TS="port=9101 proto=s3 user=$TAK pass=$TSK"
   run $TS "s3token=$TTOK" -- "ls|/testbucket" parallel; chk "temporary credentials with their session token: the real server accepts them" "[ -n '$TTOK' ] && [ $RC -eq 0 ] && has 'PARALLEL supported=1'"
   run $TS -- "ls|/testbucket";                          chk "without the token it does not" "[ -n '$TTOK' ] && [ $RC -ne 0 ]"
-  gui WINSCP_UITEST="savesite|z0|127.0.0.1:2189:KEY1:SECRET1||||||s3;siteopts|z0"; chk "S3 sites of before: as they were" "ghas '^\[siteopts\] z0 ok=1 \$'"
+  gui WINSCP_UITEST="savesite|z0|127.0.0.1:$((AP+0)):KEY1:SECRET1||||||s3;siteopts|z0"; chk "S3 sites of before: as they were" "ghas '^\[siteopts\] z0 ok=1 \$'"
   advset z1 z0 "advanced.s3Region=eu-west-3;advanced.s3UrlStyle=1;advanced.s3RequesterPays=1;advanced.s3Token=TOK EN\n9"
   chk "the page stores them (a token without the blanks that come with copying)" "ghas 'z1 ok=1 s3Token=TOKEN9 s3Region=eu-west-3 s3RequesterPays=true\$'"
   : > "$L/s3.log"; gui WINSCP_UITEST="connectsite|z1;nav|right|/bucket1;print|right"; chk "and the site connects with them" "ghas f.txt && s3told 'eu-west-3/s3.*token=TOKEN9 x-amz-request-payer=requester'"
@@ -4680,6 +4686,8 @@ fi
 
 #==============================================================================================
 if want encrypt; then
+  EP2=$(freeport)
+  EP1=$(freeport)
   # parts: freescp wrong directories operations whole queue the
   EH="$DATA/sshhome/e2e-enc"; ER=/config/e2e-enc; L="$W/enc"; mkdir -p "$EH" "$L"
   # Docker on macOS: each side sees the other's changes up to a second late (LEARNINGS, n)
@@ -4737,9 +4745,9 @@ if want encrypt; then
   chk "with a user it is asked for, until it can be one; reconnecting and the queue use it" "[ $RC -eq 0 ] && [ \$(grep -ac \"name='Encryption key'\" $OUT) = 2 ] && has ' s32768 ' && same $L/src/a a && same $L/src/s17 s17"
   run $SSH proto=scp encryptkey=$EK -- "put|$L/lim|$ER/o"; chk "SCP cannot encrypt: refused instead of uploading readable files" "[ $RC -eq 1 ] && has 'SFTP protocol only' && [ ! -e $EH/o/lim ]"
   if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
-    "$DATA/venv/bin/python" "$(dirname "$0")/e2e/nosftp_sshd.py" 2371 "$W" freescp-e2e-sshd > "$W/nosftp-enc.log" 2>&1 & NOSFTP=$!; sleep 2
-    run port=2371 user=shell pass=only-shell x.scpFallback=1 -- "ls|$ER/o"; FELL=$RC
-    run port=2371 user=shell pass=only-shell x.scpFallback=1 encryptkey=$EK -- "put|$L/lim|$ER/o"; kill $NOSFTP 2>/dev/null; wait $NOSFTP 2>/dev/null
+    "$DATA/venv/bin/python" "$(dirname "$0")/e2e/nosftp_sshd.py" $EP1 "$W" freescp-e2e-sshd > "$W/nosftp-enc.log" 2>&1 & NOSFTP=$!; until_true 30 "grep -q ready $W/nosftp-enc.log"
+    run port=$EP1 user=shell pass=only-shell x.scpFallback=1 -- "ls|$ER/o"; FELL=$RC
+    run port=$EP1 user=shell pass=only-shell x.scpFallback=1 encryptkey=$EK -- "put|$L/lim|$ER/o"; kill $NOSFTP 2>/dev/null; wait $NOSFTP 2>/dev/null
     chk "\"Allow SCP fallback\" does not lead to readable files either" "[ $FELL -eq 0 ] && [ $RC -eq 1 ] && [ ! -e $EH/o/lim ]"
   else skip "encrypt: SCP fallback (asyncssh not available)"; fi
   fi
@@ -4803,8 +4811,8 @@ if want encrypt; then
   chk "cut short in its header, or not encrypted at all: an error and no file; cut later: what is there" "has 'FAIL get.*cut20' && has 'FAIL get.*other' && has 'known encryption' && [ ! -e $L/back/cut20 ] && [ ! -e $L/back/other ] && [ \$(sz $L/back/cut) = 1000000 ] && head -c 1000000 $L/src/s4000001 | cmp -s - $L/back/cut"
   rm -f "$P1" "$P2" "$P3"; head -c 12000000 /dev/urandom > "$L/big"
   for how in put qput; do
-    : > "$W/cut.log"; python3 "$(dirname "$0")/e2e/cutfwd.py" 2374 2223 5000000 $([ $how = put ] && echo 1 || echo 2) > "$W/cut.log" 2>&1 & CUT=$!; until_true 10 "grep -q ready $W/cut.log"
-    TMO=60 run port=2374 user=winscp pass=winscp123 encryptkey=$EK -- "ls|$ER/a" "$how|$L/big|$ER/a" qwait qlist; kill $CUT 2>/dev/null; wait $CUT 2>/dev/null
+    : > "$W/cut.log"; python3 "$(dirname "$0")/e2e/cutfwd.py" $EP2 2223 5000000 $([ $how = put ] && echo 1 || echo 2) > "$W/cut.log" 2>&1 & CUT=$!; until_true 10 "grep -q ready $W/cut.log"
+    TMO=60 run port=$EP2 user=winscp pass=winscp123 encryptkey=$EK -- "ls|$ER/a" "$how|$L/big|$ER/a" qwait qlist; kill $CUT 2>/dev/null; wait $CUT 2>/dev/null
     chk "$how, the connection cut in the middle: it is sent again from the beginning, once" "grep -q CUT $W/cut.log && [ $RC -eq 0 ] && same $L/big a/big && [ \$(EX tree $EK $EH/a | grep -c ' big ') = 1 ] && [ \$(ls $EH/a | grep -c filepart) = 0 ]"
     P1="$(raw a/big)"; rm -f "$P1"; esettle
   done
@@ -4922,6 +4930,7 @@ fi
 
 #==============================================================================================
 if want authtools; then
+  AP1=$(freeport)
   # parts: key install cut change
   L="$W/auth"; mkdir -p "$L"; GO="$W/gui.out"; SH="$W/shots"; mkdir -p "$SH"
   export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
@@ -5023,26 +5032,26 @@ if want authtools; then
   echo "== authtools: Change Password, expired passwords"
   if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
     PD="$L/pw"; mkdir -p "$PD"; PWPID=""
-    pwstart() { [ -z "$PWPID" ] || { kill $PWPID; wait $PWPID; } 2>/dev/null; "$DATA/venv/bin/python" "$(dirname "$0")/e2e/passwd_sshd.py" 2376 "$PD" freescp-e2e-sshd > "$PD/out" 2>&1 & PWPID=$!; for i in $(seq 1 30); do grep -q ready "$PD/out" 2>/dev/null && break; sleep 0.2; done; }
+    pwstart() { [ -z "$PWPID" ] || { kill $PWPID; wait $PWPID; } 2>/dev/null; "$DATA/venv/bin/python" "$(dirname "$0")/e2e/passwd_sshd.py" $AP1 "$PD" freescp-e2e-sshd > "$PD/out" 2>&1 & PWPID=$!; for i in $(seq 1 30); do grep -q ready "$PD/out" 2>/dev/null && break; sleep 0.2; done; }
     pwof() { sed -n "s/^$1 //p" "$PD/passwords"; }
     trap 'kill $PWPID 2>/dev/null' EXIT
     for pr in sftp scp; do
-      pwstart; run port=2376 user=normal pass=old-secret proto=$pr "answers=|short|short|old-secret|new-secret-1|new-secret-1" -- caps passwd ls drop reconnect ls
+      pwstart; run port=$AP1 user=normal pass=old-secret proto=$pr "answers=|short|short|old-secret|new-secret-1|new-secret-1" -- caps passwd ls drop reconnect ls
       chk "$pr: the server's three questions, again for one it refuses with its reason; then the session goes on with the new one" "[ $RC -eq 0 ] && has 'passwd=1' && [ \$(grep -c 'PROMPT.*newpassword' $OUT) = 2 ] && has 'too short' && has 'RECONNECT ok=1' && [ \"\$(pwof normal)\" = new-secret-1 ] && [ \"\$(tail -1 $PD/log)\" = 'login normal ok' ]"
-      run port=2376 user=normal pass=new-secret-1 proto=$pr "answers=not-it|new-secret-2|new-secret-2" -- passwd drop reconnect
+      run port=$AP1 user=normal pass=new-secret-1 proto=$pr "answers=not-it|new-secret-2|new-secret-2" -- passwd drop reconnect
       chk "$pr: a wrong current password: not changed, and it is not taken for success" "[ $RC -eq 2 ] && has 'FAIL passwd : The password was not changed: the server did not accept the current password' && [ \"\$(pwof normal)\" = new-secret-1 ] && has 'RECONNECT ok=1'"
-      run port=2376 user=normal pass=new-secret-1 proto=$pr "answers=" -- passwd; chk "$pr: cancelled: nothing has changed" "[ \"\$(pwof normal)\" = new-secret-1 ]"
+      run port=$AP1 user=normal pass=new-secret-1 proto=$pr "answers=" -- passwd; chk "$pr: cancelled: nothing has changed" "[ \"\$(pwof normal)\" = new-secret-1 ]"
     done
-    run port=2376 user=expired pass=old-secret -- ls; chk "expired, and nobody to ask: no login, and the old password is not \"chosen\" as the new one" "[ $RC -eq 1 ] && [ \"\$(pwof expired)\" = 'old-secret expired' ] && ! grep -q change.expired $PD/log"
+    run port=$AP1 user=expired pass=old-secret -- ls; chk "expired, and nobody to ask: no login, and the old password is not \"chosen\" as the new one" "[ $RC -eq 1 ] && [ \"\$(pwof expired)\" = 'old-secret expired' ] && ! grep -q change.expired $PD/log"
     head -c 100000 /dev/urandom > "$L/f"
-    run port=2376 user=expired pass=old-secret "answers=|new-secret-3|new-secret-3" -- "qput|$L/f|/" "qwait|20" parallel qlist
+    run port=$AP1 user=expired pass=old-secret "answers=|new-secret-3|new-secret-3" -- "qput|$L/f|/" "qwait|20" parallel qlist
     chk "expired: a new one is asked for while logging in; the queue and parallel connections use it" "[ $RC -eq 0 ] && has 'NEWPASSWORD <new-secret-3>' && has 'instructions=.Your password has expired' && has '^Q 1 done' && cmp -s $L/f $PD/root/f && ! grep -q 'expired wrong' $PD/log"
-    run port=2376 user=pam pass=old-secret "answers=old-secret|new-secret-4|new-secret-4" -- ls drop reconnect
+    run port=$AP1 user=pam pass=old-secret "answers=old-secret|new-secret-4|new-secret-4" -- ls drop reconnect
     chk "...asked as OpenSSH with PAM does, one question after the other" "[ $RC -eq 0 ] && has 'NEWPASSWORD <new-secret-4>' && has 'RECONNECT ok=1'"
     run $SSH "answers=a|b|b" -- caps passwd; chk "OpenSSH cannot do it by SSH's request: not offered, as in WinSCP" "has 'passwd=0' && has 'FAIL passwd : The server does not support'"
     run $FTP "answers=a|b|b" -- caps passwd; chk "nor FTP" "has 'passwd=0' && has 'FAIL passwd : The server does not support'"
 
-    PS="127.0.0.1:2376"; F0="$(for s in p1 p2 p3 p4; do printf 'deletesite|%s;' $s; done)"; gui WINSCP_UITEST="$F0"
+    PS="127.0.0.1:$AP1"; F0="$(for s in p1 p2 p3 p4; do printf 'deletesite|%s;' $s; done)"; gui WINSCP_UITEST="$F0"
     pwstart; gui WINSCP_UITEST="savesite|p1|$PS:normal:old-secret;connectsite|p1;tabmenu;changepassword;siteinfo|p1;closetab|0;connectsite|p1;print|right" WINSCP_PROMPT_ANSWERS="old-secret|new-secret-5|new-secret-5"
     chk "Change Password in the menu: the stored password of the site follows, and the site connects with it" "ghas 'Password has been changed' && ghas ' , Change Password' && ghas 'site. p1 ok=1.*pass=<new-secret-5>' && ghas '^\[panel right\] /' && ! grep -q wrong $PD/log"
     gui WINSCP_UITEST="connectsite|p1;changepassword;siteinfo|p1" WINSCP_PROMPT_ANSWERS="not-it|new-secret-6|new-secret-6"
