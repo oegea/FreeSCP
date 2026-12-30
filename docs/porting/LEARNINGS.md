@@ -852,3 +852,5 @@ through the application, too.
 - An editable `QComboBox` has the focus itself, not the line edit in it: an event filter for keys belongs on the box.
 - `set -o pipefail` and `grep -q` in a test: `grep` leaves at the first hit, the program before it gets SIGPIPE, and the check fails although the text is there.
 - bash reads a script while it runs: do not change `e2e-features.sh` while a section is running; copy the directory first.
+- rclone deletes what it finds under the new name before it moves a file. Where "one" and "One" are the same (or an accent is written in another way) that is the
+  file itself. Not every storage says that it is so (`CaseInsensitive`), so look whether the name is in the listing (`Relocate` in `rclonefs.cpp`).

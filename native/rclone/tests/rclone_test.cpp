@@ -163,6 +163,7 @@ static void process(const std::string & dir)
 // The rclone that was chosen once is gone: the one that comes with the application
 static void which()
 {
+  unsetenv("FREESCP_RCLONE");
   rclone::setOwnProgram("/bin/ls"); rclone::setProgram("/bin/sh"); CHECK(rclone::program() == "/bin/sh");
   rclone::setProgram("/none/rclone"); CHECK(rclone::program() == "/bin/ls");
   rclone::setOwnProgram(""); rclone::setProgram("");

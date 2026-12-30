@@ -262,7 +262,15 @@ def window():
     t0 = time.time()
     out = login("quitafter|2500;cloudnew", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloudFind=webdav;cloudstorage.cloudName=hole;cloudstorage.cloud_url=http://127.0.0.1:%d/" % hole.getsockname()[1])
     c.check("the application ends while a storage that does not answer is tried", "TIMEOUT" not in out and time.time() - t0 < 15 and b"[hole]" not in read(conf), "%.0f s\n" % (time.time() - t0) + out)
+    write(L + "/hole.conf", b"[hole]\ntype = webdav\nurl = http://127.0.0.1:%d/\nvendor = other\n" % hole.getsockname()[1]); t0 = time.time()
+    out = gui(WINSCP_AUTOCONNECT="hole:0:::rclone", WINSCP_CONNECT_CANCEL_MS="1500", WINSCP_UITEST="tabs;quit", RCLONE_CONFIG=L + "/hole.conf")
+    c.check("Cancel while connecting to a storage that does not answer", "TIMEOUT" not in out and time.time() - t0 < 10, "%.0f s\n" % (time.time() - t0) + out)
     hole.close()
+    f = "cloudstorage.cloud"          # (Amazon, with one of its settings; then another provider, which does not have that)
+    out = login("cloudnew", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET=";".join(f + x for x in ("Find=Amazon S3 Comp", "Name=st", "_provider=AWS", "Advanced=1", "_use_accelerate_endpoint=1",
+                "_provider=Other", "Advanced=0", "_endpoint=http://127.0.0.1:%d" % s3, "_access_key_id=testkey", "_secret_access_key=testsecret")))
+    st = read(conf).decode().split("[st]")[-1]
+    c.check("settings of a provider that was not chosen in the end are not stored", "provider = Other" in st and "testsecret" in st and "accelerate" not in st, out + st)
     out = login("cloudnew", WINSCP_DIALOG_DUMP="1", WINSCP_DIALOG_SET="cloudstorage.cloudFind=Amazon S3 Comp")
     c.check("a secret key is not shown", re.search(r"cloud_secret_access_key=<[^\n]*> dots", out) is not None and re.search(r"cloud_access_key_id=<[^\n]*>\n", out) is not None, out)
     out = login("host|enc;cloudremove;cloudprint")
