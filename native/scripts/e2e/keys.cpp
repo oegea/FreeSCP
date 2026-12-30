@@ -12,6 +12,7 @@
 //   clickempty                   a click below the last entry of the list
 //   panel left|right             the focus into the list of that panel
 //   close | closemain            the close button of the window in front / of the main window
+//   quit                         as Quit of the system's menu
 //   until|gone <text>            until the window in front has (no longer) this in its title, its question or its class
 //   untilrow|untilnorow <name>   until the list with the focus has (no longer) this entry
 //   untilstatus <text>           until the status bar says it
@@ -29,7 +30,7 @@
 //   openmenu Files[>New]         opens a menu of the main window's menu bar (or one in it)
 //   allmenus                     every menu of the main window is about to be shown (macOS opens them also while a dialog waits)
 //
-// A line that waits gives up after 20 s in which the title and the status bar did not change, and prints TIMEOUT; then, and when there is no such file or button, the run ends: nothing more is pressed. "[keys] end" is the last line of a run that has reached its end; a run in which
+// A line that waits gives up after 20 s in which the title, the status bar and the queue did not change, and prints TIMEOUT; then, and when there is no such file or button, the run ends: nothing more is pressed. "[keys] end" is the last line of a run that has reached its end; a run in which
 // the interface does not react for 20 s prints HANG.
 //---------------------------------------------------------------------------
 #include <QCloseEvent>
@@ -108,6 +109,16 @@ QHash<QString, int> queueStates()
         for (int i = 0; i < v->model()->rowCount(); ++i) ++n[v->model()->index(i, 6).data().toString().section(':', 0, 0)];
   return n;
 }
+// everything the queue shows: while its numbers move, a transfer is slow, not stuck
+QString queueText()
+{
+  QString s;
+  if (QMainWindow * m = mainWindow())
+    for (auto * v : m->findChildren<QTableView *>())
+      if (v->model() != nullptr && !isPanel(v) && v->model()->columnCount() == 7)
+        for (int i = 0; i < v->model()->rowCount(); ++i) for (int c = 0; c < 7; ++c) s += v->model()->index(i, c).data().toString() + "|";
+  return s;
+}
 QPoint at(QAbstractItemView * v, int row) { v->scrollTo(v->model()->index(row, 0)); return v->visualRect(v->model()->index(row, 0)).topLeft() + QPoint(30, 5); }
 QPoint pressedAt; QPointer<QWidget> pressedOn;
 void mouse(QEvent::Type type, QWidget * w, const QPoint & p, Qt::MouseButton b, Qt::MouseButtons down)
@@ -160,7 +171,7 @@ void step()
   {
     // (as long as something goes on - "35% Deleting" - it is slow, not stuck: a busy machine deletes 18 files a second)
     static QElapsedTimer t; static bool on = false; static QString shown;
-    if (const QString now = (w != nullptr ? w->windowTitle() : QString()) + "|" + statusBar(); !on || now != shown) { t.start(); on = true; shown = now; }
+    if (const QString now = (w != nullptr ? w->windowTitle() : QString()) + "|" + statusBar() + "|" + queueText(); !on || now != shown) { t.start(); on = true; shown = now; }
     if (!arrived(c, a, w, list) && t.elapsed() < 20000) { next(30); return; }
     if (t.elapsed() >= 20000) giveUp(QString("[keys] TIMEOUT %1 | in front: %2 | focus: %3 | status: %4").arg(line, w != nullptr ? w->windowTitle() : "-", described(f), statusBar()));
     on = false; lines.removeFirst(); next(60); return;
@@ -193,6 +204,7 @@ void step()
   if (c == "type") { if (f != nullptr) QTest::keyClicks(f, a); else giveUp("[type] no focus"); return; }
   if (c == "panel") { const QList<QTableView *> p = panels(); if (!p.isEmpty()) (a == "left" ? p.first() : p.last())->setFocus(); return; }
   if (c == "close") { if (w != nullptr) w->close(); return; }
+  if (c == "quit") { QTimer::singleShot(0, qApp, [] { QCoreApplication::quit(); }); return; }
   if (c == "closemain") { 
     // (with a window in front, Qt 6.2 does not let close() through to the main window at all; newer ones do, and so does Quit of macOS's menu)
     if (QMainWindow * m = mainWindow()) { if (QApplication::activeModalWidget() == nullptr) m->close(); else { QCloseEvent e; QApplication::sendEvent(m, &e); } }

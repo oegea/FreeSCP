@@ -25,7 +25,9 @@ mkdir -p "$DEPS"
 QT_PREFIX="$DEPS/qt/$QT_VERSION/macos"
 if [ ! -x "$QT_PREFIX/bin/macdeployqt" ]; then
   echo "==> Qt $QT_VERSION (official universal binaries)"
-  [ -d "$DEPS/venv" ] || python3 -m venv "$DEPS/venv"
+  # (the list has files for these versions of Python)
+  PY="$(command -v python3.13 || command -v python3.14)" || { echo "Python 3.13 or 3.14 is needed (brew install python@3.13)"; exit 1; }
+  [ -d "$DEPS/venv" ] || "$PY" -m venv "$DEPS/venv"
   "$DEPS/venv/bin/pip" install --quiet --require-hashes -r "$NATIVE/scripts/deps-macos-requirements.txt"
   "$DEPS/venv/bin/aqt" install-qt mac desktop "$QT_VERSION" clang_64 --outputdir "$DEPS/qt" \
     --archives qtbase qtsvg

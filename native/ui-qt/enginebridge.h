@@ -157,7 +157,7 @@ struct SiteOptions
   bool noUserAuth = false, authKi = true, authKiPassword = true;
   std::string sshCert;            // "Certificate to use with the private key": an OpenSSH certificate (.pub) beside the key file
   bool sshLegacyDes = false;      // "Enable legacy use of single-DES"
-  // SSH > Bugs (automatic switches, also of the tunnel's connection)
+  // SSH > Bugs (automatic switches; not for the connection to a tunnel, as in WinSCP)
   int bugHmac = 0, bugDeriveKey = 0, bugRsaPad = 0, bugPkSessId = 0, bugRekey = 0, bugMaxPkt = 0, bugIgnore = 0, bugWinAdj = 0;
   int tunnelLocalPort = 0;        // Connection > Tunnel: 0 = one that is free
   // Connection > TLS/SSL: 0 = TLS 1.0 ... 3 = TLS 1.3. The certificate is for FTP and WebDAV; its passphrase is a secret of ConnectOptions.

@@ -5154,6 +5154,20 @@ int main(int argc, char ** argv)
     for (int i = 0; i < tabBar->count(); ++i) rememberDirs(i);
     return true;
   };
+  // Quit of the application (Cmd+Q, the Dock) closes the window in front first: the one of a running command or operation would take that as
+  // its Cancel, and nobody would be asked.
+  struct QuitGuard : QObject
+  {
+    std::function<bool()> canClose; bool asking = false;
+    bool eventFilter(QObject * o, QEvent * ev) override
+    {
+      if (ev->type() != QEvent::Quit || o != QCoreApplication::instance() || leaving || !(console::running() || opwindow::running())) return false;
+      ev->ignore();
+      if (!asking) { asking = true; QTimer::singleShot(0, this, [this] { if (console::running() || opwindow::running()) canClose(); asking = false; }); }
+      return true;
+    }
+  };
+  auto * quitGuard = new QuitGuard; quitGuard->setParent(&window); quitGuard->canClose = closeGuard->canClose; app.installEventFilter(quitGuard);
   window.installEventFilter(closeGuard);
   // The system changes between light and dark while the application runs, or Preferences do
   struct ColorGuard : QObject

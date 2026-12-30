@@ -253,6 +253,8 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
     secrets::undoStored(undo);               // not saved means none of it, also in the keychain
     return false;
   }
+  QMap<QString, QVariant> before;            // see below
+  s.beginGroup("sites/" + to); for (const QString & k : s.allKeys()) before[k] = s.value(k); s.endGroup();
   s.remove("sites/" + to);                   // no stale keys from an earlier version of the site
   s.beginGroup("sites/" + to);
   writeFields(s, o);
@@ -267,6 +269,10 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
   s.sync();                                  // persist immediately (survives an abrupt close)
   if (s.status() == QSettings::AccessError)  // the disk is full, or the file must not be written: "saved" would be wrong, and Rename would delete the old one
   {
+    // What was set stays in memory, is read by the next QSettings and written with whatever is stored next: the new host would come together
+    // with the old password, which is back in the keychain.
+    s.remove("sites/" + to);
+    s.beginGroup("sites/" + to); for (auto i = before.constBegin(); i != before.constEnd(); ++i) s.setValue(i.key(), i.value()); s.endGroup();
     secrets::undoStored(undo);
     g_notWritten = true;
     return false;

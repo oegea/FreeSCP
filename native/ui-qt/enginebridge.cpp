@@ -957,7 +957,7 @@ void ConfigureSiteOptions(TSessionData * d, const engine::ConnectOptions & o)
   d->SFTPRealPath = AutoSwitch(o.sftpRealPath);
   d->SFTPBug[sbSymlink] = AutoSwitch(o.sftpBugSymlink);
   d->SFTPBug[sbSignedTS] = AutoSwitch(o.sftpBugSignedTs);
-  d->SshNoUserAuth = o.noUserAuth;         // (this and what follows: the tunnel's session, too)
+  d->SshNoUserAuth = o.noUserAuth;         // (this and the next three: the tunnel's session, too)
   d->AuthKI = o.authKi;
   d->AuthKIPassword = o.authKiPassword;
   d->Ssh2DES = o.sshLegacyDes;

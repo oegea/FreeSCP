@@ -1318,11 +1318,12 @@ if want panels; then
   chk "reconnecting the second tab leaves the first one alone" \
       "ghas 'connection to the server was lost. \\[Reconnect|OK\\] -> Reconnect' && [ \$(gcount 'tabs\\] count=2 current=1 engine-active=1') = 2 ] && ghas '^\\[panel right\\] /config\$'"
   if docker exec freescp-e2e-jump true >/dev/null 2>&1; then
-    ( sleep 4; docker exec freescp-e2e-jump sh -c 'pkill -f "sshd.*jumper"; pkill -f sshd-session; pkill -f sftp-server' >/dev/null 2>&1 ) &
-    gui WINSCP_AUTOCONNECT=127.0.0.1:2224:jumper:jump456:sftp WINSCP_UITEST="endurance|5000|200|60000|0;print|right;wait|7000;nav|right|/config/logs;wait|1500;nav|right|/config/logs;print|right;mainstatus"
+    # (only this session's processes, which have a command line of their own. Other sections use this server at the same time.)
+    ( sleep 4; docker exec freescp-e2e-jump sh -c 'for p in $(pgrep -f "^/usr/lib/ssh/sftp-server -d /config"); do kill $p $(cut -d" " -f4 /proc/$p/stat) && echo dropped; done' ) > "$W/drop.txt" 2>&1 &
+    gui WINSCP_UITEST="endurance|5000|200|60000|0;savesite|e2e-drop|127.0.0.1:2224:jumper:jump456;siteopts|e2e-drop|sftpServer=/usr/lib/ssh/sftp-server -d /config;connectsite|e2e-drop;print|right;wait|7000;nav|right|/config/logs;wait|1500;nav|right|/config/logs;print|right;mainstatus;deletesite|e2e-drop"
     wait
     chk "the server drops the connection for real: noticed at the next action, reconnected" \
-        "ghas 'connection to the server was lost. \\[Reconnect|OK\\] -> Reconnect' && ghas '^\\[panel right\\] /config/logs\$' && ghas \"protocol='SFTP-\""
+        "grep -q dropped $W/drop.txt && ghas 'connection to the server was lost. \\[Reconnect|OK\\] -> Reconnect' && ghas '^\\[panel right\\] /config/logs\$' && ghas \"protocol='SFTP-\""
   else skip "connection dropped by the server (docker exec not available)"; fi
 
   echo "== panels: keep remote directory up to date"
@@ -2756,6 +2757,8 @@ if want sites; then
     gui WINSCP_UITEST="savesite|e2e-ro|$P"; RO="$L/ro"; mkdir -p "$RO"; mv "$CONF" "$RO/WinSCP.conf"; ln -s "$RO/WinSCP.conf" "$CONF"; chmod 400 "$RO/WinSCP.conf"; chmod 500 "$RO"
     gui WINSCP_UITEST="savesite|e2e-ro2|$P;renamesite|e2e-ro|e2e-ro3"
     chk "settings that cannot be written: a site is not said to be saved, and a rename does not lose it" "ghas 'savesite\] e2e-ro2 ok=0' && ! grep -q 'e2e-ro2\|e2e-ro3' '$RO/WinSCP.conf' && grep -q 'e2e-ro' '$RO/WinSCP.conf'"
+    gui WINSCP_UITEST="savesite|e2e-ro|evil.example:22:me:other;siteinfo|e2e-ro;siteinfo|e2e-ro2"
+    chk "...and the site is what it was, server and password, also until FreeSCP is closed" "ghas 'savesite\\] e2e-ro ok=0' && ghas 'site\\] e2e-ro ok=1 user=winscp pass=<winscp123>.*host=127.0.0.1:2223' && ghas 'site\\] e2e-ro2 ok=0'"
     chmod 700 "$RO"; chmod 600 "$RO/WinSCP.conf"; rm -f "$CONF"
   fi
   defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" "$HS" "$L" 2>/dev/null
@@ -4495,8 +4498,9 @@ if want encrypt; then
   chk "Synchronize up and down: all there, and nothing left to do afterwards" "[ $RC -eq 0 ] && [ \$(grep -ac 'SYNC 0 change' $OUT) = 3 ] && cmp -s $L/local $L/server && diff -r $L/src $L/sback"
   rm -f "$L/sback/s17"; echo changed > "$L/sback/s1"; touch -t 203001010101 "$L/sback/s1"
   run $E -- "sync|$L/sback|$ER/s|up|delete" "sync|$L/sback|$ER/s|up|delete|dry"; chk "a change and a deletion follow" "[ $RC -eq 0 ] && has 'SYNC 2 change' && has 'SYNC 0 change' && same $L/sback/s1 s/s1 && ! raw s/s17 >/dev/null"
+  # (what comes out of a wrong key is chance: now and then it is a name, but with a "\" in it, which the engine refuses first)
   run $SSH encryptkey=$EK2 -- "sync|$L/sback|$ER/s|up|delete" "sync|$L/sback|$ER/s|down|delete" "sync|$L/sback|$ER/s|up"; esettle; etree "$EH/s" > "$L/server2"; hashes "$L/sback" > "$L/local"
-  chk "Synchronize with the wrong key would delete everything on one side: refused, nothing is touched" "[ \$(grep -ac 'FAIL sync.*cannot be decrypted' $OUT) = 3 ] && cmp -s $L/local $L/server2"
+  chk "Synchronize with the wrong key would delete everything on one side: refused, nothing is touched" "[ \$(grep -ac 'FAIL sync.*\(cannot be decrypted\|is not valid filename\)' $OUT) = 3 ] && cmp -s $L/local $L/server2"
 
   echo "== encrypt: the app"
   # (sites of its own names, which the app itself deletes at the end: the settings of this run are not wiped here)
@@ -5391,6 +5395,9 @@ if want console; then
   rm -f "$FREESCP_LOG_DIR/freescp.log"
   { there; goto right "$R"; printf '%s\n' "until e2e-console " "key Ctrl+Shift+M" "type cat" "key Return" "until separate shell" "key Return" "untiltext \$ cat" "wait 500" "closemain" "until still running" "key Return" "wait 9000" "mark too late"; } | kb
   chk "closing FreeSCP while a command runs asks, stops it and leaves" "! has 'too late\|TIMEOUT\|HANG\|no such' && grep -q 'console: cancelled' $FREESCP_LOG_DIR/freescp.log"
+  { there; goto right "$R"; printf '%s\n' "until e2e-console " "key Ctrl+Shift+M" "type echo e2e-first" "key Return" "until separate shell" "key Return" "untiltext \$ echo" "wait 700" "key Ctrl+A" "type cat" "key Return" "untiltext \$ cat" "wait 500" \
+      "quit" "until still running" "key Escape" "until Console" "wait 300" "mark goes on" "quit" "until still running" "key Return" "wait 9000" "mark too late"; } | kb
+  chk "...also when it was started in the console, and with Quit of the system: it asks first, Escape goes on" "has 'goes on' && ! has 'too late\|TIMEOUT\|HANG\|no such' && ! has 'Cancelled. The server'"
   for l in EN ES; do for th in 1 2; do
     env HOME="$KH" QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 FREESCP_KEYCHAIN=off FREESCP_LANG=$l WINSCP_SETTINGS_ORG="$ORG" WINSCP_DIALOG_SHOTS="$SH" WINSCP_DIALOG_SIZE=min WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp \
       WINSCP_UITEST="$([ $th = 2 ] && echo "dark;")console|ls -la /" "$APP" > "$X/$l$th.out" 2>&1; mv "$SH/console.png" "$SH/console-$l-$th.png"

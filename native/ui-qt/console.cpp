@@ -173,7 +173,7 @@ console::Outcome console::show(QWidget * parent, const QString & command, const 
     if (lost) add({ T("The connection has been closed. Close this window to connect again.") });
     update();
     if (!r.ok && !r.cancelled && !r.error.empty() && !closeToo) appMessage(&d, T("Error"), printable(u8(r.error).replace('\n', QChar(1))).replace(QChar(0x2401), '\n'));
-    if (!closeToo) edit->setFocus();
+    if (!closeToo) edit->setFocus(); else d.done(QDialog::Rejected);
   };
   QObject::connect(execute, &QPushButton::clicked, &d, run);
   QObject::connect(close, &QPushButton::clicked, &d, &QDialog::reject);

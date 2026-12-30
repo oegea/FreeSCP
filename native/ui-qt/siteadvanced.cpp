@@ -678,6 +678,7 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   // (with "On" the keys are never exchanged again)
   auto syncRekey = [box = kxR.box, bgRekey] { box->setEnabled(bgRekey->currentIndex() != 1); };
   QObject::connect(bgRekey, &QComboBox::currentIndexChanged, &d, syncRekey); syncRekey();
+  bgG.box->setEnabled(isSsh(o.protocol));       // (as in WinSCP: they do not count for the connection to the tunnel)
   tabs->addPage(bg.w, TN("Bugs"));
 
   //--- Connection > TLS/SSL ---
