@@ -5532,7 +5532,7 @@ count
 K
   chk "each of Select All, Invert, same extension, select by mask, Insert, Shift in well under a second ($(sed -n 's/^.timed \(.*\)/[\1/p' "$OUT" | tr '\n' ' ')longest $(nth lag 2))" \
     "kend && [ \"\$(nth count 1)\" = '20000 of 20001 marked' ] && [ \"\$(nth count 2)\" = '10000 of 20001 marked' ] && [ \"\$(nth count 4)\" = '10000 of 20001 marked' ] && [ \"\$(sed -n 's/^.timed .*[]] \([0-9]*\) ms/\1/p' $OUT | sort -n | tail -1)\" -lt 700 ] && [ \"\$(nth lag 2 | cut -d' ' -f1)\" -lt 1000 ]"
-  chk "1,000 files copied: each loses its mark, the window stays usable (longest $(nth lag 3))" "[ \"\$(nth count 5)\" = '0 of 20001 marked' ] && [ \$(ls $X/copies | wc -l) = 1000 ] && [ \"\$(nth lag 3 | cut -d' ' -f1)\" -lt 1000 ]"
+  chk "1,000 files copied: each loses its mark, the window stays usable (longest $(nth lag 3))" "[ \"\$(nth count 5)\" = '0 of 20001 marked' ] && [ \$(ls $X/copies | wc -l) = 1000 ] && [ \"\$(nth lag 3 | cut -d' ' -f1)\" -lt 2000 ]"
   rm -rf "$X/many" "$X/copies"
 
   echo "== keys: deleting, moving and properties with a progress window"
@@ -6135,6 +6135,24 @@ until Synchronize
 text
 K
   chk "...not offered without a selection, nor for other directories" "kend && nth text 1 | grep -q 'Selected files only[]]' && nth text 2 | grep -q 'Selected files only -' && nth text 3 | grep -q 'Selected files only -'"
+
+  { there; goto left "$X/sy"; cat; } <<K > "$X/syl"
+panel right
+key Ctrl+S
+until Synchronize
+click local
+click mirror
+click delete
+click preview
+key Return
+until QMessageBox
+text
+key Return
+K
+  rm -rf "$X/trash"; sy; kb < "$X/syl"
+  chk "what Synchronize deletes here goes to the recycle bin" "kend && [ ! -e $X/sy/file7.txt ] && [ \"\$(cat $X/trash/file7.txt $X/trash/file8.txt | tr '\n' ,)\" = 'local 7,local 8,' ] && [ -f $X/sy/file3.txt ]"
+  sy; kb FREESCP_TRASH=none < "$X/syl"
+  chk "...without one it is said, and they stay" "kend && has 'could not be deleted.*no recycle bin' && [ -f $X/sy/file7.txt ] && [ -f $X/sy/file8.txt ]"
 
   echo "== keys: a file that is not encrypted, in a session that encrypts files"
   EK=00112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210

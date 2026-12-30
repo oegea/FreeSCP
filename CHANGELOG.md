@@ -124,7 +124,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - Commands in the menus that cannot be used now - no session, no file - are gray. Hints name the keys as they are on a Mac's keyboard. A long path above a panel is
   shortened at its beginning.
 - **Local files are deleted to the recycle bin** (the Trash), as in WinSCP; the question says so. Shift+Delete deletes them for good, and Preferences > Panels >
-  Local turns it off. On a disk without one you are asked - nothing is deleted for good without saying so.
+  Local turns it off. On a disk without one you are asked - nothing is deleted for good without saying so. Also what
+  Synchronize deletes on this computer.
 - **Deleting, moving, duplicating on the server and changing properties** show WinSCP's progress window with *Cancel*, and the window does not stop meanwhile.
   What could not be done, or was not done because you cancelled, is said and stays marked. Many files are deleted several times as fast. Closing
   FreeSCP meanwhile asks.

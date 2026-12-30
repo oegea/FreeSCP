@@ -299,6 +299,7 @@ struct ManyFiles
   bool noToAll = false;                                 // (the engine does not tell which ones it leaves out after that)
 };
 ManyFiles * g_many = nullptr;
+std::function<bool(const std::string &, std::string *)> g_localDeleter;
 // The transfer on the session itself: the file it is at, what is uploaded and where to
 std::string g_directFile, g_directSource, g_directTarget;
 // A session that encrypts files keeps a file that is not encrypted on the server as it is: what is written into it is not encrypted, either.
@@ -1702,6 +1703,14 @@ ConnectResult connect(const ConnectOptions & requested)
         }
       };
 
+    g_terminal->OnDeleteLocalFile = [](const UnicodeString FileName, bool, int & Deleted)
+    {
+      if (!g_localDeleter) { Deleted = RecursiveDeleteFileChecked(FileName, false); return; }
+      std::string why;
+      if (!g_localDeleter(ToU8(FileName), &why)) throw Exception(FromU8("\"" + ToU8(FileName) + "\" could not be deleted.\n" + why));
+      Deleted = 1;
+    };
+
     // Command failures that are not fatal to the session (cannot change to / read a directory,
     // rename refused, ...) are REPORTED here by the engine, not thrown. With no handler they were
     // lost: the operation "succeeded" and e.g. an unreadable directory showed up as an empty one.
@@ -2643,6 +2652,7 @@ bool remoteDelete(const std::string & nameUtf8, std::string * error, bool altern
 }
 
 bool userDeclined() { return g_userDeclined; }
+void setLocalDeleter(const std::function<bool(const std::string &, std::string *)> & cb) { g_localDeleter = cb; }
 
 bool remoteRename(const std::string & oldNameUtf8, const std::string & newNameUtf8, std::string * error)
 {

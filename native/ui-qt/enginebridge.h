@@ -560,6 +560,9 @@ bool remoteMakeDir(const std::string & nameUtf8, std::string * error = nullptr, 
 bool remoteDelete(const std::string & nameUtf8, std::string * error = nullptr, bool alternative = false);
 // Would that move the files of the current directory to the recycle bin (the text of the question)?
 bool deleteRecycles(bool alternative = false);
+// How Synchronize deletes a local file or directory (WinSCP: to the recycle bin). False, with the reason: it was not deleted. Called from the
+// thread that synchronizes. Without one they are deleted for good.
+void setLocalDeleter(const std::function<bool(const std::string & path, std::string * error)> & cb);
 // The last operation was not done because the user said no to a question of it (the error says so, too)
 bool userDeclined();
 bool remoteRename(const std::string & oldNameUtf8, const std::string & newNameUtf8,

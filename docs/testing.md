@@ -37,3 +37,11 @@ architecture is emulated and slow.
 
 `chk "<what holds>" "<shell condition>"`. The text says the expected behaviour, so that a failure reads like a report. A new
 section goes into the default list of its script and into a group in `.github/workflows/linux.yml`.
+
+There are two ways to drive the application:
+
+- `WINSCP_UITEST="command|argument;..."` calls the functions behind the menus (`uiCmd` in `main.cpp`). Dialogs answer by themselves, or with
+  `WINSCP_DIALOG_SET` and `WINSCP_DIALOG_ACCEPT`. Quick, and right for what an operation does.
+- The section `keys` presses real keys (`native/scripts/e2e/keys.cpp`, loaded into the application; its commands are described at its beginning), and the dialogs
+  really open and wait. Use it for keys, focus, marks, questions, and whatever goes on while something else waits. It never presses a key that
+  would open another application.

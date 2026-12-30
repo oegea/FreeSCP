@@ -1677,6 +1677,13 @@ int main(int argc, char ** argv)
     return answer;
   });
 
+  engine::setLocalDeleter([](const std::string & path, std::string * error) {
+    QString why;
+    const bool ok = gUi.deleteToTrash ? localTrash(u8(path), &why) : localDelete(u8(path), [](const QString &) { return true; }, &why);
+    if (!ok && error != nullptr) *error = s8(why);
+    return ok;
+  });
+
   // Authentication prompts the stored credentials could not answer: a missing or rejected password,
   // a key passphrase, keyboard-interactive / two-factor challenges, proxy credentials.
   engine::setPromptCallback([&](const engine::PromptRequest & rq, std::vector<std::string> & answers) -> bool {
