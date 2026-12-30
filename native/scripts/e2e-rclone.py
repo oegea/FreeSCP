@@ -247,6 +247,8 @@ def window():
     c.check("... that cannot be read: said, and nothing of it stays", "[second]" not in read(conf).decode() and "cannot be read" in out, out)
     out = login("cloudnew", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloudFind=google drive;cloudstorage.cloudName=gd", WINSCP_QUERY_ANSWER="Cancel")
     c.check("Google Drive without an identifier of one's own: explained; given up, nothing stays", b"[gd]" not in read(conf), out + read(conf).decode())
+    out = login("cloudnew", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloudFind=google drive;cloudstorage.cloudName=gd", WINSCP_QUERY_ANSWER="Show the Guide", WINSCP_DIALOG_SHOTS=L + "/shots")
+    c.check("... with the steps shown here", os.path.exists(L + "/shots/googleguide.png") and b"[gd]" not in read(conf), out)
     out = login("cloudnew;cloudprint", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloudFind=encrypt;cloudstorage.cloudName=enc;cloudstorage.cloud_remote=My box:secret;cloudstorage.cloud_password=geheim")
     c.check("a password is not written readably", b"[enc]" in read(conf) and b"geheim" not in read(conf) and rclone("reveal", "--", re.search(r"password = (\S+)", read(conf).decode()).group(1)) == "geheim" if b"password = " in read(conf) else False, out + read(conf).decode())
     before = read(conf)

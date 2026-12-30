@@ -1376,6 +1376,7 @@ int main(int argc, char ** argv)
     exportsWaiting.erase(std::remove_if(exportsWaiting.begin(), exportsWaiting.end(), [&](const std::shared_ptr<DragExport> & x) { return x->dir == h->dir; }), exportsWaiting.end());
     if (!h->given) dragfiles::discard(s8(h->dir));   // (else it may still be copying them)
   };
+  static int dragWait = 1200;            // ms that the start of a drag may take (scripted runs: "dragwait")
   right->onDragUrls = [&, draggedFiles, exportFile, dropHandover, pollQueue, pumpExports](const QStringList & names) -> QList<QUrl> {
     if (names.isEmpty()) return {};
     QString key = QString::number(engine::shownSessionId()) + "|" + right->path();
@@ -1405,7 +1406,7 @@ int main(int argc, char ** argv)
       }
     }
     QElapsedTimer t; t.start();
-    while (handover && !handover->ready() && size < 50 * 1024 * 1024 && t.elapsed() < 1200)
+    while (handover && !handover->ready() && size < 50 * 1024 * 1024 && t.elapsed() < dragWait)
     {
       // (what the mouse does meanwhile is for the drag)
       QEventLoop l; QTimer::singleShot(40, &l, &QEventLoop::quit); l.exec(QEventLoop::ExcludeUserInputEvents);
@@ -5989,6 +5990,7 @@ int main(int argc, char ** argv)
   };
   uiCmd["dragstaging"] = [&](const QStringList &) { for (const QString & d : stagings) fprintf(stdout, "[dragstaging] %s\n", d.toUtf8().constData()); fflush(stdout); };
   // dragurls : the local copies a drag would offer now   dragend|inside / outside[|taken] : where it ended
+  uiCmd["dragwait"] = [&](const QStringList & a) { dragWait = a.value(0).toInt(); };
   uiCmd["dragurls"] = [&](const QStringList &) {
     QStringList out; for (const QUrl & u : right->onDragUrls(right->selectedItems())) out << u.toLocalFile();
     fprintf(stdout, "[dragurls] <%s>\n", out.join(" , ").toUtf8().constData()); fflush(stdout);

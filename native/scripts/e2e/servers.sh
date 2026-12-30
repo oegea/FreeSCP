@@ -210,7 +210,7 @@ if [ "$STACK" != 0 ]; then
   { for q in $PORTS; do [ $q = 21 ] && continue; for i in 1 2; do echo "s/(^|[^0-9.])$q([^0-9]|\$)/\\1$(port $q)\\2/g"; done; done
     # (21 is a number like any other; in the network of the containers it stays)
     echo "s/127\.0\.0\.1:21:/127.0.0.1:$(port 21):/g"; echo "s/^(FTP=.port=)21 /\\1$(port 21) /"
-    echo "s/(nosftp_sshd\.py. [0-9]+ [^ ]+ )freescp-e2e-/\\1$E-/"          # (it runs docker itself)
+    echo "s/(nosftp_sshd\.py. [^ ]+ [^ ]+ )freescp-e2e-/\\1$E-/"          # (it runs docker itself)
     echo "s/(docker (exec|stop|start|restart|pause|unpause)( -u root| -d| -i)? )freescp-e2e-/\\1$E-/g"; } > "$D/ports.sed"
 fi
 sleep 6

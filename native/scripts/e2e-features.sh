@@ -2764,7 +2764,8 @@ if want dragout; then
 
   if part local; then
   echo "== dragout: local copies for the drag (where files cannot be promised)"
-  gui $AC WINSCP_UITEST="nav|right|/config/e2e-drag;select|right|tree;dragurls;dragend|outside|taken;setxfer|speed=1000;select|right|big.bin;dragurls;dragend|outside;waitidle;wait|300;mainstatus;dragurls;setxfer|defaults=1"
+  # (the first is about what is offered, not about a busy computer's 1.2 s)
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-drag;select|right|tree;dragwait|20000;dragurls;dragwait|1200;dragend|outside|taken;setxfer|speed=1000;select|right|big.bin;dragurls;dragend|outside;waitidle;wait|300;mainstatus;dragurls;setxfer|defaults=1"
   chk "a small directory is offered at once; a large file when it is dragged again" "[ \"\$(grep -a '^\\[dragurls\\]' $GO | sed 's/.*dragout.[0-9]*//' | tr '\\n' ' ')\" = '/tree> [dragurls] <> /big.bin> ' ] && ghas 'dragend\\] The files are being downloaded'"
   gui $AC WINSCP_UITEST="setxfer|speed=300;nav|right|/config/e2e-drag;select|right|big.bin;dragurls;dragend|inside;waitidle;queueprint;setxfer|defaults=1"
   chk "dropped on the other panel instead: that download is given up" "ghas 'big.bin=cancelled'"

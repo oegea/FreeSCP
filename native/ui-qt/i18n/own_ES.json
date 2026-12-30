@@ -1189,7 +1189,6 @@
 "There is a storage with this name already.": "Ya hay un almacenamiento con este nombre.",
 "There is no storage \"%1\" in rclone's configuration.": "No hay ningún almacenamiento «%1» en la configuración de rclone.",
 "Use the Shared One": "Usar el compartido",
-"Without a client ID, rclone's shared one is used, which stops working during 2026. Your own is free and is made once, on a page of Google; rclone's guide explains the steps.": "Sin un «client ID» se usa el compartido de rclone, que deja de funcionar durante 2026. El propio es gratuito y se crea una sola vez, en una página de Google; la guía de rclone explica los pasos.",
 "You sign in with your browser. FreeSCP does not get to see your password.": "La sesión se inicia en el navegador. FreeSCP no llega a ver la contraseña.",
 "Your browser opens: sign in there and allow the access. This goes on by itself afterwards.": "Se abre el navegador: inicie sesión allí y permita el acceso. Después, esto continúa solo.",
 "how to get it": "cómo obtenerlo",
@@ -1205,6 +1204,20 @@
 "Starting rclone": "Iniciando rclone",
 "The password is not correct. Password": "La contraseña no es correcta. Contraseña",
 "Trying to read %1": "Intentando leer %1",
-"Use Another rclone": "Usar otro &rclone"
+"Use Another rclone": "Usar otro &rclone",
+"Without a client ID, rclone's shared one is used, which stops working during 2026. Your own is free and is made once, on a page of Google; the guide shows the steps.": "Sin un «client ID» se usa el compartido de rclone, que deja de funcionar durante 2026. El propio es gratuito y se crea una sola vez, en una página de Google; la guía muestra los pasos.",
+"Open %1 and sign in with any Google account. Create a project if you have none; its name does not matter.": "Abra %1 e inicie sesión con cualquier cuenta de Google. Si no tiene ningún proyecto, cree uno; el nombre da igual.",
+"Open %1 and press Enable.": "Abra %1 y pulse Habilitar.",
+"Open %1 and press Get started: any name for the application, your e-mail address, and External as the audience.": "Abra %1 y pulse Comenzar: un nombre cualquiera para la aplicación, su dirección de correo y Externo como público.",
+"the consent screen": "la pantalla de consentimiento",
+"Open %1 and press Publish app. Otherwise the access ends after seven days.": "Abra %1 y pulse Publicar aplicación. Si no, el acceso caduca a los siete días.",
+"the audience": "el público",
+"Open %1, choose Desktop app and press Create.": "Abra %1, elija Aplicación de escritorio y pulse Crear.",
+"a new client": "un cliente nuevo",
+"Copy the client ID and the client secret into FreeSCP and press Connect.": "Copie el ID de cliente y el secreto de cliente en FreeSCP y pulse Conectar.",
+"Your browser opens. Google warns that the application is not verified: it is your own, so choose Advanced and go on.": "Se abre el navegador. Google avisa de que la aplicación no está verificada: es la suya, así que elija Configuración avanzada y continúe.",
+"A client ID for Google Drive": "Un «client ID» para Google Drive",
+"Google wants to know which application reaches your files, and gives everybody an identifier for that. It is free, takes a few minutes and is needed once.": "Google quiere saber qué aplicación accede a sus ficheros y da a cada persona un identificador para ello. Es gratuito, lleva unos minutos y solo hace falta una vez.",
+"The same in more detail, on rclone's page (in English)": "Lo mismo con más detalle, en la página de rclone (en inglés)"
 }
 }

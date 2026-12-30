@@ -10,8 +10,9 @@ Storages that you have set up with rclone already are in the list. They are kept
 
 ## Google Drive
 
-Google wants a *client ID* of your own; the one that rclone shares between everybody is being retired during 2026. It is free and made once: follow
-[rclone's guide](https://rclone.org/drive/#making-your-own-client-id) and enter *Client id* and *Client secret* in FreeSCP. Google then warns that the
+Google wants a *client ID* of your own; the one that rclone shares between everybody is being retired during 2026. It is free and made once: *how to get it* in the
+window for the new storage shows the steps (more in
+[rclone's guide](https://rclone.org/drive/#making-your-own-client-id)). Enter *Client id* and *Client secret* in FreeSCP. Google then warns that the
 application is not verified: it is yours. Documents of Google (Docs, Sheets) are downloaded as Office files; they cannot be uploaded over the original.
 
 ## What is different from a server

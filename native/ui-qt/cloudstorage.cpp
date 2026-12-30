@@ -12,7 +12,6 @@
 #include <QCheckBox>
 #include <QCoreApplication>
 #include <QComboBox>
-#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QEventLoop>
@@ -240,6 +239,29 @@ private:
   }
 };
 
+// Google's part, step by step: rclone's guide is long, and in English
+void googleGuide(QWidget * parent)
+{
+  QDialog d(parent); d.setWindowTitle(T("A client ID for Google Drive")); d.setMinimumWidth(520);
+  auto * lay = new QVBoxLayout(&d);
+  auto * intro = new QLabel(T("Google wants to know which application reaches your files, and gives everybody an identifier for that. It is free, takes a few minutes and is needed once.")); intro->setWordWrap(true); lay->addWidget(intro);
+  const auto link = [](const char * address, const QString & text) { return "<a href=\"" + QString(address) + "\">" + text.toHtmlEscaped() + "</a>"; };
+  const QStringList steps = {
+    T("Open %1 and sign in with any Google account. Create a project if you have none; its name does not matter.", link("https://console.cloud.google.com/projectcreate", "Google Cloud")),
+    T("Open %1 and press Enable.", link("https://console.cloud.google.com/apis/library/drive.googleapis.com", "Google Drive API")),
+    T("Open %1 and press Get started: any name for the application, your e-mail address, and External as the audience.", link("https://console.cloud.google.com/auth/overview", T("the consent screen"))),
+    T("Open %1 and press Publish app. Otherwise the access ends after seven days.", link("https://console.cloud.google.com/auth/audience", T("the audience"))),
+    T("Open %1, choose Desktop app and press Create.", link("https://console.cloud.google.com/auth/clients/create", T("a new client"))),
+    T("Copy the client ID and the client secret into FreeSCP and press Connect."),
+    T("Your browser opens. Google warns that the application is not verified: it is your own, so choose Advanced and go on."),
+  };
+  QString html = "<ol>"; for (const QString & s : steps) html += "<li style=\"margin-bottom: 8px\">" + s + "</li>";
+  auto * l = new QLabel(html + "</ol>"); l->setObjectName("googleSteps"); l->setTextFormat(Qt::RichText); l->setWordWrap(true); l->setOpenExternalLinks(true); l->setTextInteractionFlags(Qt::TextBrowserInteraction); lay->addWidget(l);
+  auto * more = new QLabel(link(kGoogleGuide, T("The same in more detail, on rclone's page (in English)"))); more->setTextFormat(Qt::RichText); more->setOpenExternalLinks(true); lay->addWidget(more);
+  auto * bb = new QDialogButtonBox(QDialogButtonBox::Close); lay->addWidget(bb); QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+  execDialog(d, "googleguide");
+}
+
 // A question of rclone on the way ("Use web browser to automatically authenticate?")
 bool ask(QWidget * parent, const Service & s, const Option & o, const QString & said, QString & answer)
 {
@@ -247,10 +269,10 @@ bool ask(QWidget * parent, const Service & s, const Option & o, const QString & 
   if (o.name == "config_shared_client_id")
   {
     QueryView q; q.title = s.description; q.icon = QMessageBox::Warning; q.mainInstruction = T("Google wants an identifier of your own.");
-    q.message = T("Without a client ID, rclone's shared one is used, which stops working during 2026. Your own is free and is made once, on a page of Google; rclone's guide explains the steps.");
+    q.message = T("Without a client ID, rclone's shared one is used, which stops working during 2026. Your own is free and is made once, on a page of Google; the guide shows the steps.");
     q.buttons = QStringList{ T("Show the Guide"), T("Use the Shared One"), T("Cancel") }; q.defaultIndex = 0; q.cancelIndex = 2;
     const int a = askQuery(parent, q);
-    if (a == 0) QDesktopServices::openUrl(QUrl(kGoogleGuide));
+    if (a == 0) googleGuide(parent);
     answer = "true"; return a == 1;
   }
   QDialog d(parent); d.setWindowTitle(s.description); d.setMinimumWidth(460);
@@ -370,7 +392,8 @@ QString edit(QWidget * parent, const QString & name)
   auto * nameEdit = new QLineEdit(name); nameEdit->setObjectName("cloudName"); nameEdit->setReadOnly(!name.isEmpty());
   auto * nameLabel = new QLabel(T("&Name in FreeSCP and rclone:")); nameLabel->setBuddy(nameEdit);
   right->addWidget(nameLabel); right->addWidget(nameEdit);
-  auto * hint = new QLabel; hint->setWordWrap(true); hint->setOpenExternalLinks(true); hint->setTextFormat(Qt::RichText); right->addWidget(hint);
+  auto * hint = new QLabel; hint->setWordWrap(true); hint->setTextFormat(Qt::RichText); right->addWidget(hint);
+  QObject::connect(hint, &QLabel::linkActivated, &d, [&d] { googleGuide(&d); });
   auto * form = new Form; auto * scroll = new QScrollArea; scroll->setWidgetResizable(true); scroll->setFrameShape(QFrame::NoFrame); scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   auto * holder = new QWidget; auto * hl = new QVBoxLayout(holder); hl->addWidget(form); hl->addStretch(1); scroll->setWidget(holder);
   right->addWidget(scroll, 1);
@@ -386,7 +409,7 @@ QString edit(QWidget * parent, const QString & name)
     }
     QString text;
     if (chosen.browser) text = T("You sign in with your browser. FreeSCP does not get to see your password.");
-    if (chosen.type == "drive") text += "<br>" + T("Google Drive needs a client ID of your own, which is free: %1", "<a href=\"" + QString(kGoogleGuide) + "\">" + T("how to get it") + "</a>");
+    if (chosen.type == "drive") text += "<br>" + T("Google Drive needs a client ID of your own, which is free: %1", "<a href=\"guide\">" + T("how to get it") + "</a>");
     hint->setText(text); hint->setVisible(!text.isEmpty());
     form->load(chosen, values);
   };
