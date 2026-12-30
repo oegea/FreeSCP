@@ -62,7 +62,16 @@ class Case:
             now = time.time(); print("  %s %s: %s  (%.1f s)" % ("ok   " if good else "FAIL ", self.name, what, now - self.t), flush=True); self.t = now
             if not good and out: print("\n".join("        | " + l[:220] for l in out.splitlines()[-14:]), flush=True)
 
-    def run(self, *commands, options=(), host=None, env=None, timeout=60, meanwhile=None):
+    def run(self, *commands, **k):
+        """Runs the commands in a session. One thing is done again: `rclone serve webdav` now and then sends half a listing as a good one, when a
+        file goes away meanwhile, and only then writes "superfluous response.WriteHeader" into its log. What has only looked or read is repeated then."""
+        def lies(): return (read(D + "/serve-webdav.log") or b"").count(b"superfluous response.WriteHeader")
+        before = lies(); out = self.once(*commands, **k)
+        if self.code != 0 and self.name.startswith("dav") and lies() > before and all(c.split("|")[0] in ("ls", "get") for c in commands):
+            print("  (%s: the test server has sent half a listing; once more)" % self.name, flush=True); out = self.once(*commands, **k)
+        return out
+
+    def once(self, *commands, options=(), host=None, env=None, timeout=60, meanwhile=None):
         e = dict(ENV, FREESCP_LOG_DIR=os.path.join(self.dir, "log"), WINSCP_INI=os.path.join(self.dir, "engine.ini"), **(env or {}))
         p = subprocess.Popen([CLI, "proto=rclone", "host=" + (host or self.name), *options, "--", *commands], env=e, stdin=subprocess.DEVNULL,
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")

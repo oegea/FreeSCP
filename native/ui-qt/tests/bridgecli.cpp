@@ -243,7 +243,8 @@ int main(int argc, char ** argv)
     {
       // downloadFromRemote looks the file up in the current listing, like the panel does.
       std::string path = arg(a, 1); size_t slash = path.rfind('/');
-      engine::listRemoteDir(slash == 0 ? "/" : path.substr(0, slash));
+      const auto listed = engine::listRemoteDir(slash == 0 ? "/" : path.substr(0, slash), &err);
+      if (!err.empty()) { std::printf("  (the listing: %s)\n", err.c_str()); err.clear(); } else if (std::getenv("BRIDGE_LISTED")) std::printf("  (%zu listed)\n", listed.size());
       ok = engine::downloadFromRemote(path, arg(a, 2), &err);
     }
     else if (cmd == "set")   // set|key=value|key=value... : transfer settings (unset keys keep their value)
