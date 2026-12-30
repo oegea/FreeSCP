@@ -38,6 +38,7 @@ EXCEPTIONS = [
     ('*', r'^[ \u2013-]*(FreeSCP|WinSCP|PuTTY|OpenSSH|FileZilla|Amazon|Google (Cloud|Drive API|Drive|Photos|Cloud Storage)|google cloud storage|Dropbox|Box|iCloud Drive|Proton Drive|Windows / SMB|Backblaze B2|Azure Blob Storage|Kerberos|Qt|Fusion|Terminal|Finder)$', 'names'),
     ('*', r'^(</?[a-z][^>]*>|%\d|[^A-Za-z<%])*$', 'markup without words'),
     ('cloudstorage.cpp', r'^(Name|Sensitive|Description|Hide|Help|Required|Advanced|Type|Exclusive|Provider|Examples|Value|Options|State|Error|Option|google photos)$', "members of rclone's answers, a type of it"),
+    ('cloudstorage.cpp', r'</(h1|p|main)>|^<!DOCTYPE', 'markup of the page the browser shows'),
     ('rclonefs.cpp', r'^(Inplace|Features|Precision|About|Name|Size|rclone \(|rclone: %s|Trying to open directory "%s"\.|not found)$', "members of rclone's answers, the session log"),
     ('enginebridge.cpp', r'^REENTRANT|native port \(engine|^A command of the console\.', 'diagnostics log'),
     ('enginebridge.cpp', r'^find $| -type d|&& find |^Protocol$|OPENSSH PRIVATE KEY|^Default Settings$|^Too many authentication failures$|^PRIVATE KEY$|^master password$', 'commands, file formats, what the server says, an exception that is caught here'),

@@ -11,6 +11,7 @@
 
 #include <QCheckBox>
 #include <QCloseEvent>
+#include <QApplication>
 #include <QCoreApplication>
 #include <QComboBox>
 #include <QDialog>
@@ -28,6 +29,7 @@
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QStackedWidget>
+#include <QTemporaryFile>
 #include <QSettings>
 #include <QTimer>
 #include <QUrl>
@@ -327,12 +329,34 @@ bool ask(QWidget * parent, const Service & s, const Option & o, const QString & 
   return true;
 }
 
+// What the browser shows at the end, instead of rclone's "All done. Please go back to rclone." (A Go template, filled in by rclone.)
+QByteArray lastPage()
+{
+  const auto h = [](const QString & s) { return s.toHtmlEscaped().replace("{{", "").toUtf8(); };
+  return "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>FreeSCP</title><style>"
+    "body{font-family:-apple-system,system-ui,sans-serif;background:#f4f6f8;color:#222;display:flex;min-height:90vh;align-items:center;justify-content:center;text-align:center}"
+    "main{background:#fff;border-radius:14px;padding:44px 56px;box-shadow:0 2px 18px rgba(0,0,0,.09);max-width:430px}"
+    ".i{font-size:52px;line-height:1}.y{color:#2e9e4f}.n{color:#b00020}h1{font-size:23px;margin:16px 0 8px}p{color:#555;margin:0}"
+    "@media(prefers-color-scheme:dark){body{background:#1c1e21;color:#eee}main{background:#2a2d31}p{color:#bbb}}</style></head><body><main>"
+    "{{ if .OK }}<div class=\"i y\">&#10003;</div><h1>" + h(T("You are signed in")) + "</h1><p>" + h(T("You can close this page and go back to FreeSCP.")) + "</p>"
+    "{{ else }}<div class=\"i n\">&#10007;</div><h1>" + h(T("That did not work")) + "</h1><p>{{ .Name }} {{ .Description }}</p><p>" + h(T("Close this page and try again in FreeSCP.")) + "</p>{{ end }}"
+    // (the address has a code in it, which has been used already: not to be left in sight, nor in the history)
+    "</main><script>history.replaceState(null,'','/');</script></body></html>";
+}
+
 // Gives rclone the settings and answers what it wants to know, up to a storage that can be read.
 bool configure(QWidget * parent, const std::shared_ptr<rclone::Daemon> & daemon, const Service & s, const QString & name, bool create, bool simple, const Json & values, const QStringList & unset, QString * error)
 {
   Json rq = Json::object().set("name", s8(name)).set("parameters", values).set("opt", Json::object().set("nonInteractive", true).set("obscure", true));
   if (create) rq.set("type", s8(s.type));
   std::string command = create ? "config/create" : "config/update";
+  // The page is given as a file, with every step (what begins with "config_" counts for one only, and is not stored)
+  QTemporaryFile page; Json more = Json::object();
+  if (s.browser && page.open() && page.write(lastPage()) > 0 && page.flush())
+  {
+    more.set("config_template_file", s8(page.fileName()));
+    rq.set("parameters", Json(values).set("config_template_file", s8(page.fileName())));
+  }
   if (!unset.isEmpty())
   {
     Json keys; for (const QString & k : unset) keys.add(s8(k));
@@ -364,7 +388,7 @@ bool configure(QWidget * parent, const std::shared_ptr<rclone::Daemon> & daemon,
     const Option o = readOption(r["Option"]);
     if (!r["Option"].isNull() && !ask(parent, s, o, u8(r["Error"].string()), simple, answer)) { error->clear(); return false; }
     command = "config/update";
-    rq = Json::object().set("name", s8(name)).set("parameters", Json::object())
+    rq = Json::object().set("name", s8(name)).set("parameters", more)
       .set("opt", Json::object().set("nonInteractive", true).set("obscure", true).set("continue", true).set("state", state).set("result", s8(answer)));
   }
   *error = T("rclone asks without end."); return false;
@@ -647,6 +671,7 @@ Added wizard(QWidget * parent)
     QObject::disconnect(stop); g_stage = nullptr; busy = false;
     if (!good) { if (e.isEmpty()) { problem->hide(); show(1); } else no(other ? e : T("That did not work. %1 says: %2", niceName(), e)); return; }
     made = n; note("configured: " + n);
+    d.raise(); d.activateWindow(); QApplication::alert(&d);         // (the browser is in front)
     done->setText(found == 0 ? T("It can be read. There is nothing in it yet.") : T("It can be read: %1 files and folders at the top.", found));
     show(3);
   };

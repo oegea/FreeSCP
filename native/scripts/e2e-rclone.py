@@ -264,16 +264,19 @@ def window():
     out = assistant("encrypt", ["cloudName=enc", "cloud_remote=My box:secret", "cloud_password=geheim"])
     c.check("a password is not written readably", b"[enc]" in read(conf) and b"geheim" not in read(conf) and rclone("reveal", re.search(r"password = (\S+)", read(conf).decode()).group(1)) == "geheim" if b"password = " in read(conf) else False, out + read(conf).decode())
     # Signing in with a browser: a "browser" that is a script, and a service that is a server here
-    write(L + "/bin/open", b"#!/bin/sh\nfor a; do case $a in http*) exec curl -sL -o /dev/null \"$a\";; esac; done\n"); shutil.copy(L + "/bin/open", L + "/bin/xdg-open")
+    write(L + "/bin/open", b"#!/bin/sh\nfor a; do case $a in http*) exec curl -sL -o \"$PAGE\" \"$a\";; esac; done\n"); shutil.copy(L + "/bin/open", L + "/bin/xdg-open")
     for n in ("open", "xdg-open"): os.chmod(L + "/bin/" + n, 0o755)
     cloud = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Cloud); threading.Thread(target=cloud.serve_forever, daemon=True).start()
     base = "http://127.0.0.1:%d" % cloud.server_port
-    e = {"PATH": L + "/bin:/usr/bin:/bin", "RCLONE_CONFIG_HIDRIVE_AUTH_URL": base + "/auth", "RCLONE_CONFIG_HIDRIVE_TOKEN_URL": base + "/token", "RCLONE_CONFIG_HIDRIVE_ENDPOINT": base + "/api"}
+    e = {"PATH": L + "/bin:/usr/bin:/bin", "RCLONE_CONFIG_HIDRIVE_AUTH_URL": base + "/auth", "RCLONE_CONFIG_HIDRIVE_TOKEN_URL": base + "/token", "RCLONE_CONFIG_HIDRIVE_ENDPOINT": base + "/api", "PAGE": L + "/page.html"}
     out = assistant("hidrive", [], **e)
     c.check("signing in with the browser, without any question", b"[HiDrive]" in read(conf) and b"test-access" in read(conf) and "chosen=<HiDrive>" in out and "test-access" not in out, out + str(Cloud.seen))
+    page = (read(L + "/page.html") or b"").decode()
+    c.check("... the browser says that it is done; nothing of that is left in the configuration", "You are signed in" in page and "go back to FreeSCP" in page and "That did not work" not in page and b"config_template" not in read(conf), page + read(conf).decode().split("token")[0])
     subprocess.run([R, "config", "delete", "HiDrive"], env=dict(ENV, RCLONE_CONFIG=conf))
     Cloud.refuse = True; out = assistant("hidrive", [], accept="", **e)
     c.check("... refused there: said, nothing stays", b"[HiDrive]" not in read(conf) and "That did not work" in out, out)
+    page = (read(L + "/page.html") or b"").decode(); c.check("... or that it is not", "That did not work" in page and "access_denied" in page and "You are signed in" not in page, page)
     write(L + "/bin/open", b"#!/bin/sh\nexit 0\n"); shutil.copy(L + "/bin/open", L + "/bin/xdg-open"); [os.chmod(L + "/bin/" + n, 0o755) for n in ("open", "xdg-open")]
     t0 = time.time(); out = assistant("hidrive", [], accept="", FREESCP_CLOUD_CANCEL="2500", **e)
     c.check("... nobody signs in: Cancel ends it, and the next one can begin", b"[HiDrive]" not in read(conf) and time.time() - t0 < 15 and "TIMEOUT" not in out, out)

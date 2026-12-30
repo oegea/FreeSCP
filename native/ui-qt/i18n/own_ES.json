@@ -1256,6 +1256,10 @@
 "Looking into %1": "Mirando dentro de %1",
 "That did not work. %1 says: %2": "No ha funcionado. %1 dice: %2",
 "It can be read. There is nothing in it yet.": "Se puede leer. Todavía no contiene nada.",
-"It can be read: %1 files and folders at the top.": "Se puede leer: hay %1 ficheros y carpetas en el primer nivel."
+"It can be read: %1 files and folders at the top.": "Se puede leer: hay %1 ficheros y carpetas en el primer nivel.",
+"You are signed in": "Sesión iniciada",
+"You can close this page and go back to FreeSCP.": "Ya puede cerrar esta página y volver a FreeSCP.",
+"That did not work": "No ha funcionado",
+"Close this page and try again in FreeSCP.": "Cierre esta página e inténtelo de nuevo en FreeSCP."
 }
 }
