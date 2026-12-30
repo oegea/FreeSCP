@@ -98,7 +98,7 @@ struct ConnectResult
 };
 
 // File-transfer protocol for a remote session.
-enum class Protocol { Sftp = 0, Scp = 1, WebDav = 2, S3 = 3, Ftp = 4 };
+enum class Protocol { Sftp = 0, Scp = 1, WebDav = 2, S3 = 3, Ftp = 4, Rclone = 5 };   // Rclone: `host` is a storage of rclone's configuration
 
 // The rest of WinSCP's Advanced Site Settings. To be stored with a site, copied and set by the test tools a
 // member only has to be listed in eachSiteOption(); it is stored when it differs from its default. The defaults

@@ -86,7 +86,7 @@ int main(int argc, char ** argv)
   o.user = opt["user"]; o.password = opt["pass"]; o.keyFile = opt["key"];
   const std::string proto = opt.count("proto") ? opt["proto"] : "sftp";
   o.protocol = proto == "scp" ? engine::Protocol::Scp : proto == "ftp" ? engine::Protocol::Ftp
-             : proto == "dav" ? engine::Protocol::WebDav : proto == "s3" ? engine::Protocol::S3 : engine::Protocol::Sftp;
+             : proto == "dav" ? engine::Protocol::WebDav : proto == "s3" ? engine::Protocol::S3 : proto == "rclone" ? engine::Protocol::Rclone : engine::Protocol::Sftp;
   o.port = opt.count("port") ? std::atoi(opt["port"].c_str()) : 22;
   if (opt.count("tls")) { o.tls = (opt["tls"] != "0"); o.ftpExplicitTls = (opt["tls"] != "implicit"); }
   if (opt.count("passive")) o.ftpPassive = (opt["passive"] != "0");

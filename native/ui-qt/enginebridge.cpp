@@ -11,6 +11,7 @@
 #include "dragfiles.h"
 #include "textmark.h"
 #include "urllogic.h"
+#include "rclonefs.h"
 
 #include <vcl.h>              // ported RTL + platform layer (rtlcompat): UnicodeString,
                               // FindFirst/TSearchRec, path helpers, GetEnvironmentVariable.
@@ -705,6 +706,7 @@ std::string ExceptionToU8(Exception & E);
 void EnsureEngineInited()
 {
   if (g_engineInited) return;
+  registerRcloneFileSystem([](const char * english) { return T(english); });
   FreeSCPGuiPump = &GuiPump;          // (for Cancel in the console also without an interface)
   RemoveStaleKeys();
   ApplicationLog = new TApplicationLog();          // AppLog macro derefs this unguarded
@@ -1033,6 +1035,7 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
                            if (o.s3Env) { d->S3Profile = FromU8(o.s3Profile); d->UserName = UnicodeString(); }
                            else d->S3SessionToken = FromU8(o.s3Token);
                            break;
+    case Protocol::Rclone: d->FSProtocol = fsRclone; d->PortNumber = 0; break;
     case Protocol::Ftp:    d->FSProtocol = fsFTP;
                            d->Ftps = !o.tls ? ftpsNone : (o.ftpExplicitTls ? ftpsExplicitTls : ftpsImplicit);
                            d->FtpPasvMode = o.ftpPassive; break;
@@ -5808,6 +5811,7 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
     case fsFTP:     o.protocol = Protocol::Ftp; break;
     case fsWebDAV:  o.protocol = Protocol::WebDav; break;
     case fsS3:      o.protocol = Protocol::S3; break;
+    case fsRclone:  o.protocol = Protocol::Rclone; break;
     default:        o.protocol = Protocol::Sftp; break;
   }
   const bool ssh = (o.protocol == Protocol::Sftp || o.protocol == Protocol::Scp);

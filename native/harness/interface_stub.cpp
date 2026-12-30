@@ -10,6 +10,7 @@
 #include "Security.h"
 #include "NeonIntf.h"
 #include "S3FileSystem.h"
+#include "Terminal.h"
 
 //--- engine-wide globals (CoreMain owns these in the VCL app; the harness sets Configuration) ---
 TConfiguration * Configuration = nullptr;
@@ -32,6 +33,8 @@ void __fastcall BusyEnd(void *) {}
 // sets FreeSCPGuiPump (engine::setGuiPump) to keep its windows alive meanwhile; headless, unset.
 void (*FreeSCPGuiPump)() = nullptr;
 bool __fastcall ProcessGUI(bool) { if (FreeSCPGuiPump != nullptr) FreeSCPGuiPump(); return false; }
+// Cloud storage: set by the interface's engine bridge (native/ui-qt/rclonefs.cpp)
+TCustomFileSystem * (*FreeSCPCreateRcloneFileSystem)(TTerminal *) = nullptr;
 void SystemRequired() {}
 void __fastcall CopyToClipboard(UnicodeString) {}
 bool __fastcall TextFromClipboard(UnicodeString &, bool) { return false; }

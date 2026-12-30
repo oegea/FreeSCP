@@ -106,7 +106,11 @@ const unsigned int folRetryOnFatal = 0x02;
 #define FILE_OPERATION_LOOP_END(MESSAGE) \
   FILE_OPERATION_LOOP_END_EX(MESSAGE, folAllowSkip)
 //---------------------------------------------------------------------------
+#ifdef _WIN32
 enum TCurrentFSProtocol { cfsUnknown, cfsSCP, cfsSFTP, cfsFTP, cfsWebDAV, cfsS3 };
+#else  // WINSCP-NATIVE-PORT: cloud storage through rclone (see UPSTREAM-PATCHES.md)
+enum TCurrentFSProtocol { cfsUnknown, cfsSCP, cfsSFTP, cfsFTP, cfsWebDAV, cfsS3, cfsRclone };
+#endif
 //---------------------------------------------------------------------------
 const int cpDelete = 0x01;
 const int cpTemporary = 0x04;
@@ -134,6 +138,13 @@ const int tfNewDirectory = 0x02;
 const int tfAutoResume = 0x04;
 const int tfPreCreateDir = 0x08;
 const int tfUseFileTransferAny = 0x10;
+//---------------------------------------------------------------------------
+#ifndef _WIN32  // WINSCP-NATIVE-PORT: cloud storage through rclone, native/harness/interface_stub.cpp
+class TCustomFileSystem;
+class TTerminal;
+class TRcloneFileSystem;
+extern TCustomFileSystem * (*FreeSCPCreateRcloneFileSystem)(TTerminal * Terminal);
+#endif
 //---------------------------------------------------------------------------
 class TTerminal : public TObject
 {
@@ -164,6 +175,9 @@ friend class TSFTPFileSystem;
 friend class TFTPFileSystem;
 friend class TWebDAVFileSystem;
 friend class TS3FileSystem;
+#ifndef _WIN32  // WINSCP-NATIVE-PORT: cloud storage through rclone
+friend class TRcloneFileSystem;
+#endif
 friend class TTunnelUI;
 friend class TCallbackGuard;
 friend class TSecondaryTerminal;

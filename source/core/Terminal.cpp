@@ -1607,6 +1607,16 @@ void __fastcall TTerminal::Open()
               Log->AddSeparator();
               LogEvent(L"Using S3 protocol.");
             }
+#ifndef _WIN32  // WINSCP-NATIVE-PORT: cloud storage through rclone (native/ui-qt/rclonefs.cpp)
+            else if ((SessionData->FSProtocol == fsRclone) && (FreeSCPCreateRcloneFileSystem != NULL))
+            {
+              FFSProtocol = cfsRclone;
+              FFileSystem = FreeSCPCreateRcloneFileSystem(this);
+              FFileSystem->Open();
+              Log->AddSeparator();
+              LogEvent(L"Using rclone.");
+            }
+#endif
             else
             {
               DebugAssert(FSecureShell == NULL);

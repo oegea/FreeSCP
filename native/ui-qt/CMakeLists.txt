@@ -33,7 +33,7 @@ add_custom_command(OUTPUT ${GEN_WIN_DIR}/CopyParamPresets.cpp
           "__fastcall TGUIConfiguration::TGUIConfiguration"
   DEPENDS ${WIN_DIR}/GUIConfiguration.cpp ${GENPROPS} COMMENT "genprops GUIConfiguration.cpp (presets)" VERBATIM)
 
-add_library(enginebridge STATIC enginebridge.cpp ${GEN_WIN_DIR}/CopyParamPresets.cpp ${GEN_WIN_DIR}/GUIConfiguration.h)
+add_library(enginebridge STATIC enginebridge.cpp rclonefs.cpp ../rclone/rclonedaemon.cpp ${GEN_WIN_DIR}/CopyParamPresets.cpp ${GEN_WIN_DIR}/GUIConfiguration.h)
 add_dependencies(enginebridge winscpcore_genheaders)
 target_include_directories(enginebridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/winpch ${GEN_WIN_DIR})
 target_link_libraries(enginebridge PRIVATE winscpcore_flags)
