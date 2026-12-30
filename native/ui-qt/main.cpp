@@ -2837,9 +2837,17 @@ int main(int argc, char ** argv)
   auto doNewFile = [&] {
     if (noPanel()) return;
     if (active->isRemote() && busy()) return;
-    bool okIn = false;
-    const QString name = QInputDialog::getText(&window, T("Create file"), T("New file name:"), QLineEdit::Normal, "", &okIn);
-    if (okIn && !name.isEmpty()) createFile(name);
+    QDialog d(&window); d.setWindowTitle(T("Create file")); d.setMinimumWidth(380);
+    auto * lay = new QVBoxLayout(&d);
+    auto * edit = new QLineEdit; edit->setObjectName("name");
+    auto * label = new QLabel(T("&New file name:")); label->setBuddy(edit);
+    auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    auto * ok = bb->button(QDialogButtonBox::Ok); ok->setObjectName("dialogOk"); ok->setEnabled(false);
+    lay->addWidget(label); lay->addWidget(edit); lay->addStretch(1); lay->addWidget(bb);
+    QObject::connect(edit, &QLineEdit::textChanged, &d, [ok, edit] { ok->setEnabled(!edit->text().trimmed().isEmpty()); });
+    QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept); QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    edit->setFocus();
+    if (execDialog(d, "createfile") == QDialog::Accepted) createFile(edit->text());
   };
 
   // File Names > Copy to Clipboard (Include Paths): one per line, in quotes when there is a blank in it (WinSCP)
@@ -2933,14 +2941,9 @@ int main(int argc, char ** argv)
     panel->navigate(resolveTarget(panel, text));
   };
   static QString scriptedRename;   // WINSCP_UITEST "rename|<side>|<new name>": the name typed
-  auto doRename = [&] {
-    if (busy()) return;
-    const QStringList sel(active->itemToRename());
-    if (sel.first().isEmpty()) { window.statusBar()->showMessage(T("Select exactly one item to rename")); return; }
-    bool okIn = !scriptedRename.isEmpty();
-    QString nn = okIn ? scriptedRename : QInputDialog::getText(&window, T("Rename"), T("New name:"), QLineEdit::Normal, sel.first(), &okIn);
-    scriptedRename.clear();
-    if (!okIn || nn.isEmpty() || nn == sel.first()) return;
+  // focus: on the renamed file (not if the user has clicked on another one meanwhile). False: not that name, it can be typed again.
+  auto renameFile = [&](FilePanel * panel, const QString & name, const QString & nn, bool focus) -> bool {
+    if (nn.contains('/') || nn == "." || nn == "..") { appMessage(&window, T("Rename"), T("The file name cannot contain \"/\".")); return false; }
     std::string err;
     bool ok = active->isRemote() ? engine::remoteRename(s8(sel.first()), s8(nn), &err)
                                  : engine::localRename(s8(active->path()), s8(sel.first()), s8(nn), &err);
@@ -2971,6 +2974,28 @@ int main(int argc, char ** argv)
     engine::ManyResult r; QStringList noTrash;
     auto local = [&](const QStringList & names, bool toTrash, const opwindow::Step & step) {
       for (const QString & n : names)
+  auto doRename = [&, renameFile] {
+    if (busy()) return;
+    const QString name = active->itemToRename();
+    if (name.isEmpty()) { window.statusBar()->showMessage(T("Select exactly one item to rename")); return; }
+    if (scriptedRename.isEmpty() && active->startRename(name)) return;
+    bool okIn = !scriptedRename.isEmpty();
+    // (the column with the names is not shown)
+    const QString nn = okIn ? scriptedRename : QInputDialog::getText(&window, T("Rename"), T("New name:"), QLineEdit::Normal, name, &okIn);
+    scriptedRename.clear();
+    if (okIn && !nn.isEmpty() && nn != name) renameFile(active, name, nn, true);
+  };
+  for (FilePanel * p : { left, right })
+  {
+    p->onRenameWanted = [&, doRename, p] { if (active == p && !p->itemToRename().isEmpty() && !gTransferRunning.load() && engine::engineFree()) doRename(); };
+    p->onRename = [&, renameFile, p](const FilePanel::Renamed & r) {
+      afterEngine(&window, [&, renameFile, p, r] {
+        // (another tab, another directory, the file gone meanwhile)
+        if (!r.valid() || busy()) return;
+        if (!renameFile(p, r.name, r.newName, r.byKey) && r.valid()) p->startRename(r.name, r.newName);
+      });
+    };
+  }
       {
         const QString path = dir + (dir.endsWith('/') ? "" : "/") + n; const int finished = r.done + (int)r.failed.size();
         if (!step(path, finished)) { r.cancelled = true; return; }
@@ -4953,6 +4978,7 @@ int main(int argc, char ** argv)
     if (gUi.confirmClosing && !transfers)
     {
       int open = 0; QString name;
+    left->endRename(false); right->endRename(false);
       for (int i = 0; i < tabBar->count(); ++i) if (!engine::sessionDormant(i)) { ++open; name = tabName(i); }
       const bool saves = QSettings().value("workspace/auto", false).toBool();
       QString question = open == 1 ? (saves ? T("Terminate session '%1' and close application?", name) : T("Terminate session '%1' and close application without saving a workspace?", name))
