@@ -71,12 +71,22 @@ const char * const kQtTexts[] = {
   TN("%1 already exists.\nDo you want to replace it?"),
 };
 
+// "key:": not to be mistaken for WinSCP's "Left" and "Up". A language without them shows the English names.
+const char * const kKeyNames[] = { TN("key:Shift"), TN("key:Del"), TN("key:Ins"), TN("key:Enter"), TN("key:Backspace"), TN("key:Left"), TN("key:Right"), TN("key:Up"), TN("key:Down"), TN("key:Home"), TN("key:End"), TN("key:PgUp"), TN("key:PgDown"), TN("key:Space") };
+QString keyName(const QString & english)
+{
+  static const QSet<QString> known = [] { QSet<QString> r; for (const char * t : kKeyNames) r << QString::fromUtf8(t); return r; }();
+  const QString k = "key:" + (english == "Delete" ? QString("Del") : english);
+  return known.contains(k) ? g_ui.value(k, english) : english;
+}
+
 class QtTexts : public QTranslator
 {
 public:
   using QTranslator::QTranslator;
-  QString translate(const char *, const char * source, const char *, int) const override
+  QString translate(const char * context, const char * source, const char *, int) const override
   {
+    if (qstrcmp(context, "QShortcut") == 0) { const QString e = QString::fromUtf8(source), t = keyName(e); return t == e ? QString() : t; }
     static const QSet<QString> ours = [] { QSet<QString> r; for (const char * t : kQtTexts) r << QString::fromUtf8(t); return r; }();
     const QString english = QString::fromUtf8(source);
     if (!ours.contains(english)) return QString();              // null: Qt's own text
@@ -96,6 +106,22 @@ QString key(const QString & english)
   static const QRegularExpression mark("&(?=\\S)");             // ("Privacy & Security": to be read)
   k.replace("&&", QChar(0)).remove(mark).replace(QChar(0), "&");
   return k.remove(tail()).trimmed();
+}
+
+QString keyNames(const QString & keys)
+{
+  QStringList parts = keys.split('+');
+  for (QString & p : parts) p = keyName(p);
+  return parts.join('+');
+}
+QString keyNamesIn(const QString & sentence)
+{
+  static const QRegularExpression inBrackets("(?<=\\()(?:(?:Ctrl|Shift|Alt|Meta)\\+)*(?:Del|Delete|Ins|Enter|Backspace|Left|Right|Up|Down|Home|End|PgUp|PgDown|Space|F\\d+|[^\\s\\w()]|\\w)(?=\\))");
+  if (!sentence.contains('(')) return sentence;
+  QString out; qsizetype at = 0;
+  for (auto i = inBrackets.globalMatch(sentence); i.hasNext(); )
+  { const auto m = i.next(); out += sentence.mid(at, m.capturedStart() - at) + keyNames(m.captured()); at = m.capturedEnd(); }
+  return out + sentence.mid(at);
 }
 
 QString text(const QString & english)
@@ -121,7 +147,11 @@ QString text(const QString & english)
     if (i < t.size() && t[i].script() < QChar::Script_Hangul) t.insert(i, '&');
   }
   if (!mnemonic) t.replace("&&", QChar(0)).remove('&').replace(QChar(0), words.contains("&&") ? "&&" : "&");
-  return t + shortcut;
+#ifdef Q_OS_MACOS
+  return t + shortcut;                          // (the menu bar reads it, and shows the symbols of the keys)
+#else
+  return t + (shortcut.isEmpty() ? shortcut : "\t" + keyNames(shortcut.mid(1)));
+#endif
 }
 
 QString number(long long n) { return QLocale().toString(static_cast<qlonglong>(n)); }

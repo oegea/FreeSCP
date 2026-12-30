@@ -185,8 +185,7 @@ int main(int argc, char ** argv)
     }
   };
   auto * plainLabels = new PlainLabels; plainLabels->setParent(&app); app.installEventFilter(plainLabels);
-#ifdef Q_OS_MACOS
-  // The hints name the keys as they are on a Mac's keyboard
+  // The hints name the keys as they are on the keyboard of a Mac, or of the language
   struct Hints : QObject
   {
     bool eventFilter(QObject * o, QEvent * ev) override
@@ -3921,7 +3920,7 @@ int main(int argc, char ** argv)
     p->onHeaderMenu = [&, p, fillHeaderMenu](int column, const QPoint & at) { QMenu m; fillHeaderMenu(&m, p, column); m.exec(at); };
 
   // The keys of the two interfaces differ (WinSCP's CommanderShortcuts and ExplorerShortcuts): what a menu shows beside a command
-  auto K = [explorer](const char * commander, const char * inExplorer) { const QString k = explorer ? inExplorer : commander; return k.isEmpty() ? k : "\t" + k; };
+  auto K = [explorer](const char * commander, const char * inExplorer) { const QString k = explorer ? inExplorer : commander; return k.isEmpty() ? k : keys::inMenu(k); };
 #ifdef Q_OS_MACOS
   const char * const kMoveKey = "", * const kHomeKey = "";       // (Cmd+M minimizes, Cmd+H hides)
 #else
@@ -4121,7 +4120,7 @@ int main(int argc, char ** argv)
       auto * a = icon.isEmpty() ? m->addAction(text) : m->addAction(appIcon(icon), text);
       QObject::connect(a, &QAction::triggered, f); a->setEnabled(on);
     };
-    add("disconnect", T("&Close Tab") + "\t" + keys::closeTab(), doDisconnect, any);
+    add("disconnect", T("&Close Tab") + keys::inMenu(keys::closeTab()), doDisconnect, any);
     add("duplicate", T("Du&plicate Tab"), doDuplicateTab, any);
     add("rename", T("&Rename Tab"), askRenameTab, any);
     m->addSeparator();
@@ -4161,7 +4160,7 @@ int main(int argc, char ** argv)
   auto fillTabPopup = [&](QMenu * m) {
     fillTabMenu(m, false);
     m->addSeparator();
-    m->addAction(appIcon("newtab"), T("&New Tab\xE2\x80\xA6") + "\t" + keys::newTab(explorer), doConnect);
+    m->addAction(appIcon("newtab"), T("&New Tab\xE2\x80\xA6") + keys::inMenu(keys::newTab(explorer)), doConnect);
     auto * sites = m->addMenu(appIcon("folder"), T("Si&tes")); fillSitesMenu(sites, QString()); sites->setEnabled(!sites->isEmpty());
     m->addSeparator(); m->addAction(actTabs);
   };
@@ -4349,7 +4348,7 @@ int main(int argc, char ** argv)
       auto * mList = mCommands->addMenu(appIcon("queue"), T("&Queue"));
       auto fillList = [&, mList, fillQueueCommands] {
         mList->clear(); fillQueueCommands(*mList); mList->addSeparator();
-        mList->addAction(T("&Go To") + "\t" + keys::queue(), [&]{ queueDock->show(); queueView->setFocus(); });
+        mList->addAction(T("&Go To") + keys::inMenu(keys::queue()), [&]{ queueDock->show(); queueView->setFocus(); });
       };
       fillList(); QObject::connect(mList, &QMenu::aboutToShow, fillList);
       mCommands->addSeparator();
@@ -4368,7 +4367,7 @@ int main(int argc, char ** argv)
       // in WinSCP's order
       auto fillTabs = [&, mTabs] {
         mTabs->clear();
-        mTabs->addAction(appIcon("newtab"), T("&New Tab\xE2\x80\xA6") + "\t" + keys::newTab(explorer), doConnect);
+        mTabs->addAction(appIcon("newtab"), T("&New Tab\xE2\x80\xA6") + keys::inMenu(keys::newTab(explorer)), doConnect);
         mTabs->addSeparator();
         fillTabMenu(mTabs, true);
         mTabs->addSeparator();
@@ -4396,7 +4395,7 @@ int main(int argc, char ** argv)
       auto * mQueue = in->addMenu(appIcon("queue"), T("&Queue"));
       auto fillQueue = [&, mQueue, fillQueueOptions] {
         fillQueueOptions(mQueue, true); mQueue->addSeparator();
-        mQueue->addAction(T("&Go To") + "\t" + keys::queue(), [&]{ queueDock->setVisible(!queueDock->isVisible()); if (queueDock->isVisible()) queueView->setFocus(); });
+        mQueue->addAction(T("&Go To") + keys::inMenu(keys::queue()), [&]{ queueDock->setVisible(!queueDock->isVisible()); if (queueDock->isVisible()) queueView->setFocus(); });
       };
       fillQueue(); QObject::connect(mQueue, &QMenu::aboutToShow, fillQueue);
     };
@@ -4435,7 +4434,7 @@ int main(int argc, char ** argv)
       mOptions->addSeparator();
       auto * mXfer = mOptions->addMenu(appIcon("transfer"), T("Transfer &Settings"));
       QObject::connect(mXfer, &QMenu::aboutToShow, mXfer, [mXfer] { presets::fillToolbarMenu(mXfer); });
-      actPrefs = mOptions->addAction(appIcon("settings"), T("&Preferences\xE2\x80\xA6") + "\t" + keys::preferences(), showPreferences);
+      actPrefs = mOptions->addAction(appIcon("settings"), T("&Preferences\xE2\x80\xA6") + keys::inMenu(keys::preferences()), showPreferences);
     };
     auto helpMenu = [&] {
       auto * mHelp = mb->addMenu(T("&Help"));
@@ -4475,7 +4474,7 @@ int main(int argc, char ** argv)
       QObject::connect(custom, &QMenu::aboutToShow, [&, custom]{ fillCommandMenu(custom, true); });
       auto * names = f->addMenu(T("&File Names")); fillFileNames(names); QObject::connect(names, &QMenu::aboutToShow, [names, fillFileNames]{ names->clear(); fillFileNames(names); });
       f->addSeparator();
-      auto * close = f->addAction(appIcon("disconnect"), T("Close Ta&b") + "\t" + keys::closeTab(), doDisconnect);
+      auto * close = f->addAction(appIcon("disconnect"), T("Close Ta&b") + keys::inMenu(keys::closeTab()), doDisconnect);
       auto * quit = f->addAction(appIcon("quit"), T("&Quit"), doQuit);
       auto showFiles = [&, each, oneLink, pastesUrl, f, open, edit, with, link, del, ren, props, down, move, dup, to, clip, paste, custom, names, close, quit] {
         const bool panel = !right->isOff(), any = panel && !right->operandItems().isEmpty(), one = right->operandItems().size() == 1, file = panel && right->operandFiles().size() == 1;
