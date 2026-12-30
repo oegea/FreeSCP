@@ -493,7 +493,8 @@ int main(int argc, char ** argv)
   queueView->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
   queueView->setEditTriggers(QAbstractItemView::NoEditTriggers);
   queueView->horizontalHeader()->setStretchLastSection(true);
-  auto resetQueueColumns = [queueView] { const int w[] = { 80, 250, 250, 90, 80, 80 }; for (int i = 0; i < 6; ++i) queueView->setColumnWidth(i, columnFor(queueView, queueView->model()->headerData(i, Qt::Horizontal).toString(), w[i])); };
+  auto resetQueueColumns = [queueView] { const int w[] = { 80, 250, 250, 90, 80, 80 }; for (int i = 0; i < 6; ++i) queueView->setColumnWidth(i, columnFor(queueView, queueView->model()->headerData(i, Qt::Horizontal).toString(), w[i]));
+    if (translate::current() != "EN") for (const char * op : { TN("Upload"), TN("Download"), TN("Move"), TN("Copy") }) queueView->setColumnWidth(0, qMax(queueView->columnWidth(0), columnFor(queueView, T(op), 0) + 22)); };
   resetQueueColumns();
   // WinSCP's File List: the files of the item in focus
   auto * queueFiles = new QTreeWidget; queueFiles->setHeaderHidden(true); queueFiles->setRootIsDecorated(false); queueFiles->setUniformRowHeights(true); queueFiles->setFont(denseFont(queueFiles->font()));

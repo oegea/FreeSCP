@@ -62,6 +62,8 @@ add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp preferences.c
 target_compile_definitions(winscp-qt PRIVATE FREESCP_VERSION="${FREESCP_VERSION}")
 if(APPLE)
   set_source_files_properties(${WINSCP_ICNS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  set_source_files_properties(i18n/es.lproj/InfoPlist.strings PROPERTIES MACOSX_PACKAGE_LOCATION Resources/es.lproj)
+  target_sources(winscp-qt PRIVATE i18n/es.lproj/InfoPlist.strings)
   set_target_properties(winscp-qt PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in   # CMake's, plus the local network text
     MACOSX_BUNDLE_ICON_FILE winscp.icns

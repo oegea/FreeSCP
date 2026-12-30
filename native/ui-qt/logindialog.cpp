@@ -373,6 +373,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     syncAws();
     userLabel->setText(pr == engine::Protocol::S3 ? T("A&ccess key ID:") : T("&Username:"));
     passLabel->setText(pr == engine::Protocol::S3 ? T("Secret access &key:") : T("&Password:"));
+    if (dlg.isVisible()) mnemonics::resolve(&dlg);          // (when it opens: by itself)
   };
   QObject::connect(proto, &QComboBox::currentIndexChanged, &dlg, [&](int) {
     engine::Protocol pr = currentProtocol();
