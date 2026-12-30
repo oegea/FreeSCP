@@ -123,6 +123,7 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
 
 ### Fixed
+- The question whether to overwrite a file said "3e+06 bytes" for sizes from a million on.
 - **Files that could be lost or end up in the wrong place** (found by a review; most of it was in 0.8.1, too):
   - Names with `:` or `\` (a "/" typed in Finder is stored as ":") were cut on upload: `a:x.txt` and `b:x.txt` both became `x.txt`, one over the
     other, over the `x.txt` of the server, and moving them deleted both. Also in Synchronize and in the editors.
