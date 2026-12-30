@@ -5305,8 +5305,10 @@ if want between; then
   efill $K1; gui $EC "WINSCP_DIALOG_SET=duplicate.target=$B/dst/" "WINSCP_UITEST=connect|$CF|encrypt=$K1;go|right|$B/src;select|right|*;duplicate|right;waitidle;queueprint"
   chk "Duplicate on a server with encrypted files, a directory included: no shell, all of it encrypted" "encrypted $K1 $HF/dst && asbefore $K1 && ! ghas 'shell session' && clean"
   : > "$GO"; head -c 2500000 /dev/urandom > "$X/slow.bin"; fill jump src "$X/f"; cp "$X/slow.bin" "$HJ/src/"; rm -rf "${HF:?}/dst"; mkdir -p "$HF/dst"; chmod 777 "$HF/dst"; settle
-  fwdto $((FP+2)) 127.0.0.1:2223; after 'uitest. printxfer' "echo drop > $FC; sleep 2; echo 127.0.0.1:2223 > $FC"
-  gui $EC "WINSCP_UITEST=endurance|500|0|0|30000;$SLOW;connect|127.0.0.1:$((FP+2)):winscp:winscp123:sftp|encrypt=$K1;go|right|$B/dst;connect|$CJ;go|right|$B/src;select|right|slow.bin;droptab|0;wait|7500;printxfer;waitidle;queueprint"
+  fwdto $((FP+2)) 127.0.0.1:2223
+  # (in the middle of the upload, however long it took to get there; lost while it logs in is an error, and said)
+  ( until_true 100 "[ \$(du -sk $HF/dst | cut -f1) -ge 500 ]"; echo drop > $FC; sleep 2; echo 127.0.0.1:2223 > $FC ) & AFTER=$!
+  gui $EC "WINSCP_UITEST=endurance|500|0|0|30000;$SLOW;connect|127.0.0.1:$((FP+2)):winscp:winscp123:sftp|encrypt=$K1;go|right|$B/dst;connect|$CJ;go|right|$B/src;select|right|slow.bin;droptab|0;printxfer;waitidle;queueprint"
   wait $AFTER 2>/dev/null; kill $FPID 2>/dev/null; wait $FPID 2>/dev/null; settle
   chk "the connection to an encrypting target is lost for a moment: one whole file, encrypted" "ghas 'slow.bin=done' && EX tree $K1 $HF/dst > $X/tree && [ \$(wc -l < $X/tree) = 1 ] && EX cat $K1 \"\$(EX find $K1 $HF/dst slow.bin)\" | cmp -s - $X/slow.bin && clean"
   if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
