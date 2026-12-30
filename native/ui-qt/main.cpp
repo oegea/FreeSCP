@@ -212,7 +212,6 @@ int main(int argc, char ** argv)
   const QString startUrl = u8(urllogic::fromArguments(arguments));
   if (!startUrl.isEmpty() && urllogic::problem(s8(startUrl)).empty() && sessionurl::handOver(startUrl)) return 0;
   presets::noteSettingsFile();                // before anything else reads the settings
-  preferences::decideDefaults();
   // The language (Preferences > Environment > Languages), before the first text. Scripted runs: English, whatever this computer or the
   // user's settings say. FREESCP_LANG=<code> is for them: that one; "setting": as without a script.
   {
@@ -244,6 +243,7 @@ int main(int argc, char ** argv)
   // the user's environment back (launcherenv.h)
   (void)QCoreApplication::libraryPaths();
   launcherenv::restore();
+  preferences::decideDefaults();              // (the file is there now, and the user's alone)
   preferences::load();
   theme::apply(gUi.theme);
   QStringList presetProblems;            // said when the window is there
@@ -2467,12 +2467,12 @@ int main(int argc, char ** argv)
   };
 
   // Deleting, moving, properties: with WinSCP's progress window (opwindow.h). Closing FreeSCP meanwhile asks, and waits for the end.
-  static bool closeWhenStopped = false;
+  static bool closeWhenStopped = false, closeAsked = false;        // closeAsked: the user has just said that it is to be closed
   auto fileOperation = [&](const QString & title, const QString & icon, int total, const std::function<void(const opwindow::Step &)> & work) -> opwindow::Outcome {
     const bool was = gTransferRunning.exchange(true);        // (local files can be moved while a transfer runs on the session itself)
     const opwindow::Outcome o = opwindow::run(&window, title, icon, total, work);
     if (!was) gTransferRunning = false;                      // (else it is that transfer's: it may have ended meanwhile)
-    if (closeWhenStopped) { closeWhenStopped = false; QTimer::singleShot(0, &window, [&] { window.close(); }); }
+    if (closeWhenStopped) { closeWhenStopped = false; QTimer::singleShot(0, &window, [&] { closeAsked = true; window.close(); closeAsked = false; }); }
     return o;
   };
   // (not from a session that is lost: the empty listing would take the marks with it, which are what has not been done. It is read after reconnecting.)
@@ -5051,7 +5051,7 @@ int main(int argc, char ** argv)
     if (!unsent.isEmpty() && appWarning(&window, T("Confirm"), T("These files were changed in another application, and could not be uploaded:\n\n%1\n\nThe changes are lost when FreeSCP is closed. "
                                         "Do you want to close it anyway?", unsent.mid(0, 10).join("\n")), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return false;
     // (what has just been asked about the transfers says it already)
-    if (gUi.confirmClosing && !transfers)
+    if (gUi.confirmClosing && !transfers && !closeAsked)
     {
       int open = 0; QString name;
       for (int i = 0; i < tabBar->count(); ++i) if (!engine::sessionDormant(i)) { ++open; name = tabName(i); }

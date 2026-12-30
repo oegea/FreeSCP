@@ -350,6 +350,7 @@ public:
     FDirCombo->setFocusPolicy(Qt::NoFocus);
     FDirCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     FDirCombo->setMinimumContentsLength(14);
+    FDirCombo->setProperty("mayBeCut", true);        // (a directory can have any length; the whole path is above the list)
     FDirCombo->setMinimumWidth(60); FDirCombo->setMaximumWidth(230);
     FDirCombo->setToolTip(T("Current directory: its parent directories and the directories visited recently"));
     auto * openBtn = toolBtn("opendir", T("Open directory / bookmark (Ctrl+O)"));
