@@ -40,6 +40,7 @@
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QDropEvent>
+#include <QCloseEvent>
 #include <QKeyEvent>
 #include <QTabWidget>
 #include <QToolButton>
@@ -97,6 +98,16 @@ protected:
 enum NodeKind { NodeNewSite = 0, NodeSite, NodeFolder, NodeWorkspace };
 const int kKindRole = Qt::UserRole + 1, kPathRole = Qt::UserRole + 2;   // (Qt::UserRole: a site's name, else empty)
 
+// While a site is edited, Escape gives up only the edit, and closing the window asks (WinSCP: EditCancelButton->Cancel, FormCloseQuery).
+class LoginWindow : public QDialog
+{
+public:
+  using QDialog::QDialog;
+  std::function<bool()> onEscape, mayClose;
+protected:
+  void keyPressEvent(QKeyEvent * ev) override { if (ev->matches(QKeySequence::Cancel) && onEscape && onEscape()) ev->accept(); else QDialog::keyPressEvent(ev); }
+  void closeEvent(QCloseEvent * ev) override { if (mayClose && !mayClose()) ev->ignore(); else QDialog::closeEvent(ev); }
+};
 } // namespace
 
 static LoginTools gLoginTools;
@@ -177,7 +188,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
   if (preset != nullptr) adv = *preset;
 
   secrets::askAgain();
-  QDialog dlg(parent);
+  LoginWindow dlg(parent);
   dlg.setWindowTitle(T("Login"));
   dlg.resize(760, 440);
 
@@ -490,7 +501,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     loginBtn->setText(set ? T("Open") : T("Login"));
     loginBtn->setIcon(appIcon(kind == NodeFolder ? "folder" : set ? "workspace" : "loginarrow"));
     loginBtn->setEnabled(!editing && (set ? !contentsText->toPlainText().isEmpty() : !host->text().trimmed().isEmpty()));
-    loginBtn->setDefault(!editing);
+    loginBtn->setDefault(!editing); saveBtn->setDefault(editing);
   };
   QObject::connect(host, &QLineEdit::textChanged, &dlg, [&] { syncForm(); });
   QObject::connect(proto, &QComboBox::currentIndexChanged, &dlg, [&](int) { syncForm(); });
@@ -749,7 +760,8 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
   btnRow->addStretch(1);
   btnRow->addWidget(loginBtn); btnRow->addWidget(closeBtn); btnRow->addWidget(helpBtn);
   rightCol->addLayout(btnRow);
-  for (QPushButton * b : { toolsBtn, manageBtn, editBtn, cancelBtn, closeBtn, helpBtn }) b->setAutoDefault(false);
+  // (Cancel stays one Enter presses when it has the focus: else that would save)
+  for (QPushButton * b : { toolsBtn, manageBtn, editBtn, closeBtn, helpBtn }) b->setAutoDefault(false);
 
   QObject::connect(loginBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
   QObject::connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
@@ -764,6 +776,8 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     if (answer == QMessageBox::Yes) saveEdited(); else if (answer == QMessageBox::No) cancelEditing();
     return !editing;
   };
+  dlg.onEscape = [&] { if (!editing) return false; cancelEditing(); sites->setFocus(); return true; };
+  dlg.mayClose = [&] { return sites->mayChange(); };
   syncForm();
 
   // where the dialog was left the last time (WinSCP), unless it was opened for something else
