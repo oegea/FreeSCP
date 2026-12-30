@@ -124,7 +124,14 @@ QString text(const QString & english)
   return t + shortcut;
 }
 
-QString Arg::number(long long n) { return QLocale().toString(static_cast<qlonglong>(n)); }
+QString number(long long n) { return QLocale().toString(static_cast<qlonglong>(n)); }
+QString Arg::number(long long n) { return translate::number(n); }
+void setupNumbers(bool test)
+{
+  const QString locales = qEnvironmentVariable("FREESCP_TEST_LOCALES");
+  if (!locales.isEmpty()) QLocale::setDefault(QLocale(locales.section(',', 0, 0).replace('-', '_')));
+  else if (test) QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+}
 
 QString format(const QString & text, std::initializer_list<Arg> args)
 {

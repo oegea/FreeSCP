@@ -64,6 +64,8 @@ std::vector<DirEntry> listLocalDir(const std::string & utf8Path);
 std::string homeDir();
 std::string parentDir(const std::string & utf8Path);
 std::string joinPath(const std::string & dir, const std::string & name);
+// Numbers for people are written as the system's settings say ("1.206 KB"). Unset (the command-line tool): "1,206 KB", "3.91 KB".
+void setNumberFormat(std::string (*grouped)(std::int64_t), const std::string & decimalPoint);
 std::string formatSize(std::int64_t bytes);        // "28.0 KB"
 std::string formatPanelSize(std::int64_t bytes);   // "29 KB": the Size column of a panel
 void setPanelSizeFormat(int format);               // ... or 0 = bytes "28,672", 2 = short "28.0 KB" (1 = kilobytes, the default)

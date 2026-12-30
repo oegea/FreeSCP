@@ -34,6 +34,9 @@ QList<QPair<QString, QString>> languages();   // code, its own name
 // The language for a list of locale names ("es-ES", "ca"), best first. "EN" when none is there.
 QString choose(const QStringList & locales);
 QString automatic();                          // ... for the system's
+// Which separators numbers get: those of the system's settings. In tests English ones, or of the first of FREESCP_TEST_LOCALES. Once, before the first window.
+void setupNumbers(bool test);
+QString number(long long n);                  // "1.206"
 QString name(const QString & code);           // "Español"
 QString text(const QString & english);
 QString key(const QString & english);         // what is looked up (as key() in gentranslations.py)

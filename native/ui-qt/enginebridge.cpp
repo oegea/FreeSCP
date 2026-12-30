@@ -1218,6 +1218,13 @@ std::string joinPath(const std::string & dir, const std::string & name)
 }
 
 // WinSCP's FormatBytes: three significant digits ("28.0 KB", "3.91 KB", "162 KB")
+namespace {
+std::string GroupedPlain(std::int64_t v) { std::string n = std::to_string(v); for (int i = (int)n.size() - 3; i > 0; i -= 3) n.insert((size_t)i, ","); return n; }
+std::string (*g_grouped)(std::int64_t) = GroupedPlain;       // set once, before the first window
+std::string g_decimalPoint = ".";
+}
+void setNumberFormat(std::string (*grouped)(std::int64_t), const std::string & decimalPoint) { g_grouped = grouped; g_decimalPoint = decimalPoint; }
+
 std::string formatSize(std::int64_t bytes)
 {
   const char * unit[] = { "B", "KB", "MB", "GB", "TB" };
@@ -1225,7 +1232,9 @@ std::string formatSize(std::int64_t bytes)
   while (v >= 999.5 && u < 4) { v /= 1024.0; ++u; }
   char buf[48];
   std::snprintf(buf, sizeof(buf), (u == 0 || v >= 99.95) ? "%.0f %s" : (v >= 9.995) ? "%.1f %s" : "%.2f %s", v, unit[u]);
-  return buf;
+  std::string text = buf;
+  if (const size_t point = text.find('.'); point != std::string::npos) text.replace(point, 1, g_decimalPoint);
+  return text;
 }
 
 // ... and the sizes in the panels (FormatPanelBytes, its default "Kilobytes"): whole KB, rounded up
@@ -1234,9 +1243,8 @@ void setPanelSizeFormat(int format) { g_panelSizeFormat = format; }
 std::string formatPanelSize(std::int64_t bytes)
 {
   if (bytes < 0) bytes = 0;
-  auto grouped = [](std::int64_t v) { std::string n = std::to_string(v); for (int i = (int)n.size() - 3; i > 0; i -= 3) n.insert((size_t)i, ","); return n; };
-  if (g_panelSizeFormat == 0) return grouped(bytes);
-  if (g_panelSizeFormat == 1) return grouped((bytes + 1023) / 1024) + " KB";
+  if (g_panelSizeFormat == 0) return g_grouped(bytes);
+  if (g_panelSizeFormat == 1) return g_grouped((bytes + 1023) / 1024) + " KB";
   // BaseUtils.pas, FormatBytes, fbShort: three digits, cut off and not rounded
   if (bytes < 1024) return std::to_string(bytes) + " B";
   int shift = 10; const char * unit = "KB";
@@ -1244,9 +1252,9 @@ std::string formatPanelSize(std::int64_t bytes)
   else if (bytes >= (std::int64_t)1000 * 1024) { shift = 20; unit = "MB"; }
   const std::int64_t one = (std::int64_t)1 << shift, whole = bytes / one, hundredths = (bytes % one) * 100 / one;
   char fraction[8] = "";
-  if (whole < 10) std::snprintf(fraction, sizeof(fraction), ".%02d", (int)hundredths);
-  else if (whole < 100) std::snprintf(fraction, sizeof(fraction), ".%d", (int)(hundredths / 10));
-  return grouped(whole) + fraction + " " + unit;
+  if (whole < 10) std::snprintf(fraction, sizeof(fraction), "%02d", (int)hundredths);
+  else if (whole < 100) std::snprintf(fraction, sizeof(fraction), "%d", (int)(hundredths / 10));
+  return g_grouped(whole) + (fraction[0] != 0 ? g_decimalPoint + fraction : std::string()) + " " + unit;
 }
 
 namespace {

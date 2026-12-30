@@ -17,6 +17,7 @@
 #include <QStandardItemModel>
 #include <QHeaderView>
 #include <QLineEdit>
+#include <QLocale>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QWidget>
@@ -215,6 +216,8 @@ int main(int argc, char ** argv)
   {
     const QString wanted = qEnvironmentVariable("FREESCP_LANG");
     translate::setup(!wanted.isEmpty() && wanted != "setting" ? wanted : uiScripted() && wanted.isEmpty() ? QString("EN") : QSettings().value("interface/language").toString());
+    translate::setupNumbers(uiScripted() && wanted != "setting");
+    engine::setNumberFormat([](std::int64_t n) { return s8(translate::number(n)); }, s8(QString(QLocale().decimalPoint())));
     translate::installForQt(); mnemonics::install();
     engine::setTranslator([](const std::string & english) { return s8(translate::text(u8(english))); });
   }
@@ -997,7 +1000,7 @@ int main(int argc, char ** argv)
                u8(upload ? sources[i] : s8(fromDir) + (fromDir.endsWith('/') ? "" : "/") + sources[i]), b->toDir, size, ids[i]);
       batchOf.insert(ids[i], b);
     }
-    window.statusBar()->showMessage(T("%1 item(s) added to the transfer queue", ids.size()));
+    window.statusBar()->showMessage(T("%1 item(s) added to the transfer queue", translate::number(ids.size())));
   };
   std::function<bool(FilePanel *, FilePanel *, const QStringList &, const std::vector<std::string> &, const QString &, bool, bool, const QString &, const engine::TransferSettings &)> queueTransfer;
   // (uploads over SCP have been asked about before)
@@ -1032,7 +1035,7 @@ int main(int argc, char ** argv)
   // what the transfer settings left out: no error, but it was not transferred (or not moved) and stays selected
   auto leftOutText = [](bool folder, bool kept = false) { return QString("skipped: ") + (kept ? (folder ? T("some of the existing files were kept") : T("the existing file was kept")) : folder ? T("all or some of it is left out by the transfer settings") : T("left out by the transfer settings")); };
   auto transferred = [](int ok, int total, int left) {
-    return left > 0 ? T("Transferred %1/%2 item(s), %3 left out by the transfer settings", ok, total, left) : T("Transferred %1/%2 item(s)", ok, total); };
+    return left > 0 ? T("Transferred %1/%2 item(s), %3 left out by the transfer settings", translate::number(ok), translate::number(total), translate::number(left)) : T("Transferred %1/%2 item(s)", translate::number(ok), translate::number(total)); };
   auto pollQueue = [&, leftOutText, transferred] {
     typedef engine::QueueItem Q;
     if (batches.isEmpty() && !engine::queueBusy()) return;
@@ -2591,7 +2594,7 @@ int main(int argc, char ** argv)
       batches << b;
       showQueue();
       for (size_t i = 0; i < ids.size(); ++i) { queueAdd(TN("Copy"), shownAs[(int)i], destination, sizes[i], ids[i]); batchOf.insert(ids[i], b); }
-      window.statusBar()->showMessage(T("%1 item(s) added to the transfer queue", ids.size()));
+      window.statusBar()->showMessage(T("%1 item(s) added to the transfer queue", translate::number(ids.size())));
       return;
     }
     // A login that cannot be repeated (one-time codes): one after the other, on the sessions themselves
@@ -2994,7 +2997,7 @@ int main(int argc, char ** argv)
     }
     engine::logLine("[ui] doDelete done: " + std::to_string(r.done) + "/" + std::to_string(total) + (r.error.empty() ? "" : (" lastErr=" + r.error)));
     refreshAfter(panel);
-    window.statusBar()->showMessage(recycle ? T("Moved %1/%2 item(s) to recycle bin", r.done, total) : T("Deleted %1/%2 item(s)", r.done, total));
+    window.statusBar()->showMessage(recycle ? T("Moved %1/%2 item(s) to recycle bin", translate::number(r.done), translate::number(total)) : T("Deleted %1/%2 item(s)", translate::number(r.done), translate::number(total)));
     operationComplete(o.ms);
     if (sel.isEmpty()) return;
     if (recycle && noTrash.isEmpty()) reportOperation(T("Delete"), TN("%1 of %2 item(s) were moved to the recycle bin. The others are still marked."), TN("%1 of %2 item(s) could not be moved to the recycle bin:"), r, total, T("They were not deleted."));
@@ -3016,8 +3019,8 @@ int main(int argc, char ** argv)
       if (x != nullptr && x->isDir) { rq.anyDirectory = true; if (!panel->hasDirSize(n)) sizeKnown = false; }
       bytes += panel->sizeOf(n);
     }
-    if (sizeKnown) rq.sizeText = sel.size() > 1 ? T("%1 in %2 items", u8(engine::formatSize(bytes)), sel.size()) : u8(engine::formatSize(bytes));
-    else if (sel.size() > 1) rq.sizeText = T("%1 items", sel.size());
+    if (sizeKnown) rq.sizeText = sel.size() > 1 ? T("%1 in %2 items", u8(engine::formatSize(bytes)), translate::number(sel.size())) : u8(engine::formatSize(bytes));
+    else if (sel.size() > 1) rq.sizeText = T("%1 items", translate::number(sel.size()));
     const engine::DirEntry * e = panel->entryNamed(sel.first());
     if (e != nullptr && sel.size() == 1)
     {
@@ -3526,8 +3529,8 @@ int main(int argc, char ** argv)
         btnCancel->setEnabled(false);
         const char * const text = done == 1 ? (wasCancelled ? TN("%1 directory: %2 in %3 file(s) (cancelled)") : TN("%1 directory: %2 in %3 file(s)"))
                                             : wasCancelled ? TN("%1 directories: %2 in %3 file(s) (cancelled)") : TN("%1 directories: %2 in %3 file(s)");
-        window.statusBar()->showMessage(T(text, done, u8(engine::formatSize(total)), files));
-        if (!lastErr.empty()) appMessage(&window, T("Calculate Directory Sizes"), T("Some directories could not be read:\n%1", u8(lastErr)));
+        window.statusBar()->showMessage(T(text, done, u8(engine::formatSize(total)), translate::number(files)));
+        if (!lastErr.empty()) appWarning(&window, T("Calculate Directory Sizes"), T("Some directories could not be read:\n%1", u8(lastErr)));
       }); }, Qt::QueuedConnection);
     }).detach();
   };

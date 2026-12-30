@@ -959,13 +959,13 @@ public:
     int marked = 0;
     for (const QItemSelectionRange & r : FView->selectionModel()->selection())
       for (int i = r.top(); i <= r.bottom() && i < (int)FEntries.size(); ++i) if (!FEntries[(size_t)i].isParent) { ++marked; selBytes += bytesOf(FEntries[(size_t)i]); }
-    return T("%1 of %2 in %3 of %4", u8(engine::formatSize(selBytes)), u8(engine::formatSize(total)), marked, count);
+    return T("%1 of %2 in %3 of %4", u8(engine::formatSize(selBytes)), u8(engine::formatSize(total)), translate::number(marked), translate::number(count));
   }
   QString statusRightText() const
   {
     QStringList parts;
-    if (!FFilter.isEmpty()) parts << T("%1 filtered (%2)", FFilteredCount, FFilter);
-    if (FHiddenCount > 0) parts << T("%1 hidden", FHiddenCount);
+    if (!FFilter.isEmpty()) parts << T("%1 filtered (%2)", translate::number(FFilteredCount), FFilter);
+    if (FHiddenCount > 0) parts << T("%1 hidden", translate::number(FHiddenCount));
     return parts.join("   ");
   }
   void updateStatus() { FStatus->setText(FSearching ? searchText() : statusText()); FStatusRight->setText(statusRightText()); if (onStatusLine) onStatusLine(); }
