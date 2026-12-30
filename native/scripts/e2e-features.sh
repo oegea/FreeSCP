@@ -4780,13 +4780,13 @@ if want between; then
 
   # a connection that is cut: through a forwarder, when the application has said that it is there
   FP=$((23000 + $$ % 700 * 3)); FC="$X/fwd"
-  fwd() { echo "$2" > "$FC"; python3 "$(dirname "$0")/e2e/switchfwd.py" $1 "$FC" > /dev/null 2>&1 & FPID=$!; sleep 1; }
+  fwdto() { echo "$2" > "$FC"; python3 "$(dirname "$0")/e2e/switchfwd.py" $1 "$FC" > /dev/null 2>&1 & FPID=$!; sleep 1; }        # (not `fwd`: that is the one of the sections hostkey, endurance and kerberos)
   after() { ( for i in $(seq 1 300); do grep -aq -- "$1" "$GO" 2>/dev/null && break; sleep 0.1; done; eval "$2" ) & AFTER=$!; }
   head -c 2500000 /dev/urandom > "$X/f/slow.bin"
   SLOW="setxfer|speed=500"; COPY="select|right|slow.bin, b.txt;droptab|0"
   for what in "source 2500 dropped" "source 2500 back" "target 7500 dropped" "target 7500 back"; do
     set -- $what; PAIR sftp jump; : > "$GO"
-    if [ $1 = source ]; then fwd $FP 127.0.0.1:2223; O="go|right|$T;connect|127.0.0.1:$FP:winscp:winscp123:sftp;go|right|$F"; else fwd $((FP+1)) 127.0.0.1:2224; O="go|right|$T;connect|$FAC;go|right|$F"; E="WINSCP_AUTOCONNECT=127.0.0.1:$((FP+1)):jumper:jump456:sftp"; fi
+    if [ $1 = source ]; then fwdto $FP 127.0.0.1:2223; O="go|right|$T;connect|127.0.0.1:$FP:winscp:winscp123:sftp;go|right|$F"; else fwdto $((FP+1)) 127.0.0.1:2224; O="go|right|$T;connect|$FAC;go|right|$F"; E="WINSCP_AUTOCONNECT=127.0.0.1:$((FP+1)):jumper:jump456:sftp"; fi
     TARGET="$(cat "$FC")"
     if [ $3 = back ]; then after 'uitest. printxfer' "echo drop > $FC; sleep 2; echo $TARGET > $FC"; else after 'uitest. printxfer' "echo drop > $FC"; fi
     gui $E $EC WINSCP_UITEST="endurance|500|0|0|$([ $3 = back ] && echo 30000 || echo 4000);$SLOW;$O;$COPY;wait|$2;printxfer;waitidle;queueprint"
@@ -4859,7 +4859,7 @@ if want between; then
   efill $K1; gui $EC "WINSCP_DIALOG_SET=duplicate.target=$B/dst/" "WINSCP_UITEST=connect|$CF|encrypt=$K1;go|right|$B/src;select|right|*;duplicate|right;waitidle;queueprint"
   chk "Duplicate on a server with encrypted files, a directory included: no shell, all of it encrypted" "encrypted $K1 $HF/dst && asbefore $K1 && ! ghas 'shell session' && clean"
   : > "$GO"; head -c 2500000 /dev/urandom > "$X/slow.bin"; fill jump src "$X/f"; cp "$X/slow.bin" "$HJ/src/"; rm -rf "${HF:?}/dst"; mkdir -p "$HF/dst"; chmod 777 "$HF/dst"; settle
-  fwd $((FP+2)) 127.0.0.1:2223; after 'uitest. printxfer' "echo drop > $FC; sleep 2; echo 127.0.0.1:2223 > $FC"
+  fwdto $((FP+2)) 127.0.0.1:2223; after 'uitest. printxfer' "echo drop > $FC; sleep 2; echo 127.0.0.1:2223 > $FC"
   gui $EC "WINSCP_UITEST=endurance|500|0|0|30000;$SLOW;connect|127.0.0.1:$((FP+2)):winscp:winscp123:sftp|encrypt=$K1;go|right|$B/dst;connect|$CJ;go|right|$B/src;select|right|slow.bin;droptab|0;wait|7500;printxfer;waitidle;queueprint"
   wait $AFTER 2>/dev/null; kill $FPID 2>/dev/null; wait $FPID 2>/dev/null; settle
   chk "the connection to an encrypting target is lost for a moment: one whole file, encrypted" "ghas 'slow.bin=done' && EX tree $K1 $HF/dst > $X/tree && [ \$(wc -l < $X/tree) = 1 ] && EX cat $K1 \"\$(EX find $K1 $HF/dst slow.bin)\" | cmp -s - $X/slow.bin && clean"
