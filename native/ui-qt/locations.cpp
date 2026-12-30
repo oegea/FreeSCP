@@ -177,7 +177,7 @@ struct ProfilePage : QWidget
       const Profile & p = list[i];
       auto * it = p.folder.isEmpty() ? new QTreeWidgetItem(tree) : new QTreeWidgetItem(parents.value(p.folder));
       it->setText(0, p.name); it->setIcon(0, appIcon("bookmark")); it->setData(0, Index, i);
-      it->setToolTip(0, T("Local: %1\nRemote: %2", p.local, p.remote));
+      it->setToolTip(0, plainTip(T("Local: %1\nRemote: %2", p.local, p.remote)));
       if (i == select) hit = it;
     }
     tree->expandAll();

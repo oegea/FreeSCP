@@ -46,7 +46,7 @@ bool confirmShell(QWidget * parent, bool directories)
   }
   QMessageBox box(parent); ownMessageBox(box);
   box.setWindowTitle(T("Confirm")); box.setIcon(QMessageBox::Question); box.setTextFormat(Qt::PlainText); box.setText(main);
-  box.setInformativeText(directories
+  setPlainInformativeText(box, directories
     ? T("Current session does not support direct duplication of remote directory(ies). A separate shell session may be opened to process the duplication. "
         "Alternatively you may duplicate the directory(ies) via local temporary copy.")
     : T("Current session does not support direct duplication of remote file(s). A separate shell session may be opened to process the duplication. "

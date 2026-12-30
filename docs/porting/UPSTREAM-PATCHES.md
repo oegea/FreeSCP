@@ -334,3 +334,13 @@ All `#ifndef _WIN32`. Upstream behaves the same as we did; found with files of a
   path at the last `/` instead of `\\`. The whole path was taken for the file's name, and a new name typed there was created in the
   working directory of the process. `:` is no longer replaced by `_` in local paths: it is allowed here (and the whole path was
   searched, directories too).
+
+## File names and links that Windows does not have
+
+All `#ifndef _WIN32`. Section `losses` of `e2e-features.sh`.
+
+- **source/core/Common.cpp**, `ApiPath()`: no `\\?\` in front of long paths: it became a directory of that name.
+- **source/core/Terminal.cpp**, `Source()`: a name with a line break is refused for FTP and SCP. A link to a directory is copied without `cpDelete`, and
+  counts as skipped in a move; one that leads back to a directory it is in is skipped. `SinkFile`: a link to a directory that is not
+  followed counts as skipped when it is moved, or chosen itself (upstream deletes it). `IsValidFile()`: no NUL in names.
+- **source/filezilla/FtpControlSocket.cpp**, `Send()`: refuses a command with a line break in it.

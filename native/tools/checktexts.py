@@ -55,7 +55,7 @@ EXCEPTIONS = [
     ('siteadvanced.cpp', r'^[a-z]{2}(-[a-z]+)+-\d$', 'regions of S3'),
     ('siteadvanced.cpp', r'^(nc -X|sudo su|ls -)', 'commands'),
     ('prefpages.cpp', r'^(Helvetica|Menlo|DejaVu|Courier|AaBbCc|index\.html|Arial)', 'fonts and their sample'),
-    ('secrets.cpp', r'^ ?-? ?(proxy|SSH tunnel|session token|encryption key)$|^FreeSCP saved site password$', 'names of keychain items that are there already'),
+    ('secrets.cpp', r'^ ?-? ?(proxy|SSH tunnel|session token|encryption key|FTP account)$|^FreeSCP saved site password$', 'names of keychain items that are there already'),
     ('power.cpp', r'^(shut down|tell application)', 'a command'),
     ('sessionurl.cpp', r'^\[Desktop Entry\]', 'a .desktop file'),
     ('editor.cpp', r'^\(mixed\)$', 'for scripted runs'),

@@ -121,6 +121,18 @@ struct QueryView
   int pollMs = 0;
   std::function<bool()> poll;
 };
+// Tooltips are drawn as rich text when they look like it: for names from a server, or from a file somebody sent
+inline QString plainTip(const QString & text) { return Qt::mightBeRichText(text) ? "<span>" + text.toHtmlEscaped().replace('\n', "<br>") + "</span>" : text; }
+// The second text of a message box, as it is. Its label does not take over the format of the first one in every version of Qt: with 6.2
+// a "<!--" in a command hid the rest of it, in the very question whether it may be run.
+inline void setPlainInformativeText(QMessageBox & box, const QString & text)
+{
+  box.setTextFormat(Qt::PlainText);
+  box.setInformativeText(QString(" "));
+  if (auto * l = box.findChild<QLabel *>("qt_msgbox_informativelabel")) { l->setTextFormat(Qt::PlainText); l->setOpenExternalLinks(false); }
+  box.setInformativeText(text);
+  if (auto * l = box.findChild<QLabel *>("qt_msgbox_informativelabel")) l->setTextFormat(Qt::PlainText);
+}
 inline int askQuery(QWidget * parent, const QueryView & q)
 {
   QMessageBox box(parent); ownMessageBox(box);
@@ -128,7 +140,7 @@ inline int askQuery(QWidget * parent, const QueryView & q)
   box.setIcon(q.icon);
   box.setTextFormat(Qt::PlainText);
   box.setText(q.mainInstruction.isEmpty() ? q.message : q.mainInstruction);
-  if (!q.mainInstruction.isEmpty() && !q.message.isEmpty()) box.setInformativeText(q.message);
+  if (!q.mainInstruction.isEmpty() && !q.message.isEmpty()) setPlainInformativeText(box, q.message);
   // the indented lines (fingerprints) are to be compared by eye: never broken in two
   if (auto * info = box.findChild<QLabel *>("qt_msgbox_informativelabel"))
   {

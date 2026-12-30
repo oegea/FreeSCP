@@ -133,7 +133,7 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
         // relative to where the search started, as in WinSCP
         const QString top = dirEdit->text().trimmed(), dir = u8(f.dir), base = top.endsWith('/') ? top : top + "/";
         auto * where = new QStandardItem(dir == top || dir + "/" == base ? QString("./") : dir.startsWith(base) ? "./" + dir.mid(base.size()) + "/" : dir);
-        where->setToolTip(dir); row << where;
+        where->setToolTip(plainTip(dir)); row << where;
       }
       auto * sz = new QStandardItem(f.isDir ? QString() : u8(engine::formatPanelSize(f.size)));
       sz->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);

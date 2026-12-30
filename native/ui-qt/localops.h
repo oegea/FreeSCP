@@ -33,7 +33,9 @@ inline QString privateTempDir(const QString & sub = QString())
   {
     QByteArray tmpl = QFile::encodeName(QDir::tempPath() + "/freescp-XXXXXX");
     const char * made = ::mkdtemp(tmpl.data());
-    base = (made != nullptr) ? QFile::decodeName(made) : QDir::tempPath();
+    // (never the shared directory itself: rather nowhere, and what needs it fails)
+    if (made == nullptr) return "/dev/null/freescp" + (sub.isEmpty() ? QString() : "/" + sub);
+    base = QFile::decodeName(made);
   }
   if (sub.isEmpty()) return base;
   QDir().mkpath(base + "/" + sub);

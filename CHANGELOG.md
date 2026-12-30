@@ -123,6 +123,25 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
 
 ### Fixed
+- **Files that could be lost or end up in the wrong place** (found by a review; most of it was in 0.8.1, too):
+  - Names with `:` or `\` (a "/" typed in Finder is stored as ":") were cut on upload: `a:x.txt` and `b:x.txt` both became `x.txt`, one over the
+    other, over the `x.txt` of the server, and moving them deleted both. Also in Synchronize and in the editors.
+  - Paths of more than 248 characters: parts of a moved directory ended up in a directory called `\\?\`.
+  - Two files of one name, pasted or dropped together, were mixed in one file.
+  - FTP and SCP: a line break in a file name was sent as a command of its own. Such files are refused.
+  - Moving a directory with a link to another directory emptied that one. What a link points to is copied, and stays.
+  - Moving a link to a directory from an SFTP server deleted it without transferring anything.
+  - A write-protected file on the server was deleted and made anew without a question. You are asked, as in WinSCP.
+  - Files edited in another application are uploaded over their own session, whichever tab is shown. If that fails, a message says where your
+    changes are, and closing FreeSCP asks.
+  - A local directory that cannot be read counted as empty. Moving on this computer lost dates, permissions and links. *New File* could empty a file that
+    the panel did not show yet.
+- **Passwords that could be given to somebody else** (found by a review; the first two were in 0.8.1, too):
+  - The connections of the transfer queue answered every question with the session's password, also a proxy that asked for one.
+  - Importing a WinSCP.ini replaced host keys you had accepted. Known ones stay now, and new ones are listed.
+  - The passphrase of a private key could be sent to a server as a password, and the password of a tunnel to a server that pretended to be it.
+  - The question before the first connection of an imported site shows hidden characters, and includes agent forwarding and Kerberos delegation.
+- SSH tunnels opened at the same time by several programs could choose the same port.
 - S3 on macOS: files with names that are not plain ASCII (accents, Chinese...) could not be uploaded or downloaded in the application.
 - Duplicating or moving a remote file whose name has a `*` or `?` in it gave it another name.
 - Ctrl+R (Cmd+R) did not refresh the panel on macOS and some Linux desktops, and F5 did not copy on others: the key was taken twice.

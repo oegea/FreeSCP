@@ -3,8 +3,14 @@
 // Calls the ported engine/rtlcompat and converts UnicodeString <-> UTF-8 std::string.
 //---------------------------------------------------------------------------
 #include "enginebridge.h"
+#ifdef __APPLE__
+#include <copyfile.h>
+#else
+#include <sys/xattr.h>
+#endif
 #include "dragfiles.h"
 #include "textmark.h"
+#include "urllogic.h"
 
 #include <vcl.h>              // ported RTL + platform layer (rtlcompat): UnicodeString,
                               // FindFirst/TSearchRec, path helpers, GetEnvironmentVariable.
@@ -40,6 +46,7 @@
 #include <fstream>
 #include <deque>
 #include <map>
+#include <set>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -205,7 +212,8 @@ public:
 // Last successful connect options, so we can open additional (parallel) connections to the same server.
 // `interactive`: the login needed answers only the user can give (2FA / keyboard-interactive codes) -
 // such a session is not silently reconnected for parallel transfers.
-struct ConnParams { engine::ConnectOptions o; bool valid = false; bool interactive = false; UnicodeString hostKey, tunnelHostKey; };
+struct ConnParams { engine::ConnectOptions o; bool valid = false; bool interactive = false; UnicodeString hostKey, tunnelHostKey;
+  std::string typed, tunnelTyped; };          // with a key file: the password typed besides it (o.password is the key's passphrase)
 
 // One open session = one tab. The active session's members are reached via the g_terminal/g_sessionData/
 // g_password/g_lastParams macros below, so the ~70 existing call sites are unchanged. When no session
@@ -269,6 +277,9 @@ bool RecoverWithYes(const std::string & query, RecoverState & s)
   s.last = query; s.at = now;
   return s.repeats < 2;
 }
+// Nobody to ask: a file that can only be overwritten by deleting it first (write-protected, another owner's, with other links) stays.
+bool WantsToDelete(const TQueryParams * Params);
+std::string ProtectedError() { return T("The file on the server cannot be overwritten (it is write-protected, or belongs to somebody else). It was not changed."); }
 bool RecoverWithYes(const std::string & query) { thread_local RecoverState s; return RecoverWithYes(query, s); }
 // Questions asked while a session opens (engine::ServerQuery): the server's identity above all.
 // Connect runs on the caller (UI) thread, so the GUI can show a modal dialog from here.
@@ -330,15 +341,19 @@ std::function<engine::TransferAnswer(const engine::TransferQuestion &)> g_transf
 // What was answered "to all" for transfers started together
 struct TransferGroup { unsigned int overwrite = 0; bool resumeAll = false; };
 TransferGroup g_directGroup;
+std::string g_deleteTried;              // "delete it and make it anew" was the answer to this question already, and it is asked again: it cannot be deleted
 std::string g_renameTo;                 // "New name" of the transfer that runs on the session itself
 std::atomic<bool> g_directAppending(false), g_directKept(false), g_directLeft(false), g_directFolder(false);     // kept: perhaps; left: surely ("Newer only" does not say)
-enum class Asks { No, Overwrite, AppendOrResume, Resume };
+enum class Asks { No, Overwrite, AppendOrResume, Resume, DeleteFirst };      // DeleteFirst: it cannot be overwritten, only deleted and made anew
 Asks TransferQuery(const TQueryParams * Params)
 {
   if (Params == nullptr) return Asks::No;
   const UnicodeString & k = Params->HelpKeyword;
+  for (unsigned int i = 0; i < Params->AliasesCount; i++)
+    if (Params->Aliases[i].Button == qaYes && Params->Aliases[i].Alias == LoadStr(SFTP_OVERWRITE_DELETE_BUTTON)) return Asks::DeleteFirst;
   return k == HELP_OVERWRITE ? Asks::Overwrite : k == HELP_APPEND_OR_RESUME ? Asks::AppendOrResume : k == HELP_RESUME_TRANSFER ? Asks::Resume : Asks::No;
 }
+bool WantsToDelete(const TQueryParams * Params) { return TransferQuery(Params) == Asks::DeleteFirst; }
 // The answer that has been given already, or 0
 unsigned int GroupAnswer(const TransferGroup & g, Asks what, unsigned int Answers)
 {
@@ -353,7 +368,7 @@ void RememberAnswer(TransferGroup & g, Asks what, unsigned int Answer)
   if (what == Asks::AppendOrResume && Answer == qaNoToAll) g.resumeAll = true;
 }
 // Is the file left as it is with this answer (or may it be)?
-bool KeepsFile(Asks what, unsigned int Answer) { return what == Asks::Overwrite && (Answer == qaNo || Answer == qaNoToAll || Answer == qaAll); }
+bool KeepsFile(Asks what, unsigned int Answer) { return (what == Asks::DeleteFirst && Answer != qaYes && Answer != qaRetry) || (what == Asks::Overwrite && (Answer == qaNo || Answer == qaNoToAll || Answer == qaAll)); }
 // An append that breaks off must not be begun again: the engine's second try overwrites the whole file.
 // `before`: the state after the question before it (Retry at the first is "append or resume")
 bool Appends(Asks what, unsigned int Answer, bool before) { return what == Asks::Overwrite ? Answer == qaRetry : what == Asks::AppendOrResume ? Answer == qaYes : before; }
@@ -373,7 +388,7 @@ engine::TransferQuestion MakeQuestion(const UnicodeString & Query, Asks what, un
   }
   q.file = q.file.substr(q.file.find_last_of('/') + 1);
   struct B { unsigned int answer; const char * label; };
-  static const B order[] = { { qaYes, TN("Yes") }, { qaYesToAll, TN("Yes to All") }, { qaAll, TN("Newer only") }, { qaRetry, TN("Retry") }, { qaNo, TN("No") }, { qaNoToAll, TN("No to All") }, { qaIgnore, TN("New name") }, { qaCancel, TN("Cancel") } };
+  static const B order[] = { { qaYes, TN("Yes") }, { qaYesToAll, TN("Yes to All") }, { qaAll, TN("Newer only") }, { qaRetry, TN("Retry") }, { qaNo, TN("No") }, { qaNoToAll, TN("No to All") }, { qaIgnore, TN("New name") }, { qaSkip, TN("Skip") }, { qaAbort, TN("Abort") }, { qaCancel, TN("Cancel") } };
   for (const B & b : order)
   {
     if (!(Answers & b.answer)) continue;
@@ -606,12 +621,17 @@ void EnsureEngineInited()
     // WINSCP_INI=<path>: a private engine INI (test runs: keeps the host keys / certificates of
     // throw-away test servers out of the user's real cache, and makes "first connection" repeatable).
     const char * iniOverride = getenv("WINSCP_INI");
+    const char * script = getenv("WINSCP_UITEST");
     if (iniOverride != nullptr && *iniOverride != 0) IniPath = FromU8(iniOverride);
+    else if (script != nullptr && *script != 0) IniPath = FromU8(engine::homeDir() + "/engine.ini");      // never the user's, whatever a test forgets
     else if (!FileExists(IniPath) && FileExists(LegacyPath))
       std::filesystem::copy_file(ToU8(LegacyPath), ToU8(IniPath), ec);
     Configuration->SetExplicitIniFileStorageName(IniPath);
   }
   Configuration->Default();
+  // WinSCP has 100 ports for its tunnels, and looks only whether one is free, to use it a second later: two programs at once took the
+  // same one ("Address already in use"). Below what the systems give to outgoing connections (32768 on Linux, 49152 on macOS).
+  Configuration->TunnelLocalPortNumberLow = 30000; Configuration->TunnelLocalPortNumberHigh = 32700;
   // Test runs: FREESCP_TUNNEL_PORTS=<low>-<high> makes the ports for tunnels scarce, so that tunnels opened at
   // the same time collide if they can.
   if (const char * ports = getenv("FREESCP_TUNNEL_PORTS"))
@@ -1041,10 +1061,33 @@ void NoteNewPassword(Sess * self, TPromptKind kind, const engine::PromptRequest 
   else { self->retyped = answers[0]; self->newPassword.clear(); }
 }
 
-// Is this prompt asked by the session's SSH tunnel (TTunnelUI prefixes its instructions)?
-bool IsTunnelPrompt(TSessionData * d, const UnicodeString & Instructions)
+// Is this prompt asked by the session's SSH tunnel? The terminal knows; the text of the question does not prove it: a server can write
+// "Authenticating tunnel through ..." itself, and was given the tunnel's password.
+struct TunnelState : TTerminal { static bool opening(const TTerminal * t) { return t->*(&TunnelState::FTunnelOpening); } };
+bool IsTunnelPrompt(const TTerminal * t) { return t != nullptr && TunnelState::opening(t); }
+
+// The one place where a stored secret is given away without the user: only what this question is for. Everything else gets nothing: a
+// proxy that asks, a new password, a user name - and a server that wants a password when what is stored is the passphrase of a key.
+bool StoredAnswer(TPromptKind Kind, bool forTunnel, const ConnParams & p, TStrings * Results)
 {
-  return d->Tunnel && (Instructions.Pos(FMTLOAD(TUNNEL_INSTRUCTION2, (d->TunnelHostName))) == 1);
+  if (Results == nullptr || Results->Count == 0) return Kind != pkProxyAuth;            // (it only tells something)
+  const bool key = !(forTunnel ? p.o.tunnelKeyFile : p.o.keyFile).empty();
+  const std::string & kept = forTunnel ? p.o.tunnelPassword : p.o.password, & typed = forTunnel ? p.tunnelTyped : p.typed;
+  std::string answer;
+  switch (Kind)
+  {
+    case pkPassphrase: if (!key) return false; answer = kept; break;
+    case pkPassword: case pkKeybInteractive: case pkTIS: case pkCryptoCard: if (key && typed.empty()) return false; answer = key ? typed : kept; break;
+    default: return false;
+  }
+  for (int i = 0; i < Results->Count; i++) Results->Strings[i] = FromU8(answer);
+  return true;
+}
+// The engine would remember what is typed, and offer it to the queue's connections for whatever they are asked. We remember it (params).
+void DoNotRemember(TStrings * Prompts)
+{
+  for (int i = 0; Prompts != nullptr && i < Prompts->Count; i++)
+    Prompts->Objects[i] = reinterpret_cast<TObject *>(reinterpret_cast<intptr_t>(Prompts->Objects[i]) & ~static_cast<intptr_t>(pupRemember));
 }
 
 } // namespace
@@ -1151,18 +1194,66 @@ std::string formatPanelSize(std::int64_t bytes)
   return grouped(whole) + fraction + " " + unit;
 }
 
-bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8)
+namespace {
+// As "cp -Rp": times, permissions, extended attributes, and links as links. `into`: a directory of that name gets the content, too.
+bool CopyLocal(const std::filesystem::path & from, const std::filesystem::path & to, std::error_code & ec)
 {
-  std::error_code ec;
-  if (std::filesystem::is_directory(srcUtf8, ec))
+  namespace fs = std::filesystem;
+  const fs::file_status what = fs::symlink_status(from, ec);
+  if (ec) return false;
+  if (fs::is_symlink(what))
   {
-    // Recursive directory copy (UI selection can include folders).
-    std::filesystem::copy(srcUtf8, dstUtf8,
-      std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing, ec);
+    if (fs::is_symlink(fs::symlink_status(to, ec))) fs::remove(to, ec);
+    ec.clear(); fs::copy_symlink(from, to, ec);
     return !ec;
   }
-  std::filesystem::copy_file(srcUtf8, dstUtf8,
-    std::filesystem::copy_options::overwrite_existing, ec);
+  if (fs::is_directory(what))
+  {
+    ec.clear(); fs::create_directory(to, ec);
+    if (ec || !fs::is_directory(to, ec)) { if (!ec) ec = std::make_error_code(std::errc::not_a_directory); return false; }
+    std::vector<fs::path> names;
+    for (fs::directory_iterator i(from, ec), end; !ec && i != end; i.increment(ec)) names.push_back(i->path().filename());
+    if (ec) return false;
+    for (const fs::path & n : names) if (!CopyLocal(from / n, to / n, ec)) return false;
+  }
+  else
+  {
+    ec.clear(); fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+    if (ec) return false;
+  }
+#ifdef __APPLE__
+  ::copyfile(from.c_str(), to.c_str(), nullptr, COPYFILE_METADATA | COPYFILE_NOFOLLOW);      // (what the target's disk cannot keep is no failure)
+#else
+  std::vector<char> names(65536), value;
+  const ssize_t n = ::llistxattr(from.c_str(), names.data(), names.size());
+  for (ssize_t i = 0; i < n; i += (ssize_t)strlen(names.data() + i) + 1)
+  {
+    const ssize_t size = ::lgetxattr(from.c_str(), names.data() + i, nullptr, 0);
+    if (size < 0) continue;
+    value.resize((size_t)size + 1);
+    if (::lgetxattr(from.c_str(), names.data() + i, value.data(), value.size()) == size) (void)::lsetxattr(to.c_str(), names.data() + i, value.data(), (size_t)size, 0);
+  }
+  std::error_code ignored; fs::permissions(to, what.permissions(), ignored);
+#endif
+  std::error_code none; const auto time = fs::last_write_time(from, none);
+  if (!none) fs::last_write_time(to, time, none);
+  return true;
+}
+}
+bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8, bool move)
+{
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const fs::file_status there = fs::symlink_status(dstUtf8, ec);
+  // on one disk a move is a new name (not over a directory: its content is to be merged)
+  if (move && !fs::is_directory(there))
+  {
+    ec.clear(); fs::rename(srcUtf8, dstUtf8, ec);
+    if (!ec) return true;
+  }
+  ec.clear();
+  if (!CopyLocal(srcUtf8, dstUtf8, ec)) return false;
+  if (move) { ec.clear(); fs::remove_all(srcUtf8, ec); }
   return !ec;
 }
 
@@ -1303,6 +1394,26 @@ TerminalKey terminalKeyFile(const std::string & keyFile, const std::string & pas
 // Set by reconnect() around its connect(): the keys the lost session had verified.
 const ConnParams * g_reconnectPin = nullptr;
 
+// What a stranger wrote, to be read by the user before it is run: with nothing in it that is not seen (a line break behind a "#", what
+// turns the direction of the text round).
+static std::string Visible(const std::string & text)
+{
+  const UnicodeString t = FromU8(text);
+  std::string r;
+  UnicodeString plain;
+  auto flush = [&] { r += ToU8(plain); plain = UnicodeString(); };
+  for (int i = 1; i <= t.Length(); i++)
+  {
+    const unsigned c = (unsigned short)t[i];
+    if (c >= 0x20 && !(c >= 0x7F && c <= 0xA0) && c != 0xAD && c != 0x61C && c != 0x180E && !(c >= 0x2000 && c <= 0x200F) && !(c >= 0x2028 && c <= 0x202F) && !(c >= 0x205F && c <= 0x206F) && c != 0x3000 && c != 0xFEFF && c != 0xDB40)
+    { plain += t[i]; continue; }
+    flush();
+    char b[16]; snprintf(b, sizeof(b), c == '\n' ? "\\n" : c == '\r' ? "\\r" : c == '\t' ? "\\t" : c < 0x100 ? "\\x%02X" : "\\u%04X", c);
+    r += b;
+  }
+  flush();
+  return r;
+}
 // The commands an imported site brings along are run only after the user has seen them. False: they are not.
 namespace { bool ConfirmCommands(ConnectOptions & o, ConnectResult & r)
 {
@@ -1314,8 +1425,8 @@ namespace { bool ConfirmCommands(ConnectOptions & o, ConnectResult & r)
     { r.error = T("This site was imported with commands that have not been confirmed yet."); return false; }
     ServerQuery q;
     q.careful = true;
-    q.mainInstruction = T("Do you want to run the commands of this imported site?");
-    q.message = T("Connecting to %1 runs the following. Continue only if you know what it does.", o.host) + "\n";
+    q.mainInstruction = T("Do you want to connect to this imported site?");
+    q.message = T("Connecting to %1 runs or allows the following. Continue only if you know what it does.", Visible(o.host)) + "\n";
     for (const std::string & c : commands) q.message += "\n" + c;
     q.buttons = { T("Connect"), T("Cancel") }; q.cancelIndex = 1;
     int answer;
@@ -1433,11 +1544,12 @@ ConnectResult connect(const ConnectOptions & requested)
 
     g_terminal.reset(new TTerminal(g_sessionData.get(), Configuration));
     g_terminal->OnPromptUser =
-      [self](TTerminal *, TPromptKind Kind, UnicodeString Name, UnicodeString Instructions, TStrings * Prompts, TStrings * Results, bool & Result, void *)
+      [self](TTerminal * asking, TPromptKind Kind, UnicodeString Name, UnicodeString Instructions, TStrings * Prompts, TStrings * Results, bool & Result, void *)
       {
+        DoNotRemember(Prompts);
         if (Results == nullptr) { Result = true; return; }
         if (Kind == pkFileName) { Result = !g_renameTo.empty() && Results->Count == 1; if (Result) Results->Strings[0] = FromU8(g_renameTo); return; }
-        const bool forTunnel = IsTunnelPrompt(self->data.get(), Instructions);
+        const bool forTunnel = IsTunnelPrompt(asking);
         LogLine("  OnPromptUser kind=" + std::to_string((int)Kind) + " prompts=" + std::to_string(Results->Count) + (forTunnel ? " (tunnel)" : ""));
         if (g_promptCb && g_connecting)   // ask the user (connect runs on the UI thread)
         {
@@ -1464,7 +1576,9 @@ ConnectResult connect(const ConnectOptions & requested)
           ConnectOptions & po = self->params.o;
           if ((Kind == pkPassword || Kind == pkPassphrase) && Results->Count == 1)
           {
-            if (forTunnel) po.tunnelPassword = answers[0];
+            // (a password typed because the key was not enough, or refused, is not the key's passphrase)
+            if (Kind == pkPassword && !(forTunnel ? po.tunnelKeyFile : po.keyFile).empty()) (forTunnel ? self->params.tunnelTyped : self->params.typed) = answers[0];
+            else if (forTunnel) po.tunnelPassword = answers[0];
             else { po.password = answers[0]; self->password = FromU8(answers[0]); }
           }
           else if (Kind != pkNewPassword) self->params.interactive = true;
@@ -1474,10 +1588,7 @@ ConnectResult connect(const ConnectOptions & requested)
           // ...and only a few times, and never to a proxy: a server that keeps rejecting it would
           // otherwise be re-answered forever (an HTTP proxy with wrong credentials looped at full speed).
           // Nor when the password is to be changed: the old one would have been "chosen" as the new one.
-          if (Kind == pkProxyAuth || Kind == pkNewPassword || ++self->autoAnswers > 3) { Result = false; return; }
-          UnicodeString pw = forTunnel ? FromU8(self->params.o.tunnelPassword) : self->password;
-          for (int i = 0; i < Results->Count; i++) Results->Strings[i] = pw;
-          Result = true;
+          Result = ++self->autoAnswers <= 3 && StoredAnswer(Kind, forTunnel, self->params, Results);
         }
       };
     g_terminal->OnQueryUser =
@@ -1487,15 +1598,17 @@ ConnectResult connect(const ConnectOptions & requested)
         if (const Asks what = TransferQuery(Params); what != Asks::No && g_transferQuestions && std::this_thread::get_id() != g_queryThread)
         {
           Answer = GroupAnswer(g_directGroup, what, Answers);
+          if (what == Asks::DeleteFirst && g_deleteTried == ToU8(Query)) { g_lastTransferError = ProtectedError(); Answer = qaSkip; return; }
           if (Answer == 0)
           {
             if (g_directFolder) Answers &= ~qaIgnore;       // see HookQueue
             const TransferAnswer a = g_transferQuestions(MakeQuestion(Query, what, Answers, Params));
-            Answer = (a.answer & Answers) ? a.answer : qaCancel;
+            Answer = (a.answer & Answers) ? a.answer : what == Asks::DeleteFirst ? qaSkip : qaCancel;
             if (a.neverAgain && Answer == qaYes && what == Asks::Overwrite) g_confirmOverwrite = false;
             if (a.neverAgain && Answer == qaYes && what == Asks::Resume) Answer = qaNeverAskAgain;
             g_renameTo = a.newName;
             RememberAnswer(g_directGroup, what, Answer);
+            if (what == Asks::DeleteFirst && Answer == qaYes) g_deleteTried = ToU8(Query);
           }
           if (KeepsFile(what, Answer)) { g_directKept = true; if (Answer != qaAll) g_directLeft = true; }
           g_directAppending = Appends(what, Answer, g_directAppending);
@@ -1511,7 +1624,8 @@ ConnectResult connect(const ConnectOptions & requested)
           // qaYes here is a recoverable action (e.g. "Delete & recreate" to overwrite a file the
           // server won't truncate) -> take it. Otherwise it's a real failure (permission denied,
           // disk full): record the message and skip so the transfer reports "failed" not "done".
-          if ((Answers & qaYes) && RecoverWithYes(ToU8(Query))) Answer = qaYes;
+          if (WantsToDelete(Params)) { g_lastTransferError = ProtectedError(); Answer = (Answers & qaSkip) ? qaSkip : qaAbort; }
+          else if ((Answers & qaYes) && RecoverWithYes(ToU8(Query))) Answer = qaYes;
           else { g_lastTransferError = ToU8(Query); Answer = (Answers & qaSkip) ? qaSkip : ((Answers & qaAbort) ? qaAbort : Answers); }
         }
         else if (IsIdentityQuery(Params) || (g_connecting && (Answers & qaYes) && (Answers & qaNo)))
@@ -1715,7 +1829,7 @@ bool composeFileMask(const FileMaskParts & parts, std::string & mask, std::strin
   }
   catch (Exception & E) { if (error) *error = ExceptionToU8(E); return false; }
 }
-void setTransferQuestions(const std::function<TransferAnswer(const TransferQuestion &)> & cb) { g_directGroup = TransferGroup(); g_transferQuestions = cb; }
+void setTransferQuestions(const std::function<TransferAnswer(const TransferQuestion &)> & cb) { g_directGroup = TransferGroup(); g_deleteTried.clear(); g_transferQuestions = cb; }
 void setConfirmations(bool overwrite, bool resume) { ENGINE_LOCK; EnsureEngineInited(); g_confirmOverwrite = overwrite; Configuration->ConfirmResume = resume; }
 bool validateFileMask(const std::string & mask, std::string * error)
 {
@@ -2065,13 +2179,12 @@ int openParallelConnection(std::string * error)
     ParConn * cp = c.get();
     c->term.reset(new TTerminal(c->data.get(), Configuration));
     c->term->ActionLog->Enabled = false;      // as the engine's own secondary sessions (one XML document in a file)
-    c->term->OnPromptUser = [po, cp](TTerminal *, TPromptKind Kind, UnicodeString, UnicodeString Instructions, TStrings *, TStrings * Results, bool & Result, void *)
-      { if (Kind == pkNewPassword) { Result = false; return; }      // the user's to choose
-        UnicodeString pw = FromU8(IsTunnelPrompt(cp->data.get(), Instructions) ? po.tunnelPassword : po.password);
-        if (Results) for (int i = 0; i < Results->Count; i++) Results->Strings[i] = pw; Result = true; };
+    c->term->OnPromptUser = [params = g_lastParams, asked = std::make_shared<int>(0)](TTerminal * asking, TPromptKind Kind, UnicodeString, UnicodeString, TStrings * Prompts, TStrings * Results, bool & Result, void *)
+      { DoNotRemember(Prompts); Result = ++*asked <= 3 && StoredAnswer(Kind, IsTunnelPrompt(asking), params, Results); };
     c->term->OnQueryUser = [](TObject *, const UnicodeString & Query, TStrings *, unsigned int Answers, const TQueryParams * Params, unsigned int & Answer, TQueryType Type, void *)
       { if ((Params != nullptr) && ((Params->Timeout > 0) || (Params->TimerEvent != nullptr))) Answer = AskServerQuery(Query, nullptr, Answers, Params, Type, false);
-        else if (Type == qtError) { if ((Answers & qaYes) && RecoverWithYes(ToU8(Query))) Answer = qaYes; else { g_lastTransferError = ToU8(Query); Answer = (Answers & qaSkip) ? qaSkip : ((Answers & qaAbort) ? qaAbort : Answers); } }
+        else if (Type == qtError) { if (WantsToDelete(Params)) { g_lastTransferError = ProtectedError(); Answer = (Answers & qaSkip) ? qaSkip : qaAbort; }
+          else if ((Answers & qaYes) && RecoverWithYes(ToU8(Query))) Answer = qaYes; else { g_lastTransferError = ToU8(Query); Answer = (Answers & qaSkip) ? qaSkip : ((Answers & qaAbort) ? qaAbort : Answers); } }
         else if (IsIdentityQuery(Params)) { g_lastTransferError = T("The server's identity could not be verified."); Answer = AskServerQuery(Query, nullptr, Answers, Params, Type, false); }
         else Answer = (Answers & qaYes) ? qaYes : ((Answers & qaOK) ? qaOK : Answers); };
     c->term->OnProgress = [cp](TFileOperationProgressType & P)
@@ -2404,6 +2517,8 @@ std::string localProxyCommand(const ConnectOptions & o, bool hidePassword)
     }
     else if (c[i] == '\\' && i + 1 < c.size() && strchr("\\%rnt", c[i + 1]) != nullptr)
     { const char e = c[i + 1]; r += (e == 'r') ? '\r' : (e == 'n') ? '\n' : (e == 't') ? '\t' : e; i += 2; continue; }
+    else if (c[i] == '\\' && i + 3 < c.size() && (c[i + 1] == 'x' || c[i + 1] == 'X') && isxdigit((unsigned char)c[i + 2]) && isxdigit((unsigned char)c[i + 3]))
+    { r += (char)strtol(c.substr(i + 2, 2).c_str(), nullptr, 16); i += 4; continue; }
     r += c[i++];
   }
   return r;
@@ -2413,16 +2528,20 @@ std::vector<std::string> siteCommands(const ConnectOptions & o)
 {
   const ConnectOptions defaults;
   std::vector<std::string> r;
-  if (o.proxyMethod == 5 && !o.proxyLocalCommand.empty()) r.push_back(T("On this computer (local proxy command): %1", localProxyCommand(o, true)));
-  if (o.proxyMethod == 4 && o.proxyTelnetCommand != defaults.proxyTelnetCommand) r.push_back(T("Sent to the proxy (Telnet command): %1", o.proxyTelnetCommand));
-  if (!o.sftpServer.empty()) r.push_back(T("On the server (SFTP server): %1", o.sftpServer));
-  if (!o.shell.empty()) r.push_back(T("On the server (shell): %1", o.shell));
-  if (!o.returnVar.empty() && o.returnVar != "?" && o.returnVar != "status") r.push_back(T("On the server (return code variable): %1", o.returnVar));
-  if (o.listingCommand != defaults.listingCommand && o.listingCommand != "ls -gla") r.push_back(T("On the server (listing command): %1", o.listingCommand));
+  // no commands, but as good as some: the server can log in elsewhere in the user's name
+  const bool ssh = o.protocol == Protocol::Sftp || o.protocol == Protocol::Scp;
+  if (o.agentForward && o.useAgent && (ssh || o.tunnel)) r.push_back(T("The server may use the keys of your SSH agent (agent forwarding)"));
+  if (o.gssapiDelegate && o.gssapiAuth && (ssh || o.tunnel)) r.push_back(T("The server gets your Kerberos ticket (credential delegation)"));
+  if (o.proxyMethod == 5 && !o.proxyLocalCommand.empty()) r.push_back(T("On this computer (local proxy command): %1", Visible(localProxyCommand(o, true))));
+  if (o.proxyMethod == 4 && o.proxyTelnetCommand != defaults.proxyTelnetCommand) r.push_back(T("Sent to the proxy (Telnet command): %1", Visible(o.proxyTelnetCommand)));
+  if (!o.sftpServer.empty()) r.push_back(T("On the server (SFTP server): %1", Visible(o.sftpServer)));
+  if (!o.shell.empty()) r.push_back(T("On the server (shell): %1", Visible(o.shell)));
+  if (!o.returnVar.empty() && o.returnVar != "?" && o.returnVar != "status") r.push_back(T("On the server (return code variable): %1", Visible(o.returnVar)));
+  if (o.listingCommand != defaults.listingCommand && o.listingCommand != "ls -gla") r.push_back(T("On the server (listing command): %1", Visible(o.listingCommand)));
   std::string line;
   for (char ch : o.ftpPostLogin + "\n")
     if (ch != '\n' && ch != '\r') line += ch;
-    else if (!line.empty()) { r.push_back(T("On the server (post login command): %1", line)); line.clear(); }
+    else if (!line.empty()) { r.push_back(T("On the server (post login command): %1", Visible(line))); line.clear(); }
   return r;
 }
 
@@ -2435,6 +2554,7 @@ bool setSiteOption(SiteOptions & o, const std::string & key, const std::string &
     void operator()(const char * k, std::string & v) const { if (key == k) { v = value; found = true; } }
     void operator()(const char * k, int & v, int min, int max) const { if (key == k) { v = std::max(min, std::min(max, atoi(value.c_str()))); found = true; } }
   };
+  if (key == "ftpAccount") { o.ftpAccount = value; return true; }         // (kept as the passwords are, so not in the list)
   bool found = false;
   eachSiteOption(o, Setter{ key, value, found });
   return found;
@@ -3580,6 +3700,7 @@ struct QueueEntry
   bool questionOpen = false, answered = false, cancelled = false;             // questionOpen: `question` waits for the user
   engine::TransferQuestion question; Asks asks = Asks::No; unsigned int asksAnswers = 0;
   engine::TransferAnswer answer;
+  std::string deleteTried;      // see g_deleteTried
   int prompts = 0;
   RecoverState recover;
   // a timed question being waited out (AnswerTimed)
@@ -3652,6 +3773,7 @@ void HookQueue(SessionQueue * q)
       // cannot be told, and the engine would overwrite a file that has it.
       if (e->item.folder) Answers &= ~qaIgnore;
       Answer = GroupAnswer(*e->group, what, Answers);
+      if (what == Asks::DeleteFirst && e->deleteTried == ToU8(Query)) { e->item.error = ProtectedError(); Answer = qaSkip; return; }
       if (Answer == 0)
       {
         if (!e->answered)
@@ -3666,10 +3788,11 @@ void HookQueue(SessionQueue * q)
         }
         const TransferAnswer a = e->answer;
         e->answered = e->questionOpen = false;
-        Answer = (a.answer & Answers) ? a.answer : qaCancel;
+        Answer = (a.answer & Answers) ? a.answer : what == Asks::DeleteFirst ? qaSkip : qaCancel;
         LogLine("queue: answered " + std::to_string(Answer));
         if (a.neverAgain && Answer == qaYes && what == Asks::Overwrite) g_confirmOverwrite = false;
         RememberAnswer(*e->group, what, Answer);
+        if (what == Asks::DeleteFirst && Answer == qaYes) e->deleteTried = ToU8(Query);
         if (Answer == qaCancel) e->cancelled = true;
         if (a.neverAgain && Answer == qaYes && what == Asks::Resume) Answer = qaNeverAskAgain;
       }
@@ -3691,8 +3814,9 @@ void HookQueue(SessionQueue * q)
     // "OK | Cancel" is the queue's own question after a failed login: OK would try again for ever
     Answer = (Answers & qaSkip) ? qaSkip : (Answers & qaCancel) ? qaCancel : (Answers & qaAbort) ? qaAbort : Answers;
   };
-  q->queue->OnPromptUser = [q](TTerminal *, TPromptKind Kind, UnicodeString, UnicodeString Instructions, TStrings *, TStrings * Results, bool & Result, void *)
+  q->queue->OnPromptUser = [q](TTerminal * asking, TPromptKind Kind, UnicodeString, UnicodeString, TStrings * Prompts, TStrings * Results, bool & Result, void *)
   {
+    DoNotRemember(Prompts);
     QueueEntry * e = g_askingEntry;
     if (e != nullptr && Kind == pkNewPassword) { e->item.error = T("The server wants the password changed. Change it and open the session again."); Result = false; return; }
     if (Kind == pkFileName)                                // "New name" in the overwrite question
@@ -3702,10 +3826,8 @@ void HookQueue(SessionQueue * q)
       return;
     }
     if (e == nullptr || ++e->prompts > 3) { Result = false; return; }     // a server that keeps asking
-    const ConnectOptions & o = q->params.o;
-    const bool forTunnel = o.tunnel && (Instructions.Pos(FMTLOAD(TUNNEL_INSTRUCTION2, (FromU8(o.tunnelHost)))) == 1);
-    for (int i = 0; i < Results->Count; i++) Results->Strings[i] = FromU8(forTunnel ? o.tunnelPassword : o.password);
-    Result = true;
+    const bool forTunnel = IsTunnelPrompt(asking);
+    Result = StoredAnswer(Kind, forTunnel, q->params, Results);
   };
   q->queue->OnShowExtendedException = [](TTerminal *, Exception * E, void *)
   { if (E != nullptr && !IsLoggingFailure(*E) && g_askingEntry != nullptr) { g_askingEntry->item.error = ExceptionToU8(*E); LogLine("queue: " + g_askingEntry->item.error); } };
@@ -3899,16 +4021,16 @@ bool queueSupported() { ENGINE_LOCK; return remoteConnected() && g_lastParams.va
 
 static std::vector<size_t> ConflictsOf(const Sess & session, const std::string & dir, bool upload, const std::vector<std::string> & sources, const std::string & targetDir);
 std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, bool move, std::string * error,
-                          const TransferSettings * settings, int held, bool confirm)
+                          const TransferSettings * settings, int held, bool confirm, int ofSession, bool plain)
 {
   ENGINE_LOCK;
   std::vector<int> ids;
   auto h = g_drags.find(held);
   if (held != 0 && (upload || h == g_drags.end())) { if (error) *error = T("The files are no longer known."); return ids; }
   Sess * s = &AS();
-  if (held != 0) { s = nullptr; for (auto & x : g_sess) if (x->id == h->second.session) s = x.get(); }
-  if (s == nullptr || !s->term || !s->params.valid) { if (error) *error = held != 0 ? T("The session has been closed.") : T("not connected"); return ids; }
-  if (held == 0 && !remoteConnected()) { if (error) *error = T("not connected"); return ids; }
+  if (held != 0 || ofSession != 0) { const int id = held != 0 ? h->second.session : ofSession; s = nullptr; for (auto & x : g_sess) if (x->id == id) s = x.get(); }
+  if (s == nullptr || !s->term || !s->params.valid) { if (error) *error = held != 0 || ofSession != 0 ? T("The session has been closed.") : T("not connected"); return ids; }
+  if (held == 0 && ofSession == 0 && !remoteConnected()) { if (error) *error = T("not connected"); return ids; }
   TTerminal * const term = s->term.get();
   std::vector<TQueueItem *> items; std::vector<std::unique_ptr<QueueEntry>> entries;
   try
@@ -3916,7 +4038,7 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
     const int session = s->id;
     SessionQueue * q = AcceptingQueue(*s);
     TCopyParamType cp;                                    // (the items keep a copy of it)
-    if (upload) FillCopyParam(cp, SettingsInUse(settings)); else FillDownloadCopyParam(cp, SettingsInUse(settings), term);
+    if (plain) FillPlainCopyParam(cp); else if (upload) FillCopyParam(cp, SettingsInUse(settings)); else FillDownloadCopyParam(cp, SettingsInUse(settings), term);
     const int params = FLAGMASK(!confirm, cpNoConfirmation) | FLAGMASK(move, cpDelete);
     const auto group = std::make_shared<TransferGroup>();
     std::unordered_map<std::string, TRemoteFile *> listing;
@@ -3928,6 +4050,21 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
     if (held != 0 && !sources.empty())
       if (const std::string from = ToU8(UnixExcludeTrailingBackslash(UnixExtractFilePath(UnixExcludeTrailingBackslash(listing[sources[0]]->FullFileName))));
           !ConflictsOf(*s, from, false, sources, targetDir).empty()) { if (error) *error = T("An unfinished transfer is using the same file or folder."); return ids; }
+    // Items run at the same time. Two that write the same file mix their contents in it, and both are "done".
+    std::map<std::string, std::string> written;
+    for (const std::string & source : sources)
+    {
+      std::string bare = source; while (bare.size() > 1 && bare.back() == '/') bare.pop_back();
+      const UnicodeString name = upload ? FromU8(bare.substr(bare.find_last_of('/') + 1)) : UnixExtractFileName(UnixExcludeTrailingBackslash(listing[source]->FullFileName));
+      std::string to = ToU8(cp.ChangeFileName(name, upload ? osLocal : osRemote, true));
+#ifdef __APPLE__
+      if (!upload) for (char & c : to) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';           // (one file on most disks of a Mac)
+#endif
+      const auto other = written.emplace(to, source);
+      if (other.second) continue;
+      if (error) *error = T("\"%1\" and \"%2\" would become the same file. Transfer them one after the other, or rename one of them.", other.first->second, source);
+      return ids;
+    }
     for (const std::string & source : sources)
     {
       std::unique_ptr<TStrings> files(new TStringList());
@@ -4881,12 +5018,12 @@ bool changePassword(std::string & newPassword, std::string * error)
     std::unique_ptr<TTerminal> term(new TTerminal(data.get(), Configuration));
     const std::string known = self->params.o.keyFile.empty() ? self->params.o.password : std::string();
     term->AutoReadDirectory = false;
-    term->OnPromptUser = [&](TTerminal *, TPromptKind Kind, UnicodeString Name, UnicodeString Instructions, TStrings * Prompts, TStrings * Results, bool & Result, void *)
+    term->OnPromptUser = [&](TTerminal * asking, TPromptKind Kind, UnicodeString Name, UnicodeString Instructions, TStrings * Prompts, TStrings * Results, bool & Result, void *)
     {
       Result = false;
       if (Results == nullptr) { Result = true; return; }
-      if (IsTunnelPrompt(data.get(), Instructions))
-      { for (int i = 0; i < Results->Count; i++) Results->Strings[i] = FromU8(self->params.o.tunnelPassword); Result = true; return; }
+      DoNotRemember(Prompts);
+      if (IsTunnelPrompt(asking)) { Result = StoredAnswer(Kind, true, self->params, Results); return; }
       if (Kind != pkNewPassword || Results->Count != 3) { rejected = true; return; }       // it asks for the password again: the current one was wrong
       PromptRequest rq; rq.kind = (int)Kind; rq.newPassword = true; rq.name = ToU8(Name); rq.instructions = ToU8(Instructions);
       for (int i = 0; i < 3; i++) { rq.prompts.push_back(ToU8(Prompts->Strings[i])); rq.echo.push_back(false); }
@@ -4999,7 +5136,7 @@ bool parseSessionUrl(const std::string & url, ConnectOptions & o, std::string * 
   {
     int info = 0;
     UnicodeString fileName;
-    std::unique_ptr<TSessionData> d(StoredSessions->ParseUrl(FromU8(url), nullptr, info, file != nullptr ? &fileName : nullptr));
+    std::unique_ptr<TSessionData> d(StoredSessions->ParseUrl(FromU8(urllogic::withoutSettings(url)), nullptr, info, file != nullptr ? &fileName : nullptr));
     if (!d || FLAGCLEAR(info, piProtocolDefined) || d->HostName.IsEmpty()) return false;
     // where and who, nothing else: a URL can also carry raw settings, and it may come from anywhere
     const ConnectOptions all = SiteOf(d.get(), false).o;
@@ -5261,7 +5398,7 @@ std::vector<ImportedSite> importSites(SiteSource source, const std::string & fil
     if (const std::vector<std::string> commands = siteCommands(s.o); !commands.empty())
     {
       s.o.commandsUnseen = true;
-      s.warning += (s.warning.empty() ? "" : "\n") + T("It runs commands when it connects (you are asked before the first time):");
+      s.warning += (s.warning.empty() ? "" : "\n") + T("It runs commands or gives rights when it connects (you are asked before the first time):");
       for (const std::string & c : commands) s.warning += "\n  " + c;
     }
   std::sort(r.begin(), r.end(), [](const ImportedSite & a, const ImportedSite & b) { return a.name < b.name; });
@@ -5269,22 +5406,60 @@ std::vector<ImportedSite> importSites(SiteSource source, const std::string & fil
   return r;
 }
 
-void importHostKeys(const std::string & iniFile, const std::vector<std::string> & names)
+ImportedKeys importHostKeys(const std::string & iniFile, const std::vector<std::string> & names)
 {
   ENGINE_LOCK;
+  ImportedKeys r;
   try
   {
     EnsureEngineInited();
     UnicodeString Error;
     std::unique_ptr<TStoredSessionList> List(Configuration->SelectSessionsForImport(StoredSessions, FromU8(iniFile), Error));
-    for (int i = 0; i < List->Count; i++)
-      List->Sessions[i]->Selected = std::find(names.begin(), names.end(), ToU8(List->Sessions[i]->Name)) != names.end();
     std::unique_ptr<THierarchicalStorage> Ini(TIniFileStorage::CreateFromPath(FromU8(iniFile)));
     Ini->AccessMode = smRead;
+    // The engine writes over what is there. Whoever sends a file of sites could make another server pass for one the user knows: when any
+    // key of a host is known here, none that differs is taken from the file, of whatever algorithm.
+    auto keysOf = [](THierarchicalStorage * storage) {
+      std::map<UnicodeString, UnicodeString> keys;
+      if (storage->OpenSubKey(Configuration->SshHostKeysSubKey, false))
+      {
+        std::unique_ptr<TStringList> all(new TStringList()); storage->GetValueNames(all.get());
+        for (int i = 0; i < all->Count; i++) keys[all->Strings[i]] = storage->ReadStringRaw(all->Strings[i], UnicodeString());
+        storage->CloseSubKey();
+      }
+      return keys;
+    };
+    bool SessionList = false;
+    std::unique_ptr<THierarchicalStorage> Known(Configuration->CreateScpStorage(SessionList));
+    Known->AccessMode = smRead;
+    const auto known = keysOf(Known.get()), offered = keysOf(Ini.get());
+    std::set<std::string> added, refused;
+    for (int i = 0; i < List->Count; i++)
+    {
+      TSessionData * d = List->Sessions[i];
+      d->Selected = false;
+      if (std::find(names.begin(), names.end(), ToU8(d->Name)) == names.end()) continue;
+      const UnicodeString suffix = PuttyMungeStr(FORMAT(L"@%d:%s", (d->PortNumber, d->HostNameExpanded)));
+      bool any = false, haveOne = false, differs = false;
+      for (const auto & k : known) haveOne = haveOne || EndsText(suffix, k.first);
+      for (const auto & k : offered)
+      {
+        if (!EndsText(suffix, k.first)) continue;
+        any = true;
+        const auto same = known.find(k.first);
+        differs = differs || same == known.end() || same->second != k.second;
+      }
+      const std::string host = ToU8(d->HostNameExpanded) + ":" + std::to_string(d->PortNumber);
+      if (any && haveOne && differs) refused.insert(host);
+      else if (any && !haveOne) { d->Selected = true; added.insert(host); }
+    }
     TStoredSessionList::ImportHostKeys(Ini.get(), List.get(), true);
+    r.added.assign(added.begin(), added.end()); r.refused.assign(refused.begin(), refused.end());
+    for (const std::string & h : r.refused) LogLine("importHostKeys: another key is known for " + h);
   }
   catch (Exception & E) { LogLine("importHostKeys: " + ExceptionToU8(E)); }
   catch (...) {}
+  return r;
 }
 
 } // namespace engine

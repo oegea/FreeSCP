@@ -532,7 +532,7 @@ int main(int argc, char ** argv)
     const QString text = st == "queued" ? T("Waiting\xE2\x80\xA6") : st == "connecting" ? T("Connecting\xE2\x80\xA6") : st == "suspended" ? T("Suspended") : st == "question" ? T("Query") : st == "done" ? T("Completed")
                        : st.startsWith("failed") ? T("Error") + st.mid(6) : st == "cancelled" ? T("Cancelled") : st.startsWith("skipped") ? T("Skipped") + st.mid(7) : QString("%1%").arg(pct);
     auto put = [&](int c, const QString & t) { if (QStandardItem * it = queueModel->item(row, c); it->text() != t) it->setText(t); };
-    put(6, text); queueModel->item(row, 6)->setToolTip(st.startsWith("failed") || st.startsWith("skipped") ? text : QString());
+    put(6, text); queueModel->item(row, 6)->setToolTip(st.startsWith("failed") || st.startsWith("skipped") ? plainTip(text) : QString());
     if (st == "done" || st.startsWith("failed") || st == "cancelled" || st.startsWith("skipped")) { put(4, QString()); put(5, QString()); }
     if (size > 0) put(3, u8(engine::formatPanelSize(st == "done" ? size : size * pct / 100)));
     // (no value for "the normal color": an empty brush is black, unreadable in dark mode)
@@ -553,7 +553,7 @@ int main(int argc, char ** argv)
         << new QStandardItem(source) << new QStandardItem(destination)
         << new QStandardItem() << new QStandardItem() << new QStandardItem() << new QStandardItem();
     for (int c = 3; c <= 5; ++c) row[c]->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    row[1]->setToolTip(source); row[2]->setToolTip(destination);
+    row[1]->setToolTip(plainTip(source)); row[2]->setToolTip(plainTip(destination));
     if (id == 0) id = nextOtherRow--;
     row[0]->setData(id, QIdRole); row[0]->setData("queued", QStatusRole); row[0]->setData(size, QSizeRole); row[0]->setData(0, QPercentRole);
     row[0]->setData(source.section('/', -1), QNameRole);
@@ -613,17 +613,18 @@ int main(int argc, char ** argv)
 
   // Single-file upload that shows in the transfer queue (used by editor save + edit-and-watch).
   // Runs on a worker so the UI stays responsive; refreshes the remote panel on success.
-  auto enqueueUpload = [&](const QString & localPath, const QString & remoteDir, const QString & opName) {
+  auto enqueueUpload = [&](const QString & localPath, const QString & remoteDir, const QString & opName, const std::function<void(bool, const QString &)> & ended = nullptr) {
     showQueue();
     int row = queueAdd(opName, localPath, remoteDir, QFileInfo(localPath).size());
     queueStatus(row, "active");
     std::string lp = s8(localPath), rd = s8(remoteDir);
-    std::thread([&, row, lp, rd]{
+    std::thread([&, row, lp, rd, ended]{
       std::string err; bool ok = engine::uploadToRemote(lp, rd, &err, true);   // editor save: this exact file, as is
-      QMetaObject::invokeMethod(&window, [&, row, ok, err, lp]{ afterEngine(&window, [&, row, ok, err, lp]{
+      QMetaObject::invokeMethod(&window, [&, row, ok, err, lp, ended]{ afterEngine(&window, [&, row, ok, err, lp, ended]{
         queueStatus(row, ok ? "done" : ("failed: " + u8(err)));
         if (ok) { queuePercent(row, 100); window.statusBar()->showMessage(T("Uploaded %1", QFileInfo(u8(lp)).fileName())); if (right->isRemote()) right->refresh(); }
         else window.statusBar()->showMessage(T("Upload failed: %1", u8(err)));
+        if (ended) ended(ok, u8(err));
       }); }, Qt::QueuedConnection);
     }).detach();
   };
@@ -874,7 +875,7 @@ int main(int argc, char ** argv)
     if (existing.isEmpty()) return files;
     QMessageBox box(&window); box.setIcon(QMessageBox::Question); box.setWindowTitle(T("Confirm overwrite"));
     box.setText(T("%1 of %2 item(s) already exist in %3.", existing.size(), files.size(), elsewhere ? dir : dest->path()));
-    if (existing.size() <= 10) box.setInformativeText(existing.join("\n"));
+    box.setTextFormat(Qt::PlainText); if (existing.size() <= 10) setPlainInformativeText(box, existing.join("\n"));
     auto * over = box.addButton(T("Overwrite"), QMessageBox::AcceptRole);
     auto * skip = box.addButton(T("Skip existing"), QMessageBox::ActionRole);
     box.addButton(QMessageBox::Cancel);
@@ -898,6 +899,7 @@ int main(int argc, char ** argv)
   static QHash<int, std::shared_ptr<TransferBatch>> batchOf;   // by queue id, until the item has ended
   static QList<std::shared_ptr<TransferBatch>> batches;
   static QElapsedTimer queueClock; queueClock.start();
+  static std::function<void()> savesPolled;                    // the uploads of files edited outside (set below)
   // Remote files dragged to another application. Each is downloaded into a directory of its own (`staging`) and moved to
   // where it was dropped when it is complete.
   struct DragExport
@@ -1358,7 +1360,7 @@ int main(int argc, char ** argv)
 
   static std::function<void()> queuePolled;      // the file list, Once Empty (set below)
   auto * queueTimer = new QTimer(&window);
-  QObject::connect(queueTimer, &QTimer::timeout, &window, [&, pollQueue, pumpExports, updateDesktop, popQuestions, dropOldRows] { pollQueue(); popQuestions(); pumpExports(); updateDesktop(); dropOldRows(); if (queuePolled) queuePolled(); });
+  QObject::connect(queueTimer, &QTimer::timeout, &window, [&, pollQueue, pumpExports, updateDesktop, popQuestions, dropOldRows] { pollQueue(); if (savesPolled) savesPolled(); popQuestions(); pumpExports(); updateDesktop(); dropOldRows(); if (queuePolled) queuePolled(); });
   queueTimer->start(200);
 
   // `own`: the transfer settings chosen for this transfer. Whichever they are, they are fixed here: a preset chosen
@@ -1428,10 +1430,8 @@ int main(int argc, char ** argv)
           curRow->store(rowVal); markActive(rowVal);
           std::string src = engine::joinPath(srcDir, names[i]);
           std::string err; bool r; engine::LeftOut left;
-          if (!srcRemote && !dstRemote) r = engine::copyFile(src, engine::joinPath(dstDir, names[i]));
+          if (!srcRemote && !dstRemote) r = engine::copyFile(src, engine::joinPath(dstDir, names[i]), isMove);
           else r = srcRemote ? engine::downloadFromRemote(src, dstDir, &err, false, &xfer, isMove, &left) : engine::uploadToRemote(src, dstDir, &err, false, &xfer, isMove, &left);
-          // (the engine deletes what it has moved: a file the settings leave out counts as done, and must stay)
-          if (r && isMove && !srcRemote && !dstRemote) r = engine::localDelete(srcDir, names[i], &err);
           bool cancelled = cancel->load();
           if (r && !cancelled && left.any) { markDone(rowVal, leftOutText(left.folder, left.kept), false); leftCount->fetch_add(1); continue; }
           if (r && !cancelled)      // done: no longer selected; what failed or was cancelled stays selected
@@ -1487,6 +1487,21 @@ int main(int argc, char ** argv)
       if (toRemote || (QFileInfo(f.absolutePath()).canonicalFilePath() != here && (real.isEmpty() || (here != real && !here.startsWith(real + "/"))))) absPathsFrom << p;
     }
     if (absPathsFrom.isEmpty()) { if (!absPathsIn.isEmpty()) appMessage(&window, T("Copy"), T("The source and the target are the same.")); return; }
+    // Files of one name from several directories (a search in Finder): they would become one file. The first one is taken.
+    {
+      QHash<QString, QString> first; QStringList kept, others;
+      for (const QString & p : absPathsFrom)
+      {
+        QString n = QFileInfo(p).fileName().normalized(QString::NormalizationForm_C);
+#ifdef Q_OS_MACOS
+        if (!toRemote) n = n.toCaseFolded();
+#endif
+        if (first.contains(n)) others << p; else { first.insert(n, p); kept << p; }
+      }
+      absPathsFrom = kept;
+      if (!others.isEmpty())
+        appMessage(&window, T("Copy"), T("There are several files with the same name. Only the first one of each is copied, these are not:\n\n%1%2\n\nCopy them to another directory, or rename them.", others.mid(0, 10).join("\n"), others.size() > 10 ? QString("\n\xE2\x80\xA6") : QString()));
+    }
     // overwrite confirmation by basename
     QStringList baseNames; for (const QString & p : absPathsFrom) baseNames << QFileInfo(p).fileName();
     QStringList keepNames = baseNames;
@@ -1575,23 +1590,67 @@ int main(int argc, char ** argv)
     }); });
   };
 
-  // Edit-and-watch: a remote file opened in an (external) editor is downloaded to temp and watched;
-  // saving re-uploads it automatically — the classic WinSCP "edit remote in your editor" magic.
+  // Edit-and-watch: a remote file opened in an (external) editor is downloaded to temp and watched; every save uploads it again, over its
+  // own session, whichever tab is shown. The copy here is the only one with the user's work until that has succeeded: what fails
+  // is said in a window (this one is behind the editor), kept, and asked about before leaving.
   auto * watcher = new QFileSystemWatcher(&window);
-  auto * watchRemoteDir = new QHash<QString, QString>;   // localTempPath -> remote dir
-  auto * watchSession = new QHash<QString, int>;         // localTempPath -> the session (tab) it came from
-  auto reupload = [&, watcher, watchRemoteDir, watchSession](const QString & localPath) {
-    auto it = watchRemoteDir->find(localPath);
-    if (it == watchRemoteDir->end()) return;
-    // the same path may exist on the server of another tab: never upload there
-    if (watchSession->value(localPath) != engine::activeSessionId())
+  struct OutsideEdit { QString dir; int session = 0, upload = 0; bool again = false; QString problem; };
+  static QHash<QString, OutsideEdit> outside;            // by the path of the copy
+  static std::function<void(const QString &)> sendSave;
+  static auto saveEnded = [&](const QString & localPath, bool ok, const QString & why) {
+    if (!outside.contains(localPath)) return;
+    OutsideEdit & e = outside[localPath];
+    const QString name = QFileInfo(localPath).fileName();
+    e.upload = 0; e.problem = ok ? QString() : why;
+    if (e.again) { e.again = false; sendSave(localPath); return; }       // saved once more meanwhile
+    if (ok)
     {
-      window.statusBar()->showMessage(T("Not uploaded: %1 belongs to another session. Switch to its tab and save again.", QFileInfo(localPath).fileName()));
-      if (QFileInfo::exists(localPath) && !watcher->files().contains(localPath)) watcher->addPath(localPath);
+      window.statusBar()->showMessage(T("Uploaded %1", name));
+      if (right->isRemote() && engine::shownSessionId() == e.session && right->path() == e.dir && engine::engineFree() && !gTransferRunning.load() && !engine::insideEngine()) right->refresh();
       return;
     }
-    enqueueUpload(localPath, it.value(), TN("Edit-upload"));   // shows in the transfer queue
+    window.statusBar()->showMessage(T("Upload failed: %1", why));
+    log("Not uploaded: " + name + ": " + why);
+    QTimer::singleShot(0, &window, [&, localPath, name, why] { afterEngine(&window, [&, localPath, name, why] {
+      appMessage(&window, T("Edit"), T("\"%1\" was saved in the editor, but it is not on the server.\n\n%2\n\nYour changes are in\n%3\nuntil FreeSCP is closed. Save it again to try once more.", name, why.trimmed(), localPath)); }); });
+  };
+  sendSave = [&, enqueueUpload](const QString & localPath) {
+    if (!outside.contains(localPath)) return;
+    OutsideEdit & e = outside[localPath];
+    if (e.upload != 0) { e.again = true; return; }
+    if (engine::sessionQueues(e.session))
+    {
+      std::string err;
+      const std::vector<int> ids = engine::queueAdd(true, { s8(localPath) }, s8(e.dir), false, &err, nullptr, 0, false, e.session, true);
+      if (ids.empty()) { saveEnded(localPath, false, u8(err)); return; }
+      e.upload = ids[0];
+      showQueue();
+      queueAdd(TN("Edit-upload"), localPath, e.dir, QFileInfo(localPath).size(), ids[0]);
+    }
+    else if (e.session == engine::shownSessionId() && engine::sessionReady(e.session))        // a login that cannot be repeated
+    {
+      e.upload = -1;
+      enqueueUpload(localPath, e.dir, TN("Edit-upload"), [localPath](bool ok, const QString & why) { saveEnded(localPath, ok, why); });
+    }
+    else
+    {
+      bool open = false; for (int i = 0; i < engine::sessionCount(); ++i) open = open || engine::sessionIdAt(i) == e.session;
+      saveEnded(localPath, false, !open ? T("Its session has been closed.") : e.session != engine::shownSessionId() ? T("It belongs to another tab, which has a single connection: open that tab and save again.") : T("The session is not connected."));
+    }
+  };
+  savesPolled = [&] {
+    for (const QString & path : outside.keys())
+      if (const int id = outside.value(path).upload; id > 0 && !(queueState.contains(id) && queueState.value(id).state < engine::QueueItem::Done))
+      {
+        const engine::QueueItem q = queueState.value(id);
+        const bool ok = !queueState.contains(id) || q.state == engine::QueueItem::Done;
+        saveEnded(path, ok, q.state == engine::QueueItem::Cancelled ? T("The transfer was cancelled.") : q.error.empty() ? T("It was not transferred.") : u8(q.error));
+      }
+  };
+  auto reupload = [&, watcher](const QString & localPath) {
+    if (!outside.contains(localPath)) return;
     if (QFileInfo::exists(localPath) && !watcher->files().contains(localPath)) watcher->addPath(localPath);  // editors that save-by-rename drop the watch
+    sendSave(localPath);
   };
   QObject::connect(watcher, &QFileSystemWatcher::fileChanged, &window, [&window, reupload](const QString & p) { afterEngine(&window, [reupload, p] { reupload(p); }); });
 
@@ -1727,7 +1786,7 @@ int main(int argc, char ** argv)
       const QString text = presetNote; presetNote.clear();
       if (uiScripted()) { appMessage(&window, T("Information"), text); return; }
       QMessageBox box(&window); ownMessageBox(box); box.setWindowTitle(T("Information")); box.setIcon(QMessageBox::Information); box.setTextFormat(Qt::PlainText);
-      box.setText(text.section("\n\n", 0, 0)); box.setInformativeText(text.section("\n\n", 1));
+      box.setText(text.section("\n\n", 0, 0)); setPlainInformativeText(box, text.section("\n\n", 1));
       auto * never = new QCheckBox(T("Never show this message a&gain")); box.setCheckBox(never);
       box.addButton(QMessageBox::Ok); auto * conf = box.addButton(T("&Configure\xE2\x80\xA6"), QMessageBox::ActionRole);
       box.exec();
@@ -2144,10 +2203,10 @@ int main(int argc, char ** argv)
     engine::ConnectOptions o = currentAsSite();
     const QString from = savedSiteNames().contains(u8(o.siteName)) ? u8(o.siteName) : QString();
     QString name = !from.isEmpty() ? from : tabName(curTab).replace('/', '_');
-    const bool any = !o.password.empty() || !o.proxyPassword.empty() || !o.tunnelPassword.empty() || !o.s3Token.empty();
+    const bool any = !o.password.empty() || !o.proxyPassword.empty() || !o.tunnelPassword.empty() || !o.s3Token.empty() || !o.ftpAccount.empty();
     bool savePassword = true;
     if (!askSiteName(&window, from, name, any ? &savePassword : nullptr)) return;
-    if (!savePassword) { o.password.clear(); o.proxyPassword.clear(); o.tunnelPassword.clear(); o.s3Token.clear(); }
+    if (!savePassword) { o.password.clear(); o.proxyPassword.clear(); o.tunnelPassword.clear(); o.s3Token.clear(); o.ftpAccount.clear(); }
     if (!saveSite(name, o)) { appMessage(&window, T("Save session as site"), T("The site was not saved: its password could not be stored (master password / keychain).")); return; }
     engine::setSiteName(s8(name));
     tabInfo[curId].name = name; updateTabs();
@@ -2664,15 +2723,12 @@ int main(int argc, char ** argv)
   };
 
   // Create a new empty file (Shift+F4) — WinSCP's "New > File".
-  auto doNewFile = [&] {
-    if (noPanel()) return;
-    if (active->isRemote() && busy()) return;
-    bool okIn = false;
-    QString name = QInputDialog::getText(&window, T("Create file"), T("New file name:"), QLineEdit::Normal, "", &okIn);
-    if (!okIn || name.isEmpty()) return;
+  auto createFile = [&](const QString & name) {
     if (name.contains('/')) { appMessage(&window, T("Create file"), T("The file name cannot contain \"/\".")); return; }
     // creating it would empty the existing file
-    if (active->contains(name)) { appMessage(&window, T("Create file"), T("\"%1\" already exists.", name)); return; }
+    // (asked of the server: the panel shows what was there when it was read)
+    if (active->contains(name) || (active->isRemote() && nameTaken(active->path(), true, name)))
+    { appMessage(&window, T("Create file"), T("\"%1\" already exists, or it cannot be found out.", name)); return; }
     bool ok; std::string err;
     if (active->isRemote()) {
       QString tmp = privateTempDir("new") + "/" + name;
@@ -2683,6 +2739,13 @@ int main(int argc, char ** argv)
     }
     active->refresh();
     window.statusBar()->showMessage(ok ? T("Created %1", name) : T("Create file failed — %1", u8(err)));
+  };
+  auto doNewFile = [&] {
+    if (noPanel()) return;
+    if (active->isRemote() && busy()) return;
+    bool okIn = false;
+    const QString name = QInputDialog::getText(&window, T("Create file"), T("New file name:"), QLineEdit::Normal, "", &okIn);
+    if (okIn && !name.isEmpty()) createFile(name);
   };
 
   // File Names > Copy to Clipboard (Include Paths): one per line, in quotes when there is a blank in it (WinSCP)
@@ -3024,8 +3087,7 @@ int main(int argc, char ** argv)
     { appMessage(&window, what, T("Could not download: %1", u8(err))); return QString(); }
     const QString localPath = tmp + "/" + f;
     // watch the temp copy: any save (this app's editor or an external one) re-uploads it
-    (*watchRemoteDir)[localPath] = active->path();
-    (*watchSession)[localPath] = engine::activeSessionId();
+    outside[localPath] = OutsideEdit{ active->path(), engine::shownSessionId() };
     if (!watcher->files().contains(localPath)) watcher->addPath(localPath);
     return localPath;
   };
@@ -3435,7 +3497,7 @@ int main(int argc, char ** argv)
       else
       {
         QMessageBox box(QMessageBox::Question, T("Confirm"), main, QMessageBox::Ok | QMessageBox::Cancel, &window);
-        box.setTextFormat(Qt::PlainText); box.setInformativeText(text);
+        setPlainInformativeText(box, text);
         auto * never = new QCheckBox(T("&Never ask me again")); box.setCheckBox(never);
         if (box.exec() != QMessageBox::Ok) return false;
         if (never->isChecked()) QSettings().setValue("prefs/confirmCommandSession", false);
@@ -3627,7 +3689,7 @@ int main(int argc, char ** argv)
         if (state < 0) continue;
         const QString keys = QKeySequence::fromString(c.shortcut, QKeySequence::PortableText).toString(QKeySequence::NativeText);
         QAction * a = to->addAction(keys.isEmpty() ? c.name : c.name + "\t" + keys, [&, c] { lastCommand = c; runCustomCommand(c); });
-        a->setEnabled(state > 0); a->setToolTip(c.command); ++n;
+        a->setEnabled(state > 0); a->setToolTip(plainTip(c.command)); ++n;
       }
       return n;
     };
@@ -4004,7 +4066,7 @@ int main(int argc, char ** argv)
           {
             if (!p.folder.isEmpty() && !folders.contains(p.folder)) folders.insert(p.folder, bm->addMenu(appIcon("folder"), QString(p.folder).replace("&", "&&")));
             QAction * a = (p.folder.isEmpty() ? bm : folders.value(p.folder))->addAction(appIcon("bookmark"), QString(p.name).replace("&", "&&"), [&, p] { locations::Choice c; c.local = p.local; c.remote = p.remote; openPlaces(c); });
-            a->setToolTip(T("Local: %1\nRemote: %2", p.local, p.remote));
+            a->setToolTip(plainTip(T("Local: %1\nRemote: %2", p.local, p.remote)));
           }
           if (!of.isEmpty()) bm->addSeparator();
         }
@@ -4413,7 +4475,7 @@ int main(int argc, char ** argv)
     if (customBar == nullptr) return;
     customBar->clear();
     for (const customcommands::Command & c : gCommands)
-    { QAction * a = customBar->addAction(QString(c.name).remove('&').remove(QChar(0x2026)), [&, c] { lastCommand = c; runCustomCommand(c); }); a->setToolTip(c.command); }
+    { QAction * a = customBar->addAction(QString(c.name).remove('&').remove(QChar(0x2026)), [&, c] { lastCommand = c; runCustomCommand(c); }); a->setToolTip(plainTip(c.command)); }
   };
   bars.define(explorer ? "address" : "commands", explorer ? T("&Address") : T("&Commands Buttons"), true);
   if (explorer) { bars.define("standard", T("&Standard Buttons"), true); bars.define("selection", T("Se&lection Buttons"), false); }
@@ -4727,6 +4789,9 @@ int main(int argc, char ** argv)
     if (leaving) return true;
     const bool transfers = gTransferRunning.load() || engine::queueBusy(0);
     if (!mayEndTransfers(0)) return false;
+    QStringList unsent; for (auto i = outside.constBegin(); i != outside.constEnd(); ++i) if (!i->problem.isEmpty()) unsent << i.key();
+    if (!unsent.isEmpty() && appMessage(&window, T("Confirm"), T("These files were changed in another application, and could not be uploaded:\n\n%1\n\nThe changes are lost when FreeSCP is closed. "
+                                        "Do you want to close it anyway?", unsent.mid(0, 10).join("\n")), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return false;
     // (what has just been asked about the transfers says it already)
     if (gUi.confirmClosing && !transfers)
     {
@@ -5361,6 +5426,11 @@ int main(int argc, char ** argv)
   uiCmd["closewindow"] = [&](const QStringList &) { window.close(); QApplication::processEvents(); };   // as the window's close button / F10
   uiCmd["editclose"] = [&](const QStringList &) { if (EditorWindow * e = lastEditor()) { e->close(); QApplication::processEvents(); } };
   // --- master password ---
+  uiCmd["querybox"] = [&](const QStringList & a) {       // is the second text of a message box shown as it is, with this version of Qt?
+    QMessageBox box; ownMessageBox(box); setPlainInformativeText(box, a.join("|"));
+    auto * l = box.findChild<QLabel *>("qt_msgbox_informativelabel");
+    fprintf(stdout, "[querybox] plain=%d links=%d\n", l != nullptr && l->textFormat() == Qt::PlainText && l->text() == a.join("|"), l == nullptr || l->openExternalLinks()); fflush(stdout); };
+  uiCmd["newfile"] = [&](const QStringList & a) { createFile(a.value(0)); };
   uiCmd["showsetting"] = [&](const QStringList & a) { fprintf(stdout, "[showsetting] %s=<%s>\n", a.value(0).toUtf8().constData(), QSettings().value(a.value(0)).toString().toUtf8().constData()); fflush(stdout); };
   uiCmd["master"] = [&](const QStringList & a) {      // master|set|<new>[|<current>]  master|remove|<current>  master|dialog  master|lock  master|state
     QString err; bool ok = true;
@@ -5405,6 +5475,7 @@ int main(int argc, char ** argv)
     }
     QStringList l; const QMap<QString, QVariant> m = changedSiteOptions(o);
     if (!o.s3Token.empty()) l << "s3Token=" + u8(o.s3Token);
+    if (!o.ftpAccount.empty()) l << "ftpAccount=" + u8(o.ftpAccount);
     if (!o.encryptKey.empty()) l << "encryptKey=" + u8(o.encryptKey);        // (test data only)
     for (auto i = m.constBegin(); i != m.constEnd(); ++i) l << i.key() + "=" + i.value().toString().replace('\n', "\\n");
     fprintf(stdout, "[siteopts] %s ok=%d %s\n", a.value(0).toUtf8().constData(), ok ? 1 : 0, l.join(" ").toUtf8().constData()); fflush(stdout);

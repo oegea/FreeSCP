@@ -1399,6 +1399,15 @@ void CFtpControlSocket::OnConnect(int nErrorCode)
 
 BOOL CFtpControlSocket::Send(CString str)
 {
+#ifndef _WIN32
+  // One command, one line. A name with a line break in it would be a second command.
+  if ((str.Find(L'\r') >= 0) || (str.Find(L'\n') >= 0))
+  {
+    ShowStatus(IDS_ERRORMSG_CANTSENDCOMMAND, FZ_LOG_ERROR);
+    DoClose();
+    return FALSE;
+  }
+#endif
   ShowStatus(str, FZ_LOG_COMMAND);
   str += L"\r\n";
   int res = 0;

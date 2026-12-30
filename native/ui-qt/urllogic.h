@@ -37,6 +37,18 @@ inline bool isSessionUrl(const std::string & url)
   return false;
 }
 
+// Without what stands behind the user name ("user:password;x-name=value;fingerprint=...@"): these are settings, WinSCP takes even the host
+// from them ("sftp://user;x-hostname=evil@bank/"), and no check above has seen it.
+inline std::string withoutSettings(const std::string & url)
+{
+  const size_t start = url.find("://");
+  if (start == std::string::npos) return url;
+  const size_t from = start + 3, end = url.find('/', from), at = url.rfind('@', end == std::string::npos ? std::string::npos : end);
+  if (at == std::string::npos || at < from) return url;
+  const size_t semicolon = url.find(';', from);
+  return semicolon < at ? url.substr(0, semicolon) + url.substr(at) : url;
+}
+
 inline std::string decoded(const std::string & s)
 {
   auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
