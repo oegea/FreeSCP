@@ -124,7 +124,7 @@ bool arrived(const QString & c, const QString & a, QWidget * w, QAbstractItemVie
   if (c == "until" || c == "gone")
   {
     auto * box = qobject_cast<QMessageBox *>(w);                    // (has no title on macOS)
-    return (w != nullptr && (w->windowTitle() + " " + w->metaObject()->className() + (box != nullptr ? " " + box->text() : QString())).contains(a)) == (c == "until");
+    return (w != nullptr && (w->windowTitle() + " " + w->metaObject()->className() + (box != nullptr ? " " + box->text() + " " + box->informativeText() : QString())).contains(a)) == (c == "until");
   }
   if (c == "untilrow") return rowOf(list, a) >= 0;
   if (c == "untilnorow") return list != nullptr && rowOf(list, a) < 0;
@@ -234,7 +234,9 @@ void step()
     QStringList s;
     if (w != nullptr)
     {
-      for (auto * x : w->findChildren<QLabel *>()) if (x->isVisible() && !x->text().isEmpty()) s << x->text();
+      auto * box = qobject_cast<QMessageBox *>(w);              // (its two texts belong together)
+      if (box != nullptr) s << (box->text() + " " + box->informativeText()).trimmed();
+      for (auto * x : w->findChildren<QLabel *>()) if (box == nullptr && x->isVisible() && !x->text().isEmpty()) s << x->text();
       for (auto * x : w->findChildren<QLineEdit *>()) if (x->isVisible()) s << "{" + x->text() + "}";
       for (auto * x : w->findChildren<QPlainTextEdit *>()) if (x->isVisible()) s << "{" + x->toPlainText() + "}";
       for (auto * b : w->findChildren<QAbstractButton *>()) if (b->isVisible() && !b->text().isEmpty()) s << "[" + plain(b->text()) + (b->isEnabled() ? "" : " -") + (b->isChecked() ? " *" : "") + "]";

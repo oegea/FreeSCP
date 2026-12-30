@@ -1065,7 +1065,7 @@ if want panels; then
   chmod 644 "$HP/r1.txt" "$HP/r2.log" "$HP/sub/n.txt" "$HP/sub/deep/d.txt"; chmod 755 "$HP" "$HP/sub" "$HP/sub/deep"
   N="nav|left|$PL;nav|right|$RP"
 
-  gui $AC WINSCP_UITEST="$N;columns|left;columns|right;status|left;status|right;mainstatus"
+  gui $AC WINSCP_UITEST="hidden|1;$N;columns|left;columns|right;status|left;status|right;mainstatus"
   chk "columns: local = Name, Size, Type, Date modified; remote = Name, Size, Date modified, Rights, Owner, Group" \
       "[ $RC -eq 0 ] && ghas '^  Name | Size | Type | Date modified\$' && ghas '^  Name | Size | Date modified | Rights | Owner | Group\$'"
   chk "Type column: parent row, folders, links, files" \
@@ -1269,7 +1269,7 @@ if want panels; then
   mkdir -p "$HP/rn-dir"; echo keep > "$HP/rn-dir/inside.txt"; echo rs > "$HP/rn-src.txt"
   gui $AC WINSCP_QUERY_ANSWER=No WINSCP_UITEST="$N;select|right|rn-src.txt;rename|right|rn-dir"
   chk "remote: WinSCP's question ('All files in the target directory will be deleted!'), No keeps the directory" \
-      "ghas 'query.*already exists' && ghas 'rename. Rename failed' && [ -f $HP/rn-dir/inside.txt ] && [ -f $HP/rn-src.txt ]"
+      "ghas 'query.*already exists' && ! ghas 'rename. Rename failed' && [ -f $HP/rn-dir/inside.txt ] && [ -f $HP/rn-src.txt ]"
   gui $AC WINSCP_UITEST="$N;select|right|rn-src.txt;rename|right|rn-new.txt"
   chk "remote: rename to a free name, no question" "! ghas 'query' && [ -f $HP/rn-new.txt ] && [ ! -e $HP/rn-src.txt ]"
 
@@ -1994,7 +1994,7 @@ if want review; then
   # a typed copy target: trailing slash is fine; a directory that cannot be opened cancels (also locally)
   gui $AC WINSCP_COPY_TARGET="$RR/sub/" WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="nav|left|$RL;nav|right|$RR;select|left|a.txt;copy|left;waitidle"
   chk "F5 with a typed target ending in '/'" "cmp -s $RL/a.txt $HR/sub/a.txt"
-  gui $AC WINSCP_COPY_TARGET="$RL/e2e-nope" WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="nav|left|$RL;nav|right|$RR;select|right|r.txt;copy|right;waitidle"
+  gui $AC WINSCP_COPY_TARGET="$RL/e2e-nope/" WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="nav|left|$RL;nav|right|$RR;select|right|r.txt;copy|right;waitidle"
   chk "F5 into a local directory that does not exist is cancelled, not redirected to the previous directory" "[ ! -e $RL/r.txt ] && [ ! -e $RL/e2e-nope ]"
   gui $AC WINSCP_UITEST="nav|left|$RL;nav|right|$RR;select|right|a;props|right"
   touch "$RL/exists.txt"; echo keep > "$RL/exists.txt"
@@ -3599,7 +3599,7 @@ if want prefs; then
 
   # (/root there is root's alone)
   gui $AC WINSCP_UITEST="nav|right|/;print|right"; chk "directories that cannot be entered are shown, as before" "ghas ' root/' && ghas ' etc/'"
-  gui $AC WINSCP_DIALOG_SET="preferences.showInaccessible=0" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="nav|right|/;prefs;print|right;status|right"
+  gui $AC WINSCP_DIALOG_SET="preferences.showInaccessible=0" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="hidden|1;nav|right|/;prefs;print|right;status|right"
   chk "... or not: only that one is gone, and counted as hidden" "! ghas ' root/' && ghas ' etc/' && ghas ' home/' && ghas ' init' && ghas '1 hidden'"
 
   sclean; DR="$NV;clearsel|right;select|right|r.txt;drop|right|left"; rm -f "$PD/to/r.txt"
@@ -3608,7 +3608,7 @@ if want prefs; then
   gui $AC WINSCP_UITEST="$DR;waitidle"; chk "Drag & drop operations confirmed: Cancel copies nothing" "[ $RC -eq 0 ] && [ ! -e $PD/to/r.txt ]"
   gui $AC WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="$DR;waitidle"; chk "... OK copies" "cmp -s $PD/to/r.txt $R/r.txt"
 
-  gui $AC WINSCP_UITEST="closewindow"; chk "closing with a session open: no question, as before" "ghas 'closewindow. closed' && ! ghas 'Terminate'"
+  setprefs "confirmClosing=0" ""; gui $AC WINSCP_UITEST="closewindow"; chk "closing with a session open: no question, if one does not want it" "ghas 'closewindow. closed' && ! ghas 'Terminate'"
   setprefs "confirmClosing=1" ""
   gui $AC WINSCP_MESSAGE_CANCEL=1 WINSCP_UITEST="closewindow;mainstatus"; chk "confirmed: WinSCP's question, Cancel keeps everything" "ghas \"Terminate session 'winscp@127.0.0.1' and close application without saving a workspace?\" && ghas 'closewindow. stays' && ghas \"protocol='SFTP\""
   gui $AC WINSCP_UITEST="connect|127.0.0.1:21:winscp:winscp123:ftp;closewindow"; chk "... with several" "ghas 'Terminate all sessions and close application without saving a workspace?' && ghas 'closewindow. closed'"
@@ -3654,7 +3654,7 @@ if want prefs; then
   addcolor() { gui WINSCP_DIALOG_SET="preferences.fileColorAdd=1;filecolor.mask=$1;filecolor.color=$2" WINSCP_DIALOG_ACCEPT=preferences,filecolor WINSCP_DIALOG_SHOTS="$PD/shots" WINSCP_UITEST="prefs"; }
   gui $AC WINSCP_UITEST="$FN;colors|left;colors|right"; chk "no colors, as before" "[ -z \"$(col 1)$(col 2)\" ] && ghas '^.colors'"
   addcolor "*.php" "#b00000"; addcolor "*>1M" "#7000a0"; addcolor "config.*" "#006000"; addcolor "node_modules/" "#0040c0"
-  gui $AC WINSCP_UITEST="$FN;colors|left;colors|right"
+  gui $AC WINSCP_UITEST="hidden|1;$FN;colors|left;colors|right"
   WANT="node_modules=#0040c0 a.php=#b00000 big.txt=#7000a0 config.php=#006000"
   chk "colors by name, size and directory, the first mask that matches wins, in both panels" "[ \"\$(col 1 | sed 's/ *.hid.php=[^ ]*//')\" = '$WANT' ] && [ \"\$(col 2 | sed 's/ *.hid.php=[^ ]*//')\" = '$WANT' ]"
   chk "a hidden file has the color, dimmed, and can be read" "[ \"\$(col 1 | grep -o '.hid.php=[^ ]*')\" != '.hid.php=#b00000' ] && col 1 | grep -q '.hid.php=' && awk '/least contrast/ { if (\$NF < 3) exit 1 }' $GO"
@@ -5419,6 +5419,46 @@ if want losses; then
     gui $AC WINSCP_DIALOG_ACCEPT=copy FREESCP_ASK=Yes WINSCP_UITEST="nav|left|$X/l;nav|right|$R;select|left|sub;xfer|left;waitidle;queueprint"; chk "...a transfer" "! ghas 'sub=done'"; chmod 755 "$X/l/sub"
   fi
 
+  two() { rm -rf "${X:?}/a" "${X:?}/b"; mkdir -p "$X/a" "$X/b"; }
+  two; echo precious > "$X/a/b"; ln -s b "$X/a/lnk"; ln "$X/a/b" "$X/a/hard"
+  gui WINSCP_UITEST="nav|left|$X/a;select|left|lnk;rename|left|b"
+  chk "a link is not given the name of the file it points to" "[ \"\$(cat $X/a/b)\" = precious ] && [ -L $X/a/lnk ] && [ ! -L $X/a/b ]"
+  gui WINSCP_DIALOG_ACCEPT=moveto WINSCP_DIALOG_SET="moveto.name=b" WINSCP_UITEST="nav|left|$X/a;select|left|lnk;moveto|left"
+  chk "...nor by Move To" "[ \"\$(cat $X/a/b)\" = precious ] && [ -L $X/a/lnk ] && [ ! -L $X/a/b ]"
+  gui WINSCP_UITEST="nav|left|$X/a;select|left|hard;rename|left|b;rename|left|HARD"; chk "a second name of one file is not lost; another case of a name is a new name" "[ \"\$(cat $X/a/b)\" = precious ] && ls $X/a | grep -qx HARD"
+  two; echo new > "$X/a/x.txt"; rm -f "$X/o"; ( for _ in $(seq 300); do grep -aq '^.paths.' "$X/o" 2>/dev/null && break; sleep 0.1; done; echo precious > "$X/b/x.txt" ) &
+  tmo 60 env WINSCP_DIALOG_ACCEPT=copy FREESCP_ASK=No WINSCP_UITEST="nav|left|$X/a;nav|right|$X/b;paths;wait|2500;select|left|x.txt;xfer|left;waitidle;queueprint" "$APP" > "$X/o" 2>&1; wait $!; cp "$X/o" "$GO"; cp "$X/o" "$OUT"
+  chk "a file that has come since the panel was read is asked about" "[ \"\$(cat $X/b/x.txt)\" = precious ] && ghas '^.ask. '"
+  two; mkdir -p "$X/a/tree/x/y"; ln -s nowhere "$X/a/tree/l"; ln -s "$X/a" "$X/b/alias"; T0="$(find "$X/a" | sort)"
+  for d in "$X/a" "$X/b/alias"; do gui WINSCP_DIALOG_ACCEPT=copy FREESCP_ASK=Yes WINSCP_UITEST="nav|left|$X/a;nav|right|$d;select|left|tree;move|left;waitidle;queueprint"
+    chk "a directory moved to where it is (${d##*/}): refused, all of it stays" "[ \"\$(find $X/a | sort)\" = \"\$T0\" ] && ! ghas 'tree=done'"; done
+  mkdir "$X/a/tree/into"; echo f > "$X/a/tree/f"; T0="$(find "$X/a" | sort)"
+  for how in xfer move; do gui WINSCP_DIALOG_ACCEPT=copy FREESCP_ASK=Yes WINSCP_UITEST="nav|left|$X/a;nav|right|$X/a/tree/into;select|left|tree;$how|left;waitidle;queueprint"
+    chk "...into itself ($how)" "[ \"\$(find $X/a | sort)\" = \"\$T0\" ] && ghas 'the target are the same'"; done
+  if [ "$(uname)" = Darwin ]; then
+    two; echo new > "$X/a/File.txt"; echo precious > "$X/b/file.txt"
+    gui WINSCP_DIALOG_ACCEPT=copy FREESCP_ASK=No WINSCP_UITEST="nav|left|$X/a;nav|right|$X/b;select|left|File.txt;xfer|left;waitidle;queueprint"
+    chk "\"File.txt\" over \"file.txt\", one file on a Mac's disk: asked" "[ \"\$(cat $X/b/file.txt)\" = precious ] && ghas '^.ask. '"
+    gui FREESCP_ASK=No WINSCP_UITEST="nav|left|$X/b;activate|left;clipurls|$X/a/File.txt;press|Ctrl+V;waitidle;queueprint"
+    chk "...pasted from another program" "[ \"\$(cat $X/b/file.txt)\" = precious ] && ghas '^.ask. '"
+    what() { for f in "$1"/*; do [ ! -f "$f" ] || echo "$(head -c 1 "$f")$(wc -c < "$f" | tr -d ' ')"; done; }
+    # what the server tells apart and the disk does not. (In the container's own /tmp: the directories shared with the Mac do not tell it, either)
+    for pair in 'caf\303\251.bin cafe\314\201.bin' '\303\204b.bin \303\244b.bin'; do
+      set -- $pair; here; lx "rm -rf /tmp/e2e-loss; mkdir -m 777 /tmp/e2e-loss; cd /tmp/e2e-loss; head -c 30000000 /dev/zero | tr '\\0' A > \"\$(printf '$1')\"; head -c 20000000 /dev/zero | tr '\\0' B > \"\$(printf '$2')\"; chmod 666 *"
+      gui $AC WINSCP_DIALOG_ACCEPT=copy FREESCP_ASK=No WINSCP_UITEST="nav|left|$X/l;go|right|/tmp/e2e-loss;selectall|right;move|right;waitidle;queueprint"
+      chk "two files of the server that are one name here ($(printf "$1") $(printf "$2")), moved: both contents are still somewhere" \
+          "[ \"\$({ what $X/l; lx \"\$(declare -f what); what /tmp/e2e-loss\"; } | sort -u | tr '\n' ,)\" = A30000000,B20000000, ]"
+    done
+    here; lx 'rm -rf /tmp/e2e-loss; mkdir -m 777 /tmp/e2e-loss; cd /tmp/e2e-loss; echo server > "$(printf "cafe\314\201.txt")"; echo s2 > "$(printf "\303\244b.txt")"; chmod 666 *'
+    echo local > "$X/l/$(printf 'caf\303\251.txt')"; echo l2 > "$X/l/$(printf '\303\204b.txt')"; touch -t 202001010101 "$X/l"/*
+    gui $AC WINSCP_DIALOG_ACCEPT=synchronize,checklist WINSCP_DIALOG_SET="synchronize.delete=1" WINSCP_UITEST="nav|left|$X/l;go|right|/tmp/e2e-loss;activate|right;sync|right"
+    chk "Synchronize with \"Delete files\": what was downloaded under another spelling of its name is not deleted" "[ \"\$(cat $X/l/* | sort | tr '\n' ,)\" = s2,server, ] && [ \$(ls $X/l | wc -l) = 2 ]"
+    sleep 1; for f in "$X/l"/*; do echo newer > "$f"; done; touch -t 203001010101 "$X/l"/*
+    gui $AC WINSCP_DIALOG_ACCEPT=synchronize,checklist WINSCP_UITEST="nav|left|$X/l;go|right|/tmp/e2e-loss;activate|left;sync|left"
+    chk "...uploaded, they do not become two files on the server" "[ \"\$(lx 'cat /tmp/e2e-loss/*' | tr '\n' ,)\" = newer,newer, ]"
+    lx 'rm -rf /tmp/e2e-loss'
+  fi
+
   echo "== losses: files edited in another application"
   # outside <commands after opening> : opens f.txt; its copy is changed (ed) as soon as "[paths]" is written
   outside() { rm -f "$X/o"; tmo 90 env $AC WINSCP_IDLE_MS=600000 WINSCP_UITEST="go|right|$R;select|right|f.txt;activate|right;press|F3;$1" "$APP" > "$X/o" 2>&1 & local b=$! p; for _ in $(seq 400); do grep -aq '^.paths.' "$X/o" && break; sleep 0.05; done
@@ -5426,6 +5466,11 @@ if want losses; then
   far sftp; echo original > "$H/f.txt"; soon; outside "connect|127.0.0.1:2224:jumper:jump456:sftp;paths;wait|3500;queueprint;closewindow"
   chk "saved while another tab is shown: uploaded, over its own session" "[ \"\$(cat $H/f.txt)\" = 'my work' ] && [ ! -e $DATA/jumphome/f.txt ]"
   far sftp; echo original > "$H/f.txt"; soon; outside "dropsession;paths;wait|4000;queueprint"; chk "saved after the connection was lost: uploaded over a new one" "[ \"\$(cat $H/f.txt)\" = 'my work' ]"
+  # an editor that deletes the file, and writes a new one a moment later; and then once more
+  far sftp; echo original > "$H/f.txt"; soon; rm -f "$X/o"
+  ( for _ in $(seq 400); do grep -aq '^.paths.' "$X/o" 2>/dev/null && break; sleep 0.05; done; p="$(sed -n 's/^.open. //p' "$X/o")"; [ -n "$p" ] || exit 0; rm "$p"; sleep 1.5; echo first > "$p"; sleep 3.5; cat "$H/f.txt" > "$X/first"; echo second > "$p" ) &
+  tmo 90 env $AC WINSCP_IDLE_MS=600000 WINSCP_UITEST="go|right|$R;select|right|f.txt;activate|right;press|F3;paths;wait|10000;queueprint;closewindow" "$APP" > "$X/o" 2>&1; wait $!; cp "$X/o" "$GO"; cp "$X/o" "$OUT"
+  chk "an editor that deletes the file and writes a new one later: both saves are uploaded, without an error" "[ \"\$(cat $X/first)\" = first ] && [ \"\$(cat $H/f.txt)\" = second ] && ! ghas 'not on the server'"
   lx 'rm -rf /tmp/e2e-loss; mkdir -m 755 /tmp/e2e-loss; echo original > /tmp/e2e-loss/f.txt'; R0=$R; R=/tmp/e2e-loss; outside "paths;wait|4000;queueprint;closewindow"; R=$R0
   chk "it cannot be uploaded: a message with the place of the copy, and a question before leaving" "ghas 'was saved in the editor, but it is not on the server' && ghas 'could not be uploaded'"
   lx 'rm -rf /tmp/e2e-loss'; for p in ftp dav sftp; do far $p; rm -rf "${HR:?}"; done; sclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
@@ -5617,7 +5662,7 @@ K
 clickrow file2.txt
 key Down
 key F2
-until Rename
+key Ctrl+A
 type x.txt
 key Return
 untilrow x.txt
@@ -5626,14 +5671,13 @@ clickrow file1.txt
 clickrow ^file2.txt
 clickrow ^x.txt
 key F2
-until Rename
-text
+where
 key Esc
 key Ctrl+R
 list
 key Ctrl+Alt+E
 K
-  chk "F2: the focused file, not the one clicked before; of several marked ones the focused one" "[ -f $H/x.txt ] && [ -f $H/file2.txt ] && [ ! -e $H/file3.txt ] && has '^.text.*{x.txt}'"
+  chk "F2: the focused file, not the one clicked before; of several marked ones the focused one" "[ -f $H/x.txt ] && [ -f $H/file2.txt ] && [ ! -e $H/file3.txt ] && nth where 1 | grep -q 'rename <x.txt .sel:x.>'"
   chk "marks and focus stay when the directory is read again" "[ \"\$(nth list 2)\" = '.., docs, web, *file1.txt, *file2.txt, file4.txt, file5.txt, file6.txt, *>x.txt' ]"
 
   echo "== keys: 20,000 files"
@@ -5683,9 +5727,9 @@ K
   rm -rf "$X/many" "$X/copies"
 
   echo "== keys: deleting, moving and properties with a progress window"
-  far; many "$H/big" 1500; H0=$R; R=$R/big
+  far; N=1500; [ "$(uname)" = Darwin ] || N=9000; many "$H/big" $N; H0=$R; R=$R/big
   { there | sed '$d'; cat; } <<K > "$X/del"
-untilrow 1500.txt
+untilrow $N.txt
 key Ctrl+A
 key F8
 wait 200
@@ -5707,12 +5751,12 @@ lag
 K
   LEFT=$(ls "$H/big" | wc -l | tr -d ' ')
   chk "Cancel while deleting: it stops, says how much was done, the rest ($LEFT) is there and still marked" \
-    "kend && [ $LEFT -gt 0 ] && [ $LEFT -lt 1500 ] && has \"The operation was cancelled..n.n\$((1500-LEFT)) of 1500 item(s) were deleted\" && has '^.count. $LEFT of $((LEFT+1)) marked'"
+    "kend && [ $LEFT -gt 0 ] && [ $LEFT -lt $N ] && has \"The operation was cancelled. \$((N-LEFT)) of $N item(s) were deleted\" && has '^.count. $LEFT of $((LEFT+1)) marked'"
   chk "the window lives on meanwhile (longest $(nth lag 2))" "[ \"\$(nth lag 2 | cut -d' ' -f1)\" -lt 1000 ]"
   # (a runner of CI deletes 1,500 before the second question is there)
-  N=1500; [ "$(uname)" = Darwin ] || N=9000
+  
   rm -rf "$H/big"; many "$H/big" $N
-  { sed "s/1500/$N/" "$X/del"; cat; } <<K | kb
+  { cat "$X/del"; cat; } <<K | kb
 closemain
 until close FreeSCP
 where
@@ -5762,7 +5806,7 @@ key Return
 gone could not be
 list
 K
-  chk "what cannot be deleted is named, with the reason, and stays marked" "kend && has '1 of 3 item(s) could not be deleted:.n.nro.n' && has 'ermission denied' && [ -f $H/ro/inside.txt ] && [ ! -e $H/rw ] && [ ! -e $H/file1.txt ] && has '^.list. .., docs, [*]*>*ro, web, >*file2.txt' && has '[*]>*ro'"
+  chk "what cannot be deleted is named, with the reason, and stays marked" "kend && has '1 of 3 item(s) could not be deleted: ro.n' && has 'ermission denied' && [ -f $H/ro/inside.txt ] && [ ! -e $H/rw ] && [ ! -e $H/file1.txt ] && has '^.list. .., docs, [*]*>*ro, web, >*file2.txt' && has '[*]>*ro'"
   chmod 777 "$H/ro"
   far; many "$H/tree/a" 700; many "$H/tree/b" 700; chmod -R 755 "$H/tree"
   { there; cat; } <<K > "$X/props"
@@ -5824,6 +5868,28 @@ text
 key Return
 K
   chk "Yes for one, then Cancel: that one has been replaced, nothing else touched" "kend && has '1 of 6 item(s) were moved' && [ \"\$(state)\" = 'file 2,file 3,file 4,file 5,file 6,-,file 1,there 2,there 3,there 4,there 5,' ]"
+
+  # a file saved in another program meanwhile: the window lives on, Cancel works, and the file is uploaded afterwards
+  far; N=1500; [ "$(uname)" = Darwin ] || N=9000; many "$H/big" $N; echo v1 > "$H/zz.txt"; kset panels/doubleClick 0; rm -rf "$X/tmp"; mkdir -p "$X/tmp"
+  ( for _ in $(seq 600); do F="$(find "$X/tmp" "$KH" -path '*open*' -name zz.txt 2>/dev/null | head -1)"; [ -n "$F" ] && [ "$(ls "$H/big" 2>/dev/null | wc -l)" -lt $((N - 20)) ] && break; sleep 0.1; done; [ -z "$F" ] || echo v2 > "$F" ) & SAVES=$!
+  { there; cat; } <<K | kb TMPDIR="$X/tmp"
+clickrow !zz.txt
+wait 1500
+clickrow big
+key F8
+wait 200
+click Yes
+until Deleting
+lag
+wait 1500
+lag
+click Cancel
+until cancelled
+key Return
+wait 4000
+K
+  wait $SAVES; kclean; LEFT=$(ls "$H/big" 2>/dev/null | wc -l | tr -d ' ')
+  chk "a file saved in another program while files are deleted: the window does not wait (longest $(nth lag 2)), Cancel works ($LEFT left), it is uploaded" "kend && [ \"\$(nth lag 2 | cut -d' ' -f1)\" -lt 1000 ] && [ $LEFT -gt 0 ] && [ \"\$(cat $H/zz.txt)\" = v2 ]"
 
   echo "== keys: local files go to the recycle bin"
   TR="$X/trash"; rm -rf "$TR"
@@ -5908,7 +5974,7 @@ untilnorow 0214.txt
 place
 clickrow 0220.txt
 key F2
-until Rename
+key Ctrl+A
 type 0220b.txt
 key Return
 untilrow 0220b.txt
@@ -6002,18 +6068,19 @@ K
   chk "Login without sites: the keyboard is in the host name" "has '^.where. window=<Login> focus=QLineEdit#host'"
   chk "a login that failed: the dialog is there again with what was typed; the log does not open" "kend && [ \"\$(grep -a '^.text.' $OUT | sed -n 1p | grep -c '{127.0.0.1}.*{nobody}.*{s3cret}')\" = 1 ] && ! nth text 2 | grep -q 'Connecting to 127.0.0.1'"
   chk "a wrong password: it says so, whose, and where; the right one logs in" "has 'did not accept the password of winscp@127.0.0.1' && has '^.title. config – winscp@127.0.0.1'"
+  LONG=$(printf 'n%.0s' $(seq 300))
   { there; cat; } <<K | kb
 clickrow file1.txt
 key F2
-until Rename
-type no/such/dir
+key Ctrl+A
+type $LONG
 key Return
 until Error renaming
 text
 key Return
 clickrow file1.txt
 key F2
-until Rename
+key Ctrl+A
 type file2.txt
 key Return
 until QMessageBox
@@ -6030,7 +6097,7 @@ text
 key Return
 list
 K
-  chk "Rename and New File that do not work: a window with the reason" "kend && nth text 1 | grep -q \"Error renaming file 'file1.txt' to 'no/such/dir'.*No such file\" && nth text 2 | grep -q 'already exists. Overwrite' && has '^.status. Rename failed' && nth text 3 | grep -q 'cannot contain' && [ \"\$(cat $H/file1.txt $H/file2.txt | tr '\n' ,)\" = 'file 1,file 2,' ]"
+  chk "Rename and New File that do not work: a window with the reason" "kend && nth text 1 | grep -q \"Error renaming file 'file1.txt' to 'nnnn\" && nth text 2 | grep -q 'already exists. Overwrite' && [ -z \"\$(nth status 1)\" ] && nth text 3 | grep -q 'cannot contain' && [ \"\$(cat $H/file1.txt $H/file2.txt | tr '\n' ,)\" = 'file 1,file 2,' ]"
   LONGD="$X/$(printf 'directory-with-a-long-name-%.0s' 1 2 3 4 5)end"; mkdir -p "$LONGD"
   { cat; } <<K | kb
 openmenu Files
@@ -6577,6 +6644,11 @@ K
   rm -rf "$X/loc"; mkdir -p "$X/loc/d/sub"; echo x > "$X/loc/d/f.txt"; echo t > "$X/loc/t.txt"; ln -s t.txt "$X/loc/lnk"
   gd WINSCP_UITEST="nav|left|$X/loc;nav|right|$X/loc/d;select|left|d;copy|left;waitidle;select|left|d;move|left;waitidle;queueprint"
   chk "a directory is not copied or moved into itself" "[ \"\$(all $X/loc)\" = 'd/f.txt=x t.txt=t ' ] && [ ! -e $X/loc/d/d ]"
+  gd "WINSCP_DIALOG_SET=copy.target=$X/loc/new.txt" WINSCP_UITEST="nav|left|$X/loc;nav|right|$X/loc;select|left|t.txt;copy|left;waitidle"
+  gd "WINSCP_DIALOG_SET=copy.target=$X/loc/new.txt" FREESCP_ASK=No WINSCP_UITEST="nav|left|$X/loc;nav|right|$X/loc/d/sub;select|left|lnk;copy|left;waitidle"
+  chk "a copy beside it with another name; an existing file there is asked about by that name, No keeps it" "[ \"\$(cat $X/loc/t.txt)\$(cat $X/loc/new.txt)\" = tt ] && [ ! -L $X/loc/new.txt ] && has 'Overwrite local file .new.txt'"; rm "$X/loc/new.txt"
+  ln -s "$X/loc" "$X/alias"; gd "WINSCP_DIALOG_SET=copy.target=$X/alias/t.txt" WINSCP_UITEST="nav|left|$X/loc;nav|right|$X/loc/d;select|left|t.txt;move|left;waitidle"
+  chk "not over itself by another path either" "[ \"\$(cat $X/loc/t.txt)\" = t ] && has 'source and the target are the same'"; rm "$X/alias"
   gd WINSCP_UITEST="nav|left|$X/loc;nav|right|$X/loc;select|left|lnk, t.txt;xfer|left|right;waitidle;queueprint"
   chk "a file and a link are not copied over themselves" "[ -L $X/loc/lnk ] && [ \"\$(cat $X/loc/t.txt)\" = t ]"
 

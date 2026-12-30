@@ -827,3 +827,8 @@ through the application, too.
   Delete, and they deleted the home directory of the test server, with the keys other runs logged in with. `keys.cpp` ends the run at the first line that waits in vain or finds
   nothing.
 - `panels` cuts all sessions of the jump host for one check: a second run that uses a tunnel in that second loses its connection, too.
+- `std::filesystem::equivalent` follows links: it says "the same" for a link and its target. Whether two *entries* are one is `lstat` (device, inode) and the name
+  (`sameLocalEntry`); "replace nothing" is one step of the system (`renameToNew`), not a check followed by a rename.
+- Upper and lower case is not A to Z, and a Mac's disk also takes both spellings of "é" for one name: `winscp_local_key`. The directories Docker shares with a
+  Mac behave like the Mac's; to have both names on a server, use the container's own `/tmp`.
+- The panel's listing is old. Whoever overwrites asks the disk (or the server) again.

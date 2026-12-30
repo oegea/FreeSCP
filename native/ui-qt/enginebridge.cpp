@@ -61,6 +61,8 @@
 #include <sys/random.h>     // getentropy
 #include <sys/stat.h>
 #include <fcntl.h>
+
+std::string winscp_local_key(const std::string & name, bool foldCase);       // rtlcompat, LocalKey.cpp
 extern "C" {
 // native/putty/src/uxagent.c
 void winscp_agent_set_socket(const char * path);
@@ -1258,16 +1260,59 @@ std::string formatPanelSize(std::int64_t bytes)
   return g_grouped(whole) + (fraction[0] != 0 ? g_decimalPoint + fraction : std::string()) + " " + unit;
 }
 
+bool sameLocalEntry(const std::string & a, const std::string & b)
+{
+  struct stat x, y;
+  // (not what links point to; and two hard links are two entries of one file)
+  return ::lstat(a.c_str(), &x) == 0 && ::lstat(b.c_str(), &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino && winscp_local_key(a, true) == winscp_local_key(b, true);
+}
+std::int64_t localSeconds(std::int64_t unixTime)
+{ const time_t t = (time_t)unixTime; struct tm at; ::localtime_r(&t, &at); return unixTime + at.tm_gmtoff + (std::int64_t)25569 * 86400; }      // (TDateTime counts from 1899-12-30)
+int renameToNew(const std::string & from, const std::string & to)
+{
+  if (!sameLocalEntry(from, to))
+  {
+#ifdef __APPLE__
+    if (::renamex_np(from.c_str(), to.c_str(), RENAME_EXCL) == 0) return 0;
+    if (errno != ENOTSUP && errno != EINVAL) return errno;
+#elif defined(RENAME_NOREPLACE)
+    if (::renameat2(AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) == 0) return 0;
+    if (errno != ENOSYS && errno != EINVAL) return errno;
+#endif
+    struct stat st; if (::lstat(to.c_str(), &st) == 0) return EEXIST;           // (a disk that cannot do both in one step)
+  }
+  return ::rename(from.c_str(), to.c_str()) == 0 ? 0 : errno;
+}
+// Is `dir` the directory `file` is in, or `file` itself or something in it? By what they are, not by their names: links and upper case do not matter.
+bool ontoItself(const std::string & file, const std::string & dir, const std::string & as)
+{
+  namespace fs = std::filesystem; std::error_code ec;
+  struct stat here, target, up;
+  std::string bare = file; while (bare.size() > 1 && bare.back() == '/') bare.pop_back();
+  if (::stat(dir.c_str(), &target) != 0 || ::lstat(bare.c_str(), &here) != 0) return false;
+  const std::string parent = bare.substr(0, bare.find_last_of('/') + 1);
+  if (::stat(parent.empty() ? "." : parent.c_str(), &up) == 0 && up.st_dev == target.st_dev && up.st_ino == target.st_ino)
+    return as.empty() || as == bare.substr(parent.size()) || sameLocalEntry(bare, parent + as);        // (in its own directory, by the same path)
+  if (!S_ISDIR(here.st_mode)) return false;
+  for (fs::path p = fs::canonical(dir, ec); !ec && !p.empty(); p = p.parent_path())
+  {
+    if (::stat(p.c_str(), &up) == 0 && up.st_dev == here.st_dev && up.st_ino == here.st_ino) return true;
+    if (p == p.root_path()) break;
+  }
+  return false;
+}
+
 namespace {
-// As "cp -Rp": times, permissions, extended attributes, and links as links. `into`: a directory of that name gets the content, too.
-bool CopyLocal(const std::filesystem::path & from, const std::filesystem::path & to, std::error_code & ec)
+// As "cp -Rp": times, permissions, extended attributes, and links as links. A directory of that name gets the content, too. `over`: what is there is replaced;
+// else it is an error.
+bool CopyLocal(const std::filesystem::path & from, const std::filesystem::path & to, bool over, std::error_code & ec)
 {
   namespace fs = std::filesystem;
   const fs::file_status what = fs::symlink_status(from, ec);
   if (ec) return false;
   if (fs::is_symlink(what))
   {
-    if (fs::is_symlink(fs::symlink_status(to, ec))) fs::remove(to, ec);
+    if (over && fs::is_symlink(fs::symlink_status(to, ec))) fs::remove(to, ec);
     ec.clear(); fs::copy_symlink(from, to, ec);
     return !ec;
   }
@@ -1278,11 +1323,11 @@ bool CopyLocal(const std::filesystem::path & from, const std::filesystem::path &
     std::vector<fs::path> names;
     for (fs::directory_iterator i(from, ec), end; !ec && i != end; i.increment(ec)) names.push_back(i->path().filename());
     if (ec) return false;
-    for (const fs::path & n : names) if (!CopyLocal(from / n, to / n, ec)) return false;
+    for (const fs::path & n : names) if (!CopyLocal(from / n, to / n, over, ec)) return false;
   }
   else
   {
-    ec.clear(); fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+    ec.clear(); fs::copy_file(from, to, over ? fs::copy_options::overwrite_existing : fs::copy_options::none, ec);
     if (ec) return false;
   }
 #ifdef __APPLE__
@@ -1304,33 +1349,25 @@ bool CopyLocal(const std::filesystem::path & from, const std::filesystem::path &
   return true;
 }
 }
-bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8, bool move)
+bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8, bool move, bool over, std::string * error)
 {
   namespace fs = std::filesystem;
   std::error_code ec;
-  struct stat from, to;
-  if (::lstat(srcUtf8.c_str(), &from) != 0) return false;
-  // Over itself: nothing to be done for a move (or another case of the name). A copy failed, or - of a link - deleted it.
-  if (!move && ::lstat(dstUtf8.c_str(), &to) == 0 && from.st_dev == to.st_dev && from.st_ino == to.st_ino) return false;
-  // Into itself: it would be copied into the copy, and that into its copy
-  if (S_ISDIR(from.st_mode))
-  {
-    const fs::path source = fs::weakly_canonical(srcUtf8, ec);
-    for (fs::path p = fs::weakly_canonical(fs::path(dstUtf8).parent_path(), ec); !ec; p = p.parent_path())
-    { std::error_code e; if (p == source || fs::equivalent(p, source, e)) return false; if (p == p.parent_path()) break; }
-    ec.clear();
-  }
+  auto fail = [&](const std::string & why) { if (error) *error = why; return false; };
+  // Never over itself, nor into itself: a move deletes the source when it has been copied
+  if (ontoItself(srcUtf8, dstUtf8.substr(0, dstUtf8.find_last_of('/') + 1), dstUtf8.substr(dstUtf8.find_last_of('/') + 1))) return fail(T("The source and the target are the same."));
   const fs::file_status there = fs::symlink_status(dstUtf8, ec);
   // on one disk a move is a new name (not over a directory: its content is to be merged)
   if (move && !fs::is_directory(there))
   {
-    ec.clear(); fs::rename(srcUtf8, dstUtf8, ec);
-    if (!ec) return true;
+    if (over) { ec.clear(); fs::rename(srcUtf8, dstUtf8, ec); if (!ec) return true; }
+    else if (const int e = renameToNew(srcUtf8, dstUtf8); e == 0) return true;
+    else if (e == EEXIST) return fail(T("\"%1\" already exists.", dstUtf8));
   }
   ec.clear();
-  if (!CopyLocal(srcUtf8, dstUtf8, ec)) return false;
+  if (!CopyLocal(srcUtf8, dstUtf8, over, ec)) return fail(ec == std::errc::file_exists ? T("\"%1\" already exists.", dstUtf8) : ec.message());
   if (move) { ec.clear(); fs::remove_all(srcUtf8, ec); }
-  return !ec;
+  return !ec || fail(ec.message());
 }
 
 bool localMakeDir(const std::string & dirUtf8, const std::string & nameUtf8, std::string * error)
@@ -1357,18 +1394,10 @@ bool localRename(const std::string & dirUtf8, const std::string & oldUtf8, const
   // letter case on a case-insensitive volume is the same entry, and allowed.
   namespace fs = std::filesystem;
   const fs::path from = fs::path(dirUtf8) / oldUtf8, to = fs::path(dirUtf8) / newUtf8;
-  std::error_code ec;
-  const bool sameEntry = fs::equivalent(from, to, ec);
-  ec.clear();
-  if (!sameEntry && fs::exists(fs::symlink_status(to, ec)))
-  {
-    if (error) *error = T("\"%1\" already exists.", newUtf8);
-    return false;
-  }
-  ec.clear();
-  fs::rename(from, to, ec);
-  if (ec && error) *error = ec.message();
-  return !ec;
+  // (fs::equivalent follows links: a link was given the name of the file it pointed to, and replaced it)
+  const int e = renameToNew(from.string(), to.string());
+  if (e != 0 && error) *error = e == EEXIST ? T("\"%1\" already exists.", newUtf8) : std::string(std::strerror(e));
+  return e == 0;
 }
 
 std::vector<DirEntry> listLocalDir(const std::string & utf8Path)
@@ -2066,6 +2095,7 @@ void setGuiPump(const std::function<void()> & pump)
   g_pumpThread = std::this_thread::get_id();
   FreeSCPGuiPump = pump ? &GuiPump : nullptr;
 }
+void questionAnswered() { g_lent = false; }
 bool insideEngine() { return g_uiInside || g_lent.load(); }
 long pumpCount() { return g_pumpCount; }
 void cancelConnect() { if (g_connecting) g_cancelConnect = true; }
@@ -4339,7 +4369,7 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
       std::string to = ToU8(cp.ChangeFileName(name, upload ? osLocal : osRemote, true));
       named.push_back(to);
 #ifdef __APPLE__
-      if (!upload) for (char & c : to) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';           // (one file on most disks of a Mac)
+      if (!upload) to = winscp_local_key(to, true);         // (one file on most disks of a Mac)
 #endif
       const auto other = written.emplace(to, source);
       if (other.second) continue;
@@ -4408,7 +4438,7 @@ std::string JoinRemote(std::string dir, const std::string & name)
 { while (!dir.empty() && dir.back() == '/') dir.pop_back(); return dir + "/" + name; }
 // What the unfinished transfers write to ("local:path" or "server:path")
 std::string LocalPlace(std::string s)       // compared as macOS does by default; on Linux this is only a little too careful
-{ for (char & c : s) if (c >= 'A' && c <= 'Z') c += 'a' - 'A'; return "local:" + s; }
+{ return "local:" + winscp_local_key(s, true); }
 std::vector<std::string> BusyPlaces()
 {
   std::vector<std::string> busy;

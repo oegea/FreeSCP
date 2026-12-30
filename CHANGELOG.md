@@ -172,6 +172,14 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - *New File* and *Create Folder* were narrow, and New File took an empty name. The first column of the queue cut "Download" off.
 - *No* to the question whether to overwrite a file when renaming left "Rename failed" in the status bar.
 - Found by a second review:
+  - **Files that could be lost:**
+    - macOS: two files of the server whose names are one name on a Mac's disk (`Äb`, `äb`; or two spellings of `é`), moved down together: one was deleted
+      on the server and arrived nowhere. *Synchronize* with *Delete files* downloaded such a file over the local one and then deleted it.
+    - Renaming a local link to the name of the file it points to replaced that file.
+    - Copying and moving on this computer asks about files that came after the panel was read, and about `file.txt` when `File.txt` is copied. A directory is
+      not moved or copied onto or into itself, also not through a link.
+  - A file saved in another program while FreeSCP deletes or moves many files stopped the window until the end. Programs that delete the file and write a new
+    one are followed.
   - A file name or a link's target from the server that looks like HTML was read as such in Properties, Move To and Duplicate. `<img src="/dev/zero">` stopped
     FreeSCP for good. Names are always shown as they are now.
   - Another server saved under the name of a site, without unlocking the passwords, kept that site's password and would have sent it there.
