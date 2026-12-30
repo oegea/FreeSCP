@@ -613,7 +613,7 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   QObject::connect(ecNew, &QPushButton::clicked, &d, [=, &d] {
     const QString key = u8(engine::generateEncryptKey());
     ecKey->setText(key);
-    QueryView q; q.title = T("Information"); q.mainInstruction = T("Encryption key was generated.");
+    QueryView q; q.title = T("Information"); q.icon = QMessageBox::Information; q.mainInstruction = T("Encryption key was generated.");
     q.message = T("You should safely backup the generated encryption key. If you lose it, you won't be able to read your encrypted files.");
     q.buttons = QStringList{ T("OK"), T("Copy Key") }; q.defaultIndex = 0;
     if (askQuery(&d, q) == 1) QApplication::clipboard()->setText(key);

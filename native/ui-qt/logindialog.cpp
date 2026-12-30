@@ -834,6 +834,8 @@ int askServerQuery(QWidget * parent, const engine::ServerQuery & q)
   v.title = q.identity ? (q.changed ? T("Warning - Potential Security Breach!") : T("Warning"))
           : q.kind == engine::ServerQuery::Error ? T("Error") : q.kind == engine::ServerQuery::Information ? T("Information")
           : q.kind == engine::ServerQuery::Confirmation ? T("Confirm") : T("Warning");
+  v.icon = q.identity ? QMessageBox::Warning : q.kind == engine::ServerQuery::Error ? QMessageBox::Critical : q.kind == engine::ServerQuery::Information ? QMessageBox::Information
+         : q.kind == engine::ServerQuery::Confirmation ? QMessageBox::Question : QMessageBox::Warning;
   v.changed = q.changed;
   v.mainInstruction = u8(q.mainInstruction);
   v.message = u8(q.message);

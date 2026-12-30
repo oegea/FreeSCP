@@ -5182,7 +5182,7 @@ if want language; then
   #--- whole operations in Spanish
   rm -f "$WINSCP_INI"
   es $AC WINSCP_QUERY_ANSWER=Cancel WINSCP_UITEST="mainstatus"
-  chk "an unknown host key: the question in Spanish, Cancel does not connect" "ghas '[query] ¿Desea realmente continuar con la conexión a un servidor desconocido' && ghas '[Aceptar|Conectar esta vez|Cancelar] -> Cancelar' && ghas \"protocol='' \""
+  chk "an unknown host key: the question in Spanish, Cancel does not connect" "ghas '[query] ¿Desea realmente continuar con la conexión a un servidor desconocido' && ghas '[Aceptar|Conectar esta vez|Cancelar] -> Cancelar' && ghas '[queryicon] 2' && ghas \"protocol='' \""
   es $AC WINSCP_QUERY_ANSWER="Connect Once" WINSCP_UITEST="mainstatus"; es $AC WINSCP_QUERY_ANSWER=Accept WINSCP_UITEST="mainstatus"
   chk "  ... Connect Once did not remember it; Accept connects" "ghas '-> Aceptar' && ghas \"protocol='SFTP-3'\""
   es $AC WINSCP_UITEST="mainstatus"; chk "  ... and it is known from now on" "! ghas '[query]' && ghas \"protocol='SFTP-3'\""
@@ -5213,7 +5213,7 @@ if want language; then
   mkdir -p "$H/locked"; chmod 555 "$H/locked"; es $AC WINSCP_UITEST="$N;nav|right|/config/e2e-lang/locked;select|left|Cancel;xfer|left;waitidle;queuetext"; chmod 755 "$H/locked"
   chk "an upload that fails: the state is an error, not completed" "ghas 'Subir/Error: ' && [ ! -e $H/locked/Cancel ] && [ -f $L/Cancel ]"
   es $AC WINSCP_QUERY_ANSWER=Reconnect WINSCP_UITEST="endurance|5000|200|60000|0;$N;dropsession;nav|right|/config/e2e-lang/locked;wait|600;nav|right|/config/e2e-lang/locked;print|right;mainstatus"
-  chk "a lost connection is made again" "ghas 'Se ha perdido la conexión con el servidor' && ghas '[panel right] /config/e2e-lang/locked' && ghas \"protocol='SFTP-3'\""
+  chk "a lost connection is made again" "ghas 'Se ha perdido la conexión con el servidor' && ghas '[queryicon] 3' && ghas '[panel right] /config/e2e-lang/locked' && ghas \"protocol='SFTP-3'\""
 
   #--- settings: what is stored does not depend on the language
   es WINSCP_UITEST="savesite|s1|127.0.0.1:2223:winscp:winscp123"

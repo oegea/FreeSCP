@@ -110,7 +110,8 @@ inline bool isCalled(const QString & shown, const QString & wanted)
 // "[query] <main instruction> [<buttons>] -> <answer>".
 struct QueryView
 {
-  QString title;                 // "Warning", "Error", ...
+  QString title;                 // "Warning", "Error", ... in the user's language
+  QMessageBox::Icon icon = QMessageBox::Warning;
   bool changed = false;          // a changed host key: Cancel is the default button
   QString mainInstruction, message;
   QStringList buttons;
@@ -124,8 +125,7 @@ inline int askQuery(QWidget * parent, const QueryView & q)
 {
   QMessageBox box(parent); ownMessageBox(box);
   box.setWindowTitle(q.title);
-  box.setIcon(q.title == "Error" ? QMessageBox::Critical : q.title == "Information" ? QMessageBox::Information
-              : q.title == "Confirm" ? QMessageBox::Question : QMessageBox::Warning);
+  box.setIcon(q.icon);
   box.setTextFormat(Qt::PlainText);
   box.setText(q.mainInstruction.isEmpty() ? q.message : q.mainInstruction);
   if (!q.mainInstruction.isEmpty() && !q.message.isEmpty()) box.setInformativeText(q.message);
@@ -200,6 +200,7 @@ inline int askQuery(QWidget * parent, const QueryView & q)
     box.exec();
     chosen = (result != -1) ? result : static_cast<int>(pushed.indexOf(static_cast<QPushButton *>(box.clickedButton())));
   }
+  if (uiScripted() && !qEnvironmentVariableIsEmpty("FREESCP_LANG")) fprintf(stderr, "[queryicon] %d\n", static_cast<int>(q.icon));
   if (uiScripted())
     fprintf(stderr, "[query] %s [%s] -> %s\n", (q.mainInstruction.isEmpty() ? q.message.section('\n', 0, 0) : q.mainInstruction).toUtf8().constData(),
             q.buttons.join('|').toUtf8().constData(),

@@ -794,7 +794,7 @@ int main(int argc, char ** argv)
     for (;;)
     {
       QueryView q;
-      q.title = T("Error");
+      q.title = T("Error"); q.icon = QMessageBox::Critical;
       q.mainInstruction = T("The connection to the server was lost.");
       q.message = why;
       q.buttons = QStringList{ T("Reconnect"), T("OK") };
@@ -2043,7 +2043,7 @@ int main(int argc, char ** argv)
       struct Done { ~Done() { deciding = false; } } done;
       if (what == OnceSleep || what == OnceShutDown)
       {
-        QueryView q; q.title = T("Confirm");
+        QueryView q; q.title = T("Confirm"); q.icon = QMessageBox::Question;
         q.mainInstruction = what == OnceSleep ? T("The computer is going to sleep.") : T("The computer is going to be shut down.");
         q.message = T("All background transfers were finished.");
         q.buttons = QStringList{ what == OnceSleep ? T("Sleep") : T("Shut Down"), T("Cancel") }; q.cancelIndex = 1;
