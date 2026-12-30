@@ -90,9 +90,9 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   storage. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
   directories. Not there: *Generate Code...*, the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
-- ⬜ **Synchronize**: selected files only, move detection, commands and size calculation in the checklist.
-- ⬜ **Properties**: checksum tab, Calculate. Keyboard shortcuts of shared bookmarks.
-- ⬜ Help buttons, drop-down histories in the dialogs.
+- 🟡 **Synchronize**: selected files only is done. Not there: move detection, commands and size calculation in the checklist.
+- 🟡 **Properties**: the checksum tab is done. Not there: keyboard shortcuts of shared bookmarks.
+- 🟡 Drop-down histories in the dialogs are done where WinSCP has them for targets and masks. Not there: Help buttons.
 - ✅ The target of F5 / F6 is a directory with a name or a mask, renaming in the list, WinSCP's message boxes, closing asks (2026-12-30). What differs: two files that would get the same name because of a mask
   are refused instead of asked about, and a directory typed without the slash at its end is one if it exists (WinSCP's Duplicate does that, its Upload dialog does not). Not there: *Select whole name when renaming
   file* (Preferences > Panels), renaming directories in the tree.
@@ -138,7 +138,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ✅ Toolbars: WinSCP's arrangement, own icons; shown and hidden with their buttons, three icon sizes, text labels. Not there: dragging them
   to another place (nor *Lock Toolbars*). WinSCP has no command that resets them, either.
 - 🟡 Free space: in Server and Protocol Information (SFTP, WebDAV); not in the status bar.
-- ⬜ Full Preferences (WinSCP has ~15 pages: Storage, Logging, Integration, Editors list, presets…).
+- 🟡 Preferences: logging, integration, editors, presets, languages are there. Not there: storage, network, window.
 - ✅ Reconnect (0.6.0): WinSCP's error with "Reconnect" pressed by itself, Preferences > Endurance
   (during transfer / while idle / stalls / keep reconnecting for), server response timeout and
   keepalives per site (Advanced > Connection), a broken transfer reconnects and continues, a lost

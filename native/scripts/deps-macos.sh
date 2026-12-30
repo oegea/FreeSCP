@@ -14,6 +14,7 @@ set -euo pipefail
 
 QT_VERSION="${QT_VERSION:-6.9.3}"
 OPENSSL_VERSION="${OPENSSL_VERSION:-3.5.10}"      # same series as the headers vendored in libs/openssl
+OPENSSL_SHA256="${OPENSSL_SHA256:-809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03}"      # of that version: change both
 MACOS_MIN="${MACOS_MIN:-12.0}"
 
 NATIVE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,7 +26,7 @@ QT_PREFIX="$DEPS/qt/$QT_VERSION/macos"
 if [ ! -x "$QT_PREFIX/bin/macdeployqt" ]; then
   echo "==> Qt $QT_VERSION (official universal binaries)"
   [ -d "$DEPS/venv" ] || python3 -m venv "$DEPS/venv"
-  "$DEPS/venv/bin/pip" install --quiet --upgrade pip aqtinstall
+  "$DEPS/venv/bin/pip" install --quiet --require-hashes -r "$NATIVE/scripts/deps-macos-requirements.txt"
   "$DEPS/venv/bin/aqt" install-qt mac desktop "$QT_VERSION" clang_64 --outputdir "$DEPS/qt" \
     --archives qtbase qtsvg
 fi
@@ -38,8 +39,8 @@ if [ ! -f "$SSL_PREFIX/lib/libssl.a" ]; then
   TARBALL="$DEPS/openssl-$OPENSSL_VERSION.tar.gz"
   URL="https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz"
   [ -f "$TARBALL" ] || curl -fL --retry 3 -o "$TARBALL" "$URL"
-  curl -fL --retry 3 -o "$TARBALL.sha256" "$URL.sha256"
-  WANT="$(awk '{print $1}' "$TARBALL.sha256")"
+  # (written here: a checksum fetched from where the tarball comes from says nothing if that place is not what it was)
+  WANT="$OPENSSL_SHA256"
   HAVE="$(shasum -a 256 "$TARBALL" | awk '{print $1}')"
   [ "$WANT" = "$HAVE" ] || { echo "OpenSSL tarball checksum mismatch"; exit 1; }
 
