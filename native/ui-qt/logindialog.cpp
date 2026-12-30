@@ -555,8 +555,11 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
   QObject::connect(host, &QLineEdit::textChanged, &dlg, [&] { syncForm(); });
   QObject::connect(cloud, &QComboBox::currentIndexChanged, &dlg, [&](int i) { if (i >= 0) host->setText(cloud->itemData(i).toString()); });
   auto reloadCloud = [&](const QString & name) { cloudRead = false; if (!name.isNull()) host->setText(name); showCloud(); syncForm(); };
+  std::function<void()> newCloud;                 // (below: it saves a site, too)
+  // Nothing there yet: whoever chooses this wants to add one
+  QObject::connect(proto, &QComboBox::activated, &dlg, [&](int) { if (currentProtocol() == engine::Protocol::Rclone && cloudRead && cloud->count() == 0) newCloud(); });
   QObject::connect(cloudAdd, &QPushButton::clicked, &dlg, [&] {
-    const QString n = cloudstorage::add(&dlg); if (!n.isEmpty()) reloadCloud(n);
+    newCloud();
   });
   QObject::connect(cloudMenu, &QMenu::aboutToShow, &dlg, [&] {
     cloudMenu->clear();
@@ -745,6 +748,21 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     reloadSites(openFolders());
     sites->setCurrentItem(nullptr); selectNode(NodeSite, name);
   };
+  newCloud = [&] {
+    const cloudstorage::Added made = cloudstorage::add(&dlg);
+    if (made.name.isEmpty()) return;
+    reloadCloud(made.name);
+    if (editing) return;                                      // it is for the site that is being edited
+    if (made.save)
+    {
+      QString name = u8(sitelogic::join(s8(currentFolder()), s8(made.name)));
+      const QStringList there = savedSiteNames();
+      const QString base = name; for (int i = 2; there.contains(name); ++i) name = base + " " + QString::number(i);
+      if (!saveSite(name, getForm())) { refused(T("Save session"), siteNotSaved()); return; }
+      reloadSites(openFolders()); selectNode(NodeSite, name);
+    }
+    if (made.open) dlg.accept();
+  };
   auto * saveMenu = new QMenu(saveMore); saveMore->setMenu(saveMenu);
   QObject::connect(saveMenu, &QMenu::aboutToShow, &dlg, [&] {
     saveMenu->clear(); saveMenu->addAction(T("&Save"), [&] { saveEdited(); }); saveMenu->addAction(T("Save &As\xE2\x80\xA6"), [&] { saveAs(); }); });
@@ -864,7 +882,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     else if (what == "import") importInto(); else if (what == "save") saveBtn->click();
     else if (what == "edit") startEditing(); else if (what == "cancel") cancelEditing(); else if (what == "leave") sites->mayChange();
     else if (what == "installkey") { QMenu m; fillTools(&m); for (QAction * x : m.actions()) if (isCalled(x->text(), TN("Install Public Key into Server")) && x->isEnabled()) { x->trigger(); break; } }
-    else if (what == "advanced") advBtn->click(); else if (what == "host") host->setText(a); else if (what == "protocol") proto->setCurrentIndex(a.toInt()); else if (what == "cloudnew") cloudAdd->click(); else if (what == "cloudprint") { showCloud(); QStringList l; for (int i = 0; i < cloud->count(); ++i) l << cloud->itemText(i); fprintf(stdout, "[cloud] <%s> chosen=<%s> button=<%s> note=<%s>\n", l.join(",").toUtf8().constData(), host->text().toUtf8().constData(), cloudAdd->text().toUtf8().constData(), cloudNote->text().toUtf8().constData()); fflush(stdout); }
+    else if (what == "advanced") advBtn->click(); else if (what == "host") host->setText(a); else if (what == "newsite") sites->setCurrentItem(newSite); else if (what == "protocol") proto->setCurrentIndex(a.toInt()); else if (what == "cloudnew") cloudAdd->click(); else if (what == "cloudprint") { showCloud(); QStringList l; for (int i = 0; i < cloud->count(); ++i) l << cloud->itemText(i); fprintf(stdout, "[cloud] <%s> chosen=<%s> button=<%s> note=<%s>\n", l.join(",").toUtf8().constData(), host->text().toUtf8().constData(), cloudAdd->text().toUtf8().constData(), cloudNote->text().toUtf8().constData()); fflush(stdout); }
     else if (what == "quitafter") QTimer::singleShot(a.toInt(), qApp, [] { QCoreApplication::quit(); });
     else if (what == "cloudchange") { if (cloudstorage::change(&dlg, host->text())) reloadCloud(host->text()); } else if (what == "cloudremove") { if (cloudstorage::remove(&dlg, host->text())) reloadCloud(QString("")); } else if (what == "searchin") searchIn = a.toInt();
     else if (what == "menu") { QMenu m; fillManage(&m); QStringList o; for (QAction * x : m.actions()) if (!x->isSeparator()) o << QString(x->text()).remove('&'); fprintf(stdout, "[manage] %s\n", o.join(",").toUtf8().constData()); fflush(stdout); }

@@ -21,7 +21,9 @@ bool choose(QWidget * parent);                  // one that is on this computer 
 
 // false: `error` says why; empty: the user gave up
 bool list(QWidget * parent, QList<Storage> & storages, QString * error);
-QString add(QWidget * parent);                  // the name of the new one, "" = none
+// The assistant for a new one. `name` empty: none was made.
+struct Added { QString name; bool save = false, open = false; };      // save: as a site, too; open: now
+Added add(QWidget * parent);
 bool change(QWidget * parent, const QString & name);
 bool remove(QWidget * parent, const QString & name);
 

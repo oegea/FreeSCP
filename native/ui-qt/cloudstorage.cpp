@@ -10,6 +10,7 @@
 #include "uicommon.h"
 
 #include <QCheckBox>
+#include <QCloseEvent>
 #include <QCoreApplication>
 #include <QComboBox>
 #include <QDialog>
@@ -23,8 +24,10 @@
 #include <QListWidget>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QRegularExpression>
 #include <QScrollArea>
+#include <QStackedWidget>
 #include <QSettings>
 #include <QTimer>
 #include <QUrl>
@@ -48,6 +51,9 @@ void note(const QString & s) { engine::logLine("[rclone] " + s8(s)); if (uiScrip
 // Runs `work` in a thread, with a window to cancel it if it takes a moment. False: `error`, or given up (empty).
 // `link`: an address to open that `work` may set (the page where the user signs in).
 struct Waiting { std::atomic<bool> stop{false}; std::mutex mutex; QString link; };
+// Where the assistant shows what is waited for, instead of a window of its own
+struct Stage { std::function<void(const QString & text)> begin; QLabel * link = nullptr; std::function<void()> cancel; };
+Stage * g_stage = nullptr;
 bool run(QWidget * parent, const QString & text, const std::function<void(const rclone::Tick &, Waiting &)> & work, QString * error)
 {
   Waiting w; QString problem; bool given = false; std::atomic<bool> over{false};
@@ -59,23 +65,26 @@ bool run(QWidget * parent, const QString & text, const std::function<void(const 
   });
   QDialog d(parent); d.setWindowTitle(T("Cloud storage")); d.setModal(true); d.setMinimumWidth(400);
   auto * lay = new QVBoxLayout(&d); auto * l = new QLabel(text); l->setWordWrap(true);
-  auto * link = new QLabel; link->setOpenExternalLinks(true); link->setTextFormat(Qt::RichText); link->hide();
+  auto * own = new QLabel; own->setOpenExternalLinks(true); own->setTextFormat(Qt::RichText); own->hide();
+  Stage * const stage = g_stage; QLabel * const link = stage ? stage->link : own;
+  if (stage) { link->hide(); stage->begin(text); stage->cancel = [&w] { w.stop = true; }; }
   auto * bar = new QProgressBar; bar->setRange(0, 0);
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Cancel);
-  lay->addWidget(l); lay->addWidget(link); lay->addWidget(bar); lay->addWidget(bb);
+  lay->addWidget(l); lay->addWidget(own); lay->addWidget(bar); lay->addWidget(bb);
   QObject::connect(&d, &QDialog::rejected, &d, [&] { w.stop = true; });
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   QTimer poll; QEventLoop loop;
   int ms = 0;
   QObject::connect(&poll, &QTimer::timeout, &loop, [&] {
     if (over) { loop.quit(); return; }
-    if ((ms += 20) == 400 && !w.stop) d.show();
+    if ((ms += 20) == 400 && !w.stop && !stage) d.show();
     std::lock_guard<std::mutex> g(w.mutex);
     if (!w.link.isEmpty() && link->isHidden()) { link->setText("<a href=\"" + w.link.toHtmlEscaped() + "\">" + T("Open the page again") + "</a>"); link->show(); }
   });
   poll.start(20); loop.exec();
   if (!over) w.stop = true;            // the application is asked to quit, which ends every loop: do not wait for a storage that does not answer
   t.join();
+  if (stage) { stage->cancel = nullptr; link->hide(); }
   if (given || w.stop) { if (error) error->clear(); return false; }
   if (!problem.isEmpty()) { if (error) *error = problem; return false; }
   return true;
@@ -129,11 +138,13 @@ QList<Service> readServices(const Json & answer)
     Service s; s.type = u8(p["Name"].string()); s.description = u8(p["Description"].string());
     // (this computer is the other panel; "memory" is gone with rclone, "cache" is deprecated)
     if (p["Hide"].boolean() || s.type == "local" || s.type == "memory" || s.type == "cache" || s.type.isEmpty()) continue;
+    bool account = false;             // (some have a token although a password is asked for)
     for (const Json & o : p["Options"].items())
     {
-      s.browser = s.browser || o["Name"].string() == "token";
+      s.browser = s.browser || o["Name"].string() == "token"; account = account || (o["Required"].boolean() && o["IsPassword"].boolean());
       if (o["Hide"].integer() == 0 && o["Name"].string() != "description") s.options << readOption(o);
     }
+    s.browser = s.browser && !account;
     all << s;
   }
   std::sort(all.begin(), all.end(), [](const Service & a, const Service & b) { return a.description.compare(b.description, Qt::CaseInsensitive) < 0; });
@@ -159,6 +170,7 @@ class Form : public QWidget
 public:
   Form() { lay_ = new QVBoxLayout(this); lay_->setContentsMargins(0, 0, 0, 0); }
   void load(const Service & s, const QMap<QString, QString> & stored) { service_ = s; stored_ = stored; typed_.clear(); fill(); }
+  void setOnly(const QStringList & names) { keep(); only_ = names; fill(); }        // empty: all
   void setAdvanced(bool on) { advanced_ = on; keep(); fill(); }
   // changed values; those that were emptied; a text if something is missing
   QString read(Json & set, QStringList & unset)
@@ -178,11 +190,22 @@ public:
   }
   QString value(const QString & name) { keep(); return typed_.value(name, stored_.value(name)); }
 private:
-  Service service_; QMap<QString, QString> stored_, typed_; bool advanced_ = false;
+  Service service_; QMap<QString, QString> stored_, typed_; bool advanced_ = false; QStringList only_;
   QVBoxLayout * lay_; QWidget * page_ = nullptr;
   QMap<QString, std::function<QString()>> fields_;
 
-  static QString label(const QString & name) { QString l = name; l.replace('_', ' '); return l.left(1).toUpper() + l.mid(1); }
+  QString label(const QString & name) const
+  {
+    // What people know by another name than rclone's
+    static const QMap<QString, const char *> known = {
+      { "user", TN("User name") }, { "username", TN("User name") }, { "email", TN("E-mail address") }, { "apple_id", TN("Apple ID") }, { "pass", TN("Password") }, { "password", TN("Password") },
+      { "2fa", TN("Verification code, if you use one") }, { "host", TN("Server") }, { "domain", TN("Domain, if there is one") }, { "client_id", TN("Client ID") }, { "client_secret", TN("Client secret") },
+      { "remote", TN("Storage and directory (name:directory)") } };
+    if (!only_.isEmpty() && service_.type == "b2") return name == "account" ? T("Key ID") : T("Application key");
+    if (!only_.isEmpty() && service_.type == "azureblob") return name == "account" ? T("Storage account") : T("Access key");
+    return only_.isEmpty() || !known.contains(name) ? raw(name) : T(known[name]);
+  }
+  static QString raw(const QString & name) { QString l = name; l.replace('_', ' '); return l.left(1).toUpper() + l.mid(1); }
   QString provider() const { return typed_.value("provider", stored_.value("provider")); }
   void keep()
   {
@@ -200,7 +223,8 @@ private:
     auto * form = new QFormLayout(page_); form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow); form->setRowWrapPolicy(QFormLayout::WrapLongRows);
     for (const Option & o : service_.options)
     {
-      if ((o.advanced && !advanced_) || !isFor(o.provider, provider()) || fields_.contains(o.name)) continue;
+      if (only_.isEmpty() ? o.advanced && !advanced_ : !only_.contains(o.name)) continue;
+      if (!isFor(o.provider, provider()) || fields_.contains(o.name)) continue;
       const QString now = typed_.value(o.name, stored_.value(o.name, o.value));
       QWidget * w = nullptr;
       if (o.yesNo)
@@ -232,39 +256,47 @@ private:
       }
       w->setObjectName("cloud_" + o.name);
       w->setToolTip(plainTip(o.help));
-      if (o.yesNo) form->addRow(QString(), w); else { auto * l = new QLabel(label(o.name) + (o.required ? " *" : "")); l->setBuddy(w); form->addRow(l, w); }
-      if (const QString first = o.help.section('\n', 0, 0); !first.isEmpty())
+      if (o.yesNo) form->addRow(QString(), w); else { auto * l = new QLabel(label(o.name) + (o.required && only_.isEmpty() ? " *" : only_.isEmpty() ? "" : ":")); l->setBuddy(w); form->addRow(l, w); }
+      if (const QString first = o.help.section('\n', 0, 0); !first.isEmpty() && (only_.isEmpty() || label(o.name) == raw(o.name)))
       { auto * h = new QLabel(first); h->setTextFormat(Qt::PlainText); h->setWordWrap(true); h->setStyleSheet("color: gray; font-size: 11px;"); form->addRow(QString(), h); }
     }
   }
 };
 
 // Google's part, step by step: rclone's guide is long, and in English
-void googleGuide(QWidget * parent)
+QString link(const char * address, const QString & text) { return "<a href=\"" + QString(address) + "\">" + text.toHtmlEscaped() + "</a>"; }
+QString googleSteps()
 {
-  QDialog d(parent); d.setWindowTitle(T("A client ID for Google Drive")); d.setMinimumWidth(520);
-  auto * lay = new QVBoxLayout(&d);
-  auto * intro = new QLabel(T("Google wants to know which application reaches your files, and gives everybody an identifier for that. It is free, takes a few minutes and is needed once.")); intro->setWordWrap(true); lay->addWidget(intro);
-  const auto link = [](const char * address, const QString & text) { return "<a href=\"" + QString(address) + "\">" + text.toHtmlEscaped() + "</a>"; };
   const QStringList steps = {
     T("Open %1 and sign in with any Google account. Create a project if you have none; its name does not matter.", link("https://console.cloud.google.com/projectcreate", "Google Cloud")),
     T("Open %1 and press Enable.", link("https://console.cloud.google.com/apis/library/drive.googleapis.com", "Google Drive API")),
     T("Open %1 and press Get started: any name for the application, your e-mail address, and External as the audience.", link("https://console.cloud.google.com/auth/overview", T("the consent screen"))),
     T("Open %1 and press Publish app. Otherwise the access ends after seven days.", link("https://console.cloud.google.com/auth/audience", T("the audience"))),
     T("Open %1, choose Desktop app and press Create.", link("https://console.cloud.google.com/auth/clients/create", T("a new client"))),
-    T("Copy the client ID and the client secret into FreeSCP and press Connect."),
+    T("Copy the client ID and the client secret into the two fields here, and go on."),
     T("Your browser opens. Google warns that the application is not verified: it is your own, so choose Advanced and go on."),
   };
   QString html = "<ol>"; for (const QString & s : steps) html += "<li style=\"margin-bottom: 8px\">" + s + "</li>";
-  auto * l = new QLabel(html + "</ol>"); l->setObjectName("googleSteps"); l->setTextFormat(Qt::RichText); l->setWordWrap(true); l->setOpenExternalLinks(true); l->setTextInteractionFlags(Qt::TextBrowserInteraction); lay->addWidget(l);
+  return html + "</ol>";
+}
+void googleGuide(QWidget * parent)
+{
+  QDialog d(parent); d.setWindowTitle(T("A client ID for Google Drive")); d.setMinimumWidth(520);
+  auto * lay = new QVBoxLayout(&d);
+  auto * intro = new QLabel(T("Google wants to know which application reaches your files, and gives everybody an identifier for that. It is free, takes a few minutes and is needed once.")); intro->setWordWrap(true); lay->addWidget(intro);
+  auto * l = new QLabel(googleSteps()); l->setObjectName("googleSteps"); l->setTextFormat(Qt::RichText); l->setWordWrap(true); l->setOpenExternalLinks(true); l->setTextInteractionFlags(Qt::TextBrowserInteraction); lay->addWidget(l);
   auto * more = new QLabel(link(kGoogleGuide, T("The same in more detail, on rclone's page (in English)"))); more->setTextFormat(Qt::RichText); more->setOpenExternalLinks(true); lay->addWidget(more);
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Close); lay->addWidget(bb); QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   execDialog(d, "googleguide");
 }
 
 // A question of rclone on the way ("Use web browser to automatically authenticate?")
-bool ask(QWidget * parent, const Service & s, const Option & o, const QString & said, QString & answer)
+bool ask(QWidget * parent, const Service & s, const Option & o, const QString & said, bool simple, QString & answer)
 {
+  // The assistant: what rclone proposes, unless that did not work or there is something to choose
+  if (simple && said.isEmpty() && o.name == "config_shared_client_id") { answer = "true"; return true; }        // (chosen before)
+  if (simple && said.isEmpty() && !o.password && !o.value.isEmpty()) { answer = o.value; return true; }
+  if (simple && said.isEmpty() && o.fixed && o.examples.size() == 1) { answer = o.examples[0].first; return true; }
   if (o.name == "config_is_local") { answer = "true"; return true; }                  // (rclone runs where the browser is)
   if (o.name == "config_shared_client_id")
   {
@@ -296,7 +328,7 @@ bool ask(QWidget * parent, const Service & s, const Option & o, const QString & 
 }
 
 // Gives rclone the settings and answers what it wants to know, up to a storage that can be read.
-bool configure(QWidget * parent, const std::shared_ptr<rclone::Daemon> & daemon, const Service & s, const QString & name, bool create, const Json & values, const QStringList & unset, QString * error)
+bool configure(QWidget * parent, const std::shared_ptr<rclone::Daemon> & daemon, const Service & s, const QString & name, bool create, bool simple, const Json & values, const QStringList & unset, QString * error)
 {
   Json rq = Json::object().set("name", s8(name)).set("parameters", values).set("opt", Json::object().set("nonInteractive", true).set("obscure", true));
   if (create) rq.set("type", s8(s.type));
@@ -330,7 +362,7 @@ bool configure(QWidget * parent, const std::shared_ptr<rclone::Daemon> & daemon,
     if (state.empty()) { if (!r["Error"].string().empty()) { *error = u8(r["Error"].string()); return false; } return true; }
     QString answer;
     const Option o = readOption(r["Option"]);
-    if (!r["Option"].isNull() && !ask(parent, s, o, u8(r["Error"].string()), answer)) { error->clear(); return false; }
+    if (!r["Option"].isNull() && !ask(parent, s, o, u8(r["Error"].string()), simple, answer)) { error->clear(); return false; }
     command = "config/update";
     rq = Json::object().set("name", s8(name)).set("parameters", Json::object())
       .set("opt", Json::object().set("nonInteractive", true).set("obscure", true).set("continue", true).set("state", state).set("result", s8(answer)));
@@ -351,97 +383,49 @@ void restore(QWidget * parent, const std::shared_ptr<rclone::Daemon> & daemon, c
       }, &e) && !e.isEmpty()) { note(e); appMessage(parent, T("Cloud storage"), e); }
 }
 
-// `name` empty: a new one
+// The settings of a storage there is, all of them
 QString edit(QWidget * parent, const QString & name)
 {
   std::shared_ptr<rclone::Daemon> daemon; QString error;
   const auto failed = [&](const QString & e) { if (!e.isEmpty()) { note(e); appMessage(parent, T("Cloud storage"), e); } return QString(); };
   if (!ready(parent, daemon, &error)) return failed(error);
-  Json services, stored, names;
+  Json services, stored;
   if (!run(parent, T("Reading the configuration\xE2\x80\xA6"), [&](const rclone::Tick & t, Waiting &) {
-        services = daemon->call("config/providers", Json::object(), t); names = daemon->call("config/listremotes", Json::object(), t);
-        if (!name.isEmpty()) stored = daemon->call("config/get", Json::object().set("name", s8(name)), t); }, &error)) return failed(error);
+        services = daemon->call("config/providers", Json::object(), t);
+        stored = daemon->call("config/get", Json::object().set("name", s8(name)), t); }, &error)) return failed(error);
   QList<Service> all = readServices(services);
-  QStringList taken; for (const Json & n : names["remotes"].items()) taken << u8(n.string());
   QMap<QString, QString> values;
   for (const auto & m : stored.members()) values[u8(m.first)] = m.second.type() == Json::String ? u8(m.second.string()) : u8(m.second.dump());
-  if (!name.isEmpty()) for (int i = all.size(); i-- > 0;) if (all[i].type != values.value("type")) all.removeAt(i);
+  for (int i = all.size(); i-- > 0;) if (all[i].type != values.value("type")) all.removeAt(i);
   if (all.isEmpty()) return failed(T("rclone does not know this type of storage: %1", values.value("type")));
 
-  QDialog d(parent); d.setWindowTitle(name.isEmpty() ? T("New cloud storage") : T("Cloud storage %1", name)); d.resize(name.isEmpty() ? 780 : 560, 520);
-  auto * outer = new QVBoxLayout(&d); auto * top = new QHBoxLayout; outer->addLayout(top, 1);
-  auto * find = new QLineEdit; find->setPlaceholderText(T("Search")); find->setObjectName("cloudFind"); find->setClearButtonEnabled(true);
-  auto * services_ = new QListWidget; services_->setObjectName("cloudServices"); services_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); services_->setTextElideMode(Qt::ElideRight);
-  if (name.isEmpty()) { auto * leftCol = new QVBoxLayout; leftCol->addWidget(find); leftCol->addWidget(services_, 1); top->addLayout(leftCol, 2); }
-  auto fillList = [&] {
-    const QString want = services_->currentItem() ? services_->currentItem()->data(Qt::UserRole).toString() : QString();
-    services_->clear();
-    // Those most people look for first, then by name
-    static const QStringList known = { "drive", "onedrive", "dropbox", "iclouddrive", "box", "google photos", "pcloud", "mega", "protondrive", "smb" };
-    for (int part = 0; part <= known.size(); ++part)
-      for (const Service & s : all)
-      {
-        const qsizetype k = known.indexOf(s.type);
-        if ((k < 0 ? known.size() : k) != part || !(s.description + " " + s.type).contains(find->text(), Qt::CaseInsensitive)) continue;
-        auto * i = new QListWidgetItem(s.description, services_); i->setData(Qt::UserRole, s.type); i->setToolTip(plainTip(s.description + " (" + s.type + ")"));
-        if (s.type == want) services_->setCurrentItem(i);
-      }
-    if (services_->currentItem() == nullptr && services_->count() > 0) services_->setCurrentRow(0);
-  };
-  auto * right = new QVBoxLayout; top->addLayout(right, 3);
-  auto * nameEdit = new QLineEdit(name); nameEdit->setObjectName("cloudName"); nameEdit->setReadOnly(!name.isEmpty());
-  auto * nameLabel = new QLabel(T("&Name in FreeSCP and rclone:")); nameLabel->setBuddy(nameEdit);
-  right->addWidget(nameLabel); right->addWidget(nameEdit);
-  auto * hint = new QLabel; hint->setWordWrap(true); hint->setTextFormat(Qt::RichText); right->addWidget(hint);
-  QObject::connect(hint, &QLabel::linkActivated, &d, [&d] { googleGuide(&d); });
+  QDialog d(parent); d.setWindowTitle(T("Cloud storage %1", name)); d.resize(560, 520);
+  auto * outer = new QVBoxLayout(&d);
+  auto * right = new QVBoxLayout; outer->addLayout(right, 1);
   auto * form = new Form; auto * scroll = new QScrollArea; scroll->setWidgetResizable(true); scroll->setFrameShape(QFrame::NoFrame); scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   auto * holder = new QWidget; auto * hl = new QVBoxLayout(holder); hl->addWidget(form); hl->addStretch(1); scroll->setWidget(holder);
   right->addWidget(scroll, 1);
   auto * advanced = new QCheckBox(T("Show &advanced settings")); advanced->setObjectName("cloudAdvanced"); right->addWidget(advanced);
   QObject::connect(advanced, &QCheckBox::toggled, &d, [&](bool on) { form->setAdvanced(on); });
-  Service chosen = all.first();
-  auto showService = [&](const QString & type) {
-    for (const Service & s : all) if (s.type == type) chosen = s;
-    if (name.isEmpty() && !nameEdit->isModified())
-    {
-      QString n = chosen.type; for (int i = 2; taken.contains(n); ++i) n = chosen.type + QString::number(i);
-      nameEdit->setText(n);
-    }
-    QString text;
-    if (chosen.browser) text = T("You sign in with your browser. FreeSCP does not get to see your password.");
-    if (chosen.type == "drive") text += "<br>" + T("Google Drive needs a client ID of your own, which is free: %1", "<a href=\"guide\">" + T("how to get it") + "</a>");
-    hint->setText(text); hint->setVisible(!text.isEmpty());
-    form->load(chosen, values);
-  };
-  QObject::connect(services_, &QListWidget::currentItemChanged, &d, [&](QListWidgetItem * i, QListWidgetItem *) { if (i) showService(i->data(Qt::UserRole).toString()); });
-  if (name.isEmpty())
-  {
-    QObject::connect(find, &QLineEdit::textChanged, &d, fillList); fillList();
-    for (int i = 0; i < services_->count(); ++i) if (services_->item(i)->data(Qt::UserRole) == "drive") services_->setCurrentRow(i);
-    find->setFocus();
-  }
-  else showService(values.value("type"));
-  auto * bb = new QDialogButtonBox(QDialogButtonBox::Cancel); auto * ok = bb->addButton(name.isEmpty() ? T("&Connect") : T("&Save"), QDialogButtonBox::AcceptRole); ok->setObjectName("dialogOk"); ok->setDefault(true);
+  const Service chosen = all.first();
+  form->load(chosen, values);
+  auto * bb = new QDialogButtonBox(QDialogButtonBox::Cancel); auto * ok = bb->addButton(T("&Save"), QDialogButtonBox::AcceptRole); ok->setObjectName("dialogOk"); ok->setDefault(true);
   outer->addWidget(bb);
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   QString result; bool busy = false;
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
     if (busy) return;
-    const QString n = nameEdit->text().trimmed();
+    const QString n = name;
     const auto no = [&](const QString & t) { note(t); appMessage(&d, T("Cloud storage"), t); };
-    if (name.isEmpty() && !goodName(n)) { no(T("The name can have letters, digits, spaces and - _ . + @, and begins with a letter or digit.")); nameEdit->setFocus(); return; }
-    if (name.isEmpty() && taken.contains(n)) { no(T("There is a storage with this name already.")); nameEdit->setFocus(); return; }
     Json set; QStringList unset;
     if (const QString missing = form->read(set, unset); !missing.isEmpty()) { no(missing); return; }
     busy = true;
-    QString e; const bool create = name.isEmpty();
-    // As it is now: a storage of this name may have come from elsewhere, and a session may have renewed the access
-    Json before; bool other = false;
+    QString e;
+    // As it is now: a session may have renewed the access
+    Json before;
     if (!run(&d, T("Reading the configuration\xE2\x80\xA6"), [&](const rclone::Tick & t, Waiting &) {
-          const Json all = daemon->call("config/listremotes", Json::object(), t); for (const Json & x : all["remotes"].items()) other = other || u8(x.string()) == n;
-          if (!create) before = daemon->call("config/get", Json::object().set("name", s8(n)), t); }, &e)) { if (!e.isEmpty()) no(e); busy = false; return; }
-    if (create && other) { no(T("There is a storage with this name already.")); busy = false; return; }
-    bool good = configure(&d, daemon, chosen, n, create, set, unset, &e);
+          before = daemon->call("config/get", Json::object().set("name", s8(n)), t); }, &e)) { if (!e.isEmpty()) no(e); busy = false; return; }
+    bool good = configure(&d, daemon, chosen, n, false, false, set, unset, &e);
     if (good)
     {
       // Does it work? A mistake is better seen here than at the first transfer.
@@ -453,13 +437,232 @@ QString edit(QWidget * parent, const QString & name)
         good = appMessage(&d, T("Cloud storage"), why.isEmpty() ? T("The storage has not been tried to the end. Keep it all the same?") : T("The storage cannot be read:\n\n%1\n\nKeep it all the same?", why), QMessageBox::Yes | QMessageBox::No, only ? QMessageBox::Yes : QMessageBox::No) == QMessageBox::Yes;
     }
     else if (!e.isEmpty()) no(e);
-    if (!good && !create) restore(&d, daemon, n, before);
-    // Nothing half-made stays - only what was made here
-    if (!good && create) run(&d, T("Saving\xE2\x80\xA6"), [&](const rclone::Tick &, Waiting &) { daemon->call("config/delete", Json::object().set("name", s8(n))); }, nullptr);
+    if (!good) restore(&d, daemon, n, before);
     busy = false;
     if (good) { result = n; note("configured: " + n); d.accept(); }
   });
   execDialog(d, "cloudstorage");
+  return result;
+}
+
+//--- the assistant for a new one ---
+// What the services most people look for are called, and what is to be known about them before one begins
+struct Known { const char * type, * name, * what; QStringList fields; };
+const QList<Known> & knownServices()
+{
+  static const QList<Known> all = {
+    { "onedrive", "OneDrive", TN("Sign in with the browser"), {} },
+    { "dropbox", "Dropbox", TN("Sign in with the browser"), {} },
+    { "drive", "Google Drive", TN("Google asks for some steps first"), { "client_id", "client_secret" } },
+    { "iclouddrive", "iCloud Drive", TN("Apple ID and password, then a code"), { "apple_id", "password" } },
+    { "pcloud", "pCloud", TN("Sign in with the browser"), {} },
+    { "box", "Box", TN("Sign in with the browser"), {} },
+    { "mega", "MEGA", TN("User name and password"), { "user", "pass", "2fa" } },
+    { "protondrive", "Proton Drive", TN("User name and password"), { "username", "password", "2fa" } },
+    { "smb", "Windows / SMB", TN("A shared folder in your network"), { "host", "user", "pass", "domain" } },
+    { "b2", "Backblaze B2", TN("Key ID and application key"), { "account", "key" } },
+    { "azureblob", "Azure Blob Storage", TN("Storage account and key"), { "account", "key" } },
+    { "google photos", "Google Photos", TN("Only photos that were uploaded with this program"), { "client_id", "client_secret" } },
+    { "google cloud storage", "Google Cloud Storage", TN("Google asks for some steps first"), { "client_id", "client_secret", "project_number" } },
+  };
+  return all;
+}
+const Known * knownService(const QString & type) { for (const Known & k : knownServices()) if (type == k.type) return &k; return nullptr; }
+// Google's own services want an identifier of the user's
+bool wantsClientId(const QString & type) { return type == "drive" || type == "google photos" || type == "google cloud storage"; }
+
+struct WizardDialog : QDialog
+{
+  using QDialog::QDialog;
+  std::function<bool()> mayClose;
+  bool closing = false;                // the window itself, or the application: not only what it is doing
+  void reject() override { if (!mayClose || mayClose()) QDialog::reject(); }
+protected:
+  void closeEvent(QCloseEvent * ev) override { closing = true; QDialog::closeEvent(ev); }
+};
+
+Added wizard(QWidget * parent)
+{
+  Added result;
+  std::shared_ptr<rclone::Daemon> daemon; QString error;
+  if (!ready(parent, daemon, &error)) { if (!error.isEmpty()) { note(error); appMessage(parent, T("Cloud storage"), error); } return result; }
+  Json answer;
+  if (!run(parent, T("Reading the configuration\xE2\x80\xA6"), [&](const rclone::Tick & t, Waiting &) { answer = daemon->call("config/providers", Json::object(), t); }, &error))
+  { if (!error.isEmpty()) appMessage(parent, T("Cloud storage"), error); return result; }
+  const QList<Service> all = readServices(answer);
+  if (all.isEmpty()) return result;
+
+  WizardDialog d(parent); d.setWindowTitle(T("New cloud storage")); d.resize(580, 610);
+  auto * outer = new QVBoxLayout(&d);
+  auto * title = new QLabel; { QFont f = title->font(); f.setBold(true); f.setPointSizeF(f.pointSizeF() * 1.25); title->setFont(f); } title->setTextFormat(Qt::PlainText);
+  auto * pages = new QStackedWidget; outer->addWidget(title); outer->addWidget(pages, 1);
+  auto text = [](const QString & t = QString()) { auto * l = new QLabel(t); l->setWordWrap(true); l->setTextFormat(Qt::PlainText); return l; };
+
+  // 1: which one
+  auto * first = new QWidget; auto * firstLay = new QVBoxLayout(first); firstLay->setContentsMargins(0, 6, 0, 0); pages->addWidget(first);
+  auto * find = new QLineEdit; find->setPlaceholderText(T("Search")); find->setObjectName("cloudFind"); find->setClearButtonEnabled(true); firstLay->addWidget(find);
+  auto * list = new QListWidget; list->setObjectName("cloudServices"); list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); list->setTextElideMode(Qt::ElideRight); firstLay->addWidget(list, 1);
+  auto fillList = [&] {
+    list->clear();
+    const QString want = find->text().trimmed();
+    for (const Known & k : knownServices())
+      for (const Service & s : all)
+        if (s.type == k.type && (QString(k.name) + " " + s.description + " " + s.type).contains(want, Qt::CaseInsensitive))
+        { auto * i = new QListWidgetItem(QString(k.name) + "  \xE2\x80\x93  " + T(k.what), list); i->setData(Qt::UserRole, s.type); i->setSizeHint(QSize(0, 28)); }
+    bool others = false;
+    for (const Service & s : all)
+    {
+      if (knownService(s.type) || !(s.description + " " + s.type).contains(want, Qt::CaseInsensitive)) continue;
+      if (!others && list->count() > 0) { auto * h = new QListWidgetItem(T("Others"), list); h->setFlags(Qt::NoItemFlags); QFont f = h->font(); f.setBold(true); h->setFont(f); }
+      others = true;
+      auto * i = new QListWidgetItem(s.description, list); i->setData(Qt::UserRole, s.type); i->setToolTip(plainTip(s.description));
+    }
+    if (list->count() > 0) list->setCurrentRow(0);
+  };
+
+  // 2: what it needs
+  auto * second = new QWidget; auto * secondLay = new QVBoxLayout(second); secondLay->setContentsMargins(0, 0, 0, 0);
+  auto * scroll = new QScrollArea; scroll->setWidgetResizable(true); scroll->setFrameShape(QFrame::NoFrame); scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); scroll->setWidget(second); pages->addWidget(scroll);
+  auto * problem = text(); problem->setObjectName("cloudProblem"); problem->setStyleSheet("color: #b00020;"); secondLay->addWidget(problem);
+  auto * intro = text(); intro->setObjectName("cloudIntro"); secondLay->addWidget(intro);
+  auto * withId = new QRadioButton(T("With a client ID of my own (recommended)")); withId->setObjectName("cloudOwnId"); withId->setChecked(true); secondLay->addWidget(withId);
+  auto * steps = new QLabel(googleSteps()); steps->setTextFormat(Qt::RichText); steps->setWordWrap(true); steps->setOpenExternalLinks(true); steps->setTextInteractionFlags(Qt::TextBrowserInteraction); secondLay->addWidget(steps);
+  auto * form = new Form; secondLay->addWidget(form);
+  auto * without = new QRadioButton(T("Without one, only to try")); without->setObjectName("cloudShared"); secondLay->addWidget(without);
+  auto * withoutText = text(T("Nothing to prepare, but Google is switching this off during 2026: it may not work any more, or stop from one day to the next.")); withoutText->setStyleSheet("color: gray;"); withoutText->setIndent(20); secondLay->addWidget(withoutText);
+  secondLay->addSpacing(10);
+  auto * nameLabel = new QLabel(T("&Name for it:")); auto * nameEdit = new QLineEdit; nameEdit->setObjectName("cloudName"); nameLabel->setBuddy(nameEdit);
+  auto * nameRow = new QHBoxLayout; nameRow->addWidget(nameLabel); nameRow->addWidget(nameEdit, 1); secondLay->addLayout(nameRow);
+  auto * everything = new QCheckBox(T("Show &all settings (for experts, in English)")); everything->setObjectName("cloudAdvanced"); secondLay->addWidget(everything);
+  secondLay->addStretch(1);
+
+  // 3: it is done
+  auto * third = new QWidget; auto * thirdLay = new QVBoxLayout(third); pages->addWidget(third);
+  auto * doing = text(); doing->setObjectName("cloudDoing"); auto * link = new QLabel; link->setOpenExternalLinks(true); link->setTextFormat(Qt::RichText); link->hide(); auto * bar = new QProgressBar; bar->setRange(0, 0);
+  thirdLay->addStretch(1); thirdLay->addWidget(doing); thirdLay->addWidget(link); thirdLay->addWidget(bar); thirdLay->addStretch(2);
+
+  // 4: and works
+  auto * fourth = new QWidget; auto * fourthLay = new QVBoxLayout(fourth); pages->addWidget(fourth);
+  auto * done = text(); done->setObjectName("cloudDone");
+  auto * openNow = new QCheckBox(T("&Open it now")); openNow->setObjectName("cloudOpen"); openNow->setChecked(true);
+  auto * saveSite = new QCheckBox(T("&Keep it in the list of sites")); saveSite->setObjectName("cloudSave"); saveSite->setChecked(true);
+  fourthLay->addStretch(1); fourthLay->addWidget(done); fourthLay->addSpacing(12); fourthLay->addWidget(openNow); fourthLay->addWidget(saveSite); fourthLay->addStretch(2);
+
+  auto * buttons = new QHBoxLayout; outer->addLayout(buttons);
+  auto * cancel = new QPushButton(T("Cancel")); auto * back = new QPushButton(T("&Back")); back->setObjectName("cloudBack"); auto * next = new QPushButton; next->setObjectName("dialogOk"); next->setDefault(true);
+  cancel->setAutoDefault(false); back->setAutoDefault(false);
+  buttons->addWidget(cancel); buttons->addStretch(1); buttons->addWidget(back); buttons->addWidget(next);
+
+  Service chosen; QString made; bool busy = false;
+  auto niceName = [&] { const Known * k = knownService(chosen.type); return k ? QString(k->name) : chosen.description.section(" (", 0, 0); };
+  auto syncDetails = [&] {
+    const bool expert = everything->isChecked(), google = wantsClientId(chosen.type), own = !google || withId->isChecked();
+    const Known * k = knownService(chosen.type);
+    QStringList only;
+    if (!expert)
+    {
+      if (k) only = k->fields;
+      else if (!chosen.browser) for (const Option & o : chosen.options) { if (!o.advanced && !only.contains(o.name)) only << o.name; }
+      else for (const Option & o : chosen.options) if (o.required && o.value.isEmpty()) only << o.name;
+      if (!own) only.clear();
+      if (only.isEmpty()) only << "-";                         // (none: an empty list means all)
+    }
+    form->setAdvanced(expert); form->setOnly(only);
+    for (QWidget * w : { (QWidget *)withId, (QWidget *)without, (QWidget *)withoutText }) w->setVisible(google);
+    steps->setVisible(google && own);
+    form->setVisible(expert || only != QStringList("-"));
+    next->setText(chosen.browser ? T("&Sign In") : T("&Connect"));
+  };
+  auto show = [&](int page) {
+    pages->setCurrentIndex(page);
+    back->setVisible(page == 1); cancel->setVisible(page != 3); next->setVisible(page != 2);
+    if (page == 0) { title->setText(T("Where are your files?")); next->setText(T("&Continue")); find->setFocus(); }
+    if (page == 1) { title->setText(niceName()); syncDetails(); }
+    if (page == 3) { title->setText(T("%1 is connected", made)); next->setText(T("&Finish")); next->setFocus(); }
+    mnemonics::resolve(&d);
+  };
+  QObject::connect(withId, &QRadioButton::toggled, &d, [&] { syncDetails(); });
+  QObject::connect(everything, &QCheckBox::toggled, &d, [&] { syncDetails(); });
+  auto choose = [&] {
+    QListWidgetItem * i = list->currentItem();
+    if (i == nullptr || i->data(Qt::UserRole).toString().isEmpty()) return;
+    const QString type = i->data(Qt::UserRole).toString();
+    if (type != chosen.type)
+    {
+      for (const Service & s : all) if (s.type == type) chosen = s;
+      form->setOnly({ "-" }); form->load(chosen, {}); everything->setChecked(false); withId->setChecked(true); nameEdit->clear(); nameEdit->setModified(false);
+      intro->setText(type == "google photos" ? T("Google only shows a program the photos that were uploaded with it. The ones you have already will not be there. For everything else there is Google Drive.")
+        : wantsClientId(type) ? T("Google wants to know which program reaches your files. For that it gives you an identifier: free, and needed once.")
+        : type == "iclouddrive" ? T("Apple sends a code to your devices afterwards, which is asked for here. An account with Advanced Data Protection may not let other programs in.")
+        : chosen.browser ? T("Your browser opens in the next step. Sign in there as always and allow the access. FreeSCP does not get to see your password.")
+        : std::any_of(chosen.options.begin(), chosen.options.end(), [](const Option & o) { return o.password && !o.advanced; }) ? T("The password is kept in rclone's configuration on this computer.") : QString());
+      intro->setVisible(!intro->text().isEmpty());
+    }
+    problem->clear(); problem->hide();
+    if (!nameEdit->isModified())
+    {
+      QStringList taken; const QString base = goodName(niceName()) ? niceName() : chosen.type;
+      try { const Json names = daemon->call("config/listremotes", Json::object()); for (const Json & n : names["remotes"].items()) taken << u8(n.string()); } catch (const rclone::Error &) {}
+      QString n = base; for (int k = 2; taken.contains(n); ++k) n = base + " " + QString::number(k);
+      nameEdit->setText(n);
+    }
+    show(1);
+  };
+  auto connectIt = [&] {
+    const auto no = [&](const QString & t) { note(t); problem->setText(t); problem->show(); show(1); scroll->ensureWidgetVisible(problem); };
+    const QString n = nameEdit->text().trimmed();
+    if (!goodName(n)) { no(T("The name can have letters, digits, spaces and - _ . + @, and begins with a letter or digit.")); nameEdit->setFocus(); return; }
+    Json set; QStringList unset;
+    if (const QString missing = form->read(set, unset); !missing.isEmpty()) { no(missing); return; }
+    const bool google = wantsClientId(chosen.type), shared = google && without->isChecked();
+    if (google && !shared && !everything->isChecked() && (form->value("client_id").isEmpty() || form->value("client_secret").isEmpty()))
+    { no(T("Enter the client ID and the client secret that Google gives you, or choose to try it without them.")); return; }
+    if (shared) { Json rest = Json::object(); for (const auto & m : set.members()) if (m.first != "client_id" && m.first != "client_secret") rest.set(m.first, m.second); set = rest; }
+    busy = true; show(2);
+    Stage stage; stage.link = link; stage.begin = [&](const QString & t) { doing->setText(t); };
+    g_stage = &stage;
+    const auto stop = QObject::connect(cancel, &QPushButton::clicked, &d, [&] { doing->setText(T("Cancelling\xE2\x80\xA6")); if (stage.cancel) stage.cancel(); });
+    QString e; bool good = false, other = false, mine = false; int found = 0;
+    if (run(&d, T("Reading the configuration\xE2\x80\xA6"), [&](const rclone::Tick & t, Waiting &) {
+          const Json names = daemon->call("config/listremotes", Json::object(), t); for (const Json & x : names["remotes"].items()) other = other || u8(x.string()) == n; }, &e))
+    {
+      if (other) e = T("There is a storage with this name already.");
+      else
+      {
+        mine = true;
+        good = configure(&d, daemon, chosen, n, true, !everything->isChecked(), set, unset, &e);
+        if (good)
+        {
+          // Does it work? A mistake is better seen here than at the first transfer.
+          bool only = false; Json top;
+          good = run(&d, T("Looking into %1\xE2\x80\xA6", n), [&](const rclone::Tick & t, Waiting &) {
+            try { top = daemon->call("operations/list", Json::object().set("fs", s8(n + ":")).set("remote", "").set("opt", Json::object().set("noMimeType", true).set("noModTime", true)), t); }
+            catch (const rclone::Error & x) { only = x.notFound(); if (!only) throw; } }, &e);         // (a directory that is not there is made with the first upload)
+          found = int(top["list"].items().size());
+        }
+      }
+    }
+    // Nothing half-made stays - only what was made here
+    if (!good && mine) run(&d, T("Saving\xE2\x80\xA6"), [&](const rclone::Tick &, Waiting &) { daemon->call("config/delete", Json::object().set("name", s8(n))); }, nullptr);
+    QObject::disconnect(stop); g_stage = nullptr; busy = false;
+    if (!good) { if (e.isEmpty()) { problem->hide(); show(1); } else no(other ? e : T("That did not work. %1 says: %2", niceName(), e)); return; }
+    made = n; note("configured: " + n);
+    done->setText(found == 0 ? T("It can be read. There is nothing in it yet.") : T("It can be read: %1 files and folders at the top.", found));
+    show(3);
+  };
+  QObject::connect(find, &QLineEdit::textChanged, &d, fillList); fillList();
+  QObject::connect(list, &QListWidget::itemDoubleClicked, &d, [&] { choose(); });
+  QObject::connect(back, &QPushButton::clicked, &d, [&] { show(0); });
+  QObject::connect(cancel, &QPushButton::clicked, &d, [&] { if (!busy) d.reject(); });
+  QObject::connect(next, &QPushButton::clicked, &d, [&] { const int p = pages->currentIndex(); if (busy) return; if (p == 0) choose(); else if (p == 1) connectIt(); else d.accept(); });
+  // Escape, while it is busy, only stops that
+  d.mayClose = [&] { if (busy) { if (g_stage && g_stage->cancel) g_stage->cancel(); return d.closing; } return true; };
+  show(0);
+  // (test runs: Cancel is pressed that long after it has begun to wait)
+  if (const int ms = uiScripted() ? qEnvironmentVariableIntValue("FREESCP_CLOUD_CANCEL") : 0; ms > 0) QTimer::singleShot(ms, &d, [&] { cancel->click(); });
+  const int rc = execDialog(d, "cloudwizard");
+  if (made.isEmpty()) return result;
+  result.name = made; result.open = rc == QDialog::Accepted && openNow->isChecked(); result.save = saveSite->isChecked();
   return result;
 }
 
@@ -503,7 +706,7 @@ bool list(QWidget * parent, QList<Storage> & storages, QString * error)
   }, error);
 }
 
-QString add(QWidget * parent) { return edit(parent, QString()); }
+Added add(QWidget * parent) { return wizard(parent); }
 bool change(QWidget * parent, const QString & name) { return !edit(parent, name).isEmpty(); }
 
 bool remove(QWidget * parent, const QString & name)

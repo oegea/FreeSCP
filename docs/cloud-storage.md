@@ -3,17 +3,19 @@
 FreeSCP reaches cloud storage through [rclone](https://rclone.org/), which comes with it. Once connected, it works like any other session.
 
 1. Login dialog > *File protocol*: **Cloud storage (rclone)**.
-2. *New…*: choose the service, fill in what it asks for, *Connect*. Many services open your browser to sign in; FreeSCP does not see your password.
-3. *Login*, or *Save* it as a site.
+2. An assistant asks where your files are and lets you sign in; with many services that is in your browser, and FreeSCP does not see your password.
+3. At the end it opens the storage and keeps it in the list of sites. *New…* adds another one.
 
 Storages that you have set up with rclone already are in the list. They are kept in rclone's configuration (`rclone config file` says where).
 
 ## Google Drive
 
-Google wants a *client ID* of your own; the one that rclone shares between everybody is being retired during 2026. It is free and made once: *how to get it* in the
-window for the new storage shows the steps (more in
+Google wants a *client ID* of your own; the one that rclone shares between everybody is being retired during 2026. It is free and made once: the
+assistant shows the steps, with links to each page (more in
 [rclone's guide](https://rclone.org/drive/#making-your-own-client-id)). Enter *Client id* and *Client secret* in FreeSCP. Google then warns that the
 application is not verified: it is yours. Documents of Google (Docs, Sheets) are downloaded as Office files; they cannot be uploaded over the original.
+
+**Google Photos**: Google only shows a program the photos that were uploaded with it, not the ones you have.
 
 ## What is different from a server
 

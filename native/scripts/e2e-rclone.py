@@ -7,7 +7,7 @@ rclone itself: $RCLONE, or the one that is shipped (get-rclone.py). No account
 of a real cloud is needed or used: what differs between clouds is inside rclone; here is tested what FreeSCP asks of it, with one
 storage of each kind that behaves differently (whole files at once, buckets without directories, half files after a lost connection).
 """
-import http.server, importlib.util, os, re, shutil, signal, socket, stat, subprocess, sys, tempfile, threading, time
+import http.server, importlib.util, os, re, shutil, signal, socket, stat, subprocess, sys, tempfile, threading, time, urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -239,18 +239,35 @@ def window():
                  WINSCP_NO_AUTOLOGIN="1", XDG_CONFIG_HOME=L + "/config", XDG_DATA_HOME=L + "/data"); v.update(e); v = {k: x for k, x in v.items() if x is not None}
         try: return subprocess.run([app], env=v, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=timeout).stdout.decode(errors="replace")
         except subprocess.TimeoutExpired as x: return (x.stdout or b"").decode(errors="replace") + "TIMEOUT"
-    def login(actions, **e): return gui(WINSCP_UITEST="login;quit", WINSCP_LOGIN_ACTIONS="protocol|5;" + actions, **e)
+    def login(actions, **e): return gui(WINSCP_UITEST="login;quit", WINSCP_LOGIN_ACTIONS="newsite;protocol|5;" + actions, **e)
     os.makedirs(L + "/home")
-    out = login("cloudprint;cloudnew;cloudprint", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloudFind=alias;cloudstorage.cloudName=My box;cloudstorage.cloud_remote=" + L + "/box")
-    c.check("a new storage from the window", "No storage has been set up yet" in out and "chosen=<My box>" in out and b"[My box]\ntype = alias" in read(conf), out)
-    out = login("cloudnew;cloudprint", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloudFind=alias;cloudstorage.cloudName=second;cloudstorage.cloud_remote=nosuch:x")
-    c.check("... that cannot be read: said, and nothing of it stays", "[second]" not in read(conf).decode() and "cannot be read" in out, out)
-    out = login("cloudnew", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloudFind=google drive;cloudstorage.cloudName=gd", WINSCP_QUERY_ANSWER="Cancel")
-    c.check("Google Drive without an identifier of one's own: explained; given up, nothing stays", b"[gd]" not in read(conf), out + read(conf).decode())
-    out = login("cloudnew", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloudFind=google drive;cloudstorage.cloudName=gd", WINSCP_QUERY_ANSWER="Show the Guide", WINSCP_DIALOG_SHOTS=L + "/shots")
-    c.check("... with the steps shown here", os.path.exists(L + "/shots/googleguide.png") and b"[gd]" not in read(conf), out)
-    out = login("cloudnew;cloudprint", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloudFind=encrypt;cloudstorage.cloudName=enc;cloudstorage.cloud_remote=My box:secret;cloudstorage.cloud_password=geheim")
-    c.check("a password is not written readably", b"[enc]" in read(conf) and b"geheim" not in read(conf) and rclone("reveal", "--", re.search(r"password = (\S+)", read(conf).decode()).group(1)) == "geheim" if b"password = " in read(conf) else False, out + read(conf).decode())
+    # The assistant. dialogOk is its button to go on: 1 which service, 2 what it needs, (3 it works on it,) 4 it is done
+    def assistant(find, details, actions="cloudnew;cloudprint", accept="cloudwizard", **e):
+        return login(actions, WINSCP_DIALOG_ACCEPT=accept, WINSCP_DIALOG_SET=";".join("cloudwizard." + x for x in ["cloudFind=" + find, "dialogOk=1", *details, "dialogOk=1"]), **e)
+    out = assistant("alias", ["cloudName=My box", "cloud_remote=" + L + "/box", ], "cloudprint;cloudnew;cloudprint;tree")
+    c.check("a new storage with the assistant, kept as a site", "No storage has been set up yet" in out and "chosen=<My box>" in out and b"[My box]\ntype = alias" in read(conf) and re.search(r"\[tree\] .*My box", out) is not None, out)
+    out = assistant("alias", ["cloudName=second", "cloud_remote=nosuch:x"], accept="", WINSCP_DIALOG_DUMP="1")
+    c.check("... that cannot be read: said, and nothing of it stays", "[second]" not in read(conf).decode() and "That did not work" in out, out)
+    out = assistant("alias", ["cloudName=My box", "cloud_remote=" + L + "/other"], accept="")
+    c.check("... with a name that is taken: said, the other one is as it was", "with this name already" in out and (L + "/box") in read(conf).decode() and "/other" not in read(conf).decode(), out)
+    out = assistant("google drive", ["cloudName=gd"], accept="", WINSCP_DIALOG_SHOTS=L + "/shots")
+    c.check("Google Drive without an identifier: said, nothing is made", b"[gd]" not in read(conf) and "that Google gives you" in out, out + read(conf).decode())
+    out = assistant("encrypt", ["cloudName=enc", "cloud_remote=My box:secret", "cloud_password=geheim"])
+    c.check("a password is not written readably", b"[enc]" in read(conf) and b"geheim" not in read(conf) and rclone("reveal", re.search(r"password = (\S+)", read(conf).decode()).group(1)) == "geheim" if b"password = " in read(conf) else False, out + read(conf).decode())
+    # Signing in with a browser: a "browser" that is a script, and a service that is a server here
+    write(L + "/bin/open", b"#!/bin/sh\nfor a; do case $a in http*) exec curl -sL -o /dev/null \"$a\";; esac; done\n"); shutil.copy(L + "/bin/open", L + "/bin/xdg-open")
+    for n in ("open", "xdg-open"): os.chmod(L + "/bin/" + n, 0o755)
+    cloud = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Cloud); threading.Thread(target=cloud.serve_forever, daemon=True).start()
+    base = "http://127.0.0.1:%d" % cloud.server_port
+    e = {"PATH": L + "/bin:/usr/bin:/bin", "RCLONE_CONFIG_HIDRIVE_AUTH_URL": base + "/auth", "RCLONE_CONFIG_HIDRIVE_TOKEN_URL": base + "/token", "RCLONE_CONFIG_HIDRIVE_ENDPOINT": base + "/api"}
+    out = assistant("hidrive", [], **e)
+    c.check("signing in with the browser, without any question", b"[HiDrive]" in read(conf) and b"test-access" in read(conf) and "chosen=<HiDrive>" in out and "test-access" not in out, out + str(Cloud.seen))
+    subprocess.run([R, "config", "delete", "HiDrive"], env=dict(ENV, RCLONE_CONFIG=conf))
+    Cloud.refuse = True; out = assistant("hidrive", [], accept="", **e)
+    c.check("... refused there: said, nothing stays", b"[HiDrive]" not in read(conf) and "That did not work" in out, out)
+    write(L + "/bin/open", b"#!/bin/sh\nexit 0\n"); shutil.copy(L + "/bin/open", L + "/bin/xdg-open"); [os.chmod(L + "/bin/" + n, 0o755) for n in ("open", "xdg-open")]
+    t0 = time.time(); out = assistant("hidrive", [], accept="", FREESCP_CLOUD_CANCEL="2500", **e)
+    c.check("... nobody signs in: Cancel ends it, and the next one can begin", b"[HiDrive]" not in read(conf) and time.time() - t0 < 15 and "TIMEOUT" not in out, out)
     before = read(conf)
     out = login("host|enc;cloudchange", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloud_filename_encryption=obfuscate")
     after = read(conf).decode(); pw = re.search(r"password = \S+", before.decode())
@@ -262,18 +279,18 @@ def window():
     c.check("... passwords, too", "cannot be read" in out and rclone("--config", conf, "config", "dump") == dump(before), out + read(conf).decode())
     hole = socket.socket(); hole.bind(("127.0.0.1", 0)); hole.listen(50)             # takes connections and never answers
     t0 = time.time()
-    out = login("quitafter|2500;cloudnew", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET="cloudstorage.cloudFind=webdav;cloudstorage.cloudName=hole;cloudstorage.cloud_url=http://127.0.0.1:%d/" % hole.getsockname()[1])
+    out = login("quitafter|2500;cloudnew", WINSCP_DIALOG_ACCEPT="cloudwizard", WINSCP_DIALOG_SET="cloudwizard.cloudFind=webdav;cloudwizard.dialogOk=1;cloudwizard.cloudName=hole;cloudwizard.cloud_url=http://127.0.0.1:%d/;cloudwizard.dialogOk=1" % hole.getsockname()[1])
     c.check("the application ends while a storage that does not answer is tried", "TIMEOUT" not in out and time.time() - t0 < 15 and b"[hole]" not in read(conf), "%.0f s\n" % (time.time() - t0) + out)
     write(L + "/hole.conf", b"[hole]\ntype = webdav\nurl = http://127.0.0.1:%d/\nvendor = other\n" % hole.getsockname()[1]); t0 = time.time()
     out = gui(WINSCP_AUTOCONNECT="hole:0:::rclone", WINSCP_CONNECT_CANCEL_MS="1500", WINSCP_UITEST="tabs;quit", RCLONE_CONFIG=L + "/hole.conf")
     c.check("Cancel while connecting to a storage that does not answer", "TIMEOUT" not in out and time.time() - t0 < 10, "%.0f s\n" % (time.time() - t0) + out)
     hole.close()
-    f = "cloudstorage.cloud"          # (Amazon, with one of its settings; then another provider, which does not have that)
-    out = login("cloudnew", WINSCP_DIALOG_ACCEPT="cloudstorage", WINSCP_DIALOG_SET=";".join(f + x for x in ("Find=Amazon S3 Comp", "Name=st", "_provider=AWS", "Advanced=1", "_use_accelerate_endpoint=1",
-                "_provider=Other", "Advanced=0", "_endpoint=http://127.0.0.1:%d" % s3, "_access_key_id=testkey", "_secret_access_key=testsecret")))
+    f = "cloudwizard."          # (Amazon, with one of its settings; then another provider, which does not have that)
+    out = login("cloudnew", WINSCP_DIALOG_ACCEPT="cloudwizard", WINSCP_DIALOG_SET=";".join(f + x for x in ("cloudFind=Amazon S3 Comp", "dialogOk=1", "cloudName=st", "cloud_provider=AWS", "cloudAdvanced=1", "cloud_use_accelerate_endpoint=1",
+                "cloud_provider=Other", "cloudAdvanced=0", "cloud_endpoint=http://127.0.0.1:%d" % s3, "cloud_access_key_id=testkey", "cloud_secret_access_key=testsecret", "dialogOk=1")))
     st = read(conf).decode().split("[st]")[-1]
     c.check("settings of a provider that was not chosen in the end are not stored", "provider = Other" in st and "testsecret" in st and "accelerate" not in st, out + st)
-    out = login("cloudnew", WINSCP_DIALOG_DUMP="1", WINSCP_DIALOG_SET="cloudstorage.cloudFind=Amazon S3 Comp")
+    out = login("cloudnew", WINSCP_DIALOG_DUMP="1", WINSCP_DIALOG_SET="cloudwizard.cloudFind=Amazon S3 Comp;cloudwizard.dialogOk=1")
     c.check("a secret key is not shown", re.search(r"cloud_secret_access_key=<[^\n]*> dots", out) is not None and re.search(r"cloud_access_key_id=<[^\n]*>\n", out) is not None, out)
     out = login("host|enc;cloudremove;cloudprint")
     c.check("a storage is removed", b"[enc]" not in read(conf) and b"[My box]" in read(conf), out)
@@ -295,6 +312,27 @@ def dead(n):
 
 
 DOC = b"exported " * 5000
+
+
+class Cloud(http.server.BaseHTTPRequestHandler):
+    """As much of a service with a login in the browser as is asked for"""
+    refuse, seen = False, []
+
+    def answer(self, code, body, **h):
+        self.send_response(code); [self.send_header(k, v) for k, v in h.items()]; self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+
+    def do_GET(self):
+        Cloud.seen.append(self.path[:60]); u = urllib.parse.urlparse(self.path); q = dict(urllib.parse.parse_qsl(u.query))
+        if u.path == "/auth":
+            self.answer(302, b"", Location=q["redirect_uri"] + "?" + urllib.parse.urlencode(dict(state=q["state"], **({"error": "access_denied"} if Cloud.refuse else {"code": "test-code"}))))
+        elif u.path.endswith("/dir"): self.answer(200, b'{"path":"/","type":"dir","id":"b1.1","nmembers":0,"members":[]}', **{"Content-Type": "application/json"})
+        else: self.answer(200, b'{"path":"/","type":"dir","name":"/","id":"b1.1"}', **{"Content-Type": "application/json"})
+
+    def do_POST(self):
+        Cloud.seen.append("POST " + self.path[:60]); self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.answer(200, b'{"access_token":"test-access","token_type":"Bearer","refresh_token":"test-refresh","expires_in":3600}', **{"Content-Type": "application/json"})
+
+    def log_message(self, *a): pass
 
 
 class Web(http.server.BaseHTTPRequestHandler):
