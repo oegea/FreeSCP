@@ -670,7 +670,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     QString name = !from.isEmpty() ? from
       : u8(sitelogic::join(s8(currentFolder()), s8(QString(u8(o.user) + "@" + u8(o.host)).replace('/', '_'))));
     if (!askSiteName(&dlg, from, name, nullptr)) return;
-    if (!saveSite(name, o, from)) { refused(T("Save session"), T("The site was not saved: its password could not be stored (master password / keychain).")); return; }
+    if (!saveSite(name, o, from)) { refused(T("Save session"), siteNotSaved()); return; }
     editing = false;
     reloadSites(openFolders());
     sites->setCurrentItem(nullptr); selectNode(NodeSite, name);
@@ -678,7 +678,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
   auto saveEdited = [&] {      // the site being edited, under its name; a new one asks for it
     if (!editing) { saveAs(); return; }
     const QString name = currentSiteName();
-    if (!saveSite(name, getForm(), name)) { refused(T("Save session"), T("The site was not saved: its password could not be stored (master password / keychain).")); return; }
+    if (!saveSite(name, getForm(), name)) { refused(T("Save session"), siteNotSaved()); return; }
     editing = false;
     reloadSites(openFolders());
     sites->setCurrentItem(nullptr); selectNode(NodeSite, name);

@@ -2750,6 +2750,13 @@ if want sites; then
   if [ "$(uname)" = Darwin ]; then
     gui WINSCP_UITEST="siteinfo|Clients/ini one"; chk "macOS: the passwords of imported sites are where the others are" "ghas 'pass=<winscp123>'"
   fi
+  if [ "$(uname)" != Darwin ] && [ "$(id -u)" != 0 ]; then
+    # settings that cannot be written (as with a full disk): the file is a link into a directory that is read-only
+    gui WINSCP_UITEST="savesite|e2e-ro|$P"; RO="$L/ro"; mkdir -p "$RO"; mv "$CONF" "$RO/WinSCP.conf"; ln -s "$RO/WinSCP.conf" "$CONF"; chmod 400 "$RO/WinSCP.conf"; chmod 500 "$RO"
+    gui WINSCP_UITEST="savesite|e2e-ro2|$P;renamesite|e2e-ro|e2e-ro3"
+    chk "settings that cannot be written: a site is not said to be saved, and a rename does not lose it" "ghas 'savesite\] e2e-ro2 ok=0' && ! grep -q 'e2e-ro2\|e2e-ro3' '$RO/WinSCP.conf' && grep -q 'e2e-ro' '$RO/WinSCP.conf'"
+    chmod 700 "$RO"; chmod 600 "$RO/WinSCP.conf"; rm -f "$CONF"
+  fi
   defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" "$HS" "$L" 2>/dev/null
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
@@ -5604,8 +5611,9 @@ if want leaks; then
   sclean; gui WINSCP_UITEST="savesite|e2e-bank|bank.example:22:me:bank-s3cret||tunnel-s3cret;siteopts|e2e-bank|tunnelHost=jump.example;master|set|master-one"
   gui WINSCP_UITEST="siteopts|e2e-bank|tunnelHost="; gui WINSCP_MASTER_PASSWORD=master-one WINSCP_UITEST="siteinfo|e2e-bank"
   chk "the tunnel taken out: its password is kept, there is nobody to send it to" "ghas 'pass=<bank-s3cret>.*tunnelpass=<tunnel-s3cret>.*tunnel=<>'"
-  gui WINSCP_UITEST="siteopts|e2e-bank|tunnelHost=evil.example"; gui WINSCP_MASTER_PASSWORD=master-one WINSCP_UITEST="siteinfo|e2e-bank"
-  chk "another tunnel server: it does not get it, the site keeps its own" "ghas 'pass=<bank-s3cret>.*tunnelpass=<>.*tunnel=<evil.example>'"
+  gui WINSCP_UITEST="siteopts|e2e-bank|tunnelHost=evil.example"; SOPT="$RC $(grep -a '^\[siteopts\]' "$GO")"; gui WINSCP_MASTER_PASSWORD=master-one WINSCP_UITEST="siteinfo|e2e-bank"
+  # (failed once: the site was as before, as if the change had not been stored. What saving it had said is shown if it happens again.)
+  chk "another tunnel server: it does not get it, the site keeps its own [saved: $SOPT]" "ghas 'pass=<bank-s3cret>.*tunnelpass=<>.*tunnel=<evil.example>'"
 
   echo "== leaks: files with something in them that is not for others"
   rm -rf "$X/tmp"; mkdir -p "$X/tmp"; rm -f "$X/k" "$X/k.pub"; cp "$DATA/keys/e2e.ppk" "$X/k.ppk" 2>/dev/null || cp "$DATA"/keys/*.ppk "$X/k.ppk" 2>/dev/null

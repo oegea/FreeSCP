@@ -2329,7 +2329,7 @@ int main(int argc, char ** argv)
     bool savePassword = true;
     if (!askSiteName(&window, from, name, any ? &savePassword : nullptr)) return;
     if (!savePassword) { o.password.clear(); o.proxyPassword.clear(); o.tunnelPassword.clear(); o.s3Token.clear(); o.ftpAccount.clear(); o.certPass.clear(); }
-    if (!saveSite(name, o)) { appMessage(&window, T("Save session as site"), T("The site was not saved: its password could not be stored (master password / keychain).")); return; }
+    if (!saveSite(name, o)) { appMessage(&window, T("Save session as site"), siteNotSaved()); return; }
     engine::setSiteName(s8(name));
     tabInfo[curId].name = name; updateTabs();
     window.statusBar()->showMessage(T("Site saved: %1", name));

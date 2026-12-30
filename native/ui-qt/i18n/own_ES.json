@@ -1158,6 +1158,7 @@
 "▲ Previous difference": "▲ Diferencia anterior",
 "▼ Next difference": "▼ Diferencia siguiente",
 "☕  Buy me a coffee (Ko-fi)": "☕  Invíteme a un café (Ko-fi)",
-"TLS/SSL": "TLS/SSL"
+"TLS/SSL": "TLS/SSL",
+"The site was not saved: the settings of FreeSCP cannot be written. The disk may be full.": "El sitio no se ha guardado: no se pueden escribir los ajustes de FreeSCP. Puede que el disco esté lleno."
 }
 }

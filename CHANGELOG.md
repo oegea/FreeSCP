@@ -179,6 +179,7 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
 
 ### Fixed
+- A site is no longer said to be saved when the settings could not be written, for example because the disk is full.
 - Copying a directory into itself, with both panels on this computer, went on until the path was too long. It is refused now. A link copied over itself was deleted.
 - The error of a failed login said "Using username "x".Access denied" without a line between, and its first sentence twice.
 - *New File* and *Create Folder* were narrow, and New File took an empty name. The first column of the queue cut "Download" off.

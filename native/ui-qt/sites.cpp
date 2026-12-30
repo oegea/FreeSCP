@@ -192,10 +192,18 @@ void writeFields(QSettings & s, const engine::ConnectOptions & o)
   const QMap<QString, QVariant> options = changedSiteOptions(o);
   for (auto i = options.constBegin(); i != options.constEnd(); ++i) s.setValue(i.key(), i.value());
 }
+bool g_notWritten = false;           // why the last saveSite failed
 } // namespace
+
+QString siteNotSaved()
+{
+  return g_notWritten ? T("The site was not saved: the settings of FreeSCP cannot be written. The disk may be full.")
+                      : T("The site was not saved: its password could not be stored (master password / keychain).");
+}
 
 bool saveSite(const QString & name, const engine::ConnectOptions & o, const QString & carryFrom, bool ask)
 {
+  g_notWritten = false;
   if (ask) secrets::askAgain();      // saving is something the user asked for: the prompt may come back
   // With a master password the passwords are stored encrypted, with the keychain in its items -
   // never as plain text because the master password was not given or the keychain refused: then
@@ -257,6 +265,12 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
   if (!encryptKey.isEmpty()) s.setValue("encryptKey", encryptKey);
   s.endGroup();
   s.sync();                                  // persist immediately (survives an abrupt close)
+  if (s.status() == QSettings::AccessError)  // the disk is full, or the file must not be written: "saved" would be wrong, and Rename would delete the old one
+  {
+    secrets::undoStored(undo);
+    g_notWritten = true;
+    return false;
+  }
   if (dropped)
     appWarning(top, T("Save session"), T("The site \"%1\" was saved without the password that was stored under this name: it belongs to another server or user. You are asked for the password when you connect.", name));
   return true;
