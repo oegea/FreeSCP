@@ -2829,8 +2829,8 @@ int main(int argc, char ** argv)
   static QString scriptedRename;   // WINSCP_UITEST "rename|<side>|<new name>": the name typed
   auto doRename = [&] {
     if (busy()) return;
-    QStringList sel = active->operandItems();
-    if (sel.size() != 1) { window.statusBar()->showMessage("Select exactly one item to rename"); return; }
+    const QStringList sel(active->itemToRename());
+    if (sel.first().isEmpty()) { window.statusBar()->showMessage("Select exactly one item to rename"); return; }
     bool okIn = !scriptedRename.isEmpty();
     QString nn = okIn ? scriptedRename : QInputDialog::getText(&window, "Rename", "New name:", QLineEdit::Normal, sel.first(), &okIn);
     scriptedRename.clear();
@@ -2839,6 +2839,7 @@ int main(int argc, char ** argv)
     bool ok = active->isRemote() ? engine::remoteRename(s8(sel.first()), s8(nn), &err)
                                  : engine::localRename(s8(active->path()), s8(sel.first()), s8(nn), &err);
     active->refresh();
+    if (ok) active->focusName(nn);
     window.statusBar()->showMessage(ok ? "Renamed to " + nn : "Rename failed — " + u8(err));
   };
   // `alternative` (Shift+Delete, WinSCP): past the remote recycle bin when the site uses it
@@ -3792,7 +3793,7 @@ int main(int argc, char ** argv)
       add("duplicate", "Duplicate\xE2\x80\xA6" + K("Shift+F5", ""), [&]{ doCopyOrMoveWithin(false); }, any);
       add("move", "Move To\xE2\x80\xA6" + K("Shift+F6", "Ctrl+Alt+M"), [&]{ doCopyOrMoveWithin(true); }, any);
       add("delete", "Delete" + K("F8", "Del"), doDelete, any);
-      add("rename", "Rename\tF2", doRename, panel->operandItems().size() == 1);
+      add("rename", "Rename\tF2", doRename, !panel->itemToRename().isEmpty());
       menu.addSeparator();
       QMenu * mNew = menu.addMenu(appIcon("newfile"), "New");
       mNew->addAction(appIcon("newfile"), "File\xE2\x80\xA6" + K("Shift+F4", "Ctrl+Shift+E"), ctxNewFile);
@@ -4553,7 +4554,7 @@ int main(int argc, char ** argv)
     need(button(t, "standard", "RemoteDelete", "delete", "Delete", "Delete the selected files (Del)", doDelete), any);
     menuButton(t, need(button(t, "standard", "RemoteProperties", "properties", "Properties", "Properties of the selected files (Alt+Enter)", doProps, true), any), [&](QMenu * m) {
       m->addAction(appIcon("properties"), "&Properties", doProps); m->addSeparator(); m->addAction("&Calculate Directory Sizes", doCalcSizes); });
-    need(button(t, "standard", "RemoteRename", "rename", "Rename", "Rename the selected file (F2)", doRename), [&] { return !right->isOff() && right->operandItems().size() == 1; });
+    need(button(t, "standard", "RemoteRename", "rename", "Rename", "Rename the selected file (F2)", doRename), [&] { return !right->isOff() && !right->itemToRename().isEmpty(); });
     separator(t);
     menuButton(t, need(button(t, "standard", "New", "newfile", "New", "Create a file, a directory or a link", [] {}, true), panel), [&](QMenu * m) {
       m->addAction(appIcon("newfile"), "&File\xE2\x80\xA6", doNewFile); m->addAction(appIcon("newdir"), "&Directory\xE2\x80\xA6", doMkdir);

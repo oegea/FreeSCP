@@ -70,6 +70,7 @@ void loadInterface(QSettings & s)
   u.editorWordWrap = s.value("editor/wordWrap", u.editorWordWrap).toBool();
   u.editorEncoding = qBound(0, s.value("editor/encoding", u.editorEncoding).toInt(), 1);
   u.doubleClick = qBound(0, s.value("panels/doubleClick", u.doubleClick).toInt(), 2);
+  u.explorerSelection = s.value("panels/explorerSelection", u.explorerSelection).toBool();
   u.confirmDoubleClickCopy = s.value("panels/confirmDoubleClickCopy", u.confirmDoubleClickCopy).toBool();
   u.showInaccessible = s.value("panels/showInaccessible", u.showInaccessible).toBool();
   const int colors = qBound(0, s.beginReadArray("fileColors"), 1000);
@@ -170,6 +171,11 @@ PrefPage panelsPage(QDialog *)
   search->setCurrentIndex(qBound(0, QSettings().value("panel/search", 0).toInt(), 2));
   auto * searchLabel = new QLabel("&Incremental search:"); searchLabel->setBuddy(search);
   auto * searchRow = new QHBoxLayout; searchRow->addWidget(searchLabel); searchRow->addStretch(1); searchRow->addWidget(search); cl->addLayout(searchRow);
+  // (WinSCP's third choice, "Never", is not here: a click marks as everywhere else)
+  auto * marks = new QComboBox; marks->setObjectName("explorerSelection"); marks->addItems({ "Mouse only", "Mouse and Keyboard" }); marks->setCurrentIndex(gUi.explorerSelection ? 1 : 0);
+  auto * marksLabel = new QLabel("&Explorer-style selection:"); marksLabel->setBuddy(marks);
+  auto * marksRow = new QHBoxLayout; marksRow->addWidget(marksLabel); marksRow->addStretch(1); marksRow->addWidget(marks);
+  if (!gUi.explorer) cl->addLayout(marksRow); else { marks->setParent(page); marks->hide(); marksLabel->setParent(page); marksLabel->hide(); }        // (Explorer's own interface marks like that anyway)
   auto standard = [] { const QString own = gUi.panelFontName; gUi.panelFontName.clear(); const QFont f = denseFont(QApplication::font("QTableView")); gUi.panelFontName = own; return f; };
   const FontChoice font("Panel font", "panelFont", gUi.panelFontName, gUi.panelFontSize, standard());
   auto * cmp = new QGroupBox("Compare directory criteria"); auto * cmpLay = new QVBoxLayout(cmp);
@@ -194,6 +200,7 @@ PrefPage panelsPage(QDialog *)
     gUi.sizeFormat = size->currentIndex(); gUi.panelFontName = font.family(); gUi.panelFontSize = font.size->value();
     s.setValue("panels/sizeFormat", gUi.sizeFormat); s.setValue("panels/fontName", gUi.panelFontName); s.setValue("panels/fontSize", gUi.panelFontSize);
     engine::setPanelSizeFormat(gUi.sizeFormat);
+    gUi.explorerSelection = marks->currentIndex() == 1; s.setValue("panels/explorerSelection", gUi.explorerSelection);
     gUi.doubleClick = action->currentIndex(); gUi.confirmDoubleClickCopy = ask->isChecked();
     s.setValue("panels/doubleClick", gUi.doubleClick); s.setValue("panels/confirmDoubleClickCopy", gUi.confirmDoubleClickCopy);
   };

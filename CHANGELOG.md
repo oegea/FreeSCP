@@ -106,6 +106,12 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   run after you have confirmed them.
 
 ### Changed
+- **Marking files is as in WinSCP's Commander**: the arrow keys, Home, End and Page keys only move the focus - a frame around the row - and leave the marks
+  alone. Insert marks the file and goes on, Space marks it, Shift with these keys marks what they pass. A click still marks one file, Ctrl / Cmd and Shift
+  as before. Commands work on what is marked, or on the focused file when nothing is. ".." is never marked. If you want the keyboard to mark as before:
+  Preferences > Panels > *Explorer-style selection: Mouse and Keyboard*. The Explorer interface marks as it did.
+- In the panel that is not active the marked files are gray.
+- With several files marked, F2 renames the focused one.
 - The transfer settings you had are now the *Default* preset; files are transferred as before.
 - *Transfer settings...* in those dialogs is for that one transfer. To keep it: *Set as Default* or *Save as Preset...* in its list.
 - When transfers are resumed is set in Preferences > Transfer > Endurance, for all presets.
@@ -121,6 +127,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
 
 ### Fixed
+- Directories with thousands of files: Select All, Invert Selection, selecting by mask and every finished transfer took seconds up to minutes, in which
+  the window did not react.
 - FreeSCP could stop responding for ever when a menu was opened while the question about an existing file was waiting, on a connection with one-time
   codes; and opening a menu during a long transfer there stopped the window until the end of the transfer. A transfer you cancel is no longer
   reported as failed there.

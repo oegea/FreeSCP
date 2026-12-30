@@ -2,6 +2,7 @@
 #import <AppKit/AppKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <QWidget>
 #include <memory>
 #include <sys/stat.h>
@@ -109,7 +110,7 @@ namespace dragout {
 
 bool start(QWidget * widget, const QList<Item> & items, const Write & write, const std::function<void()> & ended)
 {
-  if (items.isEmpty() || gSource != nil || uiScripted()) return false;
+  if (items.isEmpty() || gSource != nil || uiScripted() || QGuiApplication::platformName() != "cocoa") return false;
   NSView * view = (__bridge NSView *)reinterpret_cast<void *>(widget->window()->winId());
   if (![view isKindOfClass:NSView.class] || view.window == nil) return false;
   NSEvent * event = NSApp.currentEvent;

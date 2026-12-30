@@ -27,6 +27,7 @@ struct UiOptions
   enum { DoubleClickOpen, DoubleClickCopy, DoubleClickEdit };
   int doubleClick = DoubleClickEdit;                 // on a file (WinSCP's default is Open)
   bool confirmDoubleClickCopy = true;
+  bool explorerSelection = false;                    // Commander: the keyboard, too, marks as in Explorer (WinSCP's "Explorer-style selection")
   bool showInaccessible = true;                      // remote directories that cannot be entered
   QList<FileColor> fileColors;                       // the first mask that matches wins
   // Environment: what is asked and told besides gConfirm...

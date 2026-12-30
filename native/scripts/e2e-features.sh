@@ -5349,6 +5349,188 @@ K
     rm -rf "${KR:?}" "$X/big"
   else skip "the server with one-time codes is not available (asyncssh)"; fi
 
+  echo "== keys: what is marked and what is focused (Commander)"
+  far; { there; cat; } <<K | kb
+key Down*3
+key Ins*2
+key Up*3
+list
+key Home
+key End
+key PgUp
+key Down
+key Space
+list
+key Space
+key End
+key Space
+key Shift+Up*2
+list
+key F5
+until Download
+text
+key Esc
+key F6
+until Download
+text
+key Esc
+key F9
+until Properties
+text
+key Esc
+key F8
+wait 200
+text
+key Esc
+wait 100
+where
+K
+  chk "the arrows, Home, End and the Page keys leave the marks alone; Insert marks and goes on, Space marks" \
+    "[ \"\$(nth list 1)\" = '.., docs, >web, *file1.txt, *file2.txt, file3.txt, file4.txt, file5.txt, file6.txt' ] && [ \"\$(nth list 2)\" = '.., *>docs, web, *file1.txt, *file2.txt, file3.txt, file4.txt, file5.txt, file6.txt' ]"
+  chk "Shift marks what it passes, and adds to the marks" "[ \"\$(nth list 3)\" = '.., docs, web, *file1.txt, *file2.txt, file3.txt, *>file4.txt, *file5.txt, *file6.txt' ]"
+  chk "F5, F6, F9 and F8 are about the five marked files" "kend && [ \$(n '5 files\|5 selected files\|5 items') -ge 4 ] && has '^.text.*Download 5 files' && has '^.text.*Download and delete 5 files' && has '^.text.*delete 5 selected files'"
+  chk "Escape is No" "[ \"\$(nth where 1)\" = 'window=<e2e-keys – winscp@127.0.0.1 – FreeSCP> focus=right panel <file4.txt>' ] && [ \$(ls $H | wc -l) = 8 ]"
+  { there; cat; } <<K | kb
+clickrow file2.txt
+list
+key Down
+list
+clickrow file1.txt
+clickrow ^file3.txt
+clickrow ^..
+key Down*2
+list
+clickrow file2.txt
+clickrow +file5.txt
+list
+press file3.txt
+list
+release
+list
+key Ctrl+A
+clickempty
+list
+clickrow file6.txt
+clickrow ^file5.txt
+clickrow ?file5.txt
+key Esc
+list
+clickrow ?file1.txt
+key Esc
+list
+panel right
+press ..
+dragto file1.txt
+release
+list
+key Ctrl+Shift+L
+key Down*0
+key Home
+type file4
+key Esc
+list
+clickrow file1.txt
+clickrow ^file2.txt
+press file1.txt
+dragto file4.txt
+release
+list
+K
+  chk "a click marks one file, and the next arrow key takes that back" "[ \"\$(nth list 1)\" = '.., docs, web, file1.txt, *>file2.txt, file3.txt, file4.txt, file5.txt, file6.txt' ] && [ \"\$(nth list 2)\" = '.., docs, web, file1.txt, file2.txt, >file3.txt, file4.txt, file5.txt, file6.txt' ]"
+  chk "Ctrl+click adds, and those marks stay; \"..\" is never marked" "[ \"\$(nth list 3)\" = '.., docs, >web, *file1.txt, file2.txt, *file3.txt, file4.txt, file5.txt, file6.txt' ]"
+  chk "Shift+click marks from the last click on" "[ \"\$(nth list 4)\" = '.., docs, web, file1.txt, *file2.txt, *file3.txt, *file4.txt, *>file5.txt, file6.txt' ]"
+  chk "a marked file pressed keeps the marks (it may be dragged) until the button is up" "[ \"\$(nth list 5)\" = '.., docs, web, file1.txt, *file2.txt, *>file3.txt, *file4.txt, *file5.txt, file6.txt' ] && [ \"\$(nth list 6)\" = '.., docs, web, file1.txt, file2.txt, *>file3.txt, file4.txt, file5.txt, file6.txt' ]"
+  chk "a click beside the files takes all marks away" "! nth list 7 | grep -q '[*]'"
+  chk "right-click: on a marked file the marks stay, on another one it is the only one" "[ \"\$(nth list 8)\" = '.., docs, web, file1.txt, file2.txt, file3.txt, file4.txt, *>file5.txt, *file6.txt' ] && [ \"\$(nth list 9)\" = '.., docs, web, *>file1.txt, file2.txt, file3.txt, file4.txt, file5.txt, file6.txt' ]"
+  chk "the mouse drawn from beside the files marks what it passes" "[ \"\$(nth list 10)\" = '>.., *docs, *web, *file1.txt, file2.txt, file3.txt, file4.txt, file5.txt, file6.txt' ]"
+  chk "typing goes to a file and marks nothing" "[ \"\$(nth list 11)\" = '.., docs, web, file1.txt, file2.txt, file3.txt, >file4.txt, file5.txt, file6.txt' ]"
+  chk "dragging marked files does not mark others" "[ \"\$(nth list 12)\" = '.., docs, web, *>file1.txt, *file2.txt, file3.txt, file4.txt, file5.txt, file6.txt' ]"
+  kset panels/explorerSelection true
+  { there; cat; } <<K > "$X/exp"
+key Down*3
+list
+key Shift+Down
+key Ctrl+Down*2
+key Ctrl+Space
+list
+key Home
+list
+key Down
+key Insert
+list
+K
+  kb < "$X/exp"; chk "\"Explorer-style selection: Mouse and Keyboard\": the marks follow the focus" \
+    "kend && [ \"\$(nth list 1)\" = '.., docs, web, *>file1.txt, file2.txt, file3.txt, file4.txt, file5.txt, file6.txt' ] && [ \"\$(nth list 2)\" = '.., docs, web, *file1.txt, *file2.txt, file3.txt, *>file4.txt, file5.txt, file6.txt' ] && ! nth list 3 | grep -q '[*]'"
+  kclean
+  { there; cat; } <<K | kb
+clickrow file2.txt
+key Down
+key F2
+until Rename
+type x.txt
+key Return
+untilrow x.txt
+list
+clickrow file1.txt
+clickrow ^file2.txt
+clickrow ^x.txt
+key F2
+until Rename
+text
+key Esc
+key Ctrl+R
+list
+key Ctrl+Alt+E
+K
+  chk "F2: the focused file, not the one clicked before; of several marked ones the focused one" "[ -f $H/x.txt ] && [ -f $H/file2.txt ] && [ ! -e $H/file3.txt ] && has '^.text.*{x.txt}'"
+  chk "marks and focus stay when the directory is read again" "[ \"\$(nth list 2)\" = '.., docs, web, *file1.txt, *file2.txt, file4.txt, file5.txt, file6.txt, *>x.txt' ]"
+
+  echo "== keys: 20,000 files"
+  python3 - "$X/many" <<'PY'
+import os, sys
+os.mkdir(sys.argv[1])
+for i in range(20000): open("%s/f%05d.%s" % (sys.argv[1], i, "txt" if i % 2 else "log"), "w").close()
+PY
+  mkdir "$X/copies"
+  { goto right "$X/copies"; goto left "$X/many"; cat; } <<K | kb
+untilrow f19999.txt
+lag
+timed Ctrl+A
+count
+timed Down
+timed Ctrl+Shift+L
+timed Ctrl+*
+timed Ctrl+Shift+L
+key Down
+timed Alt++
+count
+timed Ctrl+*
+count
+timed Ins
+timed Shift+Down
+key Ctrl+Shift+L
+key Ctrl++
+until Select
+key Ctrl+A
+type *.txt
+key Return
+count
+lag
+clickrow f00100.log
+clickrow +f01099.txt
+key F5
+until Copy
+key Return
+untilqueue 1000
+wait 300
+lag
+count
+K
+  chk "each of Select All, Invert, same extension, select by mask, Insert, Shift in well under a second ($(sed -n 's/^.timed \(.*\)/[\1/p' "$OUT" | tr '\n' ' ')longest $(nth lag 2))" \
+    "kend && [ \"\$(nth count 1)\" = '20000 of 20001 marked' ] && [ \"\$(nth count 2)\" = '10000 of 20001 marked' ] && [ \"\$(nth count 4)\" = '10000 of 20001 marked' ] && [ \"\$(sed -n 's/^.timed .*[]] \([0-9]*\) ms/\1/p' $OUT | sort -n | tail -1)\" -lt 700 ] && [ \"\$(nth lag 2 | cut -d' ' -f1)\" -lt 1000 ]"
+  chk "1,000 files copied: each loses its mark, the window stays usable (longest $(nth lag 3))" "[ \"\$(nth count 5)\" = '0 of 20001 marked' ] && [ \$(ls $X/copies | wc -l) = 1000 ] && [ \"\$(nth lag 3 | cut -d' ' -f1)\" -lt 1000 ]"
+  rm -rf "$X/many" "$X/copies"
+
   rm -rf "${H:?}"
 fi
 

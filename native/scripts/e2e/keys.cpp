@@ -11,7 +11,7 @@
 //   press <name> / dragto <name> the left button goes down there / the mouse moves there with it / release: it goes up
 //   clickempty                   a click below the last entry of the list
 //   panel left|right             the focus into the list of that panel
-//   close                        the window's close button
+//   close | closemain            the close button of the window in front / of the main window
 //   until|gone <text>            until the window in front has (no longer) this in its title, its question or its class
 //   untilrow|untilnorow <name>   until the list with the focus has (no longer) this entry
 //   untilstatus <text>           until the status bar says it
@@ -175,6 +175,7 @@ void step()
   if (c == "type") { if (f != nullptr) QTest::keyClicks(f, a); else out("[type] no focus"); return; }
   if (c == "panel") { const QList<QTableView *> p = panels(); if (!p.isEmpty()) (a == "left" ? p.first() : p.last())->setFocus(); return; }
   if (c == "close") { if (w != nullptr) w->close(); return; }
+  if (c == "closemain") { if (QMainWindow * m = mainWindow()) m->close(); return; }
   if (c == "click")
   {
     QWidget * b = find(a);

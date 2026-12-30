@@ -107,6 +107,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   *Details*, as is the Commander), *Lock*, *Open in PuTTY*, a speed limit in its Queue menu, dragging toolbars to another place.
 - 🟡 Workspaces: done; not there: "Save passwords" for sessions that are not saved sites, connecting all tabs at once.
 - 🟡 Bookmarks: of the site and shared ones, Open Directory dialog (Ctrl+O) and the Local / Remote > Bookmarks menus; no bookmark toolbar.
+- ✅ Marks and focus as in WinSCP's lists (`filelist.h`), "Explorer-style selection" with two of its three choices ("Never" is not there).
 - ✅ Columns: chosen, moved, widths and sort order remembered per side.
 
 ## Operations
