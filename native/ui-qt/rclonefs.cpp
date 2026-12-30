@@ -22,7 +22,10 @@
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
+#include <map>
 #include <memory>
+#include <mutex>
+#include <random>
 #include <string>
 #include <climits>
 #include <fcntl.h>
@@ -48,6 +51,31 @@ UnicodeString FromU8(const std::string & s) { return UTF8ToString(RawByteString(
 
 // The names below "/" as rclone wants them
 std::string Remote(const UnicodeString & Path) { return rclone::storedPath(ToU8(Path)); }
+
+// A name nobody else uses, in the same directory. (Two that upload the same file - another tab, another computer - would write into one
+// temporary file, and the first to be ready would put the other's half in place.) Not longer than a name may be.
+std::string Beside(const std::string & path, const char * ending)
+{
+  const size_t slash = path.rfind('/'), start = slash == std::string::npos ? 0 : slash + 1;
+  size_t length = std::min<size_t>(path.size() - start, 150);
+  while (length > 0 && start + length < path.size() && (static_cast<unsigned char>(path[start + length]) & 0xC0) == 0x80) --length;
+  std::random_device random; char own[16];
+  std::snprintf(own, sizeof(own), ".%08x", static_cast<unsigned>(random()));
+  return path.substr(0, start + length) + own + ending;
+}
+
+// Temporary names that could not be removed, because rclone or the connection had ended: they go with the next upload of the same file
+std::mutex g_leftMutex;
+std::multimap<std::pair<std::string, std::string>, std::string> g_left;      // storage, file -> temporary name
+void Leave(const std::string & fs, const std::string & file, const std::string & name) { std::lock_guard<std::mutex> l(g_leftMutex); g_left.insert({ { fs, file }, name }); }
+std::vector<std::string> TakeLeft(const std::string & fs, const std::string & file)
+{
+  std::lock_guard<std::mutex> l(g_leftMutex);
+  std::vector<std::string> r; const auto of = g_left.equal_range({ fs, file });
+  for (auto i = of.first; i != of.second; ++i) r.push_back(i->second);
+  g_left.erase(of.first, of.second);
+  return r;
+}
 
 } // namespace
 
@@ -174,7 +202,11 @@ public:
   {
     const std::string path = Remote(AbsolutePath(DirName, false));
     Guarded(DirName, [&] {
-      if (KeepsEmpty(path)) Call("operations/mkdir", At(path)); else FDaemon->addEmpty(FFs, path);
+      // In a storage of buckets a directory is only part of its files' names; a bucket itself can be made. (Which of the two it is cannot be
+      // seen when the storage begins inside of a bucket: making it succeeds then, and nothing is to be seen of it.)
+      const bool Keeps = FFeatures["CanHaveEmptyDirectories"].boolean();
+      if (Keeps || (FFeatures["BucketBased"].boolean() && path.find('/') == std::string::npos && !path.empty())) Call("operations/mkdir", At(path));
+      if (!Keeps) FDaemon->addEmpty(FFs, path);
     });
   }
 
@@ -249,19 +281,25 @@ public:
     FILE_OPERATION_LOOP_BEGIN
     {
       Guarded(DestFullName, [&] {
-        const std::string name = FTemporary ? to + ".filepart" : to;
+        const std::string name = FTemporary ? Beside(to, ".filepart") : to;
+        bool Whole = false;
         const rclone::Daemon::Link link(FDaemon, from);
         try
         {
           Transfer(Json::object().set("srcFs", rclone::kLinks).set("srcRemote", link.remote).set("dstFs", FFs).set("dstRemote", name), OperationProgress);
-          if (name != to) Job("operations/movefile", Pair(name, to));
+          Whole = true;
+          // (not to be given up: the old file may be gone already, and the new one not yet in its place)
+          if (name != to) { const TFinishing Finishing(this); Job("operations/movefile", Pair(name, to)); }
         }
         catch (...)
         {
-          // (not when it was the move that failed: then it may be the only whole copy, and nothing says so but its name)
-          if (name != to && OperationProgress->TransferredSize < OperationProgress->TransferSize) Quietly("operations/deletefile", At(name));
+          // (when it was the move that failed, the old one may be gone: then the new one stays under this name)
+          bool Remove = name != to;
+          if (Remove && Whole) { const TFinishing Finishing(this); try { Remove = Look(DestFullName) != nullptr; } catch (...) { Remove = false; } }
+          if (name != to && !(Remove && Quietly("operations/deletefile", At(name)))) Leave(FFs, to, name);
           throw;
         }
+        for (const std::string & old : TakeLeft(FFs, to)) Quietly("operations/deletefile", At(old));
         FDaemon->hasFile(FFs, to);
       });
     }
@@ -307,7 +345,8 @@ public:
         const rclone::Daemon::Link link(FDaemon, directory);
         try
         {
-          Transfer(Json::object().set("srcFs", FFs).set("srcRemote", from).set("dstFs", rclone::kLinks).set("dstRemote", link.remote + "/" + part), OperationProgress);
+          // (straight into it: a temporary name of rclone's own would stay for good if rclone ended in the middle)
+          Transfer(Json::object().set("srcFs", FFs).set("srcRemote", from).set("dstFs", rclone::kLinks).set("dstRemote", link.remote + "/" + part), OperationProgress, true);
         }
         catch (...) { unlink(whole.c_str()); throw; }
       });
@@ -362,22 +401,30 @@ private:
       Abort();
     }
   }
-  bool FFinishing = false;
-  Json Call(const char * command, const Json & parameters) { return FDaemon->call(command, parameters, [this] { Tick(); }); }
+  bool FFinishing = false;             // what is done now is not to be given up
+  struct TFinishing
+  {
+    TRcloneFileSystem * Self; bool Was;
+    explicit TFinishing(TRcloneFileSystem * ASelf) : Self(ASelf), Was(ASelf->FFinishing) { Self->FFinishing = true; }
+    ~TFinishing() { Self->FFinishing = Was; }
+    TFinishing(const TFinishing &) = delete;
+  };
+  // (`Daemon`: the end of the session, which Tick can find out about, takes away FDaemon)
+  Json Call(const char * command, const Json & parameters) { const auto Daemon = FDaemon; return Daemon->call(command, parameters, [this] { Tick(); }); }
   Json Job(const char * command, const Json & parameters)
   {
     FTerminal->LogEvent(FORMAT(L"rclone: %s", (UnicodeString(command))));
-    return FDaemon->job(command, Json(parameters).set("_config", rclone::transferConfig()), [this] { Tick(); });
+    const auto Daemon = FDaemon;
+    return Daemon->job(command, Json(parameters).set("_config", rclone::transferConfig()), [this] { Tick(); });
   }
-  void Quietly(const char * command, const Json & parameters)
+  bool Quietly(const char * command, const Json & parameters)
   {
-    FFinishing = true;
-    try { FDaemon->job(command, parameters); } catch (...) {}
-    FFinishing = false;
+    const TFinishing Finishing(this);
+    try { Job(command, parameters); return true; } catch (...) { return false; }
   }
-  void Transfer(Json parameters, TFileOperationProgressType * P)
+  void Transfer(Json parameters, TFileOperationProgressType * P, bool Inplace = false)
   {
-    Json config = rclone::transferConfig();
+    Json config = rclone::transferConfig().set("Inplace", Inplace);
     // (of this file: rclone cannot change it on the way)
     if (P->CPSLimit > 0) config.set("BwLimitFile", std::to_string(P->CPSLimit) + "B");
     parameters.set("_config", config);
@@ -385,17 +432,14 @@ private:
       if (Bytes > P->TransferSize) P->SetTransferSize(Bytes);           // (a size that was not known)
       if (Bytes > P->TransferredSize) P->AddTransferred(Bytes - P->TransferredSize);
     };
-    FDaemon->job("operations/copyfile", parameters, [this] { Tick(); }, [&](const rclone::Progress & p) { Advance(p.bytes); }, true);
+    const auto Daemon = FDaemon;
+    Daemon->job("operations/copyfile", parameters, [this] { Tick(); }, [&](const rclone::Progress & p) { Advance(p.bytes); }, true);
     Advance(P->TransferSize);
   }
 
   Json At(const std::string & path) const { return Json::object().set("fs", FFs).set("remote", path); }
   Json Pair(const std::string & from, const std::string & to) const
   { return Json::object().set("srcFs", FFs).set("srcRemote", from).set("dstFs", FFs).set("dstRemote", to); }
-
-  // In a storage of buckets a directory is only part of its files' names. (A bucket itself can be made.)
-  bool KeepsEmpty(const std::string & path) const
-  { return FFeatures["CanHaveEmptyDirectories"].boolean() || (FFeatures["BucketBased"].boolean() && path.find('/') == std::string::npos && !path.empty()); }
 
   static std::string Said(const rclone::Error & e)
   {
@@ -510,33 +554,92 @@ private:
       if (to.compare(0, from.size() + 1, from + "/") == 0) throw Exception(FromU8(T("A directory cannot be put into itself.")));
       std::unique_ptr<TRemoteFile> Found;
       if (File == NULL) { Found = Look(Source); File = Found.get(); if (File == NULL) throw rclone::Error("not found", 404); }
-      // "Photos" -> "photos", where that is the same: what is found there is itself
-      const bool OnlyCase = Move && FFeatures["CaseInsensitive"].boolean() && AnsiSameText(Source, Target);
-      std::unique_ptr<TRemoteFile> There = OnlyCase ? nullptr : Look(Target);
-      if (There != nullptr && (!Overwrite || There->IsDirectory || File->IsDirectory))
-        throw Exception(FromU8(T("\"%1\" already exists.", ToU8(Target))));
-      if (!File->IsDirectory)
-      {
-        Job(Move ? "operations/movefile" : "operations/copyfile", Pair(from, to));
-        FDaemon->hasFile(FFs, to);
-        return;
-      }
-      if (FDaemon->isEmpty(FFs, from))
-      {
-        FDaemon->addEmpty(FFs, to);
-        if (Move) FDaemon->forgetEmpty(FFs, from);
-      }
-      const auto Directory = [&](const std::string & a, const std::string & b) {
+      const bool Directory = File->IsDirectory;
+      const auto Put = [&](const std::string & a, const std::string & b) {
+        if (!Directory) { Job(Move ? "operations/movefile" : "operations/copyfile", Pair(a, b)); return; }
         Json p = Json::object().set("srcFs", FFs + a).set("dstFs", FFs + b).set("createEmptySrcDirs", true);
         if (Move) p.set("deleteEmptySrcDirs", true);
-        try { Job(Move ? "sync/move" : "sync/copy", p); }
-        catch (const rclone::Error & e) { if (!e.notFound() || !(FDaemon->isEmpty(FFs, b))) throw; }
+        Job(Move ? "sync/move" : "sync/copy", p);
       };
-      if (!OnlyCase) { Directory(from, to); return; }
-      const std::string between = to + ".freescp-rename";
-      Directory(from, between);
-      try { Directory(between, to); } catch (...) { FFinishing = true; try { Directory(between, from); } catch (...) {} FFinishing = false; throw; }
+      enum TState { Free, Replaceable, Taken };
+      const auto State = [&]() -> TState {
+        std::unique_ptr<TRemoteFile> There = Look(Target);
+        // (a directory is only found by its exact name, although another one may be meant by it, too: its files would be mixed with these)
+        const bool ThereDirectory = There != nullptr ? There->IsDirectory : Directory && HasDirectory(to);
+        return There == nullptr && !ThereDirectory ? Free : !Overwrite || ThereDirectory || Directory ? Taken : Replaceable;
+      };
+      const auto Exists = [&] { return Exception(FromU8(T("\"%1\" already exists.", ToU8(Target)))); };
+      // "Photos" -> "photos", or "e" and an accent written as one: many servers take these for the same name, and not all say so. What is found
+      // under the new name is itself then, and rclone deletes what is in the way of a move. So whatever is found under a name that is not
+      // in the listing: first out of the way, then looked at again.
+      bool Itself = Move && FFeatures["CaseInsensitive"].boolean() && AnsiSameText(Source, Target);
+      if (!Itself)
+      {
+        const TState There = State();
+        const bool Other = There != Free && !Listed(to, from);
+        if (There != Free && !(Other && Move) && (There == Taken || Other)) throw Exists();
+        Itself = Other;
+      }
+      if (Directory && !HasDirectory(from) && FDaemon->isEmpty(FFs, from)) { }                // (only known here)
+      else if (!Itself) Put(from, to);
+      else
+      {
+        const std::string between = Beside(to, ".freescp-rename");
+        try
+        {
+          Put(from, between);
+          if (State() == Taken) throw Exists();
+          const TFinishing Finishing(this);
+          Put(between, to);
+        }
+        catch (...)
+        {
+          const TFinishing Finishing(this);
+          bool Back = true;
+          try { Put(between, from); } catch (...) { Back = false; }
+          if (!Back)
+          {
+            // (not there: it has not even begun)
+            bool Left = true;
+            try { Left = Directory ? HasDirectory(between) : !Call("operations/stat", At(between))["item"].isNull(); } catch (...) {}
+            if (Left) throw Exception(FromU8(T("It could not be renamed. It is called \"%1\" now.", "/" + rclone::shownName(between))));
+          }
+          throw;
+        }
+      }
+      if (Directory) FDaemon->copyEmpty(FFs, from, to);
+      if (Move) FDaemon->forgetEmpty(FFs, from);
+      if (!Directory) FDaemon->hasFile(FFs, to);
     });
+  }
+  // Can this directory be opened? (Also when it is listed with another spelling.) A storage of buckets shows an empty one for every name.
+  bool HasDirectory(const std::string & path)
+  {
+    try
+    {
+      const Json r = Call("operations/list", At(path).set("opt", Json::object().set("noMimeType", true).set("noModTime", true)));
+      return FFeatures["CanHaveEmptyDirectories"].boolean() || !r["list"].items().empty();
+    }
+    catch (const rclone::Error & e) { if (!e.notFound()) throw; return false; }
+  }
+  // Is every part of `path` listed with exactly this spelling? What it has in common with `known`, which is, is not looked at.
+  bool Listed(const std::string & path, const std::string & known)
+  {
+    for (size_t start = 0; start < path.size();)
+    {
+      size_t end = path.find('/', start); if (end == std::string::npos) end = path.size();
+      const bool Same = known.compare(0, end, path, 0, end) == 0 && known.size() >= end && (known.size() == end || known[end] == '/');
+      if (!Same)
+      {
+        const std::string above = start == 0 ? std::string() : path.substr(0, start - 1), name = path.substr(start, end - start);
+        const Json r = Call("operations/list", At(above).set("opt", Json::object().set("noMimeType", true).set("noModTime", true)));
+        bool there = false;
+        for (const Json & item : r["list"].items()) there = there || item["Name"].string() == name;
+        if (!there && !FDaemon->isEmpty(FFs, path.substr(0, end))) return false;
+      }
+      start = end + 1;
+    }
+    return true;
   }
 
   void ConfirmOverwrite(const UnicodeString & SourceFullFileName, UnicodeString & TargetFileName, TFileOperationProgressType * OperationProgress,
