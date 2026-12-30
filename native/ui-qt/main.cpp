@@ -215,13 +215,13 @@ int main(int argc, char ** argv)
                                         : qgetenv("QT_QPA_PLATFORM") == "offscreen" ? QString("WinSCP-native-port-test")
                                                                                     : QString("WinSCP-native-port"));
   app.setApplicationName("WinSCP");
-  cloudstorage::setup();
   // A session URL (sftp://user@host/dir/): for the window that is open, if there is one
   sessionurl::install(&app);
   std::vector<std::string> arguments; for (const QString & a : QCoreApplication::arguments().mid(1)) arguments.push_back(s8(a));
   const QString startUrl = u8(urllogic::fromArguments(arguments));
   if (!startUrl.isEmpty() && urllogic::problem(s8(startUrl)).empty() && sessionurl::handOver(startUrl)) return 0;
   presets::noteSettingsFile();                // before anything else reads the settings
+  cloudstorage::setup();
   // The language (Preferences > Environment > Languages), before the first text. Scripted runs: English, whatever this computer or the
   // user's settings say. FREESCP_LANG=<code> is for them: that one; "setting": as without a script.
   {
