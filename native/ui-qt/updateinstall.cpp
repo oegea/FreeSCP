@@ -141,13 +141,13 @@ void setCloseForUpdate(const std::function<bool()> & close) { g_close = close; }
 QString cannotInstall()
 {
   const QString t = target();
-  if (t.isEmpty()) return "This copy was not installed from a FreeSCP download.";
-  if (t.endsWith("/winscp-qt.app")) return "This is a development build.";
-  if (t.contains("/AppTranslocation/")) return "macOS runs this copy from a temporary place. Move FreeSCP to the Applications folder first.";
+  if (t.isEmpty()) return T("This copy was not installed from a FreeSCP download.");
+  if (t.endsWith("/winscp-qt.app")) return T("This is a development build.");
+  if (t.contains("/AppTranslocation/")) return T("macOS runs this copy from a temporary place. Move FreeSCP to the Applications folder first.");
   const QFileInfo i(t);
-  if (!i.exists() || i.isSymLink()) return "The application was not found where it was started from.";
+  if (!i.exists() || i.isSymLink()) return T("The application was not found where it was started from.");
   if (!QFileInfo(i.absolutePath()).isWritable() || !i.isWritable() || (i.ownerId() != getuid()))
-    return "You are not allowed to change the folder FreeSCP is in (" + i.absolutePath() + ").";
+    return T("You are not allowed to change the folder FreeSCP is in (%1).", i.absolutePath());
   return QString();
 }
 
@@ -159,18 +159,18 @@ bool install(QWidget * parent, const QString & version)
   g_pending.reset();
   auto fail = [&](const QString & text) {
     note("not installed: " + text);
-    appMessage(parent, "Update", "FreeSCP was not updated. Nothing has been changed.\n\n" + text);
+    appMessage(parent, T("Update"), T("FreeSCP was not updated. Nothing has been changed.\n\n%1", text));
     return false;
   };
   if (const QString why = cannotInstall(); !why.isEmpty()) return fail(why);
-  if (uiScripted() && hook("FREESCP_UPDATE_BASE").isEmpty()) return fail("Test runs do not use the network.");
+  if (uiScripted() && hook("FREESCP_UPDATE_BASE").isEmpty()) return fail(T("Test runs do not use the network."));
   if (!versionIsNewer(s8(version), hook("FREESCP_UPDATE_CURRENT").isEmpty() ? std::string(FREESCP_VERSION) : s8(hook("FREESCP_UPDATE_CURRENT"))))
-    return fail("The version offered is not newer than this one.");
+    return fail(T("The version offered is not newer than this one."));
   auto p = std::make_unique<Pending>();
   p->target = target(); p->version = version;
   const QString dir = QFileInfo(p->target).absolutePath(), prefix = ".freescp-update-";
   p->lock = std::make_unique<QLockFile>(dir + "/.freescp-update.lock"); p->lock->setStaleLockTime(0);     // stale = its process is gone
-  if (!p->lock->tryLock(0)) return fail("Another FreeSCP window is installing an update already.");
+  if (!p->lock->tryLock(0)) return fail(T("Another FreeSCP window is installing an update already."));
   // Left by a crash. Only real directories of this user: a link of that name could point to anything.
   for (const QString & old : QDir(dir).entryList({ prefix + "*" }, QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot | QDir::NoSymLinks))
   {
@@ -178,10 +178,10 @@ bool install(QWidget * parent, const QString & version)
     if (lstat(QFile::encodeName(dir + "/" + old).constData(), &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == getuid()) QDir(dir + "/" + old).removeRecursively();
   }
   p->stage = std::make_unique<QTemporaryDir>(dir + "/" + prefix + "XXXXXX");       // on the same volume; only the user can enter it
-  if (!p->stage->isValid()) return fail("There is no place to download to: " + p->stage->errorString());
+  if (!p->stage->isValid()) return fail(T("There is no place to download to: %1", p->stage->errorString()));
 
-  QDialog d(parent); d.setWindowTitle("Update"); d.setMinimumWidth(420); d.setModal(true);
-  auto * lay = new QVBoxLayout(&d); auto * text = new QLabel("Downloading FreeSCP " + version + "\xE2\x80\xA6"); auto * bar = new QProgressBar;
+  QDialog d(parent); d.setWindowTitle(T("Update")); d.setMinimumWidth(420); d.setModal(true);
+  auto * lay = new QVBoxLayout(&d); auto * text = new QLabel(T("Downloading FreeSCP %1…", version)); auto * bar = new QProgressBar;
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Cancel);
   lay->addWidget(text); lay->addWidget(bar); lay->addWidget(bb);
   bool cancelled = false; QNetworkReply * current = nullptr;
@@ -205,61 +205,61 @@ bool install(QWidget * parent, const QString & version)
     qint64 got = 0; bool bad = false;
     QObject::connect(r, &QNetworkReply::readyRead, r, [&] {
       const QByteArray b = r->readAll(); got += b.size();
-      if (got > limit || f.write(b) != b.size()) { problem = got > limit ? QString("The file is larger than it can be.") : f.errorString(); bad = true; r->abort(); }
+      if (got > limit || f.write(b) != b.size()) { problem = got > limit ? T("The file is larger than it can be.") : f.errorString(); bad = true; r->abort(); }
     });
     QObject::connect(r, &QNetworkReply::downloadProgress, r, [&](qint64 have, qint64 total) { bar->setRange(0, total > 0 ? 1000 : 0); if (total > 0) bar->setValue(int(have * 1000 / total)); });
     QEventLoop loop; QObject::connect(r, &QNetworkReply::finished, &loop, &QEventLoop::quit); loop.exec();
     current = nullptr;
     const QByteArray rest = bad || cancelled ? QByteArray() : r->readAll(); got += rest.size();
     const bool ok = !bad && !cancelled && r->error() == QNetworkReply::NoError && got <= limit && f.write(rest) == rest.size() && f.flush();
-    if (!ok && problem.isEmpty()) problem = "Download failed: " + r->errorString();
+    if (!ok && problem.isEmpty()) problem = T("Download failed: %1", r->errorString());
     r->deleteLater();
     return ok && got > 0;
   };
   const QString file = p->stage->filePath(fileName());
   if (!download(fileName(), file, kMaxFile)) { d.hide(); if (cancelled) { note("cancelled"); return false; } return fail(problem); }
 
-  text->setText("Checking the download\xE2\x80\xA6"); bar->setRange(0, 0);
+  text->setText(T("Checking the download\xE2\x80\xA6")); bar->setRange(0, 0);
 #ifdef Q_OS_MACOS
   const QString out = p->stage->filePath("new"); QDir().mkpath(out);
   p->candidate = out + "/FreeSCP.app";
   QString said;
   const QString requirement = hook("FREESCP_UPDATE_REQUIREMENT").isEmpty() ? QString(kRequirement) + " and info[CFBundleShortVersionString] = \"" + version + "\"" : hook("FREESCP_UPDATE_REQUIREMENT");
   if (run("/usr/bin/ditto", { "-x", "-k", file, out }, 180000) != 0 || !QFileInfo(p->candidate).isDir() || QFileInfo(p->candidate).isSymLink())
-  { d.hide(); return fail("The download is damaged."); }
+  { d.hide(); return fail(T("The download is damaged.")); }
   if (run("/usr/bin/codesign", { "--verify", "--deep", "--strict", "-R", requirement, p->candidate }, 180000, &said) != 0)
-  { d.hide(); note(said.trimmed()); return fail("The download is not signed by the FreeSCP project. Please do not install it by hand either, and tell us."); }
+  { d.hide(); note(said.trimmed()); return fail(T("The download is not signed by the FreeSCP project. Please do not install it by hand either, and tell us.")); }
 #else
   const QString sigFile = file + ".sig";
-  if (!download(fileName() + ".sig", sigFile, kMaxSignature)) { d.hide(); if (cancelled) { note("cancelled"); return false; } return fail("Its signature could not be downloaded. " + problem); }
+  if (!download(fileName() + ".sig", sigFile, kMaxSignature)) { d.hide(); if (cancelled) { note("cancelled"); return false; } return fail(T("Its signature could not be downloaded. %1", problem)); }
   QFile f(file), sf(sigFile); QCryptographicHash hash(QCryptographicHash::Sha256);
-  if (!f.open(QIODevice::ReadOnly) || !sf.open(QIODevice::ReadOnly) || !hash.addData(&f)) { d.hide(); return fail("The download cannot be read."); }
+  if (!f.open(QIODevice::ReadOnly) || !sf.open(QIODevice::ReadOnly) || !hash.addData(&f)) { d.hide(); return fail(T("The download cannot be read.")); }
   const auto sig = QByteArray::fromBase64Encoding(sf.readAll().trimmed(), QByteArray::Base64Encoding | QByteArray::AbortOnBase64DecodingErrors);
   const std::string key = hook("FREESCP_UPDATE_KEY").isEmpty() ? std::string(updatesign::kPublicKey) : s8(hook("FREESCP_UPDATE_KEY"));
   if (sig.decodingStatus != QByteArray::Base64DecodingStatus::Ok
       || !updatesign::verify(key, updatesign::message(s8(version), s8(fileName()), hash.result().toHex().toStdString()), sig.decoded.toStdString()))
-  { d.hide(); return fail("The download is not signed by the FreeSCP project. Please do not install it by hand either, and tell us."); }
+  { d.hide(); return fail(T("The download is not signed by the FreeSCP project. Please do not install it by hand either, and tell us.")); }
   f.close();
   QFile::setPermissions(file, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner | QFile::ReadGroup | QFile::ExeGroup | QFile::ReadOther | QFile::ExeOther);
   p->candidate = file;
 #endif
   if (cancelled) { note("cancelled"); return false; }
-  text->setText("Trying the new version\xE2\x80\xA6");
+  text->setText(T("Trying the new version\xE2\x80\xA6"));
   bool starts = answers(p->candidate, version, false, true);
 #ifndef Q_OS_MACOS
   if (!starts && !cancelled) starts = p->unpack = answers(p->candidate, version, true, true);
 #endif
   if (cancelled) { note("cancelled"); return false; }
-  if (!starts) { d.hide(); return fail("The new version does not start on this system."); }
+  if (!starts) { d.hide(); return fail(T("The new version does not start on this system.")); }
   d.hide();
 
   note("ready: " + version);
   g_pending = std::move(p);
-  QMessageBox box(parent); ownMessageBox(box); box.setWindowTitle("Update"); box.setIcon(QMessageBox::Information);
-  box.setText("FreeSCP " + version + " is ready to be installed.");
-  box.setInformativeText("It replaces this version when FreeSCP closes. The present version goes to the trash, if there is one.");
-  auto * now = box.addButton("&Restart Now", QMessageBox::AcceptRole); auto * later = box.addButton("When I &Quit", QMessageBox::RejectRole);
-  auto * no = box.addButton("&Do Not Install", QMessageBox::DestructiveRole);
+  QMessageBox box(parent); ownMessageBox(box); box.setWindowTitle(T("Update")); box.setIcon(QMessageBox::Information);
+  box.setText(T("FreeSCP %1 is ready to be installed.", version));
+  box.setInformativeText(T("It replaces this version when FreeSCP closes. The present version goes to the trash, if there is one."));
+  auto * now = box.addButton(T("&Restart Now"), QMessageBox::AcceptRole); auto * later = box.addButton(T("When I &Quit"), QMessageBox::RejectRole);
+  auto * no = box.addButton(T("&Do Not Install"), QMessageBox::DestructiveRole);
   box.setDefaultButton(now); box.setEscapeButton(later);
   QAbstractButton * answer = now;
   if (uiScripted()) { const QString a = hook("FREESCP_UPDATE_ANSWER"); answer = a == "later" ? later : a == "no" ? no : now; }
@@ -286,11 +286,11 @@ void finishInstall()
       exchanged = QDir().rename(p->candidate, p->target);
       if (!exchanged && !QDir().rename(former, p->target)) problem = "lost";
     }
-    if (!exchanged && problem.isEmpty()) problem = "The application could not be replaced.";
+    if (!exchanged && problem.isEmpty()) problem = T("The application could not be replaced.");
   }
   if (exchanged && !answers(p->target, p->version, p->unpack, false))
   {
-    problem = "The new version did not start, so the former one was put back.";
+    problem = T("The new version did not start, so the former one was put back.");
     if (!exchange(p->target, former) && !(QDir().rename(p->target, p->stage->filePath("rejected")) && QDir().rename(former, p->target))) problem = "lost";
     exchanged = false;
   }
@@ -299,14 +299,14 @@ void finishInstall()
     // cannot happen in a folder that could be written a moment ago; the one case that has to be said now
     p->stage->setAutoRemove(false);
     note("the former version could not be put back; it is " + former);
-    QMessageBox::critical(nullptr, "Update", "FreeSCP could not be updated, and the former version could not be put back. It is here:\n\n" + former);
+    QMessageBox::critical(nullptr, T("Update"), T("FreeSCP could not be updated, and the former version could not be put back. It is here:\n\n%1", former));
     return;
   }
   if (exchanged)
   {
     note("installed " + p->version);
     // under its own name in the trash, so that it can be put back by hand
-    const QString named = p->stage->filePath(QFileInfo(p->target).completeBaseName() + " (previous version)." + QFileInfo(p->target).suffix());
+    const QString named = p->stage->filePath(T("%1 (previous version).%2", QFileInfo(p->target).completeBaseName(), QFileInfo(p->target).suffix()));
     if (uiScripted() || !QDir().rename(former, named) || !QFile::moveToTrash(named)) note("the former version is deleted");
   }
   else
@@ -340,7 +340,7 @@ void reportLast(QWidget * parent)
   const QString problem = QSettings().value(kProblem).toString();
   if (problem.isEmpty()) return;
   QSettings().remove(kProblem);
-  appMessage(parent, "Update", "FreeSCP was not updated.\n\n" + problem);
+  appMessage(parent, T("Update"), T("FreeSCP was not updated.\n\n%1", problem));
 }
 
 } // namespace updates

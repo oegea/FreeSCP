@@ -20,6 +20,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "translate.h"
+
 // A directory only this user can read, for the copies of remote files the app works on (edit, open,
 // compare, drag out): created once per run with mkdtemp (mode 0700, unpredictable name) - a fixed
 // name under /tmp is shared with every other user of a Linux machine. Removed by removePrivateTemp().
@@ -92,7 +94,7 @@ inline bool localCreateLink(const QString & linkPath, const QString & target, bo
 inline bool localEditLink(const QString & path, const QString & target, QString * error)
 {
   struct stat st;
-  if (::lstat(QFile::encodeName(path).constData(), &st) != 0 || !S_ISLNK(st.st_mode)) { if (error) *error = "It is not a symbolic link."; return false; }
+  if (::lstat(QFile::encodeName(path).constData(), &st) != 0 || !S_ISLNK(st.st_mode)) { if (error) *error = T("It is not a symbolic link."); return false; }
   const QFileInfo f(path);
   QString fresh;
   for (int i = 0; i < 100; ++i)
@@ -114,19 +116,19 @@ inline bool localCopyOrMove(const QString & src, const QString & dst, bool move,
   const fs::path from(QFile::encodeName(src).constData()), to(QFile::encodeName(dst).constData());
   std::error_code ec;
   auto fail = [&](const QString & m) { if (error) *error = m; return false; };
-  if (!fs::exists(fs::symlink_status(from, ec))) return fail("The source does not exist.");
+  if (!fs::exists(fs::symlink_status(from, ec))) return fail(T("The source does not exist."));
   const fs::path fromN = from.lexically_normal(), toN = to.lexically_normal();
-  if (fromN == toN) return fail("The source and the target are the same file.");
+  if (fromN == toN) return fail(T("The source and the target are the same file."));
   // (on a case-insensitive volume "File.txt" exists when "file.txt" does: renaming to another case is fine)
   const bool sameEntry = move && fs::equivalent(from, to, ec) && fromN.parent_path() == toN.parent_path();
   ec.clear();
-  if (!sameEntry && fs::exists(fs::symlink_status(to, ec))) return fail(QString("\"%1\" already exists.").arg(dst));
-  if (!fs::is_directory(to.parent_path(), ec)) return fail(QString("The directory \"%1\" does not exist.").arg(QFile::decodeName(to.parent_path().c_str())));
+  if (!sameEntry && fs::exists(fs::symlink_status(to, ec))) return fail(T("\"%1\" already exists.", dst));
+  if (!fs::is_directory(to.parent_path(), ec)) return fail(T("The directory \"%1\" does not exist.", QFile::decodeName(to.parent_path().c_str())));
   const bool isDir = fs::is_directory(fs::symlink_status(from, ec));
   if (isDir)
   {
     const std::string a = fromN.string() + "/", b = toN.string() + "/";
-    if (b.compare(0, a.size(), a) == 0) return fail("A directory cannot be copied or moved into itself.");
+    if (b.compare(0, a.size(), a) == 0) return fail(T("A directory cannot be copied or moved into itself."));
   }
   if (move)
   {

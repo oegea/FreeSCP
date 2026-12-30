@@ -22,9 +22,9 @@ bool showEditMaskDialog(QWidget * parent, QString & mask)
 {
   engine::FileMaskParts parts;
   std::string err;
-  if (!engine::splitFileMask(s8(mask), parts, &err)) { appMessage(parent, "Edit file mask", "The file mask is not valid:\n" + u8(err)); return false; }
+  if (!engine::splitFileMask(s8(mask), parts, &err)) { appMessage(parent, T("Edit file mask"), T("The file mask is not valid:\n%1", u8(err))); return false; }
 
-  QDialog d(parent); d.setWindowTitle("Edit file mask"); d.resize(560, 520);
+  QDialog d(parent); d.setWindowTitle(T("Edit file mask")); d.resize(560, 520);
   auto * lay = new QVBoxLayout(&d);
   auto list = [](const char * name, const std::vector<std::string> & lines) {
     auto * e = new QPlainTextEdit; e->setObjectName(name); e->setTabChangesFocus(true); e->setMinimumHeight(70);
@@ -32,7 +32,7 @@ bool showEditMaskDialog(QWidget * parent, QString & mask)
     e->setPlainText(l.join('\n'));
     return e;
   };
-  auto group = [&](const char * title, const char * include, const char * exclude, QPlainTextEdit * in, QPlainTextEdit * out) {
+  auto group = [&](const QString & title, const QString & include, const QString & exclude, QPlainTextEdit * in, QPlainTextEdit * out) {
     auto * box = new QGroupBox(title); auto * g = new QGridLayout(box);
     auto * a = new QLabel(include), * b = new QLabel(exclude); a->setBuddy(in); b->setBuddy(out);
     g->addWidget(a, 0, 0); g->addWidget(b, 0, 1); g->addWidget(in, 1, 0); g->addWidget(out, 1, 1);
@@ -41,20 +41,20 @@ bool showEditMaskDialog(QWidget * parent, QString & mask)
   };
   auto * inFiles = list("includeFiles", parts.includeFiles), * outFiles = list("excludeFiles", parts.excludeFiles);
   auto * inDirs = list("includeDirectories", parts.includeDirectories), * outDirs = list("excludeDirectories", parts.excludeDirectories);
-  group("Files masks", "&Include files:", "&Exclude files:", inFiles, outFiles);
-  auto * dirs = group("Directories masks", "I&nclude directories:", "E&xclude directories:", inDirs, outDirs);
-  auto * all = new QCheckBox("&All (do not recurse)"); all->setObjectName("excludeAll"); dirs->addWidget(all, 2, 1);
-  auto * maskBox = new QGroupBox("Mask"); auto * ml = new QVBoxLayout(maskBox);
+  group(T("Files masks"), T("&Include files:"), T("&Exclude files:"), inFiles, outFiles);
+  auto * dirs = group(T("Directories masks"), T("I&nclude directories:"), T("E&xclude directories:"), inDirs, outDirs);
+  auto * all = new QCheckBox(T("&All (do not recurse)")); all->setObjectName("excludeAll"); dirs->addWidget(all, 2, 1);
+  auto * maskBox = new QGroupBox(T("Mask")); auto * ml = new QVBoxLayout(maskBox);
   auto * shown = new QLabel; shown->setObjectName("mask"); shown->setTextFormat(Qt::PlainText); shown->setWordWrap(true); shown->setTextInteractionFlags(Qt::TextSelectableByMouse);
   shown->setMinimumHeight(shown->fontMetrics().lineSpacing() * 2);
   ml->addWidget(shown); lay->addWidget(maskBox);
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
   bb->button(QDialogButtonBox::Ok)->setObjectName("dialogOk");
-  auto * clear = bb->addButton("&Clear", QDialogButtonBox::ResetRole); clear->setObjectName("clear"); clear->setAutoDefault(false);
-  auto * hint = new QLabel("Mask hints"); hint->setStyleSheet("color: gray;");
-  hint->setToolTip("* matches any number of characters.\n? matches exactly one character.\n[abc] matches one character from the set.\n[a-z] matches one character from the range.\nExample: *.html; photo??.png\n \n"
+  auto * clear = bb->addButton(T("&Clear"), QDialogButtonBox::ResetRole); clear->setObjectName("clear"); clear->setAutoDefault(false);
+  auto * hint = new QLabel(T("Mask hints")); hint->setStyleSheet("color: gray;");
+  hint->setToolTip(T("* matches any number of characters.\n? matches exactly one character.\n[abc] matches one character from the set.\n[a-z] matches one character from the range.\nExample: *.html; photo??.png\n \n"
                    ">size matches file larger than size\n<size matches file smaller than size\n>yyyy-mm-dd matches file modified after the date\n<yyyy-mm-dd matches file modified before the date\nExample: *.zip>1G; <2012-01-21\n \n"
-                   "Mask can be extended with path mask.\nExample: */public_html/*.html");
+                   "Mask can be extended with path mask.\nExample: */public_html/*.html"));
   lay->addWidget(hint); lay->addWidget(bb);
 
   QString result; bool valid = true;
@@ -75,7 +75,7 @@ bool showEditMaskDialog(QWidget * parent, QString & mask)
   QObject::connect(clear, &QPushButton::clicked, &d, [&] { kept.clear(); for (QPlainTextEdit * e : { inFiles, outFiles, inDirs, outDirs }) e->clear(); });
   read();
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-  QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] { if (valid) d.accept(); else appMessage(&d, "Edit file mask", "The file mask is not valid:\n" + shown->text()); });
+  QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] { if (valid) d.accept(); else appMessage(&d, T("Edit file mask"), T("The file mask is not valid:\n%1", shown->text())); });
   if (execDialog(d, "editmask") != QDialog::Accepted) return false;
   mask = result;
   return true;
@@ -83,7 +83,7 @@ bool showEditMaskDialog(QWidget * parent, QString & mask)
 
 QPushButton * editMaskButton(QLineEdit * field)
 {
-  auto * b = new QPushButton("&Edit\xE2\x80\xA6"); b->setObjectName(field->objectName() + "Edit"); b->setAutoDefault(false);
+  auto * b = new QPushButton(T("&Edit\xE2\x80\xA6")); b->setObjectName(field->objectName() + "Edit"); b->setAutoDefault(false);
   QObject::connect(b, &QPushButton::clicked, field, [field] { QString m = field->text().trimmed(); if (showEditMaskDialog(field->window(), m)) { field->setText(m); field->setFocus(); } });
   return b;
 }

@@ -226,7 +226,13 @@ TDateTime __fastcall ISO8601ToDate(const UnicodeString & S, bool /*ReturnUTC*/)
   if (y == 0) return TDateTime();
   return EncodeDate(y, mo, d) + EncodeTime(h, mi, sec, 0);
 }
-UnicodeString __fastcall FormatFloat(const UnicodeString &, double Value) { return Format(L"%g", ARRAYOFCONST((Value))); }
+// "#,##0" (all that is used: sizes) has no decimals; "%g" made "3e+06 bytes" of three million
+UnicodeString __fastcall FormatFloat(const UnicodeString & Picture, double Value)
+{
+  if (Picture.Pos(L".") > 0) return Format(L"%g", ARRAYOFCONST((Value)));
+  char Digits[400]; snprintf(Digits, sizeof(Digits), "%.0f", Value);
+  return UnicodeString(Digits);
+}
 TDateTime __fastcall SystemTimeToDateTime(const SYSTEMTIME & ST)
 { return EncodeDate(ST.wYear, ST.wMonth, ST.wDay) + EncodeTime(ST.wHour, ST.wMinute, ST.wSecond, ST.wMilliseconds); }
 TTimeStamp __fastcall DateTimeToTimeStamp(const TDateTime & DT)

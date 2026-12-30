@@ -88,6 +88,8 @@ that attaches files to a release may write). Do not copy code from a fork withou
 
 ## Writing
 
+- Every text a person sees goes through `T("...")` (`native/ui-qt/translate.h`), as a whole sentence, and gets its Spanish in
+  `native/ui-qt/i18n/own_ES.json` if WinSCP has none. ctest (`native/tools/checktexts.py`) says what is missing.
 - Code in the style around it. Comments say why, and what went wrong before; not what the line does.
 - Commits: `type: what changes for the user` (`fix:`, `feat:`, `docs:`, `test:`, `ci:`, `chore:`), one subject each.
 - Documentation in English, plain and short. Where things go:

@@ -41,6 +41,10 @@ struct DirEntry
   bool inaccessible = false;   // a remote directory whose permissions do not let the user in
 };
 
+// The texts of the bridge in the user's language: what the interface's T() does (translate.h), UTF-8. Unset: English. Before anything
+// else is called; any thread may ask.
+void setTranslator(std::string (*translate)(const std::string & english));
+
 // Engine version/banner (proves winscpcore is linked and callable).
 std::string banner();
 
@@ -520,7 +524,7 @@ struct TransferQuestion
   std::string mainInstruction, message;        // message: the sizes and times of both files, in lines with tabs
   std::string file;                            // the name at the target
   bool upload = false;
-  struct Button { unsigned answer = 0; std::string label; };
+  struct Button { unsigned answer = 0; std::string label, caption; };       // caption: with its mnemonic, "" = like the label
   std::vector<Button> buttons;
   bool overwrite = false;                      // else append or resume / resume
   bool neverAsk = false;                       // has "Never ask me again"

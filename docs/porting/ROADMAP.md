@@ -85,7 +85,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - 🟡 **Advanced Site Settings**: still missing are the pages TLS/SSL, WebDAV and Bugs (SSH); keyboard-interactive options,
   certificate, "Bypass authentication"; single-DES; local tunnel port; VMS options; FTP proxy types. Left out on purpose:
   PuTTY terminal settings.
-- 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Not there: window, languages, drag & drop, network,
+- 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Not there: window, drag & drop, network,
   storage. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
   directories. Not there: *Generate Code...*, the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
@@ -139,7 +139,13 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   parallel connections and reconnects pinned to the verified key. Not done: the engine's
   "Copy Key" / "Paste Key" buttons.
 - ✅ Connecting window with Cancel; the window keeps repainting while the engine waits (0.6.0).
-- ⬜ Translations / i18n.
+- ✅ **Languages** (2026-12-30): the system's, or one chosen in Preferences > Environment > Languages, from the next start on. WinSCP's own
+  translations, for the 32 languages it keeps up; what only FreeSCP says is English in them. **Spanish is complete.** Not taken: languages
+  WinSCP itself has less than 90 % of (Ukrainian, Persian, Arabic, Estonian ...), and with them those written from right to left. *Get
+  more...* is not needed.
+  Texts of the interface that are translated, of 1916 (`native/tools/checktexts.py --coverage`): ES 1916; BE 976, BG 974, CA 965, CH 975, CHS 968, CS 964, DA 956, DE 964, FI 975, FR 946, HR 975, HU 971, IS 978, IT 965, JP 978, KO 978, LT 977, MK 974, NL 960, NO 957, PL 975, PT 966, PTG 966, RO 968, RU 975, SK 968, SL 973, SRL 971, SV 958, TA 980, TR 975.
+  Messages of the engine: 1225 to 1245 in each.
+  Another complete language needs a file `native/ui-qt/i18n/own_<CODE>.json` with the texts `checktexts.py --list` prints.
 
 - 🟡 Session URLs from outside (2026-12-29): command line, macOS URL events, the desktop file on Linux; Preferences > Integration. Not there: `ssh://` (WinSCP
   opens PuTTY), saved sites' names and WinSCP's other switches on the command line. A path without a slash at the end that is a directory is

@@ -207,6 +207,7 @@ jobs:
           - { name: leaks,      suite: features,    sections: "leaks losses" }
           - { name: transfers,  suite: features,    sections: "xfer gui agent" }
           - { name: kerberos,   suite: features,    sections: "kerberos" }
+          - { name: language,   suite: features,    sections: "language" }
           - { name: sessions,   suite: features,    sections: "conn tunnel resume hostkey" }
           - { name: content,    suite: adversarial, sections: "content" }
           - { name: outage,     suite: adversarial, sections: "outage" }

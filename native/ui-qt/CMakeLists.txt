@@ -57,11 +57,13 @@ if(APPLE)
 else()
   set(DESKTOP_SOURCES dragout.cpp desktopstatus.cpp)
 endif()
-add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp preferences.cpp prefpages.cpp toolbars.cpp colorbutton.cpp theme.cpp navpages.cpp translate.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp siteadvanced.cpp keytools.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp finddialog.cpp diffview.cpp
+add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp preferences.cpp prefpages.cpp toolbars.cpp colorbutton.cpp theme.cpp navpages.cpp translate.cpp mnemonics.cpp textcheck.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp siteadvanced.cpp keytools.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp finddialog.cpp diffview.cpp
   icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp fileclipboard.cpp remotetransfer.cpp sessionurl.cpp editwith.cpp editmask.cpp overwrite.cpp generateurl.cpp power.cpp locations.cpp localnetwork.cpp customcommands.cpp resources.qrc ${WINSCP_ICNS})
 target_compile_definitions(winscp-qt PRIVATE FREESCP_VERSION="${FREESCP_VERSION}")
 if(APPLE)
   set_source_files_properties(${WINSCP_ICNS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+  set_source_files_properties(i18n/es.lproj/InfoPlist.strings PROPERTIES MACOSX_PACKAGE_LOCATION Resources/es.lproj)
+  target_sources(winscp-qt PRIVATE i18n/es.lproj/InfoPlist.strings)
   set_target_properties(winscp-qt PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in   # CMake's, plus the local network text
     MACOSX_BUNDLE_ICON_FILE winscp.icns
@@ -97,10 +99,10 @@ else()
   target_link_libraries(winscp-qt PRIVATE Qt6::DBus)
 endif()
 
-# Command-line driver for the engine bridge (no Qt): the end-to-end feature tests
+# Command-line driver for the engine bridge (no Qt but for the translations, FREESCP_LANG): the end-to-end feature tests
 # (native/scripts/e2e-features.sh) use it to exercise connection options, authentication prompts,
 # transfer settings, find and size calculation through the same API the GUI calls.
-add_executable(freescp-bridge-cli tests/bridgecli.cpp tests/keyppk.c)
+add_executable(freescp-bridge-cli tests/bridgecli.cpp tests/keyppk.c translate.cpp i18n/i18n.qrc)
 # keyppk.c is PuTTY C code: build it the way puttycore builds its own files.
 set_source_files_properties(tests/keyppk.c PROPERTIES
   COMPILE_DEFINITIONS "WINSCP;MPEXT;NDEBUG"
@@ -113,7 +115,7 @@ foreach(lib winscpcore winscp_harness puttycore puttyplatform)
   endif()
 endforeach()
 target_link_libraries(freescp-bridge-cli PRIVATE
-  enginebridge
+  Qt6::Core enginebridge
   winscpcore winscp_harness puttycore puttyplatform rtlcompat
   neon expat libs3 winscpfilezilla
   OpenSSL::SSL OpenSSL::Crypto)
@@ -126,10 +128,13 @@ add_executable(test_uilogic tests/logic_test.cpp)
 target_link_libraries(test_uilogic PRIVATE uilogic)
 set_target_properties(test_uilogic PROPERTIES AUTOMOC OFF)
 add_test(NAME uilogic COMMAND test_uilogic)
-add_executable(test_translate tests/translate_test.cpp translate.cpp i18n/i18n.qrc)
-target_link_libraries(test_translate PRIVATE Qt6::Core rtlcompat)
+add_executable(test_translate tests/translate_test.cpp translate.cpp mnemonics.cpp i18n/i18n.qrc)
+target_link_libraries(test_translate PRIVATE Qt6::Widgets rtlcompat)
 target_compile_options(test_translate PRIVATE -fno-short-wchar)
 add_test(NAME translate COMMAND test_translate)
+# every text through T(), Spanish complete, placeholders; the language files as WinSCP's files give them
+add_test(NAME texts COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/checktexts.py)
+add_test(NAME translations COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/gentranslations.py --check)
 add_executable(test_updatesign tests/updatesign_test.cpp)
 target_link_libraries(test_updatesign PRIVATE uilogic OpenSSL::Crypto)
 set_target_properties(test_updatesign PROPERTIES AUTOMOC OFF)

@@ -17,6 +17,7 @@
 // Exit code: 0 = every command succeeded, 1 = connect failed, 2 = a command failed, 3 = usage.
 //---------------------------------------------------------------------------
 #include "enginebridge.h"
+#include "translate.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -58,6 +59,12 @@ static void lookAfterQueue()
 
 int main(int argc, char ** argv)
 {
+  // English, whatever this computer says; FREESCP_LANG=ES: the engine's and the bridge's messages in that language
+  if (const char * language = std::getenv("FREESCP_LANG"); language != nullptr && *language != 0)
+  {
+    translate::setup(language);
+    engine::setTranslator([](const std::string & english) { return translate::text(QString::fromStdString(english)).toStdString(); });
+  }
   std::map<std::string, std::string> opt;
   std::vector<std::string> commands;
   bool inCommands = false;
@@ -150,7 +157,7 @@ int main(int argc, char ** argv)
     if (const char * want = std::getenv("WINSCP_QUERY_ANSWER"))
     {
       chosen = q.cancelIndex;
-      for (size_t i = 0; i < q.buttons.size(); i++) if (strcasecmp(q.buttons[i].c_str(), want) == 0) chosen = (int)i;
+      for (size_t i = 0; i < q.buttons.size(); i++) if (strcasecmp(q.buttons[i].c_str(), want) == 0 || q.buttons[i] == T(want).toStdString()) chosen = (int)i;
     }
     std::string bl; for (const std::string & b : q.buttons) bl += (bl.empty() ? "" : "|") + b;
     if (q.careful) std::printf("COMMANDS %s\n", q.message.c_str());
@@ -385,7 +392,7 @@ int main(int argc, char ** argv)
         {
           engine::TransferQuestion q; engine::TransferAnswer answer;
           if (i.state != engine::QueueItem::Question || !engine::queueQuestion(i.id, q)) continue;
-          for (const auto & b : q.buttons) if (b.label == arg(a, 1)) answer.answer = b.answer;
+          for (const auto & b : q.buttons) if (b.label == arg(a, 1) || b.label == T(arg(a, 1).c_str()).toStdString()) answer.answer = b.answer;
           ++asked; engine::queueAnswer(i.id, answer);
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(50));

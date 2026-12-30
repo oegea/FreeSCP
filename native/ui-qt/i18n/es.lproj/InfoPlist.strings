@@ -1,0 +1,2 @@
+/* What macOS itself shows: the question for the local network */
+"NSLocalNetworkUsageDescription" = "FreeSCP se conecta a los servidores de su red local que usted abre.";

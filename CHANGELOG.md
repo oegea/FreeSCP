@@ -6,6 +6,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 ## Unreleased
 
 ### Added
+- **FreeSCP speaks your language.** It follows the system's, or the one you choose in Preferences > Environment > Languages (from the next
+  start on). Spanish is complete; 31 more languages have WinSCP's own translations, and what is new in FreeSCP is in English there.
 - **WinSCP's Explorer interface**: the remote panel alone, with the directory tree beside it, an address bar, its own menus and toolbars, and
   the keys of a file explorer (F5 refreshes, Ctrl+T downloads, Ctrl+D makes a folder). Downloads go to the directory you say, the last one is
   proposed. Choose it in Preferences > Environment > Interface; it applies on the next start. The Commander stays the default.
@@ -121,6 +123,7 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
 
 ### Fixed
+- The question whether to overwrite a file said "3e+06 bytes" for sizes from a million on.
 - **Files that could be lost or end up in the wrong place** (found by a review; most of it was in 0.8.1, too):
   - Names with `:` or `\` (a "/" typed in Finder is stored as ":") were cut on upload: `a:x.txt` and `b:x.txt` both became `x.txt`, one over the
     other, over the `x.txt` of the server, and moving them deleted both. Also in Synchronize and in the editors.
