@@ -5578,6 +5578,25 @@ K
   LEFT=$(ls "$H/big" | wc -l | tr -d ' ')
   chk "closing FreeSCP meanwhile asks; Escape goes on, OK stops and closes ($LEFT files left)" "has '^.where. window=<.*> focus=.*<OK> default=<OK>' && ! has 'still here\|TIMEOUT\|HANG' && [ $LEFT -gt 0 ] && [ $LEFT -lt 1500 ]"
   R=$H0
+  # the connection is cut in the middle of it
+  far; many "$H/big" 1000; CP=$(freeport); python3 "$(dirname "$0")/e2e/cutfwd.py" $CP 2223 60000 > "$X/cut.log" 2>&1 & CUT=$!; sleep 1
+  run port=$CP user=winscp pass=winscp123 -- ls; kill $CUT; wait $CUT 2>/dev/null; python3 "$(dirname "$0")/e2e/cutfwd.py" $CP 2223 60000 > "$X/cut.log" 2>&1 & CUT=$!; sleep 1
+  { login $CP; printf '%s\n' "until @127.0.0.1 –"; goto right "$H0/big"; cat; } <<K | kb
+until big 
+untilrow 1000.txt
+key Ctrl+A
+key F8
+wait 200
+click Yes
+until connection to the server was lost
+text
+key Return
+until big 
+wait 1500
+count
+K
+  kill $CUT; wait $CUT 2>/dev/null; LEFT=$(ls "$H/big" | wc -l | tr -d ' ')
+  chk "the connection is lost while deleting: it is said, and after reconnecting the rest ($LEFT) is there, marked" "kend && grep -q CUT $X/cut.log && [ $LEFT -gt 0 ] && [ $LEFT -lt 1000 ] && has '^.count. $LEFT of $((LEFT+1)) marked'"
   far; mkdir "$H/ro" "$H/rw"; echo x > "$H/ro/inside.txt"; echo y > "$H/rw/other.txt"; chmod 777 "$H/rw"; chmod 555 "$H/ro"
   { there; cat; } <<K | kb
 clickrow ro

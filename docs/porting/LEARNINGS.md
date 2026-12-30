@@ -811,3 +811,7 @@ through the application, too.
   `enginebridge.cpp`). A menu must not ask the engine anything without `engineFree()`, except what is in the list of the sessions (`SESSIONS_LOCK`).
 - **A test driver must not process events by itself.** `processEvents()` in a step let a question open *inside* that step, which then never came to its end. It
   looked like a hang of the application, one run in twenty.
+- **A driver that goes on after something went wrong is dangerous.** The directory of the test had not been opened, the next lines were Select All and
+  Delete, and they deleted the home directory of the test server, with the keys other runs logged in with. `keys.cpp` ends the run at the first line that waits in vain or finds
+  nothing.
+- `panels` cuts all sessions of the jump host for one check: a second run that uses a tunnel in that second loses its connection, too.

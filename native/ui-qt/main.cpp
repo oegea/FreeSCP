@@ -2376,6 +2376,8 @@ int main(int argc, char ** argv)
     if (closeWhenStopped) { closeWhenStopped = false; QTimer::singleShot(0, &window, [&] { window.close(); }); }
     return o;
   };
+  // (not from a session that is lost: the empty listing would take the marks with it, which are what has not been done. It is read after reconnecting.)
+  auto refreshAfter = [&](FilePanel * p) { if (!p->isRemote() || !engine::sessionLost()) p->refresh(); };
   // What became of it, as far as there is something to say. `cancelled`, `failed`: whole sentences, %1 of %2 item(s)
   auto reportOperation = [&](const QString & title, const QString & cancelled, const QString & failed, const engine::ManyResult & r, int total, const QString & more = QString()) {
     const QString why = u8(r.error).trimmed();
@@ -2951,7 +2953,7 @@ int main(int argc, char ** argv)
       else noTrash.clear(), r.cancelled = false, sel.clear();              // (it has been said)
     }
     engine::logLine("[ui] doDelete done: " + std::to_string(r.done) + "/" + std::to_string(total) + (r.error.empty() ? "" : (" lastErr=" + r.error)));
-    panel->refresh();
+    refreshAfter(panel);
     window.statusBar()->showMessage(QString(recycle ? "Moved %1/%2 item(s) to recycle bin" : "Deleted %1/%2 item(s)").arg(r.done).arg(total));
     operationComplete(o.ms);
     if (sel.isEmpty()) return;
@@ -3038,7 +3040,7 @@ int main(int argc, char ** argv)
         engine::ManyResult result;
         fileOperation("Setting properties", "properties", (int)sel.size(), [&](const opwindow::Step & step) {
           result = engine::remoteSetPropertiesMany(namesOf(sel), p, [&](const std::string & f, int n) { return step(u8(f), n); }); });
-        panel->refresh();
+        refreshAfter(panel);
         window.statusBar()->showMessage(QString("Properties changed for %1 of %2 item(s)").arg(result.done).arg(sel.size()));
         reportOperation("Properties", "The properties of %1 of %2 item(s) were changed.", "The properties of %1 of %2 item(s) could not be changed:", result, (int)sel.size());
         return;
@@ -3123,7 +3125,7 @@ int main(int argc, char ** argv)
         if (localCopyOrMove(from + "/" + n, tdir + (tdir.endsWith('/') ? "" : "/") + nn, move, &err)) ++r.done; else { r.failed.push_back(s8(n)); r.error = s8(err); }
       }
     });
-    left->refresh(); right->refresh();
+    refreshAfter(left); refreshAfter(right);
     window.statusBar()->showMessage(QString("%1 %2 of %3 item(s)").arg(move ? "Moved" : "Duplicated").arg(r.done).arg(names.size()));
     if (move) reportOperation("Move", "%1 of %2 item(s) were moved. The others are still marked.", "%1 of %2 item(s) could not be moved:", r, (int)names.size());
     else reportOperation("Duplicate", "%1 of %2 item(s) were duplicated.", "%1 of %2 item(s) could not be duplicated:", r, (int)names.size());

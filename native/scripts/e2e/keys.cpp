@@ -26,7 +26,7 @@
 //   openmenu Files[>New]         opens a menu of the main window's menu bar (or one in it)
 //   allmenus                     every menu of the main window is about to be shown (macOS opens them also while a dialog waits)
 //
-// A line that waits gives up after 20 s and prints TIMEOUT. "[keys] end" is the last line of a run that has reached its end; a run in which
+// A line that waits gives up after 20 s and prints TIMEOUT; then, and when there is no such file or button, the run ends: nothing more is pressed. "[keys] end" is the last line of a run that has reached its end; a run in which
 // the interface does not react for 20 s prints HANG.
 //---------------------------------------------------------------------------
 #include <QtTest/QtTest>
@@ -109,6 +109,10 @@ QPoint pressedAt; QPointer<QWidget> pressedOn;
 void mouse(QEvent::Type type, QWidget * w, const QPoint & p, Qt::MouseButton b, Qt::MouseButtons down)
 { QMouseEvent e(type, QPointF(p), QPointF(w->mapToGlobal(p)), b, down, Qt::NoModifier); QApplication::sendEvent(w, &e); }
 
+// Something is not as the script expects: it ends here. Going on would press the next keys in whatever is in front - Select All and Delete in the
+// home directory of the server, when the directory of the test had not been opened.
+[[noreturn]] void giveUp(const QString & why) { out(why); out("[keys] stopped"); fflush(nullptr); _exit(1); }
+
 void step();
 void next(int ms) { QTimer::singleShot(ms, qApp, [] { step(); }); }
 
@@ -149,12 +153,12 @@ void step()
   {
     static QElapsedTimer t; static bool on = false; if (!on) { t.start(); on = true; }
     if (!arrived(c, a, w, list) && t.elapsed() < 20000) { next(30); return; }
-    if (t.elapsed() >= 20000) out(QString("[keys] TIMEOUT %1 | in front: %2 | focus: %3 | status: %4").arg(line, w != nullptr ? w->windowTitle() : "-", described(f), statusBar()));
+    if (t.elapsed() >= 20000) giveUp(QString("[keys] TIMEOUT %1 | in front: %2 | focus: %3 | status: %4").arg(line, w != nullptr ? w->windowTitle() : "-", described(f), statusBar()));
     on = false; lines.removeFirst(); next(60); return;
   }
   if (c == "timed")
   {
-    lines.removeFirst(); if (f == nullptr) { out("[timed] no focus"); next(10); return; }
+    lines.removeFirst(); if (f == nullptr) giveUp("[timed] no focus");
     static QElapsedTimer t; t.start();
     const QKeySequence k(a); QTest::keyClick(f, k[0].key(), k[0].keyboardModifiers());
     // (twice: what the key has queued, too)
@@ -171,19 +175,19 @@ void step()
     for (int i = many ? a.section('*', 1).toInt() : 1; i > 0; --i)
     {
       QWidget * to = QApplication::activePopupWidget() != nullptr ? QApplication::activePopupWidget() : QApplication::focusWidget() != nullptr ? QApplication::focusWidget() : top();
-      if (to == nullptr) { out("[key] nobody"); return; }
+      if (to == nullptr) giveUp("[key] nobody");
       QTest::keyClick(to, k[0].key(), k[0].keyboardModifiers() | (c == "keypad" ? Qt::KeypadModifier : Qt::NoModifier));
     }
     return;
   }
-  if (c == "type") { if (f != nullptr) QTest::keyClicks(f, a); else out("[type] no focus"); return; }
+  if (c == "type") { if (f != nullptr) QTest::keyClicks(f, a); else giveUp("[type] no focus"); return; }
   if (c == "panel") { const QList<QTableView *> p = panels(); if (!p.isEmpty()) (a == "left" ? p.first() : p.last())->setFocus(); return; }
   if (c == "close") { if (w != nullptr) w->close(); return; }
   if (c == "closemain") { if (QMainWindow * m = mainWindow()) m->close(); return; }
   if (c == "click")
   {
     QWidget * b = find(a);
-    if (b == nullptr) { out("[click] no " + a); return; }
+    if (b == nullptr) giveUp("[click] no " + a);
     if (!b->isEnabled()) out("[click] gray " + a);
     // (a check box is only as wide as its text)
     const bool box = qobject_cast<QCheckBox *>(b) != nullptr || qobject_cast<QRadioButton *>(b) != nullptr;
@@ -193,7 +197,7 @@ void step()
   {
     const bool with = c == "clickrow" && !a.isEmpty() && QString("^+!?").contains(a[0]); const QChar how = with ? a[0] : QChar(' ');
     const int row = rowOf(list, with ? a.mid(1) : a);
-    if (row < 0) { out(QString("[%1] no %2").arg(c, a)); return; }
+    if (row < 0) giveUp(QString("[%1] no %2").arg(c, a));
     const QPoint p = at(list, row);
     if (c == "press") { pressedOn = list->viewport(); pressedAt = p; mouse(QEvent::MouseButtonPress, pressedOn, p, Qt::LeftButton, Qt::LeftButton); return; }
     if (c == "dragto") { for (int i = 1; i <= 8 && pressedOn != nullptr; ++i) mouse(QEvent::MouseMove, pressedOn, pressedAt + (p - pressedAt) * i / 8, Qt::NoButton, Qt::LeftButton); return; }
@@ -256,7 +260,7 @@ void step()
     for (const QString & part : a.split('>'))
     {
       found = nullptr; for (QAction * x : in) if (x->menu() != nullptr && plain(x->text()).section('\t', 0, 0) == part) found = x->menu();
-      if (found == nullptr) { out("[openmenu] no " + part); return; }
+      if (found == nullptr) giveUp("[openmenu] no " + part);
       emit found->aboutToShow(); in = found->actions();
     }
     found->popup(m->mapToGlobal(QPoint(20, 40))); return;
@@ -273,7 +277,7 @@ void step()
   if (c == "lag") { out(QString("[lag] %1 ms").arg(worst)); worst = 0; return; }
   if (c == "shot" || c == "mainshot") { if (QWidget * x = c == "shot" ? w : mainWindow()) x->grab().save(a); return; }
   if (c == "resize") { if (w != nullptr) w->resize(a.section('x', 0, 0).toInt(), a.section('x', 1).toInt()); return; }
-  out("[keys] unknown: " + line);
+  giveUp("[keys] unknown: " + line);
 }
 
 void started()
