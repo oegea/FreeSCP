@@ -2474,11 +2474,12 @@ int main(int argc, char ** argv)
 
   // Deleting, moving, properties: with WinSCP's progress window (opwindow.h). Closing FreeSCP meanwhile asks, and waits for the end.
   static bool closeWhenStopped = false, closeAsked = false;        // closeAsked: the user has just said that it is to be closed
+  auto closeStopped = [&] { closeWhenStopped = false; QTimer::singleShot(0, &window, [&] { closeAsked = true; window.close(); closeAsked = false; }); };
   auto fileOperation = [&](const QString & title, const QString & icon, int total, const std::function<void(const opwindow::Step &)> & work) -> opwindow::Outcome {
     const bool was = gTransferRunning.exchange(true);        // (local files can be moved while a transfer runs on the session itself)
     const opwindow::Outcome o = opwindow::run(&window, title, icon, total, work);
     if (!was) gTransferRunning = false;                      // (else it is that transfer's: it may have ended meanwhile)
-    if (closeWhenStopped) { closeWhenStopped = false; QTimer::singleShot(0, &window, [&] { closeAsked = true; window.close(); closeAsked = false; }); }
+    if (closeWhenStopped) closeStopped();
     return o;
   };
   // (not from a session that is lost: the empty listing would take the marks with it, which are what has not been done. It is read after reconnecting.)
@@ -3747,7 +3748,7 @@ int main(int argc, char ** argv)
     host.ready = [&] { return engine::consoleReady() || ensureShell(T("Console"), false); };
     host.busy = [](bool on) { gTransferRunning = on; };
     const console::Outcome o = console::show(&window, command, host);
-    if (closeWhenStopped) { closeWhenStopped = false; QTimer::singleShot(0, &window, [&] { window.close(); }); return true; }
+    if (closeWhenStopped) { closeStopped(); return true; }
     if (engine::sessionLost()) offerReconnect(QString(), o.directory);
     else if (o.ran && !o.directory.isEmpty() && o.directory != right->path()) right->navigate(o.directory);
     else if (o.ran) right->refresh();
@@ -5116,7 +5117,7 @@ int main(int argc, char ** argv)
     }
     if (console::running())
     {
-      if (appMessage(&window, T("Confirm"), T("A command is still running on the server. Do you want to stop it and close FreeSCP?"), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) == QMessageBox::Ok)
+      if (appWarning(&window, T("Confirm"), T("A command is still running on the server. Do you want to stop it and close FreeSCP?"), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) == QMessageBox::Ok)
       { closeWhenStopped = true; console::stop(); }
       return false;
     }
