@@ -134,6 +134,9 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
 
 ### Fixed
+- **The place in the list**: Backspace focuses the directory you come from; after deleting, the next file is focused; a renamed or new file or folder is focused;
+  and the list stays where it is instead of going to its beginning.
+- A file that could not be renamed or created is told in a window with the reason, not only in the status bar.
 - Escape did nothing in questions with *Yes* and *No*. It is *No* now, and so is the close button.
 - Directories with thousands of files: Select All, Invert Selection, selecting by mask and every finished transfer took seconds up to minutes, in which
   the window did not react.

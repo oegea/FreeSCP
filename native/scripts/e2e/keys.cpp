@@ -17,6 +17,7 @@
 //   untilstatus <text>           until the status bar says it
 //   untilqueue <n>               until so many transfers have ended
 //   wait <ms>
+//   place                        the focused entry and the first one that can be seen in the list with the focus
 //   where, list, text, status, menu, tip <button>, queue, count, title   print what there is
 //   timed <key>, lag             how long a key takes / the longest time the interface did not answer since the last "lag"
 //   mark <text>                  prints it
@@ -231,6 +232,12 @@ void step()
     QStringList s;
     for (int i = 0; i < qMin(60, list->model()->rowCount()); ++i) s << QString(sm->isRowSelected(i, QModelIndex()) ? "*" : "") + (i == list->currentIndex().row() ? ">" : "") + list->model()->index(i, 0).data().toString();
     out("[list] " + s.join(", ")); return;
+  }
+  if (c == "place")
+  {
+    auto * t = qobject_cast<QTableView *>(f); if (t == nullptr) { out("[place] the focus is on " + described(f)); return; }
+    const int now = t->currentIndex().row(), first = t->rowAt(0);
+    out(QString("[place] <%1> %2, first <%3>").arg(t->currentIndex().sibling(now, 0).data().toString(), t->viewport()->rect().intersects(t->visualRect(t->currentIndex())) ? "seen" : "not seen", t->model()->index(first, 0).data().toString())); return;
   }
   if (c == "menu")
   {

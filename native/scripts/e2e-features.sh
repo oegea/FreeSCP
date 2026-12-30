@@ -5291,6 +5291,8 @@ if want keys; then
   X="${W:?}/keys"; SH="$X/shots"; rm -rf "$X"; mkdir -p "$X" "$SH"; H="$DATA/sshhome/e2e-keys"; R=/config/e2e-keys
   KSO="${E2E_KEYS:-$BUILD/ui-qt/freescp-e2e-keys.so}"; [ -f "$KSO" ] || bad "the driver was not built (Qt's Test module is missing): $KSO"
   far() { rm -rf "${H:?}"; mkdir -p "$H/docs" "$H/web"; for i in 1 2 3 4 5 6; do echo "file $i" > "$H/file$i.txt"; done; chmod -R 777 "$H"; }
+  # many <dir> <n> : files 0001.txt...
+  many() { mkdir -p "$1"; (cd "$1" && seq -f '%04g.txt' "$2" | xargs touch); chmod -R 777 "$1"; }
   # A home directory and settings of its own for each run. kset <setting> <value>, before kb: from then on (kclean forgets it)
   KPRE=""; kset() { KPRE="$KPRE;setting|$1|$2"; }; kclean() { KPRE=""; }
   # kb [VAR=value ...] < script : the application, with somebody at the keyboard (KEEP=1: with the home directory and the settings of the run before)
@@ -5532,8 +5534,6 @@ K
   rm -rf "$X/many" "$X/copies"
 
   echo "== keys: deleting, moving and properties with a progress window"
-  # many <dir> <n> : files 0001.txt...
-  many() { mkdir -p "$1"; (cd "$1" && seq -f '%04g.txt' "$2" | xargs touch); chmod -R 777 "$1"; }
   far; many "$H/big" 1500; H0=$R; R=$R/big
   { there | sed '$d'; cat; } <<K > "$X/del"
 untilrow 1500.txt
@@ -5707,6 +5707,69 @@ K
     loc; { cat "$X/tr"; printf '%s\n' "click Yes" "untilnorow a.txt"; } | kb FREESCP_TRASH=system
     chk "the desktop's own (in a home directory of ours)" "kend && [ -f $KH/.local/share/Trash/files/a.txt ] && [ -f $KH/.local/share/Trash/info/a.txt.trashinfo ] && [ \"\$(filesin $X/loc)\" = './b.txt ./c.txt ' ]"
   fi
+
+  echo "== keys: the place in the list"
+  far; many "$H/docs/long" 300; mkdir "$H/docs/long/zz"; chmod 777 "$H/docs/long/zz"; echo x > "$H/docs/long/zz/inside.txt"
+  for side in right left; do
+    [ $side = right ] && T=$H/docs/long || { rm -rf "$X/loc"; many "$X/loc/long" 300; mkdir "$X/loc/long/zz"; touch "$X/loc/long/zz/inside.txt"; T=$X/loc/long; }
+    { [ $side = right ] && { there; printf '%s\n' "clickrow docs" "key Return" "untilrow long"; } || goto left "$X/loc"; cat; } <<K | kb
+clickrow long
+key Return
+untilrow 0299.txt
+place
+clickrow zz
+key Return
+untilrow inside.txt
+key Backspace
+untilrow zz
+place
+clickrow 0200.txt
+key F8
+wait 200
+click Yes
+untilnorow 0200.txt
+place
+clickrow 0210.txt
+clickrow +0214.txt
+key F8
+wait 200
+click Yes
+untilnorow 0214.txt
+place
+clickrow 0220.txt
+key F2
+until Rename
+type 0220b.txt
+key Return
+untilrow 0220b.txt
+place
+key F7
+until folder
+type 0150dir
+key Return
+untilrow 0150dir
+place
+key Shift+F4
+until file
+type 0250new.txt
+key Return
+untilrow 0250new.txt
+place
+key Ctrl+R
+wait 300
+place
+key Backspace
+untilrow long
+key Backspace
+untilrow ..
+wait 200
+place
+K
+    chk "$side: Backspace focuses the directory one comes from" "kend && [ \"\$(nth place 2 | cut -d, -f1)\" = '<zz> seen' ] && nth place 9 | grep -q '<docs> seen\|<loc> seen'"
+    chk "$side: after deleting, the next file - the list does not go to its beginning" "[ \"\$(nth place 3 | cut -d, -f1)\" = '<0201.txt> seen' ] && [ \"\$(nth place 4 | cut -d, -f1)\" = '<0215.txt> seen' ] && ! nth place 4 | grep -q 'first <[.][.]>'"
+    chk "$side: what was renamed, a new directory, a new file" "[ \"\$(nth place 5 | cut -d, -f1)\" = '<0220b.txt> seen' ] && [ \"\$(nth place 6 | cut -d, -f1)\" = '<0150dir> seen' ] && [ \"\$(nth place 7 | cut -d, -f1)\" = '<0250new.txt> seen' ] && [ -f $T/0250new.txt ] && [ -d $T/0150dir ] && [ ! -e $T/0214.txt ]"
+    chk "$side: Refresh changes nothing" "[ \"\$(nth place 7)\" = \"\$(nth place 8)\" ]"
+  done
 
   rm -rf "${H:?}"
 fi

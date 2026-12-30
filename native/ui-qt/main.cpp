@@ -2691,7 +2691,7 @@ int main(int argc, char ** argv)
     bool ok = active->isRemote() ? engine::remoteMakeDir(s8(name), &err)
                                  : engine::localMakeDir(s8(active->path()), s8(name), &err);
     active->refresh();
-    if (ok) { window.statusBar()->showMessage("Created " + name); return; }
+    if (ok) { active->focusName(name.section('/', 0, 0)); window.statusBar()->showMessage("Created " + name); return; }
     // WinSCP surfaces a failed folder creation as an error dialog (e.g. permission denied),
     // not a silent status-bar line.
     QString detail = u8(err).trimmed();
@@ -2754,7 +2754,9 @@ int main(int argc, char ** argv)
       QFile f(active->path() + "/" + name); ok = !f.exists() && f.open(QIODevice::WriteOnly | QIODevice::NewOnly); if (ok) f.close(); else err = "cannot create";
     }
     active->refresh();
-    window.statusBar()->showMessage(ok ? "Created " + name : "Create file failed — " + u8(err));
+    if (ok) { active->focusName(name); window.statusBar()->showMessage("Created " + name); return; }
+    window.statusBar()->showMessage("Create file failed");
+    appMessage(&window, "Create file", QString("Error creating file \"%1\".\n\n%2").arg(name, err.empty() ? QString("The operation failed.") : u8(err).trimmed()));
   };
   auto doNewFile = [&] {
     if (noPanel()) return;
@@ -2867,8 +2869,9 @@ int main(int argc, char ** argv)
     bool ok = active->isRemote() ? engine::remoteRename(s8(sel.first()), s8(nn), &err)
                                  : engine::localRename(s8(active->path()), s8(sel.first()), s8(nn), &err);
     active->refresh();
-    if (ok) active->focusName(nn);
-    window.statusBar()->showMessage(ok ? "Renamed to " + nn : "Rename failed — " + u8(err));
+    if (ok) { active->focusName(nn); window.statusBar()->showMessage("Renamed to " + nn); return; }
+    window.statusBar()->showMessage("Rename failed");
+    appMessage(&window, "Rename", QString("Error renaming file \"%1\" to \"%2\".\n\n%3").arg(sel.first(), nn, err.empty() ? QString("The operation failed.") : u8(err).trimmed()));
   };
   // `alternative` (Shift+Delete, WinSCP): past the remote recycle bin when the site uses it
   auto deleteFiles = [&, fileOperation, reportOperation, namesOf](bool alternative) {
@@ -3004,7 +3007,7 @@ int main(int argc, char ** argv)
     if (panel->isRemote()) { std::string err; ok = engine::remoteCreateLink(s8(name), s8(target), symbolic, &err); error = u8(err); }
     else ok = localCreateLink(panel->path() + "/" + name, target, symbolic, panel->path(), &error);
     panel->refresh();
-    if (ok) { panel->selectNames(QStringList(name)); window.statusBar()->showMessage("Created link " + name); }
+    if (ok) { panel->focusName(name); window.statusBar()->showMessage("Created link " + name); }
     else
     {
       window.statusBar()->showMessage("Create link failed");
@@ -3042,7 +3045,7 @@ int main(int argc, char ** argv)
     QString error; bool ok;
     if (panel->isRemote()) { std::string err; ok = engine::remoteEditLink(s8(name), s8(target), &err); error = u8(err).trimmed(); }
     else ok = localEditLink(panel->path() + "/" + name, target, &error);
-    panel->refresh(); panel->selectNames(QStringList(name));
+    panel->refresh(); panel->focusName(name);
     window.statusBar()->showMessage(ok ? QString("Changed link %1").arg(name) : QString("The link was not changed"));
     if (!ok) appMessage(&window, "Edit Link", QString("Error changing link \"%1\".\n\n%2").arg(name, error.isEmpty() ? QString("The operation failed.") : error));
     else if (!error.isEmpty()) appMessage(&window, "Edit Link", error);
@@ -3363,7 +3366,8 @@ int main(int argc, char ** argv)
     ctx.release = [&] { gTransferRunning = false; };
     ctx.focus = [&, panel](const QString & dir, const QString & name) {
       panel->navigate(dir);
-      panel->selectNames(QStringList(name));
+      panel->clearSelection();                 // (what is marked is what a command works on: not something else)
+      panel->focusName(name);
       panel->view()->setFocus();
     };
     ctx.canDownload = panel->isRemote();
