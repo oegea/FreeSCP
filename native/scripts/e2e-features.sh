@@ -2626,8 +2626,9 @@ if want dragout; then
   chk "a directory that is not complete is never offered" "[ \$(grep -ac '^\\[dragurls\\] <>' $GO) = 2 ] && ghas 'dialog\\] Transfer'"
 
   echo "== dragout: Dock icon or launcher, and the notification"
-  dfresh; gui $AC WINSCP_UITEST="appactive|0;setxfer|speed=1000;nav|right|/config/e2e-drag;select|right|one.txt;dragto|$DD;select|right|big.bin;dragto|$DD;wait|2300;desktop;waitidle;wait|1500;desktop;setxfer|defaults=1;select|right|broken;dragto|$DD;select|right|one.txt;dragto|$DD;waitidle;wait|1500"
-  chk "progress and number while they run, nothing afterwards" "ghas '^\\[desktop\\] 1 at [1-9][0-9]*%' && [ \"\$(grep -a '^\\[desktop\\]' $GO | tail -1)\" = '[desktop] nothing' ]"
+  dfresh; gui $AC WINSCP_UITEST="appactive|0;setxfer|speed=1000;nav|right|/config/e2e-drag;select|right|one.txt;dragto|$DD;select|right|big.bin;dragto|$DD;wait|900;desktop;wait|700;desktop;wait|700;desktop;waitidle;wait|1500;desktop;setxfer|defaults=1;select|right|broken;dragto|$DD;select|right|one.txt;dragto|$DD;waitidle;wait|1500"
+  # (looked at three times: once, at 83 %, was half a second before the end, too close for a busy machine)
+  chk "progress and number while they run, nothing afterwards [$(grep -a '^\[desktop\]' "$GO" | tr '\n' ' ')]" "ghas '^\\[desktop\\] 1 at [1-9][0-9]*%' && [ \"\$(grep -a '^\\[desktop\\]' $GO | tail -1)\" = '[desktop] nothing' ]"
   chk "one notification for each time the queue is empty, with what failed" "[ \$(grep -ac '^\\[notification\\]' $GO) = 2 ] && ghas 'Transfer queue is empty. | 2 items transferred\\.' && ghas '| 1 item transferred, 1 failed\\.'"
   dfresh; gui $AC WINSCP_UITEST="appactive|1;nav|right|/config/e2e-drag;select|right|one.txt;dragto|$DD;waitidle;wait|1500;appactive|0;setxfer|speed=500;select|right|big.bin;dragto|$DD;wait|1500;queue|cancel|big.bin;waitidle;wait|1500;setxfer|defaults=1"
   chk "none while the user is looking, none for what was cancelled" "! ghas '^\\[notification\\]'"
@@ -6864,7 +6865,10 @@ K
     for d in up down; do
       if [ "$name" = local ]; then [ $d = up ] || continue; ac2="A=1"; rd="$rh"; else ac2="WINSCP_AUTOCONNECT=$ac"; fi
       if [ $d = up ]; then S="$T9"; D9="$rh"; from=left; td="$rd"; else S="$rh"; D9="$T9"; from=right; td="$T9"; fi
-      two() { rm -rf "${T9:?}" "${rh:?}"; mkdir -p "$T9" "$rh"; (cd "$S" && printf star > 'a*b?.txt'; printf back > 'c\d.txt'; printf colon > 'e:f.txt'; printf 1 > k1.txt; printf 2 > k2.txt; mkdir dir; printf in > dir/in.txt); chmod -R 777 "$rh"; sleep 1; }
+      # (what was uploaded over FTP and WebDAV belongs to the user of the server: on Linux only the server can delete a directory of it)
+      two() {
+        case $name in ftp) docker exec freescp-e2e-ftp sh -c 'rm -rf /home/winscp/e2e-daily/*' 2>/dev/null;; dav) docker exec freescp-e2e-dav sh -c 'rm -rf /var/lib/dav/data/e2e-daily/*' 2>/dev/null;; esac
+        rm -rf "${T9:?}" "${rh:?}"; mkdir -p "$T9" "$rh"; (cd "$S" && printf star > 'a*b?.txt'; printf back > 'c\d.txt'; printf colon > 'e:f.txt'; printf 1 > k1.txt; printf 2 > k2.txt; mkdir dir; printf in > dir/in.txt); chmod -R 777 "$rh"; sleep 1; }
       NV9="go|left|$T9;go|right|$rd"; [ "$name" != local ] || NV9="nav|left|$T9;nav|right|$rd"
       # go <copy/move> <files> <what is typed as the target> [VAR=value ...]
       go() { local op="$1" f="$2" t="$3"; shift 3; [ -z "${E9:-}" ] || export WINSCP_MESSAGE_OK=1; gd "$ac2" "$@" "WINSCP_DIALOG_SET=copy.target=$t" WINSCP_UITEST="$NV9;select|$from|$f;$op|$from;waitidle;queueprint"; unset WINSCP_MESSAGE_OK; }
