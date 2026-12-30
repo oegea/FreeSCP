@@ -208,7 +208,7 @@ PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & rq)
       QList<QPair<QString, QString>> found;
       const QString problem = rq.checksum(alg->currentText(), found);
       QSettings().setValue("props/checksumAlgorithm", alg->currentText());
-      if (one) value->setText(found.isEmpty() ? QString() : found.first().second);
+      if (one) { value->setText(found.isEmpty() ? QString() : found.first().second); value->setCursorPosition(0); }
       else for (const auto & f : found) new QTreeWidgetItem(list, { f.first, f.second });
       list->resizeColumnToContents(0);
       if (!problem.isEmpty()) appMessage(&d, "Properties", problem);
