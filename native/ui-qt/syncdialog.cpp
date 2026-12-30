@@ -3,6 +3,7 @@
 // SynchronizeChecklist.dfm / .cpp.
 //---------------------------------------------------------------------------
 #include "syncdialog.h"
+#include "history.h"
 #include "filepanel.h"
 #include "icons.h"
 #include "transferdialog.h"
@@ -54,8 +55,8 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
   auto * browse = new QPushButton("B&rowse\xE2\x80\xA6"); browse->setAutoDefault(false);
   auto * lLocal = new QLabel("&Local directory:"); lLocal->setBuddy(edLocal);
   auto * lRemote = new QLabel("&Remote directory:"); lRemote->setBuddy(edRemote);
-  dirGrid->addWidget(lLocal, 0, 0); dirGrid->addWidget(edLocal, 1, 0); dirGrid->addWidget(browse, 1, 1);
-  dirGrid->addWidget(lRemote, 2, 0); dirGrid->addWidget(edRemote, 3, 0, 1, 2);
+  dirGrid->addWidget(lLocal, 0, 0); dirGrid->addWidget(history::dropDown(&d, edLocal, history::LocalDirectory), 1, 0); dirGrid->addWidget(browse, 1, 1);
+  dirGrid->addWidget(lRemote, 2, 0); dirGrid->addWidget(history::dropDown(&d, edRemote, history::RemoteDirectory), 3, 0, 1, 2);
   lay->addWidget(dirBox);
   QObject::connect(browse, &QPushButton::clicked, &d, [&] {
     const QString f = QFileDialog::getExistingDirectory(&d, "Select local directory", edLocal->text()); if (!f.isEmpty()) edLocal->setText(f); });

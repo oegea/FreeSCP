@@ -87,7 +87,8 @@ void loadInterface(QSettings & s)
   u.syncSummary = s.value("prefs/syncSummary", u.syncSummary).toBool();
   u.beep = s.value("prefs/beep", u.beep).toBool(); u.beepAfter = qBound(0, s.value("prefs/beepAfter", u.beepAfter).toInt(), 999);
   u.queueView = qBound(0, s.value("queue/view", u.queueView).toInt(), 2);
-  u.queueKeep = qBound(-1, s.value("queue/keepDone", u.queueKeep).toInt(), 86400);
+  // (scripted runs look at the queue at their end, however long they take)
+  u.queueKeep = qBound(-1, s.value("queue/keepDone", qEnvironmentVariableIsEmpty("WINSCP_UITEST") ? u.queueKeep : -1).toInt(), 86400);
   gUi = u;
   engine::setPanelSizeFormat(gUi.sizeFormat);
 }

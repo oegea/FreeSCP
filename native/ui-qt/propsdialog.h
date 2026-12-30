@@ -43,7 +43,10 @@ PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & request)
 bool showLinkDialog(QWidget * parent, QString & name, QString & target, bool & symbolic, bool canSymbolic, bool canHard, bool edit = false);   // edit: of the link `name`
 
 // Duplicate / Move on the server: target directory and (for a single entry) the new name.
-bool showRemoteCopyDialog(QWidget * parent, bool move, const QStringList & names, QString & targetDir, QString & newName);
+bool showRemoteCopyDialog(QWidget * parent, bool move, const QStringList & names, QString & targetDir, QString & newName, bool remote = true);
+
+// Create folder. `octal`: the permissions it gets, "" = none are set. (Only for a remote one, as in WinSCP)
+bool showCreateFolderDialog(QWidget * parent, bool remote, bool canSetRights, QString & name, QString & octal);
 
 // Select / Unselect files by mask.
 bool showSelectDialog(QWidget * parent, bool select, QString & mask, bool & applyToDirectories);

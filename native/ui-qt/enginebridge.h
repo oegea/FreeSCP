@@ -554,7 +554,7 @@ bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & 
 
 // Remote file operations on the live SFTP session (TTerminal). `name` is the entry name in the
 // current remote directory (rename/delete look it up in the live listing). Return true on success.
-bool remoteMakeDir(const std::string & nameUtf8, std::string * error = nullptr);
+bool remoteMakeDir(const std::string & nameUtf8, std::string * error = nullptr, const std::string & octal = std::string());     // octal: its permissions, "" = the server decides
 // `alternative` (Shift+Delete): the other way than the site's setting - really deleted instead of moved to the
 // remote recycle bin. Nothing is deleted when the recycle bin cannot take the file: that is an error.
 bool remoteDelete(const std::string & nameUtf8, std::string * error = nullptr, bool alternative = false);

@@ -772,8 +772,8 @@ if want gui; then
   mktree; rm -rf "$DATA/sshhome/e2e-tree"; cp -R "$T" "$DATA/sshhome/e2e-tree"; sleep 2
   gui WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="nav|left|$T;find|left|*.txt";          chk "Find, local: 4 results" "ghas '\[find\] 4 result' && ghas 'sub/deep/e.txt'"
   gui $AC WINSCP_UITEST="nav|right|/config/e2e-tree;find|right|*.bin";                  chk "Find, remote: 1 result" "ghas '\[find\] 1 result' && ghas '/config/e2e-tree/sub/d.bin'"
-  gui $AC WINSCP_FIND_FOCUS=1 WINSCP_UITEST="nav|right|/config/e2e-tree;find|right|e.txt;print|right"
-  chk "Find > Focus: the panel shows the file's directory with the file selected" "ghas 'panel right\] /config/e2e-tree/sub/deep' && ghas '^  \* e.txt'"
+  gui $AC WINSCP_FIND_FOCUS=1 WINSCP_UITEST="nav|right|/config/e2e-tree;find|right|e.txt;print|right;keys|right"
+  chk "Find > Focus: the panel shows the file's directory with the file focused" "ghas 'panel right\] /config/e2e-tree/sub/deep' && ghas 'keys. focused=<e.txt>'"
   gui $AC WINSCP_UITEST="nav|right|/config/e2e-tree;find|right|*>12zz";                 chk "Find: invalid mask reported" "[ $RC -eq 0 ] && ghas 'invalid mask'"
   gui WINSCP_UITEST="nav|left|$T;dirsizes|left;waitidle;print|left";                chk "Directory sizes, local" "ghas 'sub/ | 2 KB' && ghas 'sp ace/ | 1 KB' && ghas 'empty/ | 0 KB'"
   gui $AC WINSCP_UITEST="nav|right|/config/e2e-tree;dirsizes|right;waitidle;print|right"; chk "Directory sizes, remote" "ghas 'sub/ | 2 KB' && ghas 'sp ace/ | 1 KB' && ghas 'empty/ | 0 KB'"
@@ -1265,7 +1265,7 @@ if want panels; then
   mkdir -p "$HP/rn-dir"; echo keep > "$HP/rn-dir/inside.txt"; echo rs > "$HP/rn-src.txt"
   gui $AC WINSCP_QUERY_ANSWER=No WINSCP_UITEST="$N;select|right|rn-src.txt;rename|right|rn-dir"
   chk "remote: WinSCP's question ('All files in the target directory will be deleted!'), No keeps the directory" \
-      "ghas 'query.*already exists' && ghas 'Not renamed' && [ -f $HP/rn-dir/inside.txt ] && [ -f $HP/rn-src.txt ]"
+      "ghas 'query.*already exists' && ghas 'rename. Rename failed' && [ -f $HP/rn-dir/inside.txt ] && [ -f $HP/rn-src.txt ]"
   gui $AC WINSCP_UITEST="$N;select|right|rn-src.txt;rename|right|rn-new.txt"
   chk "remote: rename to a free name, no question" "! ghas 'query' && [ -f $HP/rn-new.txt ] && [ ! -e $HP/rn-src.txt ]"
 
@@ -5289,6 +5289,7 @@ fi
 #==============================================================================================
 if want keys; then
   X="${W:?}/keys"; SH="$X/shots"; rm -rf "$X"; mkdir -p "$X" "$SH"; H="$DATA/sshhome/e2e-keys"; R=/config/e2e-keys
+  KH="$X/home"
   KSO="${E2E_KEYS:-$BUILD/ui-qt/freescp-e2e-keys.so}"; [ -f "$KSO" ] || bad "the driver was not built (Qt's Test module is missing): $KSO"
   far() { rm -rf "${H:?}"; mkdir -p "$H/docs" "$H/web"; for i in 1 2 3 4 5 6; do echo "file $i" > "$H/file$i.txt"; done; chmod -R 777 "$H"; }
   # many <dir> <n> : files 0001.txt...
@@ -5297,7 +5298,7 @@ if want keys; then
   KPRE=""; kset() { KPRE="$KPRE;setting|$1|$2"; }; kclean() { KPRE=""; }
   # kb [VAR=value ...] < script : the application, with somebody at the keyboard (KEEP=1: with the home directory and the settings of the run before)
   kb() {
-    KH="$X/home"; local org="fse-k-$(echo "$ORG" | tr -cd 'A-Za-z0-9')"
+    local org="fse-k-$(echo "$ORG" | tr -cd 'A-Za-z0-9')"
     if [ -z "${KEEP:-}" ]; then
       rm -rf "$KH"; mkdir -p "$KH/Documents"; for i in 1 2 3; do echo "note $i" > "$KH/note$i.txt"; done
       [ "$(uname)" = Darwin ] && defaults delete "com.$org.WinSCP" >/dev/null 2>&1
@@ -5971,6 +5972,146 @@ K
     env QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_UITEST="setting|interface/explorer|$e" "$APP" >/dev/null 2>&1; env QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_UITEST="clashes" "$APP" > "$OUT" 2>&1; sclean
     chk "no key is used twice, no letter of a menu either (Explorer: $e)" "has '^.clashes. keys=<>' && has '^.clashes. mnemonics=<>'"
   done
+
+  echo "== keys: defaults and small things"
+  far; mkdir "$H/ro"; chmod 555 "$H/ro"; { there; cat; } <<K | kb
+clickrow file1.txt
+clickrow ^docs
+key F5
+until Download
+key Return
+untilqueue 2
+$(goto left "$X")
+clickrow script
+key F5
+until Upload
+key Ctrl+A
+type ro
+key Return
+until QMessageBox
+key Return
+untilqueue 3
+queue
+wait 17000
+queue
+K
+  chk "completed transfers leave the queue after 15 seconds, failed ones stay" "[ \"\$(nth queue 1)\" = 'Completed=2 Error=1' ] && [ \"\$(nth queue 2)\" = Error=1 ]"
+  chmod 777 "$H/ro"
+  { there; cat; } <<K | kb
+key F7
+until Create folder
+where
+type plain
+key Return
+untilrow plain
+key F7
+until Create folder
+type private
+click setRights
+click octal
+key Ctrl+A
+type 0700
+click same
+key Return
+untilrow private
+key F7
+until Create folder
+text
+type next
+key Return
+untilrow next
+key F7
+until Create folder
+type bad
+click octal
+key Ctrl+A
+type 98
+key Return
+until QMessageBox
+text
+key Return
+key Esc
+panel left
+key F7
+until Create folder
+text
+type here
+key Return
+untilrow here
+K
+  chk "Create folder: with permissions, kept for the next time when that is wanted; for a local one without" \
+    "kend && [ \$(perm $H/plain) != 700 ] && [ \$(perm $H/private) = 700 ] && [ \$(perm $H/next) = 700 ] && [ ! -e $H/bad ] && has 'must be three or four octal digits' && [ -d $KH/here ] && ! nth text 3 | grep -q 'Attributes\|permissions'"
+  { there; cat; } <<K > "$X/hist"
+key Ctrl++
+until Select
+key Ctrl+A
+type file*.txt
+key Return
+key Ctrl++
+until Select
+key Ctrl+A
+type *5.txt
+key Return
+key Ctrl+Alt+F
+until Filter
+where
+key Down
+where
+key Down
+where
+key Esc
+clickrow file1.txt
+key F5
+until Download
+key Ctrl+A
+type $X/there-once
+key Esc
+key F5
+until Download
+key Ctrl+A
+type $X
+key Return
+wait 500
+clickrow file2.txt
+key F5
+until Download
+key Ctrl+A
+type $KH
+key Return
+wait 500
+clickrow file3.txt
+key F5
+until Download
+key Down
+key Down
+where
+key Esc
+K
+  kb < "$X/hist"
+  chk "masks are remembered, the last one first, in every dialog with a mask" "kend && nth where 2 | grep -q '[*]5.txt' && nth where 3 | grep -q 'file[*].txt'"
+  chk "so are target directories; not those of a dialog that was cancelled" "nth where 4 | grep -q \"<$X[ >]\" && ! nth where 4 | grep -q there-once"
+  { there; printf '%s\n' "key Alt+F7" "until Find" "where" "key Down" "where"; } | KEEP=1 kb
+  chk "...also after a restart, in Find Files" "kend && nth where 2 | grep -q '[*]5.txt'"
+
+  echo "== keys: a file that is not encrypted, in a session that encrypts files"
+  EK=00112233445566778899aabbccddeeff0123456789abcdeffedcba9876543210
+  far; echo "plain on the server" > "$H/plain.txt"; mkdir "$H/dir"; echo "plain in a directory" > "$H/dir/in.txt"; chmod -R 777 "$H"
+  mkdir -p "$X/enc/dir"; for f in plain.txt secret.txt dir/in.txt; do echo "new $f" > "$X/enc/$f"; done
+  run $SSH encryptkey=$EK -- "put|$X/enc/secret.txt|$R"; [ "$(uname)" != Darwin ] || sleep 2
+  KPRE=";savesite|enc|127.0.0.1:2223:winscp:winscp123||||$R|$X/enc;siteopts|enc|encryptKey=$EK"
+  up() { printf '%s\n' "panel left" "clickrow $1" "key F5" "until Upload" "key Return" "until Confirm" "text" "click ${3:-Yes}" "untilqueue $2"; }
+  { cat; up plain.txt 1; up secret.txt 2; up dir 3; echo queue; } <<K | kb
+key Ctrl+N
+until Login
+type enc
+key Return
+until e2e-keys –
+untilrow plain.txt
+K
+  chk "the question says that the file stays as it is, not encrypted - only where that is so" "kend && nth text 1 | grep -q 'plain.txt.*existing file is not encrypted on the server, and stays so' && nth text 2 | grep -q 'secret.txt' && ! nth text 2 | grep -q 'not encrypted' && nth text 3 | grep -q 'in.txt.*not encrypted on the server'"
+  [ "$(uname)" != Darwin ] || sleep 2
+  chk "...and it is so" "[ \"\$(cat $H/plain.txt)\$(cat $H/dir/in.txt)\" = 'new plain.txtnew dir/in.txt' ] && ! grep -rq 'new secret' $H && [ \$(ls $H | wc -l) = 11 ]"
+  kclean
 
   rm -rf "${H:?}"
 fi

@@ -7,6 +7,7 @@
 //---------------------------------------------------------------------------
 #include "finddialog.h"
 #include "editmask.h"
+#include "history.h"
 #include "filepanel.h"
 #include "uicommon.h"
 #include "enginebridge.h"
@@ -63,7 +64,7 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
   mask->setToolTip("File mask, for example:  *.txt    *.log; *.tmp    *.jpg | thumb*    *>1M");
   auto * dirEdit = new QLineEdit(ctx.startDir);
   auto * lMask = new QLabel("File &mask:"); lMask->setBuddy(mask); auto * lDir = new QLabel("Sear&ch in:"); lDir->setBuddy(dirEdit);
-  form->addWidget(lMask, 0, 0); { mask->setObjectName("mask"); auto * row = new QHBoxLayout; row->addWidget(mask, 1); row->addWidget(editMaskButton(mask)); form->addLayout(row, 1, 0); } form->addWidget(lDir, 2, 0); form->addWidget(dirEdit, 3, 0);
+  form->addWidget(lMask, 0, 0); { mask->setObjectName("mask"); auto * row = new QHBoxLayout; row->addWidget(history::dropDown(nullptr, mask, history::Mask), 1); row->addWidget(editMaskButton(mask)); form->addLayout(row, 1, 0); } form->addWidget(lDir, 2, 0); form->addWidget(history::dropDown(nullptr, dirEdit, ctx.remote ? history::RemoteDirectory : history::LocalDirectory), 3, 0);
   body->addWidget(filterBox, 0, 0);
 
   auto * table = new QTableView;
@@ -183,6 +184,7 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
       if (ctx.acquire && !ctx.acquire()) { status->setText("The session is busy with a transfer \xE2\x80\x94 try again when it has finished."); return; }
       holding = true;
     }
+    history::remember(history::Mask, u8(m)); history::remember(ctx.remote ? history::RemoteDirectory : history::LocalDirectory, dirEdit->text().trimmed());
     model->removeRows(0, model->rowCount());
     shown.clear(); total = 0;
     focusBtn->setEnabled(false); copyBtn->setEnabled(false);

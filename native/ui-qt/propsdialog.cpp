@@ -1,6 +1,7 @@
 //---------------------------------------------------------------------------
 // propsdialog.cpp — see propsdialog.h.
 //---------------------------------------------------------------------------
+#include "history.h"
 #include "propsdialog.h"
 #include "editmask.h"
 
@@ -251,21 +252,21 @@ bool showLinkDialog(QWidget * parent, QString & name, QString & target, bool & s
 //===========================================================================
 // Duplicate / Move (server side)
 //===========================================================================
-bool showRemoteCopyDialog(QWidget * parent, bool move, const QStringList & names, QString & targetDir, QString & newName)
+bool showRemoteCopyDialog(QWidget * parent, bool move, const QStringList & names, QString & targetDir, QString & newName, bool remote)
 {
   QDialog d(parent); d.setWindowTitle(move ? "Move" : "Duplicate");
   auto * lay = new QVBoxLayout(&d);
   const QString what = names.size() == 1 ? QString("file \"%1\"").arg(names.first()) : QString("%1 files").arg(names.size());
-  lay->addWidget(new QLabel(QString("%1 %2 to remote directory:").arg(move ? "Move" : "Duplicate", what)));
+  lay->addWidget(new QLabel(QString(remote ? "%1 %2 to remote directory:" : "%1 %2 to local directory:").arg(move ? "Move" : "Duplicate", what)));
   auto * dirEdit = new QLineEdit(targetDir); dirEdit->setObjectName("target"); dirEdit->setMinimumWidth(400);
-  lay->addWidget(dirEdit);
+  lay->addWidget(history::dropDown(&d, dirEdit, remote ? history::RemoteTarget : history::LocalTarget));
   auto * nameEdit = new QLineEdit(newName); nameEdit->setObjectName("name");
   auto * nameLabel = new QLabel("&New name:"); nameLabel->setBuddy(nameEdit);
   lay->addWidget(nameLabel); lay->addWidget(nameEdit);
   nameLabel->setVisible(names.size() == 1); nameEdit->setVisible(names.size() == 1);
   auto * hint = new QLabel(move ? "The files are moved on the server."
                                 : "The files are copied on the server; nothing is downloaded.");
-  hint->setStyleSheet("color: gray;");
+  hint->setStyleSheet("color: gray;"); hint->setVisible(remote);
   lay->addWidget(hint);
   auto * bb = okCancel(d, move ? "Move" : "Duplicate");
   lay->addWidget(bb);
@@ -283,6 +284,60 @@ bool showRemoteCopyDialog(QWidget * parent, bool move, const QStringList & names
 }
 
 //===========================================================================
+// Create folder (source/forms/CreateDirectory.cpp)
+//===========================================================================
+bool showCreateFolderDialog(QWidget * parent, bool remote, bool canSetRights, QString & name, QString & octal)
+{
+  QDialog d(parent); d.setWindowTitle("Create folder"); d.setMinimumWidth(380);
+  auto * lay = new QVBoxLayout(&d);
+  auto * label = new QLabel("New &folder name:"); auto * edit = new QLineEdit(name); edit->setObjectName("name"); label->setBuddy(edit);
+  lay->addWidget(label); lay->addWidget(edit);
+  QSettings s;
+  auto * box = new QGroupBox("Attributes"); auto * g = new QGridLayout(box); g->setColumnStretch(5, 1);
+  auto * set = new QCheckBox("Set pe&rmissions"); set->setObjectName("setRights"); set->setChecked(canSetRights && s.value("newFolder/setRights", false).toBool()); set->setEnabled(canSetRights);
+  g->addWidget(set, 0, 0, 1, 6);
+  static const char * const rows[3] = { "Owner", "Group", "Others" }, * const columns[3] = { "R", "W", "X" };
+  QList<QCheckBox *> bits; QList<QWidget *> rest;
+  for (int r = 0; r < 3; ++r)
+  {
+    auto * l = new QLabel(rows[r]); g->addWidget(l, r + 1, 0); rest << l;
+    for (int c = 0; c < 3; ++c) { auto * b = new QCheckBox(columns[c]); g->addWidget(b, r + 1, c + 1); bits << b; rest << b; }
+  }
+  auto * octalLabel = new QLabel("O&ctal:"); auto * octalEdit = new QLineEdit; octalEdit->setObjectName("octal"); octalEdit->setMaxLength(4); octalEdit->setMaximumWidth(70); octalLabel->setBuddy(octalEdit);
+  g->addWidget(octalLabel, 4, 0); g->addWidget(octalEdit, 4, 1, 1, 3); rest << octalLabel << octalEdit;
+  auto * same = new QCheckBox("Use &same settings next time"); same->setObjectName("same"); same->setEnabled(canSetRights);
+  lay->addWidget(box); lay->addWidget(same); box->setVisible(remote); same->setVisible(remote);
+  bool guard = false;
+  auto fromOctal = [&] {
+    if (guard || !panellogic::validOctal(s8(octalEdit->text()))) return;
+    guard = true; const int v = octalEdit->text().toInt(nullptr, 8); for (int i = 0; i < 9; ++i) bits[i]->setChecked((v >> (8 - i)) & 1); guard = false;
+  };
+  auto fromBits = [&] {
+    if (guard) return;
+    guard = true; int v = octalEdit->text().toInt(nullptr, 8) & 07000; for (int i = 0; i < 9; ++i) if (bits[i]->isChecked()) v |= 1 << (8 - i); octalEdit->setText(u8(panellogic::octalString(v))); guard = false;
+  };
+  QObject::connect(octalEdit, &QLineEdit::textChanged, &d, fromOctal);
+  for (QCheckBox * b : bits) QObject::connect(b, &QCheckBox::toggled, &d, fromBits);
+  octalEdit->setText(s.value("newFolder/octal", "0755").toString());
+  auto sync = [&] { for (QWidget * w : rest) w->setEnabled(set->isChecked()); };
+  sync(); QObject::connect(set, &QCheckBox::toggled, &d, sync);
+  lay->addStretch(1);
+  auto * bb = okCancel(d); lay->addWidget(bb);
+  auto * ok = bb->button(QDialogButtonBox::Ok);
+  auto syncOk = [=] { ok->setEnabled(!edit->text().trimmed().isEmpty()); }; syncOk(); QObject::connect(edit, &QLineEdit::textChanged, &d, syncOk);
+  QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
+    if (set->isChecked() && !panellogic::validOctal(s8(octalEdit->text())))
+    { appMessage(&d, "Create folder", "The permissions must be three or four octal digits, for example 644 or 0755."); octalEdit->setFocus(); return; }
+    d.accept();
+  });
+  edit->setFocus();
+  if (execDialog(d, "createfolder") != QDialog::Accepted) return false;
+  name = edit->text(); octal = remote && set->isChecked() ? octalEdit->text() : QString();
+  if (remote && same->isChecked()) { s.setValue("newFolder/setRights", set->isChecked()); s.setValue("newFolder/octal", octalEdit->text()); }
+  return !name.isEmpty();
+}
+
+//===========================================================================
 // Select / Filter
 //===========================================================================
 namespace {
@@ -297,7 +352,7 @@ bool maskDialog(QWidget * parent, const QString & title, const QString & prompt,
   auto * label = new QLabel(prompt);
   auto * edit = new QLineEdit(mask); edit->setObjectName("mask"); edit->setMinimumWidth(360);
   label->setBuddy(edit);
-  auto * row = new QHBoxLayout; row->addWidget(edit, 1); row->addWidget(editMaskButton(edit));
+  auto * row = new QHBoxLayout; row->addWidget(history::dropDown(&d, edit, history::Mask), 1); row->addWidget(editMaskButton(edit));
   lay->addWidget(label); lay->addLayout(row);
   auto * hint = new QLabel(kMaskHint); hint->setStyleSheet("color: gray;");
   lay->addWidget(hint);

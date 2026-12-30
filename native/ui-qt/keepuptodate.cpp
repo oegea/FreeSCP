@@ -7,6 +7,7 @@
 // the directories that changed (keeplogic.h), on a worker thread so Stop stays responsive.
 //---------------------------------------------------------------------------
 #include "keepuptodate.h"
+#include "history.h"
 
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -71,13 +72,13 @@ public:
     auto * localRow = new QHBoxLayout;
     FLocal = new QLineEdit(ctx.localDir); FLocal->setObjectName("local"); watchLabel->setBuddy(FLocal);
     auto * browse = new QPushButton("B&rowse\xE2\x80\xA6");
-    localRow->addWidget(FLocal, 1); localRow->addWidget(browse);
+    localRow->addWidget(history::dropDown(nullptr, FLocal, history::LocalDirectory), 1); localRow->addWidget(browse);
     lay->addLayout(localRow);
     if (auto * l = qobject_cast<QLabel *>(lay->itemAt(0)->widget())) l->setBuddy(FLocal);
     auto * remoteLabel = new QLabel("\xE2\x80\xA6" "and automatically reflect them on the &remote directory:");
     FRemote = new QLineEdit(ctx.remoteDir); FRemote->setObjectName("remote");
     remoteLabel->setBuddy(FRemote);
-    lay->addWidget(remoteLabel); lay->addWidget(FRemote);
+    lay->addWidget(remoteLabel); lay->addWidget(history::dropDown(nullptr, FRemote, history::RemoteDirectory));
 
     auto * opts = new QGroupBox("Synchronize options");
     auto * ol = new QVBoxLayout(opts);
@@ -142,6 +143,7 @@ public:
     s.setValue("keepuptodate/initial", FInitial->isChecked());
     FWatching = true; FStopping = false;
     if (FCtx.started) FCtx.started(FRoot);
+    history::remember(history::LocalDirectory, FLocal->text()); history::remember(history::RemoteDirectory, FRemote->text());
     for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FSubdirs, FInitial, FStart, FTransfer->box(), FTransfer->buttons()[0], FTransfer->buttons()[1] }) w->setEnabled(false);
     FStop->setEnabled(true);
     int n = 0;

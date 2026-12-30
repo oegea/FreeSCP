@@ -106,6 +106,12 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   run after you have confirmed them.
 
 ### Changed
+- Completed transfers leave the queue after 15 seconds, as in WinSCP (Preferences > Transfer > Background); those that failed stay.
+- *Create folder* has WinSCP's *Set permissions* for a folder on the server, and *Use same settings next time*.
+- File masks and directories you have entered are remembered, in a drop-down list of the field (also with the arrow keys): Select, Filter, Find Files, Upload / Download,
+  Move To, Duplicate, Synchronize, Keep Remote Directory up to Date.
+- In a session that encrypts files, the question whether to overwrite a file says so when that file is not encrypted on the server: it stays so, and what is
+  written into it is not encrypted.
 - **More keys are those of WinSCP** ([the whole table](docs/keyboard-shortcuts.md)): Ctrl+T New Tab (it was Open Terminal, now Ctrl+Shift+T), Ctrl+Shift+D and
   Ctrl+W Close Tab, Alt+F7 Find Files (it was Ctrl+Alt+F, now *Filter*), Alt+F1 and Alt+F2 the paths of the two panels, Ctrl+Alt+P Preferences, Ctrl+Alt+B
   Synchronize Browsing, Escape and F10 close the editor (it asks if something was changed), Ctrl+L and Alt+D the address bar of the Explorer interface.

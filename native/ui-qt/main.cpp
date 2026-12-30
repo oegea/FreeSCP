@@ -127,6 +127,7 @@
 #include "localops.h"
 #include "opwindow.h"
 #include "keys.h"
+#include "history.h"
 #include "keepuptodate.h"
 #include "keytools.h"
 #include "connectwindow.h"
@@ -2427,13 +2428,14 @@ int main(int argc, char ** argv)
     auto * label = new QLabel(QString("%1 %2 to %3 directory:").arg(deletes ? op + " and delete" : op, what, to->isRemote() ? "remote" : "local")); label->setTextFormat(Qt::PlainText);
     auto * edit = new QLineEdit(drop ? dropDir : to->path()); edit->setObjectName("target"); edit->selectAll();
     lay->addWidget(label);
-    if (!to->isStandIn()) lay->addWidget(edit);
+    QWidget * field = history::dropDown(&d, edit, to->isRemote() ? history::RemoteTarget : history::LocalTarget);
+    if (!to->isStandIn()) lay->addWidget(field);
     else
     {
       label->setBuddy(edit);
       auto * browse = new QPushButton("B&rowse\xE2\x80\xA6"); browse->setAutoDefault(false);
       QObject::connect(browse, &QPushButton::clicked, &d, [&d, edit] { const QString f = QFileDialog::getExistingDirectory(&d, "Select local directory", edit->text()); if (!f.isEmpty()) edit->setText(f); });
-      auto * row = new QHBoxLayout; row->addWidget(edit, 1); row->addWidget(browse); lay->addLayout(row);
+      auto * row = new QHBoxLayout; row->addWidget(field, 1); row->addWidget(browse); lay->addLayout(row);
     }
     // How the files will be transferred, and a way to change it right here (as in WinSCP).
     const bool remote = to->isRemote() || from->isRemote();
@@ -2446,7 +2448,7 @@ int main(int argc, char ** argv)
     lay->addWidget(never); never->setVisible(!always);
     QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
     QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-    edit->setFocus();
+    edit->setFocus(); edit->selectAll();
     if (!qEnvironmentVariableIsEmpty("WINSCP_COPY_TARGET")) edit->setText(qEnvironmentVariable("WINSCP_COPY_TARGET"));   // scripted runs
     if (execDialog(d, "copy") != QDialog::Accepted) return QString();
     if (choice != nullptr) { xfer = choice->settings(); choice->accepted(); }
@@ -2708,11 +2710,10 @@ int main(int argc, char ** argv)
   auto doMkdir = [&] {
     if (noPanel()) return;
     if (busy()) return;
-    bool okIn = false;
-    QString name = QInputDialog::getText(&window, "Create folder", "New folder name:", QLineEdit::Normal, "", &okIn);
-    if (!okIn || name.isEmpty()) return;
+    QString name, octal;
+    if (!showCreateFolderDialog(&window, active->isRemote(), active->isRemote() && engine::remoteCapable(engine::Capability::ChangeMode), name, octal)) return;
     std::string err;
-    bool ok = active->isRemote() ? engine::remoteMakeDir(s8(name), &err)
+    bool ok = active->isRemote() ? engine::remoteMakeDir(s8(name), &err, s8(octal))
                                  : engine::localMakeDir(s8(active->path()), s8(name), &err);
     active->refresh();
     if (ok) { active->focusName(name.section('/', 0, 0)); window.statusBar()->showMessage("Created " + name); return; }
@@ -3122,7 +3123,7 @@ int main(int argc, char ** argv)
     }
     if (panel->isRemote() && !engine::remoteCapable(engine::Capability::RemoteMove)) { appMessage(&window, "Move", "The server does not support moving files."); return; }
     QString targetDir = panel->path(), newName = sel.size() == 1 ? sel.first() : QString();
-    if (!showRemoteCopyDialog(&window, move, sel, targetDir, newName)) return;
+    if (!showRemoteCopyDialog(&window, move, sel, targetDir, newName, panel->isRemote())) return;
     copyOrMoveWithin(panel, move, sel, targetDir, newName);
   };
 

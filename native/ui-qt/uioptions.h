@@ -39,7 +39,7 @@ struct UiOptions
   // Transfer > Background: the queue list
   enum { QueueShow, QueueHideWhenEmpty, QueueHide };
   int queueView = QueueHideWhenEmpty;
-  int queueKeep = -1;                                // seconds a completed transfer stays in it, 0 = none, -1 = for ever
+  int queueKeep = 15;                                // seconds a completed transfer stays in it, 0 = none, -1 = for ever
   // Editors > Internal editor. Colors are 0xRRGGBB, -1 = the theme's.
   QString editorFontName; int editorFontSize = 0;
   int editorTextColor = -1, editorBackground = -1;

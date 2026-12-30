@@ -299,6 +299,25 @@ struct ManyFiles
   bool noToAll = false;                                 // (the engine does not tell which ones it leaves out after that)
 };
 ManyFiles * g_many = nullptr;
+// The transfer on the session itself: the file it is at, what is uploaded and where to
+std::string g_directFile, g_directSource, g_directTarget;
+// A session that encrypts files keeps a file that is not encrypted on the server as it is: what is written into it is not encrypted, either.
+// Whoever is asked whether to overwrite it has to know. `at`: the local file, `source`: what is uploaded (a directory it is in, or itself),
+// `target`: the directory it goes to.
+void StaysPlain(engine::TransferQuestion & q, TTerminal * term, const std::string & at, std::string source, std::string target)
+{
+  if (term == nullptr || !term->IsEncryptingFiles()) return;
+  while (source.size() > 1 && source.back() == '/') source.pop_back();
+  while (!target.empty() && target.back() == '/') target.pop_back();
+  const std::string above = source.substr(0, source.find_last_of('/') + 1);
+  if (at.compare(0, above.size(), above) != 0) return;
+  const std::string below = at.substr(above.size()); const size_t slash = below.find_last_of('/');
+  const UnicodeString path = FromU8(target + "/" + (slash == std::string::npos ? std::string() : below.substr(0, slash + 1)) + q.file);
+  // (one it does not know would be a new file, and those are encrypted)
+  struct Access : TTerminal { using TTerminal::IsFileEncrypted; };       // (protected there)
+  try { if ((term->*(&Access::IsFileEncrypted))(path, true)) return; } catch (...) { return; }
+  q.message += "\n \nThe existing file is not encrypted on the server, and stays so: the new contents will not be encrypted.";
+}
 // Asks the user a question of the engine: the buttons are the answers it offers, labelled with its
 // aliases (WinSCP's "Accept", "Connect Once", "Update", "Add", "Reconnect"). The engine's "Copy Key"
 // / "Paste Key" buttons of the identity questions (qaRetry / qaIgnore with a handler) are not
@@ -1611,7 +1630,8 @@ ConnectResult connect(const ConnectOptions & requested)
           if (Answer == 0)
           {
             if (g_directFolder) Answers &= ~qaIgnore;       // see HookQueue
-            const TransferQuestion question = MakeQuestion(Query, what, Answers, Params);
+            TransferQuestion question = MakeQuestion(Query, what, Answers, Params);
+            if (!g_directSource.empty() && what == Asks::Overwrite) StaysPlain(question, g_terminal.get(), g_directFile, g_directSource, g_directTarget);
             const TransferAnswer a = [&] { const Lent lent; return g_transferQuestions(question); }();
             Answer = (a.answer & Answers) ? a.answer : what == Asks::DeleteFirst ? qaSkip : qaCancel;
             if (a.neverAgain && Answer == qaYes && what == Asks::Overwrite) g_confirmOverwrite = false;
@@ -1668,6 +1688,7 @@ ConnectResult connect(const ConnectOptions & requested)
     g_terminal->OnProgress =
       [](TFileOperationProgressType & P)
       {
+        if (P.Operation == foCopy || P.Operation == foMove) g_directFile = ToU8(P.FullFileName);
         if (g_opCancel && g_opCancel()) P.SetCancel(csCancel);
         if (g_many != nullptr && !g_many->step(ToU8(P.FileName), g_many->result.done + (int)g_many->result.failed.size())) { g_many->result.cancelled = true; P.SetCancel(csCancel); }
         if (g_progressCb)
@@ -2410,6 +2431,7 @@ bool uploadToRemote(const std::string & localPathUtf8, const std::string & remot
     UnicodeString target = UnixIncludeTrailingBackslash(FromU8(remoteDirUtf8));
     LogLine("  upload: CopyToRemote ...");
     g_directFolder = IsLocalFolder(localPathUtf8);
+    struct Direct { ~Direct() { g_directSource.clear(); } } direct; g_directSource = localPathUtf8; g_directTarget = remoteDirUtf8;
     std::atomic<bool> skipped{ false };
     bool res;
     TNames names(g_terminal.get(), { UploadedAs(target, localPathUtf8, cp) }, true);
@@ -2464,7 +2486,7 @@ bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & 
   catch (...) { if (error) *error = "unknown error"; LogLine("  download: unknown exception"); return false; }
 }
 
-bool remoteMakeDir(const std::string & nameUtf8, std::string * error)
+bool remoteMakeDir(const std::string & nameUtf8, std::string * error, const std::string & octal)
 {
   ENGINE_LOCK;
   if (!remoteConnected()) { if (error) *error = "not connected"; return false; }
@@ -2473,6 +2495,7 @@ bool remoteMakeDir(const std::string & nameUtf8, std::string * error)
     UnicodeString dir = UnixIncludeTrailingBackslash(g_terminal->CurrentDirectory) + FromU8(nameUtf8);
     TRemoteProperties props;   // CreateDirectory asserts non-null; empty Valid = no extra props
     if (g_terminal->IsEncryptingFiles()) { props.Valid = TValidProperties() << vpEncrypt; props.Encrypt = SettingsInUse(nullptr).encryptNewFiles; }
+    if (!octal.empty()) { props.Valid = props.Valid << vpRights; props.Rights.Octal = FromU8(octal); }
     TNames names(g_terminal.get(), { dir }, true);
     g_lastTransferError.clear();
     g_terminal->CreateDirectory(dir, &props);
@@ -3836,7 +3859,7 @@ struct QueueEntry
   bool ended = false;           // Done / Failed / Cancelled is final
   bool cancelWanted = false;    // not possible at that moment (it was just starting or ending): tried again
   std::shared_ptr<std::atomic<bool>> skipped, appending, appendBroken;
-  std::shared_ptr<FileLog> files;
+  std::shared_ptr<FileLog> files, sending;      // sending: of the second step of a copy between servers
   std::shared_ptr<TransferGroup> group = std::make_shared<TransferGroup>();   // shared by what was added together
   bool stopped = false;         // ended because of appendBroken
   bool questionOpen = false, answered = false, cancelled = false;             // questionOpen: `question` waits for the user
@@ -3906,7 +3929,7 @@ unsigned int AnswerTimed(QueueEntry * e, unsigned int Answers, const TQueryParam
 // Questions of a background transfer, as the parallel connections have always answered them.
 void HookQueue(SessionQueue * q)
 {
-  q->queue->OnQueryUser = [](TObject *, const UnicodeString Query, TStrings *, unsigned int Answers, const TQueryParams * Params, unsigned int & Answer, TQueryType Type, void *)
+  q->queue->OnQueryUser = [](TObject * Sender, const UnicodeString Query, TStrings *, unsigned int Answers, const TQueryParams * Params, unsigned int & Answer, TQueryType Type, void *)
   {
     QueueEntry * e = g_askingEntry;
     if (const Asks what = TransferQuery(Params); what != Asks::No && e != nullptr)
@@ -3922,7 +3945,14 @@ void HookQueue(SessionQueue * q)
         {
           if (!e->questionOpen)
           {
-            e->question = MakeQuestion(Query, what, Answers, Params); e->question.upload = e->item.upload; e->asks = what; e->asksAnswers = Answers; e->questionOpen = true;
+            e->question = MakeQuestion(Query, what, Answers, Params); e->question.upload = e->item.upload || (e->relay && e->relay->uploading);
+            if (e->question.upload && what == Asks::Overwrite && e->files)
+            {
+              FileLog & log = e->sending ? *e->sending : *e->files;
+              std::string at; { std::lock_guard<std::mutex> lk(log.mtx); at = ToU8(log.last); }
+              StaysPlain(e->question, dynamic_cast<TTerminal *>(Sender), at, e->relay ? e->relay->staging + "/" + e->relay->name : e->item.source, e->item.target);
+            }
+            e->asks = what; e->asksAnswers = Answers; e->questionOpen = true;
             e->item.state = QueueItem::Question;
             LogLine("queue: asking: " + e->question.mainInstruction);
           }
@@ -4488,7 +4518,7 @@ void AdvanceRelays()
       *item->skipped = r.leftOut;
       item->changesNames = true; item->remotePath = FromU8(r.target);
       e->skipped = item->skipped; e->appending = item->appending; e->appendBroken = item->appendBroken;
-      e->recover = RecoverState(); e->asking = false;
+      e->sending = item->files; e->recover = RecoverState(); e->asking = false;
       r.uploading = true;
       starting[q].push_back({ e->item.id, item });
       LogLine("queue: copy: upload " + r.name + " -> " + e->item.target);

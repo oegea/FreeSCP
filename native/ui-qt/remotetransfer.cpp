@@ -2,6 +2,7 @@
 // remotetransfer.cpp — see remotetransfer.h
 //---------------------------------------------------------------------------
 #include "remotetransfer.h"
+#include "history.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -70,7 +71,7 @@ bool showRemoteTransferDialog(QWidget * parent, RemoteTransfer & t)
   auto * path = new QLineEdit(withSlash(t.directory) + t.mask); path->setObjectName("target");
   auto * pathLabel = new QLabel("Target remote &path:"); pathLabel->setBuddy(path);
   auto * temporary = new QCheckBox("Duplicate via local &temporary copy"); temporary->setObjectName("temporary");
-  grid->addWidget(sessionLabel, 0, 1); grid->addWidget(session, 1, 1); grid->addWidget(pathLabel, 2, 1); grid->addWidget(path, 3, 1); grid->addWidget(temporary, 4, 1);
+  grid->addWidget(sessionLabel, 0, 1); grid->addWidget(session, 1, 1); grid->addWidget(pathLabel, 2, 1); grid->addWidget(history::dropDown(&d, path, history::RemoteTarget), 3, 1); grid->addWidget(temporary, 4, 1);
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
   auto * ok = bb->button(QDialogButtonBox::Ok); ok->setObjectName("dialogOk");
   lay->addWidget(bb);

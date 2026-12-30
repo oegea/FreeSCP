@@ -185,7 +185,9 @@ void step()
     QWidget * b = find(a);
     if (b == nullptr) { out("[click] no " + a); return; }
     if (!b->isEnabled()) out("[click] gray " + a);
-    QTest::mouseClick(b, Qt::LeftButton); return;
+    // (a check box is only as wide as its text)
+    const bool box = qobject_cast<QCheckBox *>(b) != nullptr || qobject_cast<QRadioButton *>(b) != nullptr;
+    QTest::mouseClick(b, Qt::LeftButton, Qt::NoModifier, box ? QPoint(8, b->height() / 2) : QPoint()); return;
   }
   if (c == "clickrow" || c == "press" || c == "dragto")
   {
