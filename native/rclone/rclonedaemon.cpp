@@ -105,8 +105,8 @@ std::string program()
 {
   std::string chosen, own;
   { std::lock_guard<std::mutex> l(g_mutex); chosen = g_chosen; own = g_own; }
-  if (const char * test = std::getenv("FREESCP_RCLONE")) chosen = test;       // (the tests)
-  if (!chosen.empty()) return executable(chosen) ? chosen : std::string();
+  if (const char * test = std::getenv("FREESCP_RCLONE")) return executable(test) ? test : std::string();       // (the tests)
+  if (executable(chosen)) return chosen;        // (it may be gone: then the one that comes with FreeSCP is better than none)
   if (executable(own)) return own;
   // (an application started from the Finder does not have the shell's PATH)
   std::string path = std::getenv("PATH") != nullptr ? std::getenv("PATH") : "";
@@ -222,6 +222,8 @@ void Daemon::start(const std::string & program, const Tick & tick)
     pause(10, tick);
   }
   call("rc/noop", Json::object(), tick);
+  std::lock_guard<std::mutex> l(mutex_);
+  started_ = true;
 }
 
 std::string Daemon::log() const
@@ -254,6 +256,9 @@ bool Daemon::alive()
 {
   std::lock_guard<std::mutex> l(mutex_);
   if (pid_ <= 0 || pipe_ < 0) return false;
+  // The system removes old files from its temporary directories (macOS after three days). Nothing can be said to rclone any more then.
+  struct stat st;
+  if (started_ && stat((directory_ + "/s").c_str(), &st) != 0) return false;
   int status = 0;
   const pid_t r = waitpid(pid_, &status, WNOHANG);
   if (r == 0 || (r < 0 && errno == EINTR)) return true;
@@ -351,10 +356,10 @@ Json Daemon::job(const std::string & command, Json parameters, const Tick & tick
       wait = std::min(wait * 2, 100);
     }
   }
-  catch (const Error &) { throw; }
   catch (...)
   {
-    // Given up: only when it has really ended, nothing is written any more
+    // Given up, or it could not be asked how it goes (no more file handles, for example): only when it has really ended, nothing is written
+    // any more. (When rclone is gone, this fails at once.)
     try
     {
       call("job/stop", which);
@@ -410,6 +415,14 @@ void Daemon::forgetEmpty(const std::string & fs, const std::string & path)
   std::lock_guard<std::mutex> l(mutex_);
   for (auto i = empty_.begin(); i != empty_.end();)
     if (i->first == fs && (i->second == path || i->second.compare(0, path.size() + 1, path + "/") == 0)) i = empty_.erase(i); else ++i;
+}
+void Daemon::copyEmpty(const std::string & fs, const std::string & from, const std::string & to)
+{
+  std::lock_guard<std::mutex> l(mutex_);
+  std::set<std::pair<std::string, std::string>> more;
+  for (const auto & e : empty_)
+    if (e.first == fs && (e.second == from || e.second.compare(0, from.size() + 1, from + "/") == 0)) more.insert({ fs, to + e.second.substr(from.size()) });
+  empty_.insert(more.begin(), more.end());
 }
 void Daemon::hasFile(const std::string & fs, const std::string & path)
 {

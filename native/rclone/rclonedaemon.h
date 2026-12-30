@@ -73,6 +73,7 @@ public:
   // Directories made in a storage that does not know empty ones (buckets): they are there for the sessions of this run.
   void addEmpty(const std::string & fs, const std::string & path);
   void forgetEmpty(const std::string & fs, const std::string & path);      // and what is in it
+  void copyEmpty(const std::string & fs, const std::string & from, const std::string & to);        // `from` and what is in it, for a copy or move
   void hasFile(const std::string & fs, const std::string & path);          // something was put there: its directories are real ones now
   std::set<std::string> emptyIn(const std::string & fs, const std::string & path);     // names
   bool isEmpty(const std::string & fs, const std::string & path);
@@ -83,8 +84,9 @@ private:
   void start(const std::string & program, const Tick & tick);
   std::string log() const;
   std::string directory_;
-  std::mutex mutex_;                 // pid_, pipe_, empty_
+  std::mutex mutex_;                 // pid_, pipe_, started_, empty_
   int pid_ = -1, pipe_ = -1;
+  bool started_ = false;
   std::set<std::pair<std::string, std::string>> empty_;
 };
 

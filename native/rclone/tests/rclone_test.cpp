@@ -111,6 +111,13 @@ static void process(const std::string & dir)
   if (!stopped || seen <= 0 || slurp(dir + "/b") != "old") std::printf("  stopped %d after %lld bytes, the target has %zu\n", int(stopped), static_cast<long long>(seen), slurp(dir + "/b").size());
   CHECK(stopped && seen > 0 && slurp(dir + "/b") == "old");
   CHECK(std::system(("test -z \"$(ls '" + dir + "' | grep partial)\"").c_str()) == 0);
+  // The same when it cannot be asked how it goes: what is said to have failed is not finished behind one's back
+  std::ofstream(dir + "/e") << "old"; stopped = false;
+  try { Json slow = copy(dir + "/a", dir + "/e", Json::object().set("BwLimitFile", "2Mi")); slow.set("dstFs", ":local:/");
+        d->job("operations/copyfile", slow, {}, [&](const rclone::Progress & p) { if (p.bytes > 0) throw rclone::Error("no more file handles"); }, true); }
+  catch (const rclone::Error &) { stopped = true; }
+  std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+  CHECK(stopped && slurp(dir + "/e") == "old");
   try { d->job("operations/copyfile", copy(dir + "/none", dir + "/x"), {}, {}, true); CHECK(false); } catch (const rclone::Error & e) { CHECK(!e.lost && e.notFound()); }
   try { d->call("operations/list", Json::object().set("fs", "nosuch:").set("remote", "")); CHECK(false); } catch (const rclone::Error & e) { CHECK(!e.lost); }
   // Many at the same time (one file for all)
@@ -128,8 +135,12 @@ static void process(const std::string & dir)
   for (int i = 0; i < 100 && d->alive(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
   auto e = Daemon::get(); CHECK(e != d);
   const int second = int(e->call("core/pid", Json::object())["pid"].integer()); CHECK(second != pid);
+  // The system has cleaned the temporary directory: a new one
+  { const std::string private_ = rclone::Daemon::Link(e, dir).remote; CHECK(unlink(("/" + private_.substr(0, private_.rfind('/')) + "/s").c_str()) == 0);
+    auto f = Daemon::get(); CHECK(f != e && f->call("rc/noop", Json::object()).type() == Json::Object); }
+  Daemon::shutdown(); e = Daemon::get(); const int third_ = int(e->call("core/pid", Json::object())["pid"].integer()); CHECK(third_ != second);
   // Many ask for one while there is none: one is started
-  Daemon::shutdown(); CHECK(gone(second)); CHECK(!e->alive()); e.reset(); d.reset();
+  Daemon::shutdown(); CHECK(gone(third_)); CHECK(gone(second)); CHECK(!e->alive()); e.reset(); d.reset();
   std::vector<std::shared_ptr<Daemon>> all(20); ts.clear();
   for (int i = 0; i < 20; ++i) ts.emplace_back([&, i] { all[i] = Daemon::get(); });
   for (auto & t : ts) t.join();
@@ -149,9 +160,17 @@ static void process(const std::string & dir)
   CHECK(n > 0 && gone(n));
 }
 
+// The rclone that was chosen once is gone: the one that comes with the application
+static void which()
+{
+  rclone::setOwnProgram("/bin/ls"); rclone::setProgram("/bin/sh"); CHECK(rclone::program() == "/bin/sh");
+  rclone::setProgram("/none/rclone"); CHECK(rclone::program() == "/bin/ls");
+  rclone::setOwnProgram(""); rclone::setProgram("");
+}
+
 int main()
 {
-  json(); times(); names();
+  json(); times(); names(); which();
   if (const char * r = std::getenv("RCLONE"))
   {
     char dir[] = "/tmp/fsrc-test-XXXXXX"; CHECK(mkdtemp(dir) != nullptr);
