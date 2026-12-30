@@ -48,6 +48,7 @@
 "\"%1\" is not a key.": "«%1» no es una clave.",
 "\"%1\" is not a text file. It was not changed.": "«%1» no es un archivo de texto. No se ha modificado.",
 "\"%1\" is too large for a file of keys.": "«%1» es demasiado grande para ser un archivo de claves.",
+"\"%1\" is uploaded when the session is free.": "«%1» se subirá cuando la sesión esté libre.",
 "\"%1\" was not found": "No se ha encontrado «%1»",
 "\"%1\" was saved in the editor, but it is not on the server.\n\n%2\n\nYour changes are in\n%3\nuntil FreeSCP is closed. Save it again to try once more.": "«%1» se ha guardado en el editor, pero no está en el servidor.\n\n%2\n\nSus cambios están en\n%3\nhasta que se cierre FreeSCP. Guárdelo de nuevo para volver a intentarlo.",
 "# This site encrypts files. Its key is not in this script: without -rawsettings EncryptKey=... files are uploaded unencrypted.": "# Este sitio cifra los archivos. Su clave no está en este guion: sin -rawsettings EncryptKey=... los archivos se suben sin cifrar.",
