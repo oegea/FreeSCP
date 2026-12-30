@@ -15,9 +15,11 @@
 //   until|gone <text>            until the window in front has (no longer) this in its title, its question or its class
 //   untilrow|untilnorow <name>   until the list with the focus has (no longer) this entry
 //   untilstatus <text>           until the status bar says it
+//   untiltext <text>             until the text field of the window in front (the output of the console) has it
 //   untilqueue <n>               until so many transfers have ended
 //   wait <ms>
 //   place                        the focused entry and the first one that can be seen in the list with the focus
+//   lines                        the first lines of that text field
 //   where, list, text, status, menu, tip <button>, queue, count, title   print what there is
 //   timed <key>, lag             how long a key takes / the longest time the interface did not answer since the last "lag"
 //   mark <text>                  prints it
@@ -128,6 +130,7 @@ bool arrived(const QString & c, const QString & a, QWidget * w, QAbstractItemVie
   if (c == "untilrow") return rowOf(list, a) >= 0;
   if (c == "untilnorow") return list != nullptr && rowOf(list, a) < 0;
   if (c == "untilstatus") return statusBar().contains(a);
+  if (c == "untiltext") { auto * t = w == nullptr ? nullptr : w->findChild<QPlainTextEdit *>(); return t != nullptr && t->toPlainText().contains(a); }
   int ended = 0; const QHash<QString, int> q = queueStates();
   for (const char * s : { "Completed", "Error", "Cancelled", "Skipped" }) ended += q.value(s);
   return ended >= a.toInt();
@@ -282,6 +285,11 @@ void step()
   if (c == "tip") { QWidget * b = find(a); out("[tip] " + (b != nullptr ? b->toolTip() : "no " + a)); return; }
   if (c == "queue")
   { const QHash<QString, int> q = queueStates(); QStringList s; for (auto i = q.begin(); i != q.end(); ++i) s << QString("%1=%2").arg(i.key()).arg(i.value()); s.sort(); out("[queue] " + s.join(" ")); return; }
+  if (c == "lines")
+  {
+    if (auto * t = w == nullptr ? nullptr : w->findChild<QPlainTextEdit *>()) for (const QString & l : t->toPlainText().split('\n').mid(0, 60)) out("[lines] " + l.left(200));
+    return;
+  }
   if (c == "lag") { out(QString("[lag] %1 ms").arg(worst)); worst = 0; return; }
   if (c == "shot" || c == "mainshot") { if (QWidget * x = c == "shot" ? w : mainWindow()) x->grab().save(a); return; }
   if (c == "resize") { if (w != nullptr) w->resize(a.section('x', 0, 0).toInt(), a.section('x', 1).toInt()); return; }

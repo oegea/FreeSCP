@@ -832,3 +832,18 @@ through the application, too.
 - Upper and lower case is not A to Z, and a Mac's disk also takes both spellings of "é" for one name: `winscp_local_key`. The directories Docker shares with a
   Mac behave like the Mac's; to have both names on a server, use the container's own `/tmp`.
 - The panel's listing is old. Whoever overwrites asks the disk (or the server) again.
+
+## 32. Console, client certificates (2026-12-30)
+
+- **Closing an SSH connection waits as long as something still arrives** (`TSecureShell::Close`): for ever, when the other end runs `yes`. Whoever closes one to stop
+  something shuts the socket down first (`CutShell` in enginebridge.cpp).
+- The engine keeps everything a command of the shell prints (`TSCPFileSystem::FOutput`), only to ask whether there was any. The console empties it on the way.
+- **FTP: a `CWD` typed by the user is not noticed.** The engine listed the new directory and took it for the former one. `consoleCommand` asks with `PWD` and goes there
+  with `ChangeDirectory`.
+- The shell session of SFTP asks the server for `LANG`, and without one takes everything for Latin-1: names with accents were not found.
+- The command is in the exception of a command that fails, in the session log, in the XML log and in our own: all four have to be silent, not only the one that is seen.
+- OpenSSL 3 answers a missing passphrase of an encrypted key with "bad decrypt", which `ParseCertificate` takes for a damaged file: `ReadCertificate` tries again
+  with one that is wrong, to tell the two apart.
+- An editable `QComboBox` has the focus itself, not the line edit in it: an event filter for keys belongs on the box.
+- `set -o pipefail` and `grep -q` in a test: `grep` leaves at the first hit, the program before it gets SIGPIPE, and the check fails although the text is there.
+- bash reads a script while it runs: do not change `e2e-features.sh` while a section is running; copy the directory first.
