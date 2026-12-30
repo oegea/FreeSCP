@@ -190,6 +190,11 @@ int main(int argc, char ** argv)
       return false;
     }
   };
+#ifdef Q_OS_MACOS
+  // Tests: without a screen Qt asks for "Sans Serif", which a Mac does not have, and looks through all fonts for it - half of the work of a short
+  // run. What it finds in the end is this one.
+  if (QGuiApplication::platformName() == "offscreen") { QFont f = QApplication::font(); f.setFamily(".AppleSystemUIFont"); QApplication::setFont(f); }
+#endif
   auto * plainLabels = new PlainLabels; plainLabels->setParent(&app); app.installEventFilter(plainLabels);
   // The hints name the keys as they are on the keyboard of a Mac, or of the language
   struct Hints : QObject
@@ -5105,11 +5110,11 @@ int main(int argc, char ** argv)
   static bool leaving = false;      // the end of a scripted run: nobody to ask
   auto * closeGuard = new CloseGuard; closeGuard->setParent(&window);
   closeGuard->canClose = [&]() -> bool {
+    if (leaving) return true;             // (nobody would answer for a changed file in an editor either: the run hung until it was killed)
     left->endRename(false); right->endRename(false);
     const QList<QPointer<EditorWindow>> open = editors;
     for (const QPointer<EditorWindow> & e : open)
       if (e) { e->close(); QApplication::processEvents(); if (e && e->isVisible()) { e->raise(); return false; } }
-    if (leaving) return true;
     if (opwindow::running())
     {
       if (appWarning(&window, T("Confirm"), T("An operation on files is still running. Do you want to stop it and close FreeSCP?"), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) == QMessageBox::Ok)
@@ -6038,7 +6043,7 @@ int main(int argc, char ** argv)
         QApplication::processEvents();
         if (uiStop) break;
       }
-      leaving = true; app.quit();
+      leaving = true; app.exit(0);           // (quit() asks every window, and an editor with changes says no)
     }, Qt::QueuedConnection);
   // WINSCP_SHOT=path renders the main window to a PNG and quits (UI verification).
   else if (!qEnvironmentVariableIsEmpty("WINSCP_SHOT"))
@@ -6047,7 +6052,7 @@ int main(int argc, char ** argv)
       // Grab after a delay so background transfers (detached worker) complete first.
       QTimer::singleShot(qEnvironmentVariableIsEmpty("WINSCP_AUTOXFER") ? 100 : 3000, [&]{
         window.grab().save(qEnvironmentVariable("WINSCP_SHOT"));
-        leaving = true; app.quit();
+        leaving = true; app.exit(0);           // (quit() asks every window, and an editor with changes says no)
       });
     }, Qt::QueuedConnection);
 

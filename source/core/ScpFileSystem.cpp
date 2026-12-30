@@ -1924,6 +1924,18 @@ void __fastcall TSCPFileSystem::SCPSource(const UnicodeString FileName,
     throw ESkipFile();
   }
 
+#ifndef _WIN32
+  // WINSCP-NATIVE-PORT: as in TTerminal::Source(), which SCP does not use (see UPSTREAM-PATCHES.md). The rest of the name was taken for the
+  // content of the file, one called "x<CR>" was left on the server, and both sides waited for each other until the time-out, several times.
+  if ((DestFileName.Pos(L"\n") > 0) || (DestFileName.Pos(L"\r") > 0))
+  {
+    const UnicodeString Message = L"The name contains a line break, which this protocol cannot transfer.";
+    Exception E(Message);
+    FTerminal->FileOperationLoopQuery(E, OperationProgress, Message, folAllowSkip);
+    throw ESkipFile();
+  }
+#endif
+
   TLocalFileHandle Handle;
   FTerminal->OpenLocalFile(FileName, GENERIC_READ, Handle);
 

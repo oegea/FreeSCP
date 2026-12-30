@@ -343,6 +343,7 @@ All `#ifndef _WIN32`. Upstream behaves the same as we did; found with files of a
 All `#ifndef _WIN32`. Section `losses` of `e2e-features.sh`.
 
 - **source/core/Common.cpp**, `ApiPath()`: no `\\?\` in front of long paths: it became a directory of that name.
+- **source/core/ScpFileSystem.cpp**, `SCPSource()`: a name with a line break is refused before anything of it is sent (SCP does not go through `TTerminal::Source()`).
 - **source/core/Terminal.cpp**, `Source()`: a name with a line break is refused for FTP and SCP. A link to a directory is copied without `cpDelete`, and
   counts as skipped in a move; one that leads back to a directory it is in is skipped. `SinkFile`: a link to a directory that is not
   followed counts as skipped when it is moved, or chosen itself (upstream deletes it). `IsValidFile()`: no NUL in names.

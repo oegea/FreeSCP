@@ -99,8 +99,12 @@ void selectLoop()
       {
         SOCKET s = kv.first; long ev = kv.second.events;
         if (socketIdle(s)) continue;
-        if (ev & (FD_READ | FD_ACCEPT | FD_CLOSE)) FD_SET(s, &rfds);
-        if (ev & (FD_WRITE | FD_CONNECT)) FD_SET(s, &wfds);
+        // Only for what would be reported. A connected socket can nearly always be written to, and one whose data nobody has fetched yet can be
+        // read: select() returned at once, again and again, and an FTP session that did nothing kept a processor core busy.
+        const auto posted = g_posted.find(s); const long latch = posted != g_posted.end() ? posted->second : 0;
+        const bool reading = queueHas(kv.second.hwnd, kv.second.msg, (WPARAM)s, MAKELONG(FD_READ, 0));      // (GetMessage wakes this loop when it is taken)
+        if ((ev & (FD_READ | FD_ACCEPT | FD_CLOSE)) && !reading) FD_SET(s, &rfds);
+        if (ev & (FD_WRITE | FD_CONNECT) & ~latch) FD_SET(s, &wfds);
         if (s > maxfd) maxfd = s;
       }
     }
@@ -313,7 +317,7 @@ BOOL PeekMessage(LPMSG out, HWND hWnd, UINT lo, UINT hi, UINT removeFlag)
     if (((it->message == WM_TIMER) == (pass == 1)) && matches(*it, hWnd, lo, hi))
     {
       if (out) *out = *it;
-      if (removeFlag & PM_REMOVE) { SOCKET s = (SOCKET)it->wParam; (void)s; g_queue.erase(it); }
+      if (removeFlag & PM_REMOVE) { const bool window = it->hwnd != nullptr; g_queue.erase(it); if (window) wakeSelect(); }
       return TRUE;
     }
   return FALSE;
@@ -329,6 +333,7 @@ BOOL GetMessage(LPMSG out, HWND hWnd, UINT lo, UINT hi)
       if (((it->message == WM_TIMER) == (pass == 1)) && matches(*it, hWnd, lo, hi))
       {
         MSG m = *it; g_queue.erase(it);
+        if (m.hwnd != nullptr) wakeSelect();          // (see selectLoop: it may be the event of a socket)
         if (out) *out = m;
         // Win32: GetMessage returns 0 for WM_QUIT - that is what ends `while (GetMessage(...))`.
         // It used to return TRUE, so CMainThread::Run never left its loop: the FTP worker thread
