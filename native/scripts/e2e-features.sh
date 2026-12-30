@@ -4406,7 +4406,8 @@ if want encrypt; then
 
   echo "== encrypt: the wrong key, a missing one, other protocols"
   run $SSH encryptkey=$EK2 -- "ls|$ER/o"
-  chk "a wrong key: the names stay as they are on the server and are marked" "[ $RC -eq 0 ] && [ \$(grep -ac ' undecryptable\$' $OUT) -ge 20 ] && ! has 's32768' "
+  # (of some 24. What a wrong key makes of a name of one byte is a name in 36 % of all cases, of three bytes in 7 %: 20 were too many once in a hundred runs)
+  chk "a wrong key: the names stay as they are on the server and are marked" "[ $RC -eq 0 ] && [ \$(grep -ac ' undecryptable\$' $OUT) -ge 14 ] && ! has 's32768' "
   mkdir -p "$L/wrong"; big="$(basename "$(raw o/s4000001)")"
   run $SSH encryptkey=$EK2 -- "get|$ER/o/$big|$L/wrong"
   chk "...and such a file is downloaded as it is there, still encrypted" "[ $RC -eq 0 ] && cmp -s $L/wrong/$big $EH/o/$big && [ \"\$(head -c 16 $L/wrong/$big)\" = 'aesctr..........' ]"

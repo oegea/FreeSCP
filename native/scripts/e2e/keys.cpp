@@ -30,7 +30,7 @@
 //   openmenu Files[>New]         opens a menu of the main window's menu bar (or one in it)
 //   allmenus                     every menu of the main window is about to be shown (macOS opens them also while a dialog waits)
 //
-// A line that waits gives up after 20 s in which the title, the status bar and the queue did not change, and prints TIMEOUT; then, and when there is no such file or button, the run ends: nothing more is pressed. "[keys] end" is the last line of a run that has reached its end; a run in which
+// A line that waits gives up after 20 s in which the title, the status bar, the queue and the texts of a dialog did not change, and prints TIMEOUT; then, and when there is no such file or button, the run ends: nothing more is pressed. "[keys] end" is the last line of a run that has reached its end; a run in which
 // the interface does not react for 20 s prints HANG.
 //---------------------------------------------------------------------------
 #include <QCloseEvent>
@@ -119,6 +119,13 @@ QString queueText()
         for (int i = 0; i < v->model()->rowCount(); ++i) for (int c = 0; c < 7; ++c) s += v->model()->index(i, c).data().toString() + "|";
   return s;
 }
+// ... and what the window in front says (that of an operation: the file it is at)
+QString labels(QWidget * w)
+{
+  QString s;
+  if (w != nullptr && qobject_cast<QMainWindow *>(w) == nullptr) for (auto * l : w->findChildren<QLabel *>()) s += l->text() + "|";
+  return s;
+}
 QPoint at(QAbstractItemView * v, int row) { v->scrollTo(v->model()->index(row, 0)); return v->visualRect(v->model()->index(row, 0)).topLeft() + QPoint(30, 5); }
 QPoint pressedAt; QPointer<QWidget> pressedOn;
 void mouse(QEvent::Type type, QWidget * w, const QPoint & p, Qt::MouseButton b, Qt::MouseButtons down)
@@ -171,7 +178,7 @@ void step()
   {
     // (as long as something goes on - "35% Deleting" - it is slow, not stuck: a busy machine deletes 18 files a second)
     static QElapsedTimer t; static bool on = false; static QString shown;
-    if (const QString now = (w != nullptr ? w->windowTitle() : QString()) + "|" + statusBar() + "|" + queueText(); !on || now != shown) { t.start(); on = true; shown = now; }
+    if (const QString now = (w != nullptr ? w->windowTitle() : QString()) + "|" + statusBar() + "|" + queueText() + labels(w); !on || now != shown) { t.start(); on = true; shown = now; }
     if (!arrived(c, a, w, list) && t.elapsed() < 20000) { next(30); return; }
     if (t.elapsed() >= 20000) giveUp(QString("[keys] TIMEOUT %1 | in front: %2 | focus: %3 | status: %4").arg(line, w != nullptr ? w->windowTitle() : "-", described(f), statusBar()));
     on = false; lines.removeFirst(); next(60); return;
