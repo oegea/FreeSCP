@@ -171,6 +171,19 @@ int main(int argc, char ** argv)
   if (argc == 2 && strcmp(argv[1], "--version") == 0) { printf("FreeSCP %s\n", FREESCP_VERSION); return 0; }
   engine::installCrashHandler();   // dump a backtrace to the log on a hard crash (BEFORE anything else)
   QApplication app(argc, argv);
+  // Names from servers and files are shown in many places, also in labels Qt makes itself (forms, input boxes, progress windows). A label that
+  // guesses reads "<img src=...>" in them as markup: it showed local pictures, and with /dev/zero never came back. So none guesses: it is
+  // text, unless it says Qt::RichText.
+  struct PlainLabels : QObject
+  {
+    bool eventFilter(QObject * o, QEvent * ev) override
+    {
+      if (ev->type() == QEvent::Polish || ev->type() == QEvent::ParentChange)
+        if (auto * l = qobject_cast<QLabel *>(o)) if (l->textFormat() == Qt::AutoText) l->setTextFormat(Qt::PlainText);
+      return false;
+    }
+  };
+  auto * plainLabels = new PlainLabels; plainLabels->setParent(&app); app.installEventFilter(plainLabels);
 #ifdef Q_OS_MACOS
   // The hints name the keys as they are on a Mac's keyboard
   struct Hints : QObject
@@ -2357,18 +2370,27 @@ int main(int argc, char ** argv)
     script.write(body.toUtf8());
     script.close();
     QFile::setPermissions(script.fileName(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
-    if (qgetenv("QT_QPA_PLATFORM") == "offscreen")   // headless tests: leave the script to be checked and run
+    const QStringList terminals{ QString("x-terminal-emulator"), QString("gnome-terminal"), QString("konsole"), QString("xterm") };
+    const bool noTerminal = qgetenv("FREESCP_TERMINAL") == "none";      // (tests: a system without one)
+    if (qgetenv("QT_QPA_PLATFORM") == "offscreen" && !noTerminal)   // headless tests: leave the script to be checked and run
     { fprintf(stdout, "[terminal] %s\n", script.fileName().toUtf8().constData()); fflush(stdout); return; }
 #ifdef Q_OS_MACOS
     // Opening the .command file runs it in exactly one new Terminal window (a "do script" sent to a
     // Terminal that was not running opened two: its default window and the ssh one).
-    QProcess::startDetached("open", { "-a", T("Terminal"), script.fileName() });
+    const bool started = !noTerminal && QProcess::startDetached("open", { "-a", QString("Terminal"), script.fileName() });       // (its name, not a text)
 #else
     // Linux: try the common terminal emulators.
-    for (const QString & term : { QString("x-terminal-emulator"), QString("gnome-terminal"), QString("konsole"), QString("xterm") })
-      if (QStandardPaths::findExecutable(term).size())
-      { QProcess::startDetached(term, term == "gnome-terminal" ? QStringList{ "--", "bash", script.fileName() } : QStringList{ "-e", "bash", script.fileName() }); break; }
+    bool started = false;
+    for (const QString & term : terminals)
+      if (!noTerminal && QStandardPaths::findExecutable(term).size())
+      { started = QProcess::startDetached(term, term == "gnome-terminal" ? QStringList{ "--", "bash", script.fileName() } : QStringList{ "-e", "bash", script.fileName() }); if (started) break; }
 #endif
+    if (!started)          // the script and the converted keys, which it would have removed, must not stay behind
+    {
+      QFile::remove(script.fileName()); for (const QString & t : temps) QFile::remove(t);
+      appMessage(&window, T("Open Terminal"), T("No terminal could be opened. Install one of these: %1.", terminals.join(", ")));
+      return;
+    }
     if (!tg.proxyCommand.empty()) tg.proxyCommand = engine::localProxyCommand(connOpts, true);   // no password in the log
     const QString shown = u8(terminallogic::sshCommand(tg));
     log("Opened terminal: " + shown);
@@ -5160,6 +5182,10 @@ int main(int argc, char ** argv)
   uiCmd["tabmenu"] = [&](const QStringList &) {          // what the Tabs menu has for the tab ("-" = disabled)
     QMenu m; fillTabMenu(&m, true); QStringList l; for (QAction * a : m.actions()) if (!a->isSeparator()) l << QString(a->isEnabled() ? "" : "-") + QString(a->text()).remove('&').section('\t', 0, 0);
     fprintf(stdout, "[tabmenu] %s\n", l.join(" , ").toUtf8().constData()); fflush(stdout); };
+  uiCmd["labels"] = [&](const QStringList &) {      // labels that would guess whether their text is markup (PlainLabels)
+    int n = 0; for (QWidget * w : QApplication::allWidgets()) if (auto * l = qobject_cast<QLabel *>(w); l != nullptr && l->isVisible() && l->textFormat() == Qt::AutoText) ++n;
+    fprintf(stdout, "[labels] guessing=%d\n", n); fflush(stdout);
+  };
   uiCmd["terminal"] = [&](const QStringList &) { doOpenTerminal(); };   // offscreen: writes the script, opens nothing
   // connect|host:port:user:pass:proto[|utf8|encrypt=<key>] : open ANOTHER session (a new tab);  tab|<index> : switch;  closetab|<index>
   uiCmd["connect"] = [&](const QStringList & a) {

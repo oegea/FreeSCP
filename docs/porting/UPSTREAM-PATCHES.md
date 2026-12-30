@@ -344,3 +344,9 @@ All `#ifndef _WIN32`. Section `losses` of `e2e-features.sh`.
   counts as skipped in a move; one that leads back to a directory it is in is skipped. `SinkFile`: a link to a directory that is not
   followed counts as skipped when it is moved, or chosen itself (upstream deletes it). `IsValidFile()`: no NUL in names.
 - **source/filezilla/FtpControlSocket.cpp**, `Send()`: refuses a command with a line break in it.
+
+## The engine's settings are replaced, not overwritten
+
+- **source/core/HierarchicalStorage.cpp**, `#ifndef _WIN32`: `TIniFileStorage::Flush()` writes the INI (accepted host keys, certificates) with
+  `winscp_replace_file` (rtlcompat `IniFiles.cpp`): a new file with mode 0600 that takes the place of the old one when all of it is on the disk. Written
+  in place, a full disk or a crash left it cut off. If the directory takes no new files, the code of WinSCP goes on as before.

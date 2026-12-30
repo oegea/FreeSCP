@@ -63,7 +63,7 @@ fi
 [ "$CMD" = up ] || { echo "usage: $0 up|down|krb <data-dir>"; exit 2; }
 
 mkdir -p "$D"; D="$(cd "$D" && pwd)"
-mkdir -p "$D"/{sshhome,jumphome,ftphome,ftpshome,ftpsihome,ftpscahome,tlsca,davdata,s3data/testbucket,tls,keys,kbroot,run}
+mkdir -p "$D"/{sshhome,jumphome,ftphome,ftpshome,ftpsihome,ftpscahome,tlsca,davdata,tls,keys,kbroot,run}
 chmod -R 777 "$D/davdata" "$D/ftphome" "$D/ftpshome" "$D/ftpsihome" "$D/ftpscahome" 2>/dev/null
 
 # keys + certificate
@@ -115,13 +115,14 @@ docker run -d --name freescp-e2e-dav --network freescp-e2e -e AUTH_TYPE=Basic -e
   -p 8087:80 -v "$D/davdata:/var/lib/dav" bytemark/webdav >/dev/null
 # MinIO: the upstream image was withdrawn from the registries; use it if it is still cached locally,
 # otherwise the archived Bitnami build of the same server.
-chmod -R 777 "$D/s3data" 2>/dev/null
+# Its files stay inside the container: on a Mac, a directory shared with Docker is behind under load. MinIO had stored "full/" (200), listed the
+# directory without it a millisecond later, and FreeSCP rightly said that it did not exist.
 if docker image inspect minio/minio >/dev/null 2>&1; then
   docker run -d --name freescp-e2e-s3 --network freescp-e2e -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin123 \
-    -p 9101:9000 -v "$D/s3data:/data" minio/minio server /data >/dev/null
+    -p 9101:9000 minio/minio server /data >/dev/null
 else
   docker run -d --name freescp-e2e-s3 --network freescp-e2e -e MINIO_ROOT_USER=minioadmin -e MINIO_ROOT_PASSWORD=minioadmin123 \
-    -e MINIO_DEFAULT_BUCKETS=testbucket -p 9101:9000 -v "$D/s3data:/bitnami/minio/data" bitnamilegacy/minio >/dev/null
+    -e MINIO_DEFAULT_BUCKETS=testbucket -p 9101:9000 bitnamilegacy/minio >/dev/null
 fi
 
 # the jump host must allow forwarding (the image ships with it off); its config appears after first start

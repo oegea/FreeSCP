@@ -1773,6 +1773,9 @@ __fastcall TIniFileStorage::TIniFileStorage(const UnicodeString & AStorage, TCus
   ApplyOverrides();
 }
 //---------------------------------------------------------------------------
+#ifndef _WIN32
+int winscp_replace_file(const char * Name, const char * Data, size_t Size); // native/rtlcompat/src/IniFiles.cpp
+#endif
 bool TIniFileStorage::Flush()
 {
   bool Result = TCustomIniFileStorage::Flush();
@@ -1787,6 +1790,28 @@ bool TIniFileStorage::Flush()
     if (!Strings->Equals(Original.get()))
     {
       Result = true;
+#ifndef _WIN32
+      // WINSCP-NATIVE-PORT: not into the file itself, which a full disk or a crash would leave cut off, without the accepted host keys
+      {
+        std::unique_ptr<TMemoryStream> Content(new TMemoryStream());
+        Strings->SaveToStream(Content.get());
+        const int SaveError = winscp_replace_file(UTF8String(ApiPath(Storage)).c_str(), static_cast<const char *>(Content->Memory), Content->Size);
+        if (SaveError == 0)
+        {
+          return Result;
+        }
+        if (SaveError > 0)
+        {
+          if (!Explicit)
+          {
+            AppLogFmt(L"Error saving configuration to %s (system error %d)", (Storage, SaveError));
+            return Result;
+          }
+          throw EOSExtException(FMTLOAD(WRITE_ERROR, (Storage)), SaveError, UnicodeString());
+        }
+        // else: the directory takes no new files, the file itself perhaps
+      }
+#endif
       int Attr;
       // preserve attributes (especially hidden)
       bool Exists = FileExists(ApiPath(Storage));

@@ -22,6 +22,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <QStandardPaths>
 #include "uicommon.h"
 
 // A directory only this user can read, for the copies of remote files the app works on (edit, open,
@@ -151,6 +152,12 @@ inline bool localTrash(const QString & path, QString * error)
     if (error) *error = QString::fromLocal8Bit(std::strerror(errno));
     return false;
   }
+#ifndef Q_OS_MACOS
+  // The desktop's Trash is in there. Where the directory does not exist (a new account, a server), Qt 6.2 only prints a warning, goes on with an empty
+  // path and says that it worked: the file went to "files" in whatever the current directory was.
+  const QString share = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+  if (share.isEmpty() || !QDir().mkpath(share) || !QFileInfo(share).isWritable()) { if (error) *error = T("There is no recycle bin on this disk."); return false; }
+#endif
   QFile f(path);
   if (f.moveToTrash()) return true;
   if (error) *error = f.errorString();

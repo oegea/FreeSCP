@@ -206,14 +206,22 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
     return host.empty() ? u8(user) : user.empty() ? u8(host) : u8(user) + "@" + u8(host);
   };
   QList<secrets::Undo> undo;
-  auto store = [&](const char * key, const std::string & plain, const QString & whoText, QString & value) {
+  // Whose the stored secret is: another server saved over a site must not inherit its password, which the next login would send there.
+  auto was = [&](const char * k) { return s.value("sites/" + from + "/" + k); };
+  const bool sameServer = was("host").toString().compare(u8(o.host), Qt::CaseInsensitive) == 0 && was("port").toInt() == o.port && was("user").toString() == u8(o.user) && was("protocol").toInt() == protocolIndex(o.protocol),
+    sameProxy = was("proxyHost").toString().compare(u8(o.proxyHost), Qt::CaseInsensitive) == 0 && was("proxyPort").toInt() == o.proxyPort && was("proxyUser").toString() == u8(o.proxyUser),
+    sameTunnel = was("tunnelHost").toString().compare(u8(o.tunnelHost), Qt::CaseInsensitive) == 0 && was("tunnelPort").toInt() == o.tunnelPort && was("tunnelUser").toString() == u8(o.tunnelUser);
+  bool dropped = false;
+  auto store = [&](const char * key, const std::string & plain, const QString & whoText, QString & value, bool same) {
     // Not unlocked (master password not given / keychain refused): the form was filled without the
     // protected passwords. An empty one means "could not be read", and saving must not wipe it.
     const QString stored = s.value("sites/" + from + "/" + key).toString();
     // Neither must one value that cannot be read although the others can (damaged, or the keychain refuses that item). Only the
     // encryption key is known to be there: a site that encrypts has one. And it cannot be typed again, as a password can.
     const bool lostKey = plain.empty() && o.encryptFiles && qstrcmp(key, "encryptKey") == 0;
-    if ((lostKey || !secrets::unlocked()) && plain.empty() && secrets::isProtected(stored))
+    const bool unread = (lostKey || !secrets::unlocked()) && plain.empty() && secrets::isProtected(stored);
+    if (unread && !same) dropped = true;
+    if (unread && same)
     {
       if (secrets::isInKeychain(stored) && (from != to)) return false;   // cannot move an item it cannot read
       value = stored;
@@ -224,12 +232,12 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
     return ok;
   };
   QString pass, proxyPass, tunnelPass, s3Token, encryptKey, ftpAccount;
-  if (!store("pass", o.password, who(o.user, o.host), pass)
-      || !store("proxyPass", o.proxyPassword, who(o.proxyUser, o.proxyHost), proxyPass)
-      || !store("tunnelPass", o.tunnelPassword, who(o.tunnelUser, o.tunnelHost), tunnelPass)
-      || !store("s3Token", o.s3Token, who(o.user, o.host), s3Token)
-      || !store("ftpAccount", o.ftpAccount, who(o.user, o.host), ftpAccount)
-      || !store("encryptKey", o.encryptFiles ? o.encryptKey : std::string(), who(o.user, o.host), encryptKey))
+  if (!store("pass", o.password, who(o.user, o.host), pass, sameServer)
+      || !store("proxyPass", o.proxyPassword, who(o.proxyUser, o.proxyHost), proxyPass, sameProxy)
+      || !store("tunnelPass", o.tunnelPassword, who(o.tunnelUser, o.tunnelHost), tunnelPass, sameTunnel)
+      || !store("s3Token", o.s3Token, who(o.user, o.host), s3Token, sameServer)
+      || !store("ftpAccount", o.ftpAccount, who(o.user, o.host), ftpAccount, sameServer)
+      || !store("encryptKey", o.encryptFiles ? o.encryptKey : std::string(), who(o.user, o.host), encryptKey, true))          // (never sent to anybody, and cannot be typed again)
   {
     secrets::undoStored(undo);               // not saved means none of it, also in the keychain
     return false;
@@ -245,6 +253,8 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
   if (!encryptKey.isEmpty()) s.setValue("encryptKey", encryptKey);
   s.endGroup();
   s.sync();                                  // persist immediately (survives an abrupt close)
+  if (dropped)
+    appMessage(top, T("Save session"), T("The site \"%1\" was saved without the password that was stored under this name: it belongs to another server or user. You are asked for the password when you connect.", name));
   return true;
 }
 

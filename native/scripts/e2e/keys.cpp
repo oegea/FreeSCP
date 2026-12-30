@@ -26,7 +26,7 @@
 //   openmenu Files[>New]         opens a menu of the main window's menu bar (or one in it)
 //   allmenus                     every menu of the main window is about to be shown (macOS opens them also while a dialog waits)
 //
-// A line that waits gives up after 20 s and prints TIMEOUT; then, and when there is no such file or button, the run ends: nothing more is pressed. "[keys] end" is the last line of a run that has reached its end; a run in which
+// A line that waits gives up after 20 s in which the title and the status bar did not change, and prints TIMEOUT; then, and when there is no such file or button, the run ends: nothing more is pressed. "[keys] end" is the last line of a run that has reached its end; a run in which
 // the interface does not react for 20 s prints HANG.
 //---------------------------------------------------------------------------
 #include <QtTest/QtTest>
@@ -151,7 +151,9 @@ void step()
   auto * list = qobject_cast<QAbstractItemView *>(f);
   if (c.startsWith("until") || c == "gone")
   {
-    static QElapsedTimer t; static bool on = false; if (!on) { t.start(); on = true; }
+    // (as long as something goes on - "35% Deleting" - it is slow, not stuck: a busy machine deletes 18 files a second)
+    static QElapsedTimer t; static bool on = false; static QString shown;
+    if (const QString now = (w != nullptr ? w->windowTitle() : QString()) + "|" + statusBar(); !on || now != shown) { t.start(); on = true; shown = now; }
     if (!arrived(c, a, w, list) && t.elapsed() < 20000) { next(30); return; }
     if (t.elapsed() >= 20000) giveUp(QString("[keys] TIMEOUT %1 | in front: %2 | focus: %3 | status: %4").arg(line, w != nullptr ? w->windowTitle() : "-", described(f), statusBar()));
     on = false; lines.removeFirst(); next(60); return;
@@ -172,6 +174,7 @@ void step()
   if (c == "key" || c == "keypad")
   {
     const bool many = a.section('*', 1).toInt() > 0; const QKeySequence k(many ? a.section('*', 0, 0) : a);
+    if (k.isEmpty() || k[0].key() == Qt::Key_unknown || k[0].key() == 0) giveUp("[key] unknown: " + a);       // (Qt 6.2's QTest aborts the program)
     for (int i = many ? a.section('*', 1).toInt() : 1; i > 0; --i)
     {
       QWidget * to = QApplication::activePopupWidget() != nullptr ? QApplication::activePopupWidget() : QApplication::focusWidget() != nullptr ? QApplication::focusWidget() : top();

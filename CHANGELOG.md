@@ -155,6 +155,13 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
 
 ### Fixed
+- Found by a second review:
+  - A file name or a link's target from the server that looks like HTML was read as such in Properties, Move To and Duplicate. `<img src="/dev/zero">` stopped
+    FreeSCP for good. Names are always shown as they are now.
+  - Another server saved under the name of a site, without unlocking the passwords, kept that site's password and would have sent it there.
+  - The file with the accepted host keys is replaced in one go, and readable by you only. A full disk or a crash could leave it cut off.
+  - Linux: without a `~/.local/share`, files deleted to the recycle bin could end up in another folder. Without a terminal, *Open Terminal* says so, and does not leave
+    its script and a converted key behind.
 - Find Files: Enter started the search and stopped it at once.
 - Escape in the question whether a file may be overwritten when renaming did nothing.
 - The Explorer interface: Escape did not leave the address bar.

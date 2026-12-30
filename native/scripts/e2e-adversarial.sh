@@ -180,6 +180,7 @@ mkdir -p $W/many/sub; for i in $(seq 1 400); do echo "file $i" > $W/many/f$i.txt
 echo "== 500 files up and down in ONE session: no descriptor leak, identical tree (the default limit is 256 descriptors)"
 for p in "sftp|$SSH|/config|$D/sshhome" "scp|$SSH proto=scp|/config|$D/sshhome" "ftp|$FTP|/home/winscp|$D/ftphome" "dav|$DAV||$D/davdata/data" "s3|$S3|/testbucket|$D/s3data/testbucket"; do
   IFS='|' read -r name opts base host <<< "$p"; rm -rf $host/many $W/dl; mkdir -p $W/dl; sleep 3   # (a host-side delete reaches the container with a delay)
+  [ $name != s3 ] || run $opts -- "ls|$base" "rm|many"            # (its files are not on this side)
   ( ulimit -n 256; run $opts -- fds "put|$W/many|${base:-/}" fds "get|$base/many|$W/dl" fds; echo $RC > $W/rc )
   RC=$(cat $W/rc); F=$(grep -a '^FDS' $OUT | awk '{print $2}' | tr '\n' ' ')
   set -- $F

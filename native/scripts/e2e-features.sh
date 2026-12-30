@@ -470,7 +470,7 @@ if want xfer; then
     chk "$name: round trip" "[ $RC -eq 0 ] && cmp -s $X/data.bin $W/dl/data.bin"
     # Apache mod_dav and S3 stamp the object with the upload time: "preserve" then means the
     # download carries the SERVER's time.
-    REF="$X/data.bin"; [ "$name" = dav ] && REF="$H/data.bin"; [ "$name" = s3 ] && REF="$H/data.bin/xl.meta"
+    REF="$X/data.bin"; [ "$name" = dav ] && REF="$H/data.bin"; [ "$name" = s3 ] && { REF="$X/s3.ref"; docker exec freescp-e2e-s3 sh -c 'stat -c %Y /bitnami/minio/data/testbucket/e2e-x/data.bin/xl.meta 2>/dev/null || stat -c %Y /data/testbucket/e2e-x/data.bin/xl.meta' | python3 -c 'import os,sys; t=int(sys.stdin.read()); p=sys.argv[1]; open(p,"w").close(); os.utime(p,(t,t))' "$REF"; }
     if [ "$name" != dav ] && [ "$name" != s3 ]; then chk "$name: upload keeps the modification time on the server" "[ \"\$(mt $H/data.bin)\" = \"\$(mt $X/data.bin)\" ]"; fi
     # (the server's own file may be written a moment after the time it reports: allow one second
     # when the reference is the server's file - at a second boundary the two differ)
@@ -479,11 +479,11 @@ if want xfer; then
     freshdl; run $opts -- "set|time=0" "put|$X/lf.txt|$R" "get|$R/lf.txt|$W/dl"
     chk "$name: with 'preserve timestamp' off the download is stamped now" "[ $RC -eq 0 ] && [ \$(( \$(date +%s) - \$(mt $W/dl/lf.txt) )) -lt 120 ]"
     head -c 1500000 /dev/urandom > "$X/speed.bin"; freshdl
-    run $opts -- "put|$X/speed.bin|$R"
+    T1=$(date +%s); run $opts -- "put|$X/speed.bin|$R"; T2=$(date +%s); MOST=$((10 + T2 - T1))       # (what the machine needs without a limit, when it has much to do)
     T1=$(date +%s); run $opts -- "set|speed=300" "get|$R/speed.bin|$W/dl"; T2=$(date +%s)
-    chk "$name: download limited to 300 KB/s takes $((T2-T1)) s for 1.5 MB (about 5)" "[ $RC -eq 0 ] && [ $((T2-T1)) -ge 3 ] && [ $((T2-T1)) -le 10 ] && cmp -s $X/speed.bin $W/dl/speed.bin"
+    chk "$name: download limited to 300 KB/s takes $((T2-T1)) s for 1.5 MB (about 5)" "[ $RC -eq 0 ] && [ $((T2-T1)) -ge 3 ] && [ $((T2-T1)) -le $MOST ] && cmp -s $X/speed.bin $W/dl/speed.bin"
     T1=$(date +%s); run $opts -- "set|speed=300" "put|$X/speed.bin|$R"; T2=$(date +%s)
-    chk "$name: upload limited to 300 KB/s takes $((T2-T1)) s" "[ $RC -eq 0 ] && [ $((T2-T1)) -ge 3 ] && [ $((T2-T1)) -le 10 ]"
+    chk "$name: upload limited to 300 KB/s takes $((T2-T1)) s" "[ $RC -eq 0 ] && [ $((T2-T1)) -ge 3 ] && [ $((T2-T1)) -le $MOST ]"
   done
   H="$DATA/sshhome/e2e-x"; R=/config/e2e-x
   for proto in sftp scp; do
@@ -3934,7 +3934,6 @@ if want advanced; then
   done
   run $SSH x.recycleDeleted=1 -- "ls|/config/e2e-adv" "mkdir|plain" "ls|/config/e2e-adv/sftp" "rm|bin" "ls|/config/e2e-adv/sftp"
   chk "sftp: the default path /tmp on another file system: the server cannot move it there, it is not deleted" "[ $RC -eq 2 ] && has \"FAIL rm|bin : .*to '/tmp/bin-\" && has ' bin '"
-  mkdir -p "$DATA/s3data/x" 2>/dev/null
   echo S > "$L/s3a.txt"
   run $S3 x.recycleDeleted=1 x.recyclePath=/testbucket/e2e-bin -- "put|$L/s3a.txt|/testbucket" "ls|/testbucket" "rm|s3a.txt" "ls|/testbucket" "ls|/testbucket/e2e-bin"
   chk "s3: moved to a directory of the bucket" "[ $RC -eq 0 ] && has ' s3a-20' && [ \$(grep -ac ' s3a.txt ' $OUT) = 1 ]"
@@ -5299,6 +5298,31 @@ if want leaks; then
   chk "text that looks like markup is shown as it is" "ghas '^.querybox. plain=1 links=0'"
   tmo 60 env WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="openurl" "$APP" "ftps://user;x-ftps=0;x-hostname=evil.test@127.0.0.1/" > "$GO" 2>&1; cp "$GO" "$OUT"
   chk "settings in a link are ignored: the host is the one that is seen" "ghas 'login.host=<127.0.0.1>' && ! ghas 'evil.test>'"
+
+  echo "== leaks: names from the server are text"
+  # (one that was read as markup opened /dev/zero as a picture: the window never came, and the memory went)
+  LH="$DATA/sshhome/e2e-leaks"; rm -rf "${LH:?}"; mkdir -p "$LH/one"; ln -s '<img src="/dev/zero">' "$LH/alink"; echo x > "$LH/one/<img src=&#47;dev&#47;zero>.txt"; sleep 1
+  AC=WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp
+  gui $AC WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SHOTS=$X WINSCP_UITEST="nav|right|/config/e2e-leaks;select|right|alink;props|right;paths"
+  chk "Properties of a link to '<img src=\"/dev/zero\">'" "[ $RC -eq 0 ] && ghas '/config/e2e-leaks'"
+  gui $AC WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SHOTS=$X WINSCP_UITEST="nav|right|/config/e2e-leaks/one;selectall|right;props|right;duplicate|right;labels;paths"
+  chk "Properties and Duplicate of a file called '<img src=...>'" "[ $RC -eq 0 ] && ghas '^.labels. guessing=0' && ghas '/config/e2e-leaks/one'"
+  rm -rf "${LH:?}"
+
+  echo "== leaks: another server under the name of a saved site"
+  sclean; gui WINSCP_UITEST="savesite|e2e-bank|bank.example:22:me:bank-s3cret|proxy-s3cret|tunnel-s3cret;master|set|master-one;siteinfo|e2e-bank"
+  chk "a site with its passwords, under a master password" "ghas 'pass=<bank-s3cret>'"
+  gui WINSCP_UITEST="savesite|e2e-bank|evil.example:22:me:"; chk "saved over without the master password: it is said that the password is gone" "ghas 'savesite\\] e2e-bank ok=1' && ghas 'without the password that was stored under this name'"
+  gui WINSCP_MASTER_PASSWORD=master-one WINSCP_UITEST="siteinfo|e2e-bank"; chk "the other server does not get it" "ghas 'pass=<>.*host=evil.example' && ! ghas 'bank-s3cret'"
+  sclean; gui WINSCP_UITEST="savesite|e2e-bank|bank.example:22:me:bank-s3cret;master|set|master-one"; gui WINSCP_UITEST="savesite|e2e-bank|bank.example:22:me:"
+  gui WINSCP_MASTER_PASSWORD=master-one WINSCP_UITEST="siteinfo|e2e-bank"; chk "the same server keeps it" "ghas 'pass=<bank-s3cret>'"
+
+  echo "== leaks: files with something in them that is not for others"
+  rm -rf "$X/tmp"; mkdir -p "$X/tmp"; rm -f "$X/k" "$X/k.pub"; cp "$DATA/keys/e2e.ppk" "$X/k.ppk" 2>/dev/null || cp "$DATA"/keys/*.ppk "$X/k.ppk" 2>/dev/null
+  gui TMPDIR="$X/tmp" FREESCP_TERMINAL=none $AC WINSCP_UITEST="terminal;paths"
+  chk "Open Terminal on a computer without one: it is said, and the script does not stay behind" "ghas 'No terminal could be opened' && [ -z \"\$(find $X/tmp -name 'freescp-ssh-*')\" ]"
+  rm -f "$WINSCP_INI"; printf '[Mine]\nkept=1\n' > "$X/real.ini"; chmod 644 "$X/real.ini"; ln -s "$X/real.ini" "$WINSCP_INI"; gui $AC WINSCP_QUERY_ANSWER=Accept WINSCP_UITEST="paths"
+  chk "the engine's settings are for the user only; where they are a link, it stays one" "[ -L $WINSCP_INI ] && [ \"\$(perm $X/real.ini)\" = 600 ] && grep -q '^ssh-ed25519@2223:127.0.0.1=' $X/real.ini && grep -q '^kept=1' $X/real.ini && [ -z \"\$(ls $X/*.ini.?????? 2>/dev/null)\" ]"
   kill $LPIDS 2>/dev/null; LPIDS=""; trap fwdstop EXIT; export WINSCP_INI="$W/engine.ini"; sclean; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
 
@@ -5540,7 +5564,6 @@ dragto file1.txt
 release
 list
 key Ctrl+Shift+L
-key Down*0
 key Home
 type file4
 key Esc
@@ -5674,8 +5697,10 @@ K
   chk "Cancel while deleting: it stops, says how much was done, the rest ($LEFT) is there and still marked" \
     "kend && [ $LEFT -gt 0 ] && [ $LEFT -lt 1500 ] && has \"The operation was cancelled..n.n\$((1500-LEFT)) of 1500 item(s) were deleted\" && has '^.count. $LEFT of $((LEFT+1)) marked'"
   chk "the window lives on meanwhile (longest $(nth lag 2))" "[ \"\$(nth lag 2 | cut -d' ' -f1)\" -lt 1000 ]"
-  rm -rf "$H/big"; many "$H/big" 1500
-  { cat "$X/del"; cat; } <<K | kb
+  # (a runner of CI deletes 1,500 before the second question is there)
+  N=1500; [ "$(uname)" = Darwin ] || N=9000
+  rm -rf "$H/big"; many "$H/big" $N
+  { sed "s/1500/$N/" "$X/del"; cat; } <<K | kb
 closemain
 until close FreeSCP
 where
@@ -5688,7 +5713,7 @@ wait 15000
 mark still here
 K
   LEFT=$(ls "$H/big" | wc -l | tr -d ' ')
-  chk "closing FreeSCP meanwhile asks; Escape goes on, OK stops and closes ($LEFT files left)" "has '^.where. window=<.*> focus=.*<OK> default=<OK>' && ! has 'still here\|TIMEOUT\|HANG' && [ $LEFT -gt 0 ] && [ $LEFT -lt 1500 ]"
+  chk "closing FreeSCP meanwhile asks; Escape goes on, OK stops and closes ($LEFT files left)" "has '^.where. window=<.*> focus=.*<OK> default=<OK>' && ! has 'still here\|TIMEOUT\|HANG' && [ $LEFT -gt 0 ] && [ $LEFT -lt $N ]"
   R=$H0
   # the connection is cut in the middle of it
   far; many "$H/big" 1000; CP=$(freeport); python3 "$(dirname "$0")/e2e/cutfwd.py" $CP 2223 60000 > "$X/cut.log" 2>&1 & CUT=$!; sleep 1

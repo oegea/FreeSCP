@@ -36,7 +36,7 @@ namespace {
 
 QLabel * valueLabel(const QString & text)
 {
-  auto * l = new QLabel(text);
+  auto * l = new QLabel; l->setTextFormat(Qt::PlainText); l->setText(text);      // (names and link targets come from the server)
   l->setTextInteractionFlags(Qt::TextSelectableByMouse);
   l->setWordWrap(true);
   return l;
@@ -283,10 +283,11 @@ bool showRemoteCopyDialog(QWidget * parent, bool move, const QStringList & names
   QDialog d(parent); d.setWindowTitle(move ? T("Move") : T("Duplicate"));
   auto * lay = new QVBoxLayout(&d);
   const QString one = names.first(); const auto n = names.size();
-  lay->addWidget(new QLabel(remote ? (n == 1 ? (move ? T("Move file \"%1\" to remote directory:", one) : T("Duplicate file \"%1\" to remote directory:", one))
+  auto * what = new QLabel; what->setTextFormat(Qt::PlainText); lay->addWidget(what);
+  what->setText(remote ? (n == 1 ? (move ? T("Move file \"%1\" to remote directory:", one) : T("Duplicate file \"%1\" to remote directory:", one))
                                              : (move ? T("Move %1 files to remote directory:", n) : T("Duplicate %1 files to remote directory:", n)))
                                    : (n == 1 ? (move ? T("Move file \"%1\" to local directory:", one) : T("Duplicate file \"%1\" to local directory:", one))
-                                             : (move ? T("Move %1 files to local directory:", n) : T("Duplicate %1 files to local directory:", n)))));
+                                             : (move ? T("Move %1 files to local directory:", n) : T("Duplicate %1 files to local directory:", n))));
   auto * dirEdit = new QLineEdit(targetDir); dirEdit->setObjectName("target"); dirEdit->setMinimumWidth(400);
   lay->addWidget(history::dropDown(&d, dirEdit, remote ? history::RemoteTarget : history::LocalTarget));
   auto * nameEdit = new QLineEdit(newName); nameEdit->setObjectName("name");

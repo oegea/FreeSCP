@@ -882,7 +882,7 @@ bool showAuthPrompt(QWidget * parent, const engine::PromptRequest & rq, std::vec
   auto * lay = new QVBoxLayout(&d);
   if (rq.forTunnel)
   {
-    auto * tl = new QLabel("<b>" + T("SSH tunnel") + "</b>"); lay->addWidget(tl);
+    auto * tl = new QLabel("<b>" + T("SSH tunnel") + "</b>"); tl->setTextFormat(Qt::RichText); lay->addWidget(tl);
   }
   // Whose password, and that the one before was wrong: the engine writes that to its log only
   if (rq.prompts.size() == 1 && !rq.echo[0] && !rq.account.empty())

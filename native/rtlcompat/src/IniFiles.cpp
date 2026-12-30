@@ -12,6 +12,11 @@
 #include <utility>
 #include <cstdio>
 #include <string>
+#include <cerrno>
+#include <climits>
+#include <cstdlib>
+#include <sys/stat.h>
+#include <unistd.h>
 
 //---------------------------------------------------------------------------
 struct Impl
@@ -157,6 +162,30 @@ void __fastcall TCustomIniFile::ReadSections(TStrings * Strings)
   for (auto & s : D().Sections) Strings->Add(s.Name);
 }
 
+// Replaces a file by a new one that takes its place when all of it is on the disk: a full disk or a crash half-way left the accepted host keys
+// cut off. For the user only. (A link stays one: what it points to is replaced.) 0: done; an error number: not done, the old one is as it was;
+// -1: the directory does not take new files.
+int winscp_replace_file(const char * name, const char * data, size_t size)
+{
+  std::string path = name;
+  if (char real[PATH_MAX]; realpath(name, real) != nullptr) path = real;
+  if (access(path.c_str(), F_OK) == 0 && access(path.c_str(), W_OK) != 0) return EACCES;       // (made read-only on purpose)
+  std::string temp = path + ".XXXXXX";
+  const int fd = mkstemp(&temp[0]);              // 0600
+  if (fd < 0) return errno == EACCES || errno == EROFS || errno == EPERM || errno == ENAMETOOLONG ? -1 : errno;
+  int error = 0;
+  for (size_t at = 0; error == 0 && at < size; )
+  {
+    const ssize_t n = write(fd, data + at, size - at);
+    if (n > 0) at += (size_t)n; else if (n == 0) error = ENOSPC; else if (errno != EINTR) error = errno;
+  }
+  if (error == 0 && fsync(fd) != 0) error = errno;
+  if (close(fd) != 0 && error == 0) error = errno;
+  if (error == 0 && std::rename(temp.c_str(), path.c_str()) != 0) error = errno;
+  if (error != 0) unlink(temp.c_str());
+  return error;
+}
+
 void __fastcall TCustomIniFile::UpdateFile()
 {
   if (FFileName.IsEmpty()) return;
@@ -174,8 +203,11 @@ void __fastcall TCustomIniFile::UpdateFile()
     out += "\n";
   }
   std::string path(UTF8String(FFileName).c_str());
+  if (winscp_replace_file(path.c_str(), out.data(), out.size()) >= 0) return;
+  // the directory does not take new files, but this one may be written
   std::FILE * f = std::fopen(path.c_str(), "wb");
   if (f == nullptr) return;
+  fchmod(fileno(f), 0600);
   if (!out.empty()) std::fwrite(out.data(), 1, out.size(), f);
   std::fclose(f);
 }

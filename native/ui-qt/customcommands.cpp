@@ -94,7 +94,7 @@ bool editDialog(QWidget * parent, Command & c, Mode mode, const List & list, con
   auto * command = new QLineEdit(c.command); command->setObjectName("command"); command->setMinimumWidth(420);
   auto * nameLabel = new QLabel(T("&Description:")); nameLabel->setBuddy(name);
   auto * commandLabel = new QLabel(T("&Custom command:")); commandLabel->setBuddy(command);
-  auto * hint = new QLabel("<a href=\"#\">" + T("patterns") + "</a>"); hint->setObjectName("patterns");
+  auto * hint = new QLabel("<a href=\"#\">" + T("patterns") + "</a>"); hint->setTextFormat(Qt::RichText); hint->setObjectName("patterns");
   const QString patterns =
     T("!!\texclamation mark\n!\tfile name\n!&\tlist of selected files (quoted, space-delimited)\n!/\tcurrent remote path\n"
     "!S\tcurrent session URL\n!@\tcurrent session hostname\n!U\tcurrent session username\n!P\tcurrent session password\n"
