@@ -82,6 +82,9 @@ jobs:
       - name: Unit tests
         run: ctest --test-dir native/build-linux --output-on-failure
 
+      - name: The translations are those of WinSCP's files
+        run: python3 native/tools/gentranslations.py --check
+
       - name: Start a local SSH server for the end-to-end tests
         run: |
           # empty skeleton: the runner image's default dotfiles print at login, which breaks SFTP/SCP
@@ -97,7 +100,7 @@ jobs:
 
       - name: Keep the binaries for the feature tests
         run: |
-          tar -czf binaries-${{ matrix.arch }}.tar.gz -C native/build-linux ui-qt/winscp-qt ui-qt/freescp-bridge-cli harness/winscp-harness
+          tar -czf binaries-${{ matrix.arch }}.tar.gz -C native/build-linux ui-qt/winscp-qt ui-qt/freescp-bridge-cli ui-qt/freescp-e2e-keys.so harness/winscp-harness
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: "test-binaries-${{ matrix.arch }}", path: "binaries-${{ matrix.arch }}.tar.gz", retention-days: 2 }
 
@@ -192,8 +195,21 @@ jobs:
           - { name: sync,       suite: features,    sections: "sync ops" }
           - { name: queue,      suite: features,    sections: "queue custom security selection" }
           - { name: panels,     suite: features,    sections: "panels editor editors terminal keychain" }
-          - { name: sites,      suite: features,    sections: "sites update" }
-          - { name: transfers,  suite: features,    sections: "xfer gui agent" }
+          - { name: sites,      suite: features,    sections: "sites update dragout" }
+          - { name: secrets,    suite: features,    sections: "encrypt authtools" }
+          - { name: presets,    suite: features,    sections: "presets" }
+          - { name: advanced,   suite: features,    sections: "advanced" }
+          - { name: commands,   suite: features,    sections: "commands" }
+          - { name: answers,    suite: features,    sections: "answers" }
+          - { name: prefs,      suite: features,    sections: "prefs" }
+          - { name: between,    suite: features,    sections: "between urls" }
+          - { name: explorer,   suite: features,    sections: "explorer toolbars" }
+          - { name: leaks,      suite: features,    sections: "leaks losses" }
+          - { name: keys,       suite: features,    sections: "keys" }
+          - { name: console,    suite: features,    sections: "console tls" }
+          - { name: transfers,  suite: features,    sections: "xfer gui agent daily" }
+          - { name: kerberos,   suite: features,    sections: "kerberos" }
+          - { name: language,   suite: features,    sections: "language" }
           - { name: sessions,   suite: features,    sections: "conn tunnel resume hostkey" }
           - { name: content,    suite: adversarial, sections: "content" }
           - { name: outage,     suite: adversarial, sections: "outage" }
@@ -213,9 +229,9 @@ jobs:
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/debs
-          key: debs-tests-${{ matrix.arch }}-${{ hashFiles('native/scripts/deps-linux.sh') }}
+          key: debs-tests2-${{ matrix.arch }}-${{ hashFiles('native/scripts/deps-linux.sh') }}
       - name: Install what the tests need
-        run: DEB_CACHE=~/debs native/scripts/deps-linux.sh xxd time python3-venv
+        run: DEB_CACHE=~/debs native/scripts/deps-linux.sh xxd time python3-venv dbus gnome-keyring libsecret-tools python3-dbus python3-gi
       # one of the server images (WebDAV) exists for x86-64 only
       - if: matrix.arch == 'aarch64'
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0

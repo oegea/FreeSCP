@@ -56,8 +56,11 @@
 
 #include "enginebridge.h"
 #include "uicommon.h"
+#include "uioptions.h"
 #include "icons.h"
 #include "panellogic.h"
+#include "filelist.h"
+#include "nameedit.h"
 #include "localops.h"
 
 // Flat toolbar buttons (WinSCP's toolbars are flat; the platform styles frame every button).
@@ -69,8 +72,10 @@ inline const char * const kFlatButtons =
 
 // The font of the file lists and other dense views: a notch smaller than the platform's default on
 // macOS (13 pt there; WinSCP's lists are compact).
+// ... or the one chosen in Preferences > Panels.
 inline QFont denseFont(const QFont & base)
 {
+  if (!gUi.panelFontName.isEmpty()) { QFont own(gUi.panelFontName); own.setPointSize(qBound(4, gUi.panelFontSize, 72)); return own; }
   QFont f = base;
 #ifdef Q_OS_MACOS
   if (f.pointSizeF() > 12.0) f.setPointSizeF(12.0);
@@ -101,7 +106,7 @@ inline int panelTimeWidth()
   const QString timeLong = u8(panellogic::withSeconds(s8(QLocale::system().timeFormat(QLocale::ShortFormat))));
   const QDateTime dt(QDate(2028, 9, 28), QTime(20, 58, 58));
   const QString sample = QLocale::system().toString(dt.date(), datePattern) + " " + QLocale::system().toString(dt.time(), timeLong);
-  return QFontMetrics(QApplication::font()).horizontalAdvance(sample) + 16;     // + the cell's margins
+  return qMax(QFontMetrics(QApplication::font()).horizontalAdvance(sample), QFontMetrics(denseFont(QApplication::font())).horizontalAdvance(sample)) + 16;     // + the cell's margins
 }
 
 // The caption above the list: shows the path; a click turns it into an edit box.
@@ -114,7 +119,7 @@ public:
   explicit PathCaption(QWidget * parent = nullptr) : QStackedWidget(parent)
   {
     FLabel = new QLabel; FLabel->setTextFormat(Qt::PlainText);
-    FLabel->setToolTip("Click to type a path (Ctrl+O opens the Open Directory dialog)");
+    FHint = T("Click to type a path (Ctrl+O opens the Open Directory dialog)");
     FLabel->setCursor(Qt::IBeamCursor);
     FLabel->installEventFilter(this);
     FEdit = new QLineEdit; FEdit->setFrame(false);
@@ -128,7 +133,13 @@ public:
     });
     setActive(false);
   }
-  void setPath(const QString & path) { FPath = path; FLabel->setText(path); if (currentWidget() == FLabel) FEdit->setText(path); }
+  void setPath(const QString & path) { FPath = path; elide(); if (currentWidget() == FLabel) FEdit->setText(path); }
+  // The end of a long path is what tells directories apart (WinSCP)
+  void elide()
+  {
+    const QString shown = FLabel->fontMetrics().elidedText(FPath, Qt::ElideLeft, qMax(40, width() - 12));
+    FLabel->setText(shown); FLabel->setToolTip(shown == FPath ? FHint : plainTip(FPath + "\n\n" + FHint));
+  }
   void setActive(bool a)
   {
     FLabel->setStyleSheet(QString("QLabel { padding:2px 5px; color:%1; background:%2; }")
@@ -140,6 +151,7 @@ public:
   QSize minimumSizeHint() const override { return QSize(20, FLabel->sizeHint().height()); }
 
 protected:
+  void resizeEvent(QResizeEvent * ev) override { QStackedWidget::resizeEvent(ev); elide(); }
   bool eventFilter(QObject * obj, QEvent * ev) override
   {
     if (obj == FLabel && ev->type() == QEvent::MouseButtonRelease) { if (onClicked) onClicked(); startEdit(); return true; }
@@ -150,16 +162,18 @@ protected:
   }
 
 private:
-  QLabel * FLabel; QLineEdit * FEdit; QString FPath;
+  QLabel * FLabel; QLineEdit * FEdit; QString FPath, FHint;
 };
 
 class FilePanel : public QWidget
 {
 public:
-  enum Column { ColName, ColSize, ColType, ColChanged, ColRights, ColOwner, ColGroup };
+  enum Column { ColName, ColSize, ColType, ColChanged, ColRights, ColOwner, ColGroup, ColExt, ColLinkTarget };   // (the numbers are in the settings)
 
   std::function<void()> onActivated;
   std::function<void()> onStatusChanged;
+  std::function<void(int)> onUndecryptable;   // so many names in it could not be decrypted (file encryption)
+  std::function<void()> onDirectoryLoaded;    // navigate() has shown a directory
   std::function<void()> onHome;
   std::function<void()> onFileOpen;   // file (not dir) activated
   std::function<void(const QString &)> onEnterDir;  // user entered a subdir (for sync browsing)
@@ -168,58 +182,143 @@ public:
   // Files dropped from a panel (this one: only on a folder of it), or local files dropped from Finder. `folder`:
   // the directory of this panel's listing they were dropped on (".." = the parent), empty = beside them.
   std::function<void(FilePanel *, const QStringList &, const QString & folder)> onDropFiles, onDropExternal;
+  // Remote files are dragged. onDragRemote: true = the drag has been started, nothing left to do. Else onDragUrls gives
+  // local copies of them, if there are any, and onDragUrlsEnd tells whether they were let go outside of the window.
+  std::function<bool(const QStringList &)> onDragRemote;
+  std::function<QList<QUrl>(const QStringList &)> onDragUrls;
+  std::function<void(bool outside, bool taken)> onDragUrlsEnd;
   std::function<void(const QString &)> onListError;   // a remote directory could not be opened/read
   // A panel toolbar button: "transfer", "edit", "delete", "props", "newfile", "newdir", "newlink",
   // "selectmask", "unselectmask", "find", "filter", "opendir". The panel is active when it fires.
   std::function<void(const QString &)> onCommand;
+  // The header or the empty part of the list was right-clicked: main.cpp shows WinSCP's menus.
+  std::function<void(int column, const QPoint & global)> onHeaderMenu;
+  std::function<void(bool)> onTreeVisible;
+  std::function<void()> onStatusLine;         // the status line has changed (for who shows it elsewhere)
+  std::function<void(const QPoint & global)> onToolbarMenu;      // one of the panel's toolbars was right-clicked
   static inline FilePanel * s_dragSource = nullptr;  // panel a drag originated from
 
   // Mirror operations (used by synchronized browsing; navigate directly, no callbacks -> no loop).
   void enterSubdir(const QString & name)
   {
     for (const auto & e : FEntries)
-      if (e.isDir && !e.isParent && u8(e.name) == name) { navigate(u8(engine::joinPath(s8(FPath), e.name))); return; }
+      if ((e.isDir || (FRemote && e.isLink && !engine::remoteResolvesLinks())) && !e.isParent && u8(e.name) == name) { navigate(u8(engine::joinPath(s8(FPath), e.name))); return; }
   }
   void upOne() { navigate(u8(engine::parentDir(s8(FPath)))); }
 
   //--- directory tree (lazy, click-to-navigate) ---
+  // Test hook: a double click on that entry.
+  void testActivate(const QString & name) { for (int i = 0; i < (int)FEntries.size(); ++i) if (u8(FEntries[i].name) == name) { activate(i); return; } }
   // Test hook: what dropping these files on `folder` does.
   void testMark(const QString & folder) { markDropFolder(folder); }
   void testDrop(FilePanel * src, const QString & folder) { if (onDropFiles) onDropFiles(src, src->selectedItems(), folder); }
-  void setTreeVisible(bool v) { FTree->setVisible(v); FTreeBtn->setChecked(v); if (v && FTreeModel->rowCount() == 0) treeReload(); }
+  // Shown: it follows the directory of the panel (WinSCP). Only what is opened in it is read, and the directory shown needs no reading.
+  void setTreeVisible(bool v) { FTree->setVisible(v); FTreeBtn->setChecked(v); if (v) syncTree(); if (onTreeVisible) onTreeVisible(v); }
   bool treeVisible() const { return !FTree->isHidden(); }
-  void treeReload() {
+  void resetTree() { FTreePopulating = true; FTreeModel->clear(); FTreePopulating = false; }      // another server
+  void syncTree()
+  {
+    if (FTree->isHidden() || FStandIn) return;
+    if (FPath.isEmpty() || !FListed) { resetTree(); return; }
     FTreePopulating = true;
-    FTreeModel->clear();
-    auto * root = makeTreeNode("/", "/");
-    FTreeModel->appendRow(root);
-    populateTreeNode(root);
-    FTree->expand(root->index());
+    if (FTreeModel->rowCount() == 0) FTreeModel->appendRow(makeTreeNode(FExplorer ? "/ <root>" : "/", "/"));
+    QStandardItem * node = FTreeModel->item(0);
+    QString at = "/";
+    for (const QString & name : FPath.split('/', Qt::SkipEmptyParts))
+    {
+      at = u8(engine::joinPath(s8(at), s8(name)));
+      QStandardItem * child = nullptr;
+      for (int i = 0; i < node->rowCount() && child == nullptr; ++i) if (node->child(i)->data(TreePath).toString() == at) child = node->child(i);
+      if (child == nullptr)
+      {
+        if (!node->data(TreeRead).toBool()) dropPlaceholder(node);
+        child = makeTreeNode(name, at);
+        int row = 0; while (row < node->rowCount() && QString::compare(node->child(row)->text(), name, Qt::CaseInsensitive) < 0) ++row;
+        node->insertRow(row, child);
+      }
+      FTree->expand(node->index());
+      node = child;
+    }
+    fillTreeNode(node, directoriesOf(FAll));
+    FTree->setCurrentIndex(node->index()); FTree->scrollTo(node->index());
     FTreePopulating = false;
   }
+  QStringList dumpTree() const        // "/ <root>+", " config-", ... : + open, - closed with more in it, * the current one
+  {
+    QStringList out;
+    std::function<void(QStandardItem *, int)> walk = [&](QStandardItem * it, int depth) {
+      const bool open = FTree->isExpanded(it->index());
+      out << QString(depth, ' ') + it->text() + (open ? "+" : it->rowCount() > 0 ? "-" : "") + (FTree->currentIndex() == it->index() ? "*" : "");
+      if (open) for (int i = 0; i < it->rowCount(); ++i) walk(it->child(i), depth + 1);
+    };
+    if (FTreeModel->rowCount() > 0) walk(FTreeModel->item(0), 0);
+    return out;
+  }
+  // Test hooks: a click on that directory, its arrow, files dropped on it
+  bool testTree(const QString & what, const QString & path)
+  {
+    QStandardItem * it = treeNode(path);
+    if (it == nullptr) return false;
+    if (what == "click") { FTree->setFocus(); FTree->setCurrentIndex(it->index()); emit FTree->clicked(it->index()); }
+    else if (what == "open") { FTree->collapse(it->index()); FTree->expand(it->index()); }
+    else if (what == "close") FTree->collapse(it->index());
+    else if (what == "drop") { s_dragSource = this; const QString to = treeDropTarget(it->index()); s_dragSource = nullptr; if (to.isEmpty()) return false; if (onDropFiles) onDropFiles(this, selectedItems(), to); }
+    return true;
+  }
+  QTreeView * tree() const { return FTree; }
+  QStandardItem * treeNode(const QString & path) const
+  {
+    QStandardItem * node = FTreeModel->rowCount() > 0 ? FTreeModel->item(0) : nullptr;
+    while (node != nullptr && node->data(TreePath).toString() != path)
+    {
+      QStandardItem * next = nullptr;
+      for (int i = 0; i < node->rowCount() && next == nullptr; ++i)
+        if (const QString p = node->child(i)->data(TreePath).toString(); !p.isEmpty() && (path == p || path.startsWith(p + "/"))) next = node->child(i);
+      node = next;
+    }
+    return node;
+  }
+  enum { TreePath = Qt::UserRole + 1, TreeRead };          // the full path; have its subdirectories been read?
   QStandardItem * makeTreeNode(const QString & label, const QString & path) {
     auto * it = new QStandardItem(folderIcon(), label);
-    it->setData(path, Qt::UserRole + 1);     // full path
-    it->setData(false, Qt::UserRole + 2);    // populated?
+    it->setData(path, TreePath);
+    it->setData(false, TreeRead);
+    it->appendRow(new QStandardItem());      // placeholder -> shows the expand arrow
     return it;
   }
-  void populateTreeNode(QStandardItem * node) {
-    if (node->data(Qt::UserRole + 2).toBool()) return;
-    node->setData(true, Qt::UserRole + 2);
-    node->removeRows(0, node->rowCount());   // drop the placeholder
-    QString path = node->data(Qt::UserRole + 1).toString();
-    for (const QString & name : subdirsOf(path)) {
-      auto * child = makeTreeNode(name, u8(engine::joinPath(s8(path), s8(name))));
-      child->appendRow(new QStandardItem());  // placeholder -> shows the expand arrow
-      node->appendRow(child);
-    }
+  static void dropPlaceholder(QStandardItem * node) { for (int i = node->rowCount() - 1; i >= 0; --i) if (node->child(i)->data(TreePath).toString().isEmpty()) node->removeRow(i); }
+  // These are its subdirectories: those known already stay as they are, with what is open in them.
+  void fillTreeNode(QStandardItem * node, QStringList names)
+  {
+    dropPlaceholder(node);
+    std::sort(names.begin(), names.end(), [](const QString & a, const QString & b) { const int c = QString::compare(a, b, Qt::CaseInsensitive); return c != 0 ? c < 0 : a < b; });
+    const QString path = node->data(TreePath).toString();
+    const QSet<QString> wanted(names.begin(), names.end());
+    QSet<QString> there;
+    for (int i = node->rowCount() - 1; i >= 0; --i) if (wanted.contains(node->child(i)->text())) there.insert(node->child(i)->text()); else node->removeRow(i);
+    for (int i = 0; i < names.size(); ++i)
+      if (!there.contains(names[i])) node->insertRow(qMin(i, node->rowCount()), makeTreeNode(names[i], u8(engine::joinPath(s8(path), s8(names[i])))));
+    node->setData(true, TreeRead);
   }
-  void treeExpand(const QModelIndex & ix) { if (auto * n = FTreeModel->itemFromIndex(ix)) populateTreeNode(n); }
-  QStringList subdirsOf(const QString & path) {
+  void treeExpand(const QModelIndex & ix)
+  {
+    QStandardItem * node = FTreeModel->itemFromIndex(ix);
+    if (FTreePopulating || node == nullptr || node->data(TreeRead).toBool()) return;
+    if (FRemote && (gTransferRunning.load() || !engine::engineFree())) { FTree->collapse(ix); return; }     // not now; the next click asks again
+    std::string error;
+    const QStringList dirs = subdirsOf(node->data(TreePath).toString(), &error);
+    // (not as if there were nothing in it)
+    if (!error.empty()) { FTree->collapse(ix); if (onListError) onListError(u8(error)); return; }
+    fillTreeNode(node, dirs);
+  }
+  static QStringList directoriesOf(const std::vector<engine::DirEntry> & entries)
+  {
     QStringList dirs;
-    if (FRemote && gTransferRunning.load()) return dirs;   // don't disturb the session mid-transfer
-    auto entries = FRemote ? engine::listRemoteDir(s8(path)) : engine::listLocalDir(s8(path));
     for (const auto & e : entries) if (e.isDir && !e.isParent && (gShowHidden || e.name.empty() || e.name[0] != '.')) dirs << u8(e.name);
+    return dirs;
+  }
+  QStringList subdirsOf(const QString & path, std::string * error) {
+    const QStringList dirs = directoriesOf(FRemote ? engine::listRemoteDir(s8(path), error, true) : engine::listLocalDir(s8(path)));
     if (FRemote && path != FPath) engine::listRemoteDir(s8(FPath));  // restore session CWD + the panel's listing
     return dirs;
   }
@@ -237,13 +336,13 @@ public:
       if (!text.isEmpty()) { b->setText(text); b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon); }
       return b;
     };
-    auto sep = [] { auto * f = new QFrame; f->setFrameShape(QFrame::VLine); f->setFrameShadow(QFrame::Sunken); f->setFixedHeight(18); return f; };
+    auto sep = [this] { auto * f = new QFrame; f->setFrameShape(QFrame::VLine); f->setFrameShadow(QFrame::Sunken); f->setFixedHeight(18); FSeparators << f; return f; };
     auto command = [this](QToolButton * b, const QString & cmd) {
       QObject::connect(b, &QToolButton::clicked, [this, cmd] { activateSelf(); if (onCommand) onCommand(cmd); });
     };
 
     // --- navigation bar: directory drop-down + the navigation buttons ---
-    auto * nav = new QWidget;
+    auto * nav = FNav1 = new QWidget;
     auto * navLay = new QHBoxLayout(nav);
     navLay->setContentsMargins(2, 2, 2, 1); navLay->setSpacing(1);
     nav->setStyleSheet(kFlatButtons);
@@ -251,59 +350,68 @@ public:
     FDirCombo->setFocusPolicy(Qt::NoFocus);
     FDirCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     FDirCombo->setMinimumContentsLength(14);
-    FDirCombo->setMaximumWidth(230);
-    FDirCombo->setToolTip("Current directory: its parent directories and the directories visited recently");
-    auto * openBtn = toolBtn("opendir", "Open directory / bookmark (Ctrl+O)");
-    FFilterBtn = toolBtn("filter", "Filter: show only the files matching a mask"); FFilterBtn->setCheckable(true);
-    FBackBtn = toolBtn("back", "Back (Alt+Left)");
-    FFwdBtn = toolBtn("forward", "Forward (Alt+Right)");
-    auto * upBtn = toolBtn("parent", "Parent directory (Backspace)");
-    auto * rootBtn = toolBtn("root", "Root directory (Ctrl+\\)");
-    auto * homeBtn = toolBtn("home", "Home directory");
-    auto * rfBtn = toolBtn("refresh", "Refresh (Ctrl+R)");
-    FFindBtn = toolBtn("find", "Find files (Ctrl+Alt+F)", "Find Files");
-    FTreeBtn = toolBtn("tree", "Directory tree"); FTreeBtn->setCheckable(true);
+    FDirCombo->setProperty("mayBeCut", true);        // (a directory can have any length; the whole path is above the list)
+    FDirCombo->setMinimumWidth(60); FDirCombo->setMaximumWidth(230);
+    FDirCombo->setToolTip(T("Current directory: its parent directories and the directories visited recently"));
+    auto * openBtn = toolBtn("opendir", T("Open directory / bookmark (Ctrl+O)"));
+    FFilterBtn = toolBtn("filter", T("Filter: show only the files matching a mask (Ctrl+Alt+F)")); FFilterBtn->setCheckable(true);
+    FBackBtn = toolBtn("back", T("Back (Alt+Left)"));
+    FFwdBtn = toolBtn("forward", T("Forward (Alt+Right)"));
+    auto * upBtn = toolBtn("parent", T("Parent directory (Backspace)"));
+    auto * rootBtn = toolBtn("root", T("Root directory (Ctrl+\\)"));
+    auto * homeBtn = toolBtn("home", T("Home directory"));
+    auto * rfBtn = toolBtn("refresh", T("Refresh (Ctrl+R)"));
+    FFindBtn = toolBtn("find", T("Find files (Alt+F7)"), T("Find Files"));
+    FTreeBtn = toolBtn("tree", T("Directory tree")); FTreeBtn->setCheckable(true);
     navLay->addWidget(FDirCombo, 1); navLay->addWidget(openBtn); navLay->addWidget(FFilterBtn); navLay->addWidget(sep());
     navLay->addWidget(FBackBtn); navLay->addWidget(FFwdBtn); navLay->addWidget(sep());
     navLay->addWidget(upBtn); navLay->addWidget(rootBtn); navLay->addWidget(homeBtn); navLay->addWidget(rfBtn); navLay->addWidget(sep());
     navLay->addWidget(FFindBtn); navLay->addWidget(FTreeBtn); navLay->addStretch(1);
 
     // --- operations bar ---
-    auto * ops = new QWidget;
+    auto * ops = FNav2 = new QWidget;
     auto * opsLay = new QHBoxLayout(ops);
     opsLay->setContentsMargins(2, 0, 2, 2); opsLay->setSpacing(1);
     ops->setStyleSheet(kFlatButtons);
-    FTransferBtn = toolBtn("upload", "Copy the selected files to the other panel (F5)", "Upload");
-    auto * editBtn = toolBtn("edit", "Edit the selected file (F4)", "Edit");
-    auto * delBtn = toolBtn("delete", "Delete the selected files (F8)");
-    auto * renBtn = toolBtn("rename", "Rename the selected file (F2)");
-    auto * propsBtn = toolBtn("properties", "Properties of the selected files (F9)", "Properties");
-    auto * newBtn = toolBtn("newfile", "Create a file, a directory or a link", "New \xE2\x96\xBE");
+    FTransferBtn = toolBtn("upload", T("Copy the selected files to the other panel (F5)"), T("Upload"));
+    auto * editBtn = toolBtn("edit", T("Edit the selected file (F4)"), T("Edit"));
+    auto * delBtn = toolBtn("delete", T("Delete the selected files (F8)"));
+    auto * renBtn = toolBtn("rename", T("Rename the selected file (F2)"));
+    auto * propsBtn = toolBtn("properties", T("Properties of the selected files (F9)"), T("Properties"));
+    auto * newBtn = toolBtn("newfile", T("Create a file, a directory or a link"), T("New \xE2\x96\xBE"));
     newBtn->setPopupMode(QToolButton::InstantPopup);
     auto * newMenu = new QMenu(newBtn);
-    newMenu->addAction(appIcon("newfile"), "File\xE2\x80\xA6\tShift+F4", [this] { activateSelf(); if (onCommand) onCommand("newfile"); });
-    newMenu->addAction(appIcon("newdir"), "Directory\xE2\x80\xA6\tF7", [this] { activateSelf(); if (onCommand) onCommand("newdir"); });
-    FNewLinkAct = newMenu->addAction(appIcon("link"), "Link\xE2\x80\xA6\tCtrl+Alt+F6", [this] { activateSelf(); if (onCommand) onCommand("newlink"); });
+    newMenu->addAction(appIcon("newfile"), T("File\xE2\x80\xA6\tShift+F4"), [this] { activateSelf(); if (onCommand) onCommand("newfile"); });
+    newMenu->addAction(appIcon("newdir"), T("Directory\xE2\x80\xA6\tF7"), [this] { activateSelf(); if (onCommand) onCommand("newdir"); });
+    FNewLinkAct = newMenu->addAction(appIcon("link"), T("Link\xE2\x80\xA6\tCtrl+Alt+F6"), [this] { activateSelf(); if (onCommand) onCommand("newlink"); });
     newBtn->setMenu(newMenu);
-    auto * selBtn = toolBtn("select", "Select files by mask (Ctrl++)");
-    auto * unselBtn = toolBtn("unselect", "Unselect files by mask (Ctrl+-)");
-    auto * allBtn = toolBtn("selectall", "Select all (Ctrl+A)");
+    auto * selBtn = toolBtn("select", T("Select files by mask (Ctrl++)"));
+    auto * unselBtn = toolBtn("unselect", T("Unselect files by mask (Ctrl+-)"));
+    auto * allBtn = toolBtn("selectall", T("Select all (Ctrl+A)"));
     opsLay->addWidget(FTransferBtn); opsLay->addWidget(editBtn); opsLay->addWidget(delBtn); opsLay->addWidget(renBtn); opsLay->addWidget(propsBtn);
     command(renBtn, "rename");
     opsLay->addWidget(newBtn); opsLay->addWidget(sep());
     opsLay->addWidget(selBtn); opsLay->addWidget(unselBtn); opsLay->addWidget(allBtn); opsLay->addStretch(1);
+    FTools = { { "path", "OpenDirectory", T("Open Directory/Bookmark"), openBtn }, { "path", "Filter", T("Filter"), FFilterBtn }, { "", "", "", FSeparators[0] },
+               { "history", "Back", T("Back"), FBackBtn }, { "history", "Forward", T("Forward"), FFwdBtn }, { "", "", "", FSeparators[1] },
+               { "navigation", "ParentDirectory", T("Parent Directory"), upBtn }, { "navigation", "RootDirectory", T("Root Directory"), rootBtn }, { "navigation", "HomeDirectory", T("Home Directory"), homeBtn }, { "navigation", "Refresh", T("Refresh"), rfBtn },
+               { "", "", "", FSeparators[2] }, { "navigation", "FindFiles", T("Find Files"), FFindBtn }, { "navigation", "Tree", T("Tree"), FTreeBtn } };
+    FFileTools = { { "file", "Transfer", "", FTransferBtn }, { "file", "Edit", T("Edit"), editBtn }, { "file", "Delete", T("Delete"), delBtn }, { "file", "Rename", T("Rename"), renBtn }, { "file", "Properties", T("Properties"), propsBtn }, { "file", "New", T("New"), newBtn },
+                   { "", "", "", FSeparators[3] }, { "selection", "Select", T("Select Files"), selBtn }, { "selection", "Unselect", T("Unselect Files"), unselBtn }, { "selection", "SelectAll", T("Select All"), allBtn } };
+    for (QWidget * w : { nav, ops })
+    {
+      w->setContextMenuPolicy(Qt::CustomContextMenu);
+      QObject::connect(w, &QWidget::customContextMenuRequested, [this, w](const QPoint & at) { activateSelf(); if (onToolbarMenu) onToolbarMenu(w->mapToGlobal(at)); });
+    }
 
     // --- path caption ---
     FCaption = new PathCaption;
     FCaption->onNavigate = [this](const QString & p) { navigate(p); FView->setFocus(); };
     FCaption->onClicked = [this] { activateSelf(); };
 
-    FView = new QTableView;
+    FView = new FileList;
     FModel = new QStandardItemModel(this);
     FView->setModel(FModel);
-    FView->setFont(denseFont(FView->font()));
-    FView->setSelectionBehavior(QAbstractItemView::SelectRows);
-    FView->setSelectionMode(QAbstractItemView::ExtendedSelection);
     FView->setEditTriggers(QAbstractItemView::NoEditTriggers);
     FView->setSortingEnabled(false);
     FView->setShowGrid(false);
@@ -313,14 +421,13 @@ public:
     FView->setHorizontalScrollMode(QAbstractItemView::ScrollPerPixel);
     FView->verticalHeader()->setVisible(false);
     FView->verticalHeader()->setMinimumSectionSize(1);
-    FView->verticalHeader()->setDefaultSectionSize(qMax(18, FView->fontMetrics().height() + 4));   // compact rows, like WinSCP
     FView->setIconSize(QSize(16, 16));
     FView->installEventFilter(this);
     FView->viewport()->installEventFilter(this);     // drag start + drop target
     FView->viewport()->setAcceptDrops(true);
 
     // --- status line: "0 B of 12.3 KB in 0 of 7" on the left, hidden/filtered counts on the right ---
-    auto * status = new QWidget;
+    auto * status = FStatusRow = new QWidget;
     auto * stLay = new QHBoxLayout(status);
     stLay->setContentsMargins(6, 2, 6, 2); stLay->setSpacing(10);
     FStatus = new QLabel; FStatusRight = new QLabel;
@@ -332,15 +439,16 @@ public:
     FTree = new QTreeView; FTreeModel = new QStandardItemModel(this);
     FTree->setModel(FTreeModel); FTree->setHeaderHidden(true); FTree->setEditTriggers(QAbstractItemView::NoEditTriggers);
     FTree->setFrameShape(QFrame::NoFrame);
-    FTree->setFont(denseFont(FTree->font()));
     FTree->hide();
+    FTree->installEventFilter(this); FTree->viewport()->installEventFilter(this); FTree->viewport()->setAcceptDrops(true);
     QObject::connect(FTree, &QTreeView::expanded, this, [this](const QModelIndex & ix){ treeExpand(ix); });
     QObject::connect(FTree, &QTreeView::clicked, this, [this](const QModelIndex & ix){
       if (FTreePopulating) return;
-      QString p = ix.data(Qt::UserRole + 1).toString();
-      if (!p.isEmpty() && p != FPath) navigate(p);
+      QString p = ix.data(TreePath).toString();
+      activateSelf();
+      if (!p.isEmpty() && p != FPath) { navigate(p); if (FPath != p) syncTree(); }
     });
-    auto * split = new QSplitter(Qt::Horizontal);
+    auto * split = FSplit = new QSplitter(Qt::Horizontal);
     split->addWidget(FTree); split->addWidget(FView);
     split->setStretchFactor(0, 0); split->setStretchFactor(1, 1);
     split->setSizes({ 200, 600 });
@@ -376,37 +484,119 @@ public:
       activateSelf();
       if (!p.isEmpty() && p != FPath) navigate(p); else fillDirCombo();
     });
-    QObject::connect(FView->selectionModel(), &QItemSelectionModel::selectionChanged,
-                     [this] { updateStatus(); if (onStatusChanged) onStatusChanged(); });
+    FView->onMarks = [this] { updateStatus(); if (onStatusChanged) onStatusChanged(); };
+    FView->onName = [this](const QPoint & at) {
+      const QModelIndex ix = FView->indexAt(at); const int column = columnIndex(ColName);
+      if (!ix.isValid() || column < 0 || ix.column() != column) return false;
+      const int left = FView->visualRect(ix).left() + FView->iconSize().width() + 5;
+      return at.x() >= left && at.x() <= left + FView->fontMetrics().horizontalAdvance(ix.data().toString()) + 4; };
+    FView->onNameClicked = [this](int) { if (onRenameWanted) onRenameWanted(); };
+    for (QScrollBar * b : { FView->verticalScrollBar(), FView->horizontalScrollBar() }) QObject::connect(b, &QScrollBar::valueChanged, this, [this] { placeRename(); });
+    QObject::connect(FView->horizontalHeader(), &QHeaderView::geometriesChanged, this, [this] { placeRename(); });
+    QObject::connect(FView->horizontalHeader(), &QHeaderView::sectionResized, this, [this] { placeRename(); });
+    // (what a command works on without marks is the focused file)
+    QObject::connect(FView->selectionModel(), &QItemSelectionModel::currentChanged, [this] { if (FSearchMoves == 0) endSearch(); if (onStatusChanged && FView->markedCount() == 0) onStatusChanged(); });
 
     auto * hh = FView->horizontalHeader();
     hh->setSectionsClickable(true);
-    hh->setSectionsMovable(false);
+    hh->setSectionsMovable(true);                    // WinSCP: columns are dragged to another place
     hh->setStretchLastSection(true);                 // last column fills leftover space
     hh->setHighlightSections(false);
     hh->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);   // WinSCP: plain, left-aligned captions
     hh->setMinimumSectionSize(30);
-    { QFont f = denseFont(hh->font()); f.setBold(false); hh->setFont(f); }
-    hh->setFixedHeight(qMax(20, hh->fontMetrics().height() + 6));
+    applyOptions();
     QObject::connect(hh, &QHeaderView::sectionClicked, [this](int col) { sortByColumn(col); });
     QObject::connect(hh, &QHeaderView::sectionResized, [this](int col, int, int w) {
-      if (FConfiguring || col < 0 || col >= (int)FColumns.size() || col == (int)FColumns.size() - 1) return;
-      QSettings().setValue(QString("panel/%1/width%2").arg(FRemote ? "remote" : "local").arg((int)FColumns[col]), w);
+      if (FConfiguring || col < 0 || col >= (int)FColumns.size() || FView->horizontalHeader()->visualIndex(col) == (int)FColumns.size() - 1) return;
+      QSettings().setValue(widthKey(FColumns[col]), w);
     });
+    QObject::connect(hh, &QHeaderView::sectionMoved, [this](int, int, int) { if (!FConfiguring) storeColumns(); });
+    hh->setContextMenuPolicy(Qt::CustomContextMenu);
+    QObject::connect(hh, &QWidget::customContextMenuRequested, [this, hh](const QPoint & at) {
+      activateSelf();
+      if (onHeaderMenu) onHeaderMenu(hh->logicalIndexAt(at), hh->mapToGlobal(at)); });
     FRemote = true;      // force the first configuration
     setLocal();
     updateNavButtons();
   }
 
+  // Font and the format of the sizes (Preferences > Panels); the listing is drawn again as it is.
+  void applyOptions()
+  {
+    const QFont f = denseFont(QApplication::font("QTableView"));
+    FView->setFont(f); FTree->setFont(f);
+    FView->setExplorerStyle(FExplorer || gUi.explorerSelection);
+    FView->verticalHeader()->setDefaultSectionSize(qMax(18, QFontMetrics(f).height() + 4));   // compact rows, like WinSCP
+    auto * hh = FView->horizontalHeader();
+    QFont h = denseFont(QApplication::font("QHeaderView")); h.setBold(false); hh->setFont(h);
+    hh->setFixedHeight(qMax(20, QFontMetrics(h).height() + 6));
+    // a size in bytes is longer
+    for (int i = 0; i < (int)FColumns.size(); ++i)
+      if (const int w = defaultWidth(FColumns[i]); (FColumns[i] == ColSize || FColumns[i] == ColChanged) && FView->columnWidth(i) < w && i + 1 < (int)FColumns.size()) FView->setColumnWidth(i, w);
+    redraw();
+  }
+  // Renders the listing again, with the selection and the focused entry as they are.
+  void redraw()
+  {
+    if (FEntries.empty()) return;
+    const std::vector<char> marks = FView->marks(); const int row = FView->currentIndex().row(), top = FView->verticalScrollBar()->value();
+    renderEntries();
+    FView->restore(marks, row);
+    FView->verticalScrollBar()->setValue(top);
+    updateStatus();
+  }
+
   QString path() const { return FPath; }
+  // The panel's toolbars, for whoever shows, hides and resizes them (toolbars.h): the buttons with the toolbar each belongs to in WinSCP,
+  // the separators without one.
+  struct Tool { QString bar, name, caption; QWidget * widget; };
+  const QList<Tool> & navigationTools() const { return FTools; }
+  const QList<Tool> & fileTools() const { return FFileTools; }
+  QWidget * navigationRow() const { return FNav1; }
+  QWidget * fileRow() const { return FNav2; }
+  QWidget * statusRow() const { return FStatusRow; }
+
+  //--- WinSCP's Explorer interface: one panel, without toolbars of its own ---
+  void setExplorer()
+  {
+    FExplorer = true; FView->setExplorerStyle(true);
+    FNav1->hide(); FNav2->hide(); FCaption->hide(); FStatusRow->hide();
+    FNav1->layout()->removeWidget(FDirCombo);        // it is the address bar's
+    FDirCombo->setEditable(true); FDirCombo->setInsertPolicy(QComboBox::NoInsert); FDirCombo->setCompleter(nullptr);
+    FDirCombo->setMaximumWidth(QWIDGETSIZE_MAX); FDirCombo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); FDirCombo->setFocusPolicy(Qt::ClickFocus);
+    FDirCombo->setToolTip(T("Current directory: type another one, or choose one of its parent directories or of those visited recently"));
+    FDirCombo->installEventFilter(this);
+    QObject::connect(FDirCombo->lineEdit(), &QLineEdit::returnPressed, [this] {
+      const QString p = FDirCombo->lineEdit()->text().trimmed();
+      FView->setFocus();
+      if (p.isEmpty() || p == addressText()) { fillDirCombo(); return; }
+      navigate(QDir::cleanPath(p.startsWith('/') ? p : u8(engine::joinPath(s8(FPath), s8(p))))); });       // ("..", too)
+    FSplit->setSizes({ 180, 700 });
+    const bool was = FRemote; FRemote = !was; if (was) setRemote(FLabel); else setLocal();      // the columns of this interface
+  }
+  QComboBox * addressBox() const { return FDirCombo; }
+  QSplitter * splitter() const { return FSplit; }
+  QString addressText() const { return gUi.explorerFullPath || FPath == "/" ? FPath : FPath.section('/', -1); }
+  void refreshAddress() { fillDirCombo(); }
+  void focusAddress() { if (FExplorer && !FOff) { FDirCombo->setFocus(); FDirCombo->lineEdit()->selectAll(); } }
+  // No panel at all, but where files are downloaded to when nothing else is said (WinSCP's LastLocalTargetDirectory): it is never read nor
+  // shown, and nothing is ever selected in it.
+  void setStandIn() { FStandIn = true; hide(); }
+  bool isStandIn() const { return FStandIn; }
+  // Without a session the one panel is empty and does nothing.
+  void setOff(bool off) { FOff = off; setEnabled(!off); FDirCombo->setEnabled(!off); }
+  bool isOff() const { return FOff; }
+  bool canGoBack() const { return FHistIdx > 0; }
+  bool canGoForward() const { return FHistIdx + 1 < FHistory.size(); }
+  void clearHistory() { FHistory.clear(); FHistIdx = -1; updateNavButtons(); }
   QTableView * view() const { return FView; }
   bool isRemote() const { return FRemote; }
   // Size (bytes) of a listed entry by name, for the transfer queue; 0 if unknown/dir.
   qint64 sizeOf(const QString & name) const {
-    std::string n = s8(name);
-    for (const auto & e : FEntries) if (e.name == n) return e.isDir ? FDirSizes.value(name, 0) : (qint64)e.size;
-    return 0;
+    const engine::DirEntry * e = entryNamed(name);
+    return e == nullptr ? 0 : bytesOf(*e);
   }
+  const std::vector<engine::DirEntry> & allEntries() const { return FAll; }      // also those hidden or filtered out
   // The current listing (for Compare Directories).
   const std::vector<engine::DirEntry> & entries() const { return FEntries; }
   // A calculated directory size ("Calculate Directory Sizes"): shown in the Size column until the
@@ -414,71 +604,93 @@ public:
   void setDirSize(const QString & forPath, const QString & name, qint64 bytes) {
     if (forPath != FPath) return;
     FDirSizes.insert(name, bytes);
-    for (int r = 0; r < (int)FEntries.size(); ++r)
-      if (FEntries[r].isDir && !FEntries[r].isParent && u8(FEntries[r].name) == name && FModel->item(r, 1))
-        FModel->item(r, 1)->setText(u8(engine::formatPanelSize(bytes)));
+    if (const int r = rowOf(name), c = columnIndex(ColSize); r >= 0 && c >= 0 && FEntries[(size_t)r].isDir && !FEntries[(size_t)r].isParent && FModel->item(r, c))
+      FModel->item(r, c)->setText(u8(engine::formatPanelSize(bytes)));
     updateStatus();
     if (onStatusChanged) onStatusChanged();
   }
   bool hasDirSize(const QString & name) const { return FDirSizes.contains(name); }
-  // Replace the selection with exactly these entries; the first one becomes the current row.
+  // Mark exactly these entries; the first one gets the focus.
   void selectNames(const QStringList & names) {
-    QItemSelectionModel * sm = FView->selectionModel(); if (!sm) return;
-    sm->clearSelection();
-    int first = -1;
-    for (int r = 0; r < (int)FEntries.size(); ++r) {
-      if (FEntries[r].isParent || !names.contains(u8(FEntries[r].name))) continue;
-      sm->select(QItemSelection(FModel->index(r, 0), FModel->index(r, FModel->columnCount() - 1)), QItemSelectionModel::Select);
-      if (first < 0) first = r;
-    }
-    if (first >= 0) { sm->setCurrentIndex(FModel->index(first, 0), QItemSelectionModel::NoUpdate); FView->scrollTo(FModel->index(first, 0)); }
+    std::vector<char> m(FEntries.size(), 0); int first = -1;
+    for (const QString & n : names) if (const int r = rowOf(n); r >= 0 && !FEntries[(size_t)r].isParent) { m[(size_t)r] = 1; if (first < 0 || r < first) first = r; }
+    FView->setMarks(m);
+    if (first >= 0) { FView->startAt(first); FView->scrollTo(FModel->index(first, 0)); }
     updateStatus();
     if (onStatusChanged) onStatusChanged();
+  }
+  // The focus goes to this entry; what is marked stays marked (Explorer: it is what is marked then). False: there is none.
+  bool focusName(const QString & name)
+  {
+    const int r = rowOf(name);
+    if (r >= 0) FView->focusRow(r);
+    return r >= 0;
+  }
+  QString focusedName() const { const int r = FView->currentIndex().row(); return r >= 0 && r < (int)FEntries.size() && !FEntries[(size_t)r].isParent ? u8(FEntries[(size_t)r].name) : QString(); }
+  // What was selected when an operation began: Mark > Restore Selection (WinSCP's SaveSelectedNames). Of this directory only.
+  void saveSelection() { FSavedNames = selectedItems(); }
+  bool selectionSaved() const { return !FSavedNames.isEmpty(); }
+  void restoreSelection() { if (selectionSaved()) selectNames(QStringList(FSavedNames)); }
+  // The files with the extension of the focused one (WinSCP: never directories)
+  bool focusedIsFile() const { const int r = FView->currentIndex().row(); return r >= 0 && r < (int)FEntries.size() && !FEntries[(size_t)r].isDir; }
+  void selectSameExtension(bool on)
+  {
+    if (!focusedIsFile()) return;
+    const QString ext = extensionOf(u8(FEntries[(size_t)FView->currentIndex().row()].name));
+    std::vector<char> m = FView->marks();
+    for (size_t r = 0; r < FEntries.size(); ++r)
+      if (!FEntries[r].isDir && extensionOf(u8(FEntries[r].name)).compare(ext, Qt::CaseInsensitive) == 0) m[r] = on;
+    FView->setMarks(m);
   }
   // An operation on this entry of `dir` has succeeded: WinSCP takes it out of the selection at once
   // (VisualiseOperationFinished), so what stays selected is what has not been done. Nothing happens
   // if the panel shows another directory by now.
+  // (Many come at once when many small files are transferred: they are taken together, a moment later.)
   void operationDone(const QString & dir, const QString & name) {
-    QItemSelectionModel * sm = FView->selectionModel();
-    if (!sm || dir != FPath) return;
-    const std::string n = s8(name);
-    for (int r = 0; r < (int)FEntries.size(); ++r)
-      if (!FEntries[r].isParent && FEntries[r].name == n)
-      { sm->select(FModel->index(r, 0), QItemSelectionModel::Deselect | QItemSelectionModel::Rows); return; }
+    if (dir != FPath) return;
+    if (FDone.isEmpty()) QTimer::singleShot(100, this, [this] { takeDone(); });
+    FDone << name;
+  }
+  void takeDone()
+  {
+    if (FDone.isEmpty()) return;
+    const QStringList done = FDone; FDone.clear();
+    std::vector<char> m = FView->marks(); bool any = false;
+    for (const QString & n : done) if (const int r = rowOf(n); r >= 0 && m[(size_t)r]) { m[(size_t)r] = 0; any = true; }
+    if (any) FView->setMarks(m);
   }
   // Entry metadata by name (nullptr if not in the current listing).
   const engine::DirEntry * entryNamed(const QString & name) const {
-    std::string n = s8(name);
-    for (const auto & e : FEntries) if (e.name == n) return &e;
-    return nullptr;
+    const int r = rowOf(name);
+    return r >= 0 ? &FEntries[(size_t)r] : nullptr;
   }
   // Does the current listing already contain this name (for overwrite confirmation)?
   bool contains(const QString & name) const {
-    std::string n = s8(name);
-    for (const auto & e : FEntries) if (!e.isParent && e.name == n) return true;
-    return false;
+    if (!FNamesKnown) { FNames.clear(); for (const auto & e : FAll) if (!e.isParent) FNames.insert(u8(e.name)); FNamesKnown = true; }      // (also the hidden ones)
+    return FNames.contains(name);
   }
   void setLocal()
   {
     const bool changed = FRemote;
     FRemote = false; FLabel.clear();
-    FTransferBtn->setText("Upload"); FTransferBtn->setIcon(appIcon("upload"));
-    FTransferBtn->setToolTip("Upload / copy the selected files to the other panel (F5)");
-    if (changed) { configureColumns(); loadRecent(); }
+    FTransferBtn->setText(T("Upload")); FTransferBtn->setIcon(appIcon("upload"));
+    FTransferBtn->setToolTip(T("Upload / copy the selected files to the other panel (F5)"));
+    if (changed) { configureColumns(); loadRecent(); resetTree(); }
   }
   void setRemote(const QString & label)
   {
     const bool changed = !FRemote || FLabel != label;
     FRemote = true; FLabel = label;
-    FTransferBtn->setText("Download"); FTransferBtn->setIcon(appIcon("download"));
-    FTransferBtn->setToolTip("Download the selected files to the other panel (F5)");
-    if (changed) { configureColumns(); loadRecent(); }
+    FTransferBtn->setText(T("Download")); FTransferBtn->setIcon(appIcon("download"));
+    FTransferBtn->setToolTip(T("Download the selected files to the other panel (F5)"));
+    if (changed) { configureColumns(); loadRecent(); resetTree(); }
   }
   // A session that is not connected: nothing to show, `path` is where it will open.
   void showNothing(const QString & path)
   {
-    FPath = path; FCaption->setPath(FPath); FListedPath = FPath; FDirSizes.clear();
-    FAll.clear(); applyFilters(); updateNavButtons(); updateStatus();
+    FPath = path; FCaption->setPath(FPath); FListedPath = FPath; FDirSizes.clear(); FSavedNames.clear();
+    FListed = false; FAll.clear(); FNamesKnown = false; applyFilters(); updateNavButtons(); updateStatus(); resetTree();
+    if (FExplorer) fillDirCombo();
     if (onStatusChanged) onStatusChanged();
   }
   // The session's color behind the files (WinSCP), 0 = the system's.
@@ -494,7 +706,8 @@ public:
       p.setColor(QPalette::Base, base); p.setColor(QPalette::AlternateBase, base.darker(104));
       p.setColor(QPalette::Text, text);
     }
-    view()->setPalette(p);
+    view()->setPalette(p); if (FExplorer) FTree->setPalette(p);
+    redraw();                                // the colors of the files are made for the background
   }
   int tint() const { return FTint; }
   void setFindButton(bool on) { FFindBtn->setVisible(on); }     // WinSCP has it on the remote panel only
@@ -504,7 +717,7 @@ public:
   void setTransferCaption(const QString & text, const QString & icon) { FTransferBtn->setText(text); FTransferBtn->setIcon(appIcon(icon)); }
   void setLinkEnabled(bool on) { FNewLinkAct->setEnabled(on); }
 
-  void setActive(bool a) { FActive = a; FCaption->setActive(a); }
+  void setActive(bool a) { FActive = a; FCaption->setActive(a); FView->setActive(a || FExplorer); }
   bool isActive() const { return FActive; }
   void editPath() { FCaption->startEdit(); }
 
@@ -521,6 +734,8 @@ public:
 
   void navigate(const QString & pathIn)
   {
+    if (FStandIn) { if (QFileInfo(pathIn).isDir()) FPath = pathIn; return; }
+    if (FOff) return;
     if (FRemote && gTransferRunning.load()) return;   // engine busy with a transfer batch
     const QString path = (pathIn.size() > 1 && pathIn.startsWith('/')) ? u8(panellogic::normalizePath(s8(pathIn))) : pathIn;
     if (!FNav)   // record history (truncate any forward entries)
@@ -528,9 +743,10 @@ public:
       while (FHistory.size() > FHistIdx + 1) FHistory.removeLast();
       if (FHistory.isEmpty() || FHistory.last() != path) { FHistory.append(path); FHistIdx = FHistory.size() - 1; }
     }
+    const QString before = FPath;
     std::string listError;
-    std::vector<engine::DirEntry> entries = FRemote ? engine::listRemoteDir(s8(path), &listError) : engine::listLocalDir(s8(path));
-    if (!FRemote && !QFileInfo(path).isDir()) listError = s8(QString("Directory \"%1\" does not exist or cannot be read.").arg(path));
+    std::vector<engine::DirEntry> entries = FRemote ? engine::listRemoteDir(s8(path), &listError, path != FPath) : engine::listLocalDir(s8(path));
+    if (!FRemote && !QFileInfo(path).isDir()) listError = s8(T("Directory \"%1\" does not exist or cannot be read.", path));
     if (!listError.empty())
     {
       // WinSCP reports the error and stays where it was; it never shows an unreadable directory as
@@ -552,14 +768,23 @@ public:
     else FPath = path;
     FCaption->setPath(FPath);
     if (FPath != FListedPath) FDirSizes.clear();   // calculated sizes belong to the directory they were made for
+    if (FPath != FListedPath) FSavedNames.clear();
     FListedPath = FPath;
-    FAll = entries;
+    FListed = listError.empty() || !entries.empty();
+    FAll = std::move(entries); FNamesKnown = false; FDone.clear();
     applyFilters();
+    // One of the directories above: the one we came from is focused (WinSCP)
+    if (const QString below = FPath.endsWith('/') ? FPath : FPath + "/"; !before.isEmpty() && before != FPath && before.startsWith(below))
+      if (const int r = rowOf(before.mid(below.size()).section('/', 0, 0)); r >= 0) FView->focusRow(r, QAbstractItemView::PositionAtCenter);
     if (listError.empty()) addRecent(FPath);
     fillDirCombo();
     updateNavButtons();
     updateStatus();
+    syncTree();
     if (onStatusChanged) onStatusChanged();
+    if (onUndecryptable && FRemote)
+      if (const int n = (int)std::count_if(FAll.begin(), FAll.end(), [](const engine::DirEntry & e) { return e.undecryptable; }); n > 0) onUndecryptable(n);
+    if (onDirectoryLoaded) onDirectoryLoaded();
   }
 
   //--- filter (file mask) ---
@@ -571,8 +796,8 @@ public:
     if (!mask.isEmpty() && !engine::validateFileMask(s8(mask), &err)) { if (error) *error = u8(err); FFilterBtn->setChecked(!FFilter.isEmpty()); return false; }
     FFilter = mask.trimmed();
     FFilterBtn->setChecked(!FFilter.isEmpty());
-    FFilterBtn->setToolTip(FFilter.isEmpty() ? "Filter: show only the files matching a mask"
-                                             : "Filter: " + FFilter + " (click to show all files)");
+    FFilterBtn->setToolTip(FFilter.isEmpty() ? T("Filter: show only the files matching a mask")
+                                             : T("Filter: %1 (click to show all files)", FFilter));
     applyFilters();
     updateStatus();
     if (onStatusChanged) onStatusChanged();
@@ -585,7 +810,8 @@ public:
   // chosen key (WinSCP groups folders), respecting ascending/descending.
   void sortEntries()
   {
-    const Column key = (FSortCol >= 0 && FSortCol < (int)FColumns.size()) ? FColumns[FSortCol] : ColName;
+    FRowsKnown = false;
+    const Column key = FSortKey;                                        // (may be a column that is not shown)
     std::stable_sort(FEntries.begin(), FEntries.end(), [this, key](const engine::DirEntry & a, const engine::DirEntry & b) {
       if (a.isParent != b.isParent) return a.isParent > b.isParent;     // ".." first
       if (a.isDir != b.isDir) return a.isDir > b.isDir;                 // dirs before files
@@ -599,7 +825,11 @@ public:
         case ColRights: c = QString::compare(u8(a.rights), u8(b.rights)); break;
         case ColOwner: c = QString::compare(ownerOf(a), ownerOf(b)); break;
         case ColGroup: c = QString::compare(u8(a.groupName), u8(b.groupName)); break;
-        case ColType: c = QString::compare(typeOf(a), typeOf(b), Qt::CaseInsensitive); break;
+        case ColExt: c = a.isDir ? 0 : QString::compare(extensionOf(u8(a.name)), extensionOf(u8(b.name)), Qt::CaseInsensitive); break;
+        case ColLinkTarget: c = QString::compare(u8(a.linkTarget), u8(b.linkTarget), Qt::CaseInsensitive); break;
+        case ColType: c = QString::compare(typeOf(a), typeOf(b), Qt::CaseInsensitive);
+                      if (c == 0 && !a.isDir) c = QString::compare(extensionOf(u8(a.name)), extensionOf(u8(b.name)), Qt::CaseInsensitive);
+                      break;
         default: break;
       }
       if (c == 0) c = QString::compare(u8(a.name), u8(b.name), Qt::CaseInsensitive);   // Name, and the tie-break
@@ -614,12 +844,16 @@ public:
     // widths survive a navigation. Sort arrow goes on the header text via setHeaderData.
     if (FModel->rowCount() > 0) FModel->removeRows(0, FModel->rowCount());
     for (int i = 0; i < (int)FColumns.size(); ++i) {
-      QString h = columnTitle(FColumns[i]); if (i == FSortCol) h += FSortAsc ? "  \xE2\x96\xB4" : "  \xE2\x96\xBE";
+      QString h = columnTitle(FColumns[i]); if (FColumns[i] == FSortKey) h += FSortAsc ? "  \xE2\x96\xB4" : "  \xE2\x96\xBE";
       FModel->setHeaderData(i, Qt::Horizontal, h);
       FModel->setHeaderData(i, Qt::Horizontal, QVariant(int((FColumns[i] == ColSize ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter)), Qt::TextAlignmentRole);
     }
-    for (const auto & e : FEntries)
+    std::vector<std::string> masks; for (const FileColor & c : gUi.fileColors) masks.push_back(s8(c.mask));
+    const std::vector<int> colorOf = engine::firstMatchingMasks(masks, s8(FPath), FEntries);
+    const int background = int(FView->palette().color(QPalette::Base).rgb() & 0xFFFFFF);
+    for (size_t index = 0; index < FEntries.size(); ++index)
     {
+      const auto & e = FEntries[index];
       QList<QStandardItem *> row;
       for (Column c : FColumns)
       {
@@ -627,8 +861,10 @@ public:
         switch (c)
         {
           case ColName:
-            it = new QStandardItem(u8(e.name)); it->setIcon(iconFor(e));
-            if (e.isLink && !e.linkTarget.empty()) it->setToolTip(u8(e.name) + " \xE2\x86\x92 " + u8(e.linkTarget));
+            it = new QStandardItem(u8(e.name)); it->setIcon(e.encrypted ? lockedIconFor(e) : iconFor(e));
+            if (e.encrypted) it->setToolTip(plainTip(T("%1\nEncrypted on the server", u8(e.name))));
+            else if (e.undecryptable) it->setToolTip(plainTip(T("%1\nThis name cannot be decrypted with the encryption key of this session", u8(e.name))));
+            if (e.isLink && !e.linkTarget.empty()) it->setToolTip(plainTip(u8(e.name) + " \xE2\x86\x92 " + u8(e.linkTarget)));
             break;
           case ColSize:
             it = new QStandardItem(e.isDir ? (FDirSizes.contains(u8(e.name)) ? u8(engine::formatPanelSize(FDirSizes.value(u8(e.name)))) : QString())
@@ -640,49 +876,195 @@ public:
           case ColRights: it = new QStandardItem(u8(e.rights)); break;
           case ColOwner: it = new QStandardItem(ownerOf(e)); break;
           case ColGroup: it = new QStandardItem(u8(e.groupName)); break;
+          case ColExt: it = new QStandardItem(e.isDir ? QString() : extensionOf(u8(e.name))); break;
+          case ColLinkTarget: it = new QStandardItem(e.isParent ? QString() : u8(e.linkTarget)); break;
         }
         row << it;
       }
+      const bool hiddenFile = !e.isParent && !e.name.empty() && e.name[0] == '.';
+      if (colorOf[index] >= 0)
+      {
+        const int own = gUi.fileColors[colorOf[index]].color;
+        const QColor c = QColor(QRgb(hiddenFile ? panellogic::dimmedOn(own, background) : panellogic::readableOn(own, background, 4.5)));
+        for (QStandardItem * it : row) it->setForeground(c);
+      }
       // hidden files are dimmed (WinSCP)
-      if (!e.isParent && !e.name.empty() && e.name[0] == '.')
+      else if (hiddenFile)
       {
         QColor dim = FView->palette().color(QPalette::Text); dim.setAlpha(130);
         for (QStandardItem * it : row) it->setForeground(dim);
       }
       FModel->appendRow(row);
     }
-    if (FModel->rowCount() > 0) FView->selectRow(0);
+    FView->setParentRow(!FEntries.empty() && FEntries[0].isParent);
+    if (FModel->rowCount() > 0) FView->startAt(0);
+    if (FNameEdit != nullptr) QTimer::singleShot(0, this, [this] { placeRename(); });      // (first the place in the list is taken up again)
   }
 
-  void sortByColumn(int col)
+  //--- sorting ---
+  void sortByColumn(int col) { if (col >= 0 && col < (int)FColumns.size()) sortBy(FColumns[(size_t)col]); }
+  // As WinSCP: the newest and the largest first; the same column again turns the order round.
+  void sortBy(Column key) { if (key == FSortKey) setSort(key, !FSortAsc); else setSort(key, key != ColSize && key != ColChanged); }
+  void setSort(Column key, bool ascending)
   {
-    if (col == FSortCol) FSortAsc = !FSortAsc; else { FSortCol = col; FSortAsc = true; }
-    sortEntries();
-    renderEntries();
+    FSortKey = key; FSortAsc = ascending;
+    QSettings().setValue(settingsKey() + "sort", QString("%1,%2").arg((int)key).arg(ascending ? 1 : 0));
+    keepingSelection([this] { sortEntries(); renderEntries(); });
     updateStatus();
     if (onStatusChanged) onStatusChanged();
   }
+  Column sortKey() const { return FSortKey; }
+  bool sortAscending() const { return FSortAsc; }
+  static QString extensionOf(const QString & name) { const int dot = name.lastIndexOf('.'); return dot >= 0 ? name.mid(dot) : QString(); }
+
+  //--- columns ---
+  // What this panel can show, in WinSCP's order
+  QList<Column> availableColumns() const
+  {
+    return FRemote ? QList<Column>{ ColName, ColExt, ColSize, ColType, ColChanged, ColRights, ColOwner, ColGroup, ColLinkTarget }
+                   : QList<Column>{ ColName, ColExt, ColSize, ColType, ColChanged, ColRights, ColLinkTarget };
+  }
+  Column columnAt(int col) const { return col >= 0 && col < (int)FColumns.size() ? FColumns[(size_t)col] : ColName; }
+  int columnIndex(Column c) const { for (int i = 0; i < (int)FColumns.size(); ++i) if (FColumns[(size_t)i] == c) return i; return -1; }
+  bool columnShown(Column c) const { return columnIndex(c) >= 0; }
+  int columnCount() const { return (int)FColumns.size(); }
+  void showColumn(Column c, bool on)
+  {
+    if (on == columnShown(c) || (!on && FColumns.size() < 2)) return;      // (one has to be left)
+    std::vector<Column> v = columnOrder();
+    if (!on) v.erase(std::remove(v.begin(), v.end(), c), v.end());
+    else
+    {
+      // behind the column that comes before it by default
+      const QList<Column> all = availableColumns();
+      size_t at = 0;
+      for (int i = (int)all.indexOf(c) - 1; i >= 0 && at == 0; --i)
+        for (size_t k = 0; k < v.size(); ++k) if (v[k] == all[i]) { at = k + 1; break; }
+      v.insert(v.begin() + (long)at, c);
+    }
+    QStringList out; for (Column x : v) out << QString::number((int)x);
+    QSettings().setValue(settingsKey() + "columns", out.join(","));
+    keepingSelection([this] { configureColumns(); renderEntries(); });
+    updateStatus();
+  }
+  void autoSizeColumns()
+  {
+    QHeaderView * hh = FView->horizontalHeader();
+    for (int i = 0; i < (int)FColumns.size(); ++i) if (hh->visualIndex(i) + 1 < (int)FColumns.size()) FView->resizeColumnToContents(i);     // (stored by sectionResized)
+  }
+  // Which columns, their order and widths, and the sorting as at first
+  void resetColumns()
+  {
+    QSettings s;
+    s.remove(settingsKey() + "columns"); s.remove(settingsKey() + "sort");
+    for (int c = ColName; c <= ColLinkTarget; ++c) { s.remove(widthKey((Column)c)); s.remove(oldWidthKey((Column)c)); }
+    keepingSelection([this] { configureColumns(); sortEntries(); renderEntries(); });
+    updateStatus();
+  }
+  void setRightSide() { FRight = true; const bool was = FRemote; FRemote = !was; if (was) setRemote(FLabel); else setLocal(); }   // two local panels: each its own columns
 
   // Per-panel status, as WinSCP words it: "<selected size> of <total size> in <selected> of <total>".
   QString statusText() const
   {
     qint64 total = 0, selBytes = 0; int count = 0;
     for (const auto & e : FEntries) { if (e.isParent) continue; ++count; total += e.isDir ? FDirSizes.value(u8(e.name), 0) : (qint64)e.size; }
-    const QStringList sel = selectedItems();
-    for (const QString & n : sel) selBytes += sizeOf(n);
-    return QString("%1 of %2 in %3 of %4").arg(u8(engine::formatSize(selBytes)), u8(engine::formatSize(total))).arg(sel.size()).arg(count);
+    int marked = 0;
+    for (const QItemSelectionRange & r : FView->selectionModel()->selection())
+      for (int i = r.top(); i <= r.bottom() && i < (int)FEntries.size(); ++i) if (!FEntries[(size_t)i].isParent) { ++marked; selBytes += bytesOf(FEntries[(size_t)i]); }
+    return T("%1 of %2 in %3 of %4", u8(engine::formatSize(selBytes)), u8(engine::formatSize(total)), translate::number(marked), translate::number(count));
   }
   QString statusRightText() const
   {
     QStringList parts;
-    if (!FFilter.isEmpty()) parts << QString("%1 filtered (%2)").arg(FFilteredCount).arg(FFilter);
-    if (FHiddenCount > 0) parts << QString("%1 hidden").arg(FHiddenCount);
+    if (!FFilter.isEmpty()) parts << T("%1 filtered (%2)", translate::number(FFilteredCount), FFilter);
+    if (FHiddenCount > 0) parts << T("%1 hidden", translate::number(FHiddenCount));
     return parts.join("   ");
   }
-  void updateStatus() { FStatus->setText(statusText()); FStatusRight->setText(statusRightText()); }
+  void updateStatus() { FStatus->setText(FSearching ? searchText() : statusText()); FStatusRight->setText(statusRightText()); if (onStatusLine) onStatusLine(); }
+
+  //--- WinSCP's incremental search: typing goes to the next file, the status line says what is searched ---
+  // Settings "panel/search" (WinSCP's PanelSearch): 0 = beginning of name only, 1 = any part of name, 2 = all columns, 3 = off.
+  bool searching() const { return FSearching; }
+  QString searchText() const
+  { return FSearch.isEmpty() ? T("Search: %1", T("(start typing)")) : FSearchNext ? T("Search: %1 (press Tab for next)", FSearch) : T("Search: %1", FSearch); }
+  void startSearch() { FView->setFocus(); if (!FSearching) { FSearching = true; FSearchNext = false; updateStatus(); } }
+  void endSearch() { if (!FSearching) return; FSearching = FSearchNext = false; FSearch.clear(); updateStatus(); }
+  void search(const QString & text, bool skipCurrent, bool backwards)
+  {
+    const int row = searchRow(text, skipCurrent, backwards);
+    if (row < 0) { QApplication::beep(); return; }
+    ++FSearchMoves;
+    FView->focusRow(row);
+    --FSearchMoves;
+    FSearching = true; FSearch = text;
+    const int next = searchRow(text, true, backwards);
+    FSearchNext = next >= 0 && next != row;
+    updateStatus();
+  }
+  // A key pressed in the list; true = it belongs to the search
+  bool searchKey(int key, const QString & text, Qt::KeyboardModifiers mods)
+  {
+    if (FSearching && key == Qt::Key_Escape) { endSearch(); return true; }
+    if (FSearching && key == Qt::Key_Backspace) { if (FSearch.size() <= 1) endSearch(); else search(FSearch.chopped(1), false, false); return true; }
+    if (!FSearch.isEmpty() && (key == Qt::Key_Tab || key == Qt::Key_Backtab)) { search(FSearch, true, key == Qt::Key_Backtab || (mods & Qt::ShiftModifier)); return true; }
+    if ((mods & (Qt::ControlModifier | Qt::MetaModifier)) || text.isEmpty() || !text[0].isPrint()) return false;
+    // AltGr / Option type characters, Alt alone is for the menus
+#ifndef Q_OS_MACOS
+    if (mods & Qt::AltModifier) return false;
+#endif
+    if (text[0] == ' ' && !FSearching) return false;       // (selects)
+    if (QSettings().value("panel/search", 0).toInt() == 3) return true;     // off: nor the list's own search
+    search(FSearch + text, false, false);
+    return true;
+  }
+
+  //--- renaming in the list (nameedit.h) ---
+  // The name was entered: `valid` tells, whenever it is asked, whether the panel still shows that file. byKey: with Enter.
+  struct Renamed { QString name, newName; bool byKey = false; std::function<bool()> valid; };
+  std::function<void(const Renamed &)> onRename;
+  std::function<void()> onRenameWanted;                    // a second click on the name
+  bool renaming() const { return FNameEdit != nullptr; }
+  // False: not possible here (the names are not shown). `text`: what is in the field, if not the name.
+  bool startRename(const QString & name, const QString & text = QString())
+  {
+    const int row = rowOf(name), column = columnIndex(ColName);
+    if (FStandIn || FOff || !FView->isVisible() || row < 0 || column < 0 || FEntries[(size_t)row].isParent) return false;
+    endRename(false);
+    endSearch();
+    FView->focusRow(row);
+    FView->scrollTo(FModel->index(row, column));
+    FView->setFocus();
+    FNameOf = name; FNameDir = FPath; FNameLabel = FLabel; FNameRemote = FRemote; FNameSession = FRemote ? engine::shownSessionId() : 0;
+    auto * edit = FNameEdit = new NameEdit(FView->viewport());
+    edit->setObjectName("rename"); edit->setFont(FView->font()); edit->setFrame(false); edit->setPalette(FView->palette());
+    edit->setStyleSheet("QLineEdit { border: 1px solid palette(highlight); padding: 0px; }");
+    edit->setText(text.isEmpty() ? name : text);
+    QObject::connect(edit, &QLineEdit::textChanged, this, [this] { placeRename(); });
+    edit->onEnd = [this, edit, name](bool take, bool byKey) {
+      const QString typed = edit->text();
+      if (FNameEdit == edit) FNameEdit = nullptr;
+      const bool had = edit->hasFocus();
+      edit->hide(); edit->deleteLater();
+      if (had) FView->setFocus();
+      if (!take || typed.isEmpty() || typed == name || !onRename) return;
+      Renamed r; r.name = name; r.newName = typed; r.byKey = byKey;
+      r.valid = [this, name, dir = FNameDir, label = FNameLabel, remote = FNameRemote, session = FNameSession] { return sameListing(dir, label, remote, session) && rowOf(name) >= 0; };
+      // (not from inside the event: a question may come up, and the panel be read again)
+      QTimer::singleShot(0, this, [this, r] { if (onRename) onRename(r); });
+    };
+    placeRename();
+    if (FNameEdit == nullptr) return true;
+    edit->show(); edit->setFocus();
+    QTimer::singleShot(0, edit, [edit] { if (!edit->hasFocus()) edit->setFocus(); });      // (a menu gives the focus back when it has closed)
+    const int dot = edit->text().lastIndexOf('.');
+    if (FEntries[(size_t)row].isDir || dot <= 0) edit->selectAll(); else edit->setSelection(0, dot);      // (WinSCP: without the extension)
+    return true;
+  }
+  void endRename(bool take) { if (FNameEdit != nullptr) FNameEdit->end(take, false); }
 
   // Selected real files only (excludes dirs + "..").
   QStringList selectedFiles() const { return selected(false); }
+  QIcon iconOf(const QString & name) const { for (const auto & e : FEntries) if (u8(e.name) == name) return iconFor(e); return QIcon(); }
   // Selected items including directories (excludes ".."); used by copy/move/delete which the
   // engine handles recursively for folders.
   QStringList selectedItems() const { return selected(true); }
@@ -690,9 +1072,12 @@ public:
   // TCustomDirView::OperateOnFocusedFile). Never "..".
   QStringList operandItems() const { return operands(true); }
   QStringList operandFiles() const { return operands(false); }
+  // Rename is about one file: the marked one; of several the focused one (WinSCP: always the focused one). "" = none
+  QString itemToRename() const { const QStringList l = operandItems(); return l.size() == 1 ? l.first() : l.isEmpty() ? QString() : focusedName(); }
   QStringList operands(bool includeDirs) const
   {
-    if (!selectedItems().isEmpty()) return selected(includeDirs);
+    if (FView->markedCount() > 0) return selected(includeDirs);
+    if (window()->focusWidget() == FTree) return QStringList();         // (as in WinSCP: the focused entry counts only while the list has the keyboard)
     const int r = FView->currentIndex().row();
     if (r < 0 || r >= (int)FEntries.size() || FEntries[r].isParent || (FEntries[r].isDir && !includeDirs)) return QStringList();
     return QStringList{ u8(FEntries[r].name) };
@@ -701,15 +1086,9 @@ public:
   QStringList selected(bool includeDirs) const
   {
     QStringList out;
-    if (!FView->selectionModel()) return out;
-    const auto rows = FView->selectionModel()->selectedRows();
-    for (const auto & ix : rows)
-    {
-      int r = ix.row();
-      if (r < 0 || r >= (int)FEntries.size() || FEntries[r].isParent) continue;
-      if (FEntries[r].isDir && !includeDirs) continue;
-      out << u8(FEntries[r].name);
-    }
+    const std::vector<char> m = FView->marks();
+    for (size_t r = 0; r < m.size() && r < FEntries.size(); ++r)
+      if (m[r] && !FEntries[r].isParent && (includeDirs || !FEntries[r].isDir)) out << u8(FEntries[r].name);
     return out;
   }
 
@@ -717,50 +1096,37 @@ public:
   // Directories are matched by name too when `applyToDirs` (the dialog's "Apply to directories").
   // An invalid mask selects nothing and returns false.
   bool selectByMask(const QString & mask, bool sel, bool applyToDirs = true) {
-    QItemSelectionModel * sm = FView->selectionModel(); if (!sm) return false;
     std::vector<engine::DirEntry> asFiles = FEntries;     // a directory matches by its name, like a file
     for (auto & e : asFiles) e.isDir = false;
     std::vector<bool> match;
     if (!engine::matchFileMask(s8(mask), asFiles, match)) return false;
-    for (int r = 0; r < (int)FEntries.size(); ++r) {
-      if (FEntries[r].isParent || !match[(size_t)r]) continue;
-      if (FEntries[r].isDir && !applyToDirs) continue;
-      sm->select(QItemSelection(FModel->index(r, 0), FModel->index(r, FModel->columnCount() - 1)),
-                 sel ? QItemSelectionModel::Select : QItemSelectionModel::Deselect);
-    }
+    std::vector<char> m = FView->marks();
+    for (size_t r = 0; r < FEntries.size(); ++r) if (match[r] && (applyToDirs || !FEntries[r].isDir)) m[r] = sel;
+    FView->setMarks(m);
     updateStatus();
     if (onStatusChanged) onStatusChanged();
     return true;
   }
-  void selectAll() {
-    QItemSelectionModel * sm = FView->selectionModel(); if (!sm) return;
-    for (int r = 0; r < (int)FEntries.size(); ++r)
-      if (!FEntries[r].isParent)
-        sm->select(QItemSelection(FModel->index(r, 0), FModel->index(r, FModel->columnCount() - 1)), QItemSelectionModel::Select);
-  }
-  void clearSelection() { if (FView->selectionModel()) FView->selectionModel()->clearSelection(); }
-  void invertSelection() {
-    QItemSelectionModel * sm = FView->selectionModel(); if (!sm) return;
-    for (int r = 0; r < (int)FEntries.size(); ++r)
-      if (!FEntries[r].isParent)
-        sm->select(QItemSelection(FModel->index(r, 0), FModel->index(r, FModel->columnCount() - 1)), QItemSelectionModel::Toggle);
-  }
+  // (".." is never marked, see FileList)
+  void selectAll() { FView->setMarks(std::vector<char>(FEntries.size(), 1)); }
+  void clearSelection() { FView->clearMarks(); }
+  void invertSelection() { std::vector<char> m = FView->marks(); for (char & c : m) c = !c; FView->setMarks(m); }
   void setStatusLine(const QString & s) { FStatus->setText(s); }
   // The listing as text (name, size column, selected mark) - for scripted UI checks.
   QStringList dump() const {
     QStringList out;
-    QItemSelectionModel * sm = FView->selectionModel();
+    const std::vector<char> marks = FView->marks();
     for (int r = 0; r < (int)FEntries.size(); ++r) {
       if (FEntries[r].isParent) continue;
-      out << QString("%1 %2%3 | %4 | %5").arg(sm && sm->isRowSelected(r, QModelIndex()) ? "*" : " ")
+      out << QString("%1 %2%3 | %4 | %5").arg(marks[(size_t)r] ? "*" : " ")
                .arg(u8(FEntries[r].name), FEntries[r].isDir ? "/" : "")
-               .arg(FModel->item(r, 1) ? FModel->item(r, 1)->text() : QString())
+               .arg(columnIndex(ColSize) >= 0 && FModel->item(r, columnIndex(ColSize)) ? FModel->item(r, columnIndex(ColSize))->text() : QString())
                .arg(u8(FEntries[r].modified));
     }
     return out;
   }
   // Do the columns fit in the panel? (the last one stretches, so it counts with its default width)
-  int columnsWidth() const { int w = 0; for (int i = 0; i < (int)FColumns.size(); ++i) w += (i + 1 < (int)FColumns.size()) ? FView->columnWidth(i) : defaultWidth(FColumns[i]); return w; }
+  int columnsWidth() const { int w = 0; for (int i = 0; i < (int)FColumns.size(); ++i) w += (FView->horizontalHeader()->visualIndex(i) + 1 < (int)FColumns.size()) ? FView->columnWidth(i) : defaultWidth(FColumns[i]); return w; }
   int viewportWidth() const { return FView->viewport()->width(); }
   int horizontalOverflow() const { return FView->horizontalScrollBar()->maximum(); }
   // Column captions and every cell as shown (for scripted UI checks of the layout).
@@ -804,71 +1170,104 @@ public:
     byExt.insert(ext, ic);
     return ic;
   }
+  QIcon lockedIconFor(const engine::DirEntry & e) const
+  {
+    static QHash<QString, QIcon> byKind;
+    const QString n = u8(e.name), kind = e.isDir ? QString("/") : n.contains('.') ? n.section('.', -1).toLower() : QString();
+    auto it = byKind.find(kind);
+    return it != byKind.end() ? it.value() : *byKind.insert(kind, lockOverlayIcon(iconFor(e)));
+  }
   // The "Type" column: what kind of file this is, from its name.
   static QString typeOf(const engine::DirEntry & e) {
-    if (e.isParent) return "Parent directory";
-    if (e.isLink) return e.isDir ? "Link to folder" : "Symbolic link";
-    if (e.isDir) return "File folder";
+    if (e.isParent) return T("Parent directory");
+    if (e.isLink) return e.isDir ? T("Link to folder") : T("Symbolic link");
+    if (e.isDir) return T("File folder");
     static QMimeDatabase db;
     static QHash<QString, QString> byExt;
     const QString n = u8(e.name); const int dot = n.lastIndexOf('.');
     const QString ext = (dot > 0) ? n.mid(dot + 1).toLower() : QString();
-    if (ext.isEmpty()) return "File";
+    if (ext.isEmpty()) return T("File");
     auto it = byExt.find(ext);
     if (it != byExt.end()) return it.value();
     const QMimeType mt = db.mimeTypeForFile("x." + ext, QMimeDatabase::MatchExtension);
     QString t = (mt.isValid() && !mt.isDefault()) ? mt.comment() : QString();
     // no description on this system (the comment is then just the MIME name): "TXT File", as Windows
     // shows a type it has no name for
-    if (t.isEmpty() || t.contains('/')) t = (ext == "txt") ? QString("Text Document") : ext.toUpper() + " File";
+    if (t.isEmpty() || t.contains('/')) t = (ext == "txt") ? T("Text Document") : T("%1 File", ext.toUpper());
     else t[0] = t[0].toUpper();
     byExt.insert(ext, t);
     return t;
   }
-  // Read the directory again; the selection and the focused entry stay (WinSCP's TCustomDirView.Reload).
-  void refresh() {
+  // Read the directory again; the marks, the focused entry and the place in the list stay (WinSCP's TCustomDirView.Reload).
+  void refresh() { keepingSelection([this] { FNav = true; navigate(FPath); FNav = false; }); }
+  void keepingSelection(const std::function<void()> & change) {
+    takeDone();
     const QString dir = FPath;
-    QSet<QString> marked;
-    QString focused;
-    const auto nameAt = [this](int r) { return r >= 0 && r < (int)FEntries.size() ? u8(FEntries[r].name) : QString(); };
-    if (FView->selectionModel()) for (const auto & ix : FView->selectionModel()->selectedRows()) marked.insert(nameAt(ix.row()));
-    focused = nameAt(FView->currentIndex().row());
-    FNav = true; navigate(FPath); FNav = false;
-    QItemSelectionModel * sm = FView->selectionModel();
-    if (!sm || FPath != dir) return;
-    QItemSelection keep;
-    int focus = -1, first = -1;
-    for (int r = 0; r < (int)FEntries.size(); ++r) {
-      const QString n = u8(FEntries[r].name);
-      if (n == focused) focus = r;
-      if (marked.contains(n)) { keep.select(FModel->index(r, 0), FModel->index(r, FModel->columnCount() - 1)); if (first < 0) first = r; }
-    }
-    if (focus < 0) focus = first;
-    if (focus < 0) return;              // nothing of it is left: as after opening the directory
-    sm->select(keep, QItemSelectionModel::ClearAndSelect);
-    sm->setCurrentIndex(FModel->index(focus, 0), QItemSelectionModel::NoUpdate);
+    QSet<QString> marked; QStringList names;                                 // (in the order they were shown)
+    const std::vector<char> was = FView->marks();
+    for (size_t r = 0; r < FEntries.size(); ++r) { names << u8(FEntries[r].name); if (r < was.size() && was[r]) marked.insert(names.last()); }
+    const int row = FView->currentIndex().row(), top = FView->verticalScrollBar()->value();
+    const bool seen = row >= 0 && FView->visualRect(FModel->index(row, 0)).intersects(FView->viewport()->rect());
+    change();
+    if (FPath != dir || FEntries.empty()) return;
+    std::vector<char> m(FEntries.size(), 0);
+    if (!marked.isEmpty()) for (size_t r = 0; r < FEntries.size(); ++r) m[r] = marked.contains(u8(FEntries[r].name));
+    // The focused one is gone (deleted, moved): the next one that is still there, else the one before (ClosestUnselected)
+    int focus = -1;
+    for (int r = qMax(0, row); r < names.size() && focus < 0; ++r) focus = rowOf(names[r]);
+    for (int r = qMin(row, (int)names.size()) - 1; r >= 0 && focus < 0; --r) focus = rowOf(names[r]);
+    FView->restore(m, qMax(0, focus));
+    FView->verticalScrollBar()->setValue(top);
+    if (seen) FView->scrollTo(FModel->index(qMax(0, focus), 0));
   }
-  // Norton-style: toggle selection of the current row, then move down one.
-  void toggleSelectAndAdvance() {
-    int row = FView->currentIndex().row();
-    if (row < 0) return;
-    QItemSelectionModel * sm = FView->selectionModel();
-    sm->select(QItemSelection(FModel->index(row, 0), FModel->index(row, FModel->columnCount() - 1)),
-               QItemSelectionModel::Toggle);
-    int next = (row + 1 < FModel->rowCount()) ? row + 1 : row;
-    sm->setCurrentIndex(FModel->index(next, 0), QItemSelectionModel::NoUpdate);
-    FView->scrollTo(FModel->index(next, 0));
-  }
+  // Insert, "Select/Unselect": the focused entry is marked, or no longer, and the next one focused (Explorer: it stays)
+  void toggleSelectAndAdvance() { FView->toggleFocused(!FView->explorerStyle()); }
   // (the other panel follows - synchronized browsing - only if this one really moved)
   void goUp() { if (FPath == "/") return; const QString before = FPath; navigate(u8(engine::parentDir(s8(FPath)))); if (FPath != before && onLeaveDir) onLeaveDir(); }
 
 protected:
+  // light <-> dark: the colors of the entries were made for the other one
+  void changeEvent(QEvent * ev) override
+  {
+    if (ev->type() == QEvent::PaletteChange) QTimer::singleShot(0, this, [this] { redraw(); });
+    QWidget::changeEvent(ev);
+  }
   bool eventFilter(QObject * obj, QEvent * ev) override
   {
+    // (the combo box has the focus and hands the keys on to its field past the event filters)
+    if (FExplorer && obj == FDirCombo)
+    {
+      if (ev->type() == QEvent::FocusOut && static_cast<QFocusEvent *>(ev)->reason() != Qt::PopupFocusReason) FDirCombo->setEditText(addressText());      // what was typed and not entered
+      if (ev->type() == QEvent::FocusIn && !gUi.explorerFullPath) FDirCombo->lineEdit()->setText(FPath);
+      if (ev->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(ev)->key() == Qt::Key_Escape) { FView->setFocus(); return true; }
+      return false;
+    }
     if (ev->type() == QEvent::FocusIn && onActivated) onActivated();
-    if (ev->type() == QEvent::KeyPress)
+    if (FTree != nullptr && obj == FTree)
+    {
+      if (ev->type() == QEvent::KeyPress)
+        if (const int k = static_cast<QKeyEvent *>(ev)->key(); (k == Qt::Key_Return || k == Qt::Key_Enter) && FTree->currentIndex().isValid()) { emit FTree->clicked(FTree->currentIndex()); return true; }
+      return false;
+    }
+    if (FTree != nullptr && obj == FTree->viewport()) return treeDrag(ev);
+    if (ev->type() == QEvent::FocusOut) endSearch();
+    // Escape and Tab are the search's while it goes on, and the numeric keypad selects (WinSCP's Num +, Num -, Num *)
+    if (ev->type() == QEvent::ShortcutOverride && FSearching)
+      if (const int k = static_cast<QKeyEvent *>(ev)->key(); k == Qt::Key_Escape || k == Qt::Key_Tab || k == Qt::Key_Backtab) { ev->accept(); return true; }
+    if (ev->type() == QEvent::KeyPress && obj == FView)
     {
       auto * ke = static_cast<QKeyEvent *>(ev);
+      if ((ke->modifiers() & Qt::KeypadModifier) && !(ke->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::ShiftModifier)) &&
+          (ke->key() == Qt::Key_Plus || ke->key() == Qt::Key_Minus || ke->key() == Qt::Key_Asterisk))
+      {
+        endSearch();
+        const bool alt = ke->modifiers() & Qt::AltModifier;
+        if (ke->key() == Qt::Key_Asterisk) invertSelection();
+        else if (alt) selectSameExtension(ke->key() == Qt::Key_Plus);
+        else if (onCommand) onCommand(ke->key() == Qt::Key_Plus ? "selectmask" : "unselectmask");
+        return true;
+      }
+      if (searchKey(ke->key(), ke->text(), ke->modifiers())) return true;
       if (ke->key() == Qt::Key_Backspace) { goUp(); return true; }
       if (ke->key() == Qt::Key_Tab) { if (onSwitchPanel) onSwitchPanel(); return true; }
       if (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)
@@ -880,35 +1279,26 @@ protected:
     {
       static const char * kFmt = "application/x-winscp-files";
       if (ev->type() == QEvent::MouseButtonPress)
-      { auto * me = static_cast<QMouseEvent *>(ev); if (me->button() == Qt::LeftButton) FDragStart = me->pos(); }
+      { endRename(true); auto * me = static_cast<QMouseEvent *>(ev); if (me->button() == Qt::LeftButton) { FDragStart = me->pos(); s_dragSource = nullptr; } }
       else if (ev->type() == QEvent::MouseMove)
       {
         auto * me = static_cast<QMouseEvent *>(ev);
-        if ((me->buttons() & Qt::LeftButton) &&
+        if ((me->buttons() & Qt::LeftButton) && s_dragSource == nullptr && FView->pressedFile() &&
             (me->pos() - FDragStart).manhattanLength() >= QApplication::startDragDistance() &&
             !selectedItems().isEmpty())
         {
-          s_dragSource = this;
+          s_dragSource = this; FView->dragStarted();
+          const QStringList names = selectedItems();
+          if (FRemote && onDragRemote && onDragRemote(names)) return true;   // goes on by itself; clears s_dragSource at its end
           auto * mime = new QMimeData; mime->setData(kFmt, "1");   // inter-panel marker
-          // Also expose the files as URLs so they can be dropped on Finder/Nautilus (drag OUT).
-          // Local: real paths (free). Remote: download the selected files to a temp dir first.
+          // Also as URLs, for Finder and other applications.
           QList<QUrl> urls;
-          QStringList selFiles = selectedFiles();   // files only (dirs not exported this way)
-          if (!FRemote) {
-            for (const QString & f : selFiles) urls << QUrl::fromLocalFile(FPath + "/" + f);
-          } else if (!selFiles.isEmpty() && !gTransferRunning.load()) {
-            QString tmp = privateTempDir("dragout");
-            QGuiApplication::setOverrideCursor(Qt::BusyCursor);
-            for (const QString & f : selFiles) {
-              std::string err;
-              if (engine::downloadFromRemote(engine::joinPath(s8(FPath), s8(f)), s8(tmp), &err, true))
-                urls << QUrl::fromLocalFile(tmp + "/" + f);
-            }
-            QGuiApplication::restoreOverrideCursor();
-          }
+          if (!FRemote) for (const QString & f : names) urls << QUrl::fromLocalFile(FPath + "/" + f);
+          else if (onDragUrls) urls = onDragUrls(names);
           if (!urls.isEmpty()) mime->setUrls(urls);
           auto * drag = new QDrag(this); drag->setMimeData(mime);
-          drag->exec(Qt::CopyAction);
+          const bool taken = drag->exec(Qt::CopyAction) != Qt::IgnoreAction;
+          if (FRemote && onDragUrlsEnd) onDragUrlsEnd(!window()->frameGeometry().contains(QCursor::pos()), taken);
           s_dragSource = nullptr;
           return true;
         }
@@ -916,7 +1306,7 @@ protected:
       else if (ev->type() == QEvent::DragEnter || ev->type() == QEvent::DragMove)
       {
         auto * de = static_cast<QDragMoveEvent *>(ev);
-        const bool panels = de->mimeData()->hasFormat(kFmt) && s_dragSource;
+        const bool panels = s_dragSource != nullptr;      // (one drag at a time; a promise has no format of ours)
         const QString folder = dropFolder(de->position().toPoint());
         markDropFolder(folder);
         // within the panel only onto a folder (its own files used to be "imported" over themselves)
@@ -930,7 +1320,7 @@ protected:
         auto * de = static_cast<QDropEvent *>(ev);
         const QString folder = dropFolder(de->position().toPoint());
         markDropFolder(QString());
-        if (de->mimeData()->hasFormat(kFmt) && s_dragSource)
+        if (s_dragSource != nullptr)
         {
           FilePanel * src = s_dragSource;
           if (src == this && folder.isEmpty()) { de->ignore(); return true; }
@@ -951,6 +1341,81 @@ protected:
   }
 
 private:
+  bool sameListing(const QString & dir, const QString & label, bool remote, int session) const
+  { return FPath == dir && FLabel == label && FRemote == remote && (!remote || engine::shownSessionId() == session); }
+  // Over the name, wherever that is now: the list may have been read or sorted again, or scrolled. Another directory, or the file gone: given up.
+  void placeRename()
+  {
+    if (FNameEdit == nullptr) return;
+    const int row = rowOf(FNameOf), column = columnIndex(ColName);
+    if (!sameListing(FNameDir, FNameLabel, FNameRemote, FNameSession) || row < 0 || column < 0 || row >= FModel->rowCount()) { endRename(false); return; }
+    QRect r = FView->visualRect(FModel->index(row, column));
+    const int left = r.left() + FView->iconSize().width() + 5, wanted = FNameEdit->fontMetrics().horizontalAdvance(FNameEdit->text()) + 24;
+    // as wide as the name, but within what is seen
+    const int right = qMin(FView->viewport()->width(), qMax(r.right(), left + wanted));
+    FNameEdit->setGeometry(left, r.top(), qMax(60, right - left), r.height());
+  }
+  NameEdit * FNameEdit = nullptr;
+  QString FNameOf, FNameDir, FNameLabel; bool FNameRemote = false; int FNameSession = 0;
+
+  // Files dropped on a directory of the tree: they are moved (from this panel) or transferred (from elsewhere) into it.
+  QString treeDropTarget(const QModelIndex & ix) const
+  {
+    const QString to = ix.isValid() ? ix.data(TreePath).toString() : QString();
+    if (to.isEmpty()) return QString();
+    if (s_dragSource != this) return to;
+    if (to == FPath) return QString();
+    // not into one of the directories being dragged
+    for (const QString & n : selectedItems()) if (const QString p = u8(engine::joinPath(s8(FPath), s8(n))); to == p || to.startsWith(p + "/")) return QString();
+    return to;
+  }
+  bool treeDrag(QEvent * ev)
+  {
+    if (ev->type() != QEvent::DragEnter && ev->type() != QEvent::DragMove && ev->type() != QEvent::Drop) return false;
+    auto * de = static_cast<QDropEvent *>(ev);
+    const QString to = treeDropTarget(FTree->indexAt(de->position().toPoint()));
+    if (to.isEmpty() || (s_dragSource == nullptr && !de->mimeData()->hasUrls())) { de->ignore(); return true; }
+    if (ev->type() == QEvent::Drop)
+    {
+      if (FilePanel * src = s_dragSource)
+      {
+        const QStringList names = src->selectedItems();
+        QTimer::singleShot(0, this, [this, src, names, to] { if (onDropFiles) onDropFiles(src, names, to); });
+      }
+      else
+      {
+        QStringList paths;
+        for (const QUrl & u : de->mimeData()->urls()) if (u.isLocalFile()) paths << u.toLocalFile();
+        if (paths.isEmpty()) { de->ignore(); return true; }
+        if (onDropExternal) onDropExternal(this, paths, to);
+      }
+    }
+    de->acceptProposedAction();
+    return true;
+  }
+  int searchRow(const QString & text, bool skipCurrent, bool backwards) const
+  {
+    const int n = (int)FEntries.size();
+    if (n == 0) return -1;
+    const int mode = QSettings().value("panel/search", 0).toInt();
+    const Qt::CaseSensitivity cs = text.toLower() == text ? Qt::CaseInsensitive : Qt::CaseSensitive;      // WinSCP: capitals are meant
+    const int current = qBound(0, FView->currentIndex().row(), n - 1);
+    auto next = [&](int r) { return (r + (backwards ? n - 1 : 1)) % n; };
+    int row = skipCurrent ? next(current) : current;
+    do
+    {
+      const QString name = nameAt(row);
+      bool hit = mode == 0 ? name.startsWith(text, cs) : name.contains(text, cs);
+      if (mode == 2) for (int c = 0; c < FModel->columnCount() && !hit; ++c) hit = FModel->item(row, c) != nullptr && FModel->item(row, c)->text().contains(text, cs);
+      if (hit) return row;
+      row = next(row);
+    }
+    while (row != current);
+    return -1;
+  }
+  bool FSearching = false, FSearchNext = false;
+  int FSearchMoves = 0;
+  QString FSearch;
   void activateSelf() { if (onActivated) onActivated(); }
 
   // The folder at this place of the list, "" for none - nor for one of those being dragged.
@@ -980,7 +1445,8 @@ private:
   {
     if (row < 0 || row >= static_cast<int>(FEntries.size())) return;
     const auto & e = FEntries[static_cast<size_t>(row)];
-    if (!e.isDir) { if (onFileOpen) onFileOpen(); return; }
+    // a link of a session that does not resolve links may be a directory: try, as WinSCP
+    if (!e.isDir && !(FRemote && e.isLink && !engine::remoteResolvesLinks())) { if (onFileOpen) onFileOpen(); return; }
     if (e.isParent) { goUp(); }
     else { QString nm = u8(e.name); const QString before = FPath; navigate(u8(engine::joinPath(s8(FPath), e.name))); if (FPath != before && onEnterDir) onEnterDir(nm); }
   }
@@ -990,31 +1456,59 @@ private:
 
   static QString columnTitle(Column c)
   {
-    switch (c) { case ColName: return "Name"; case ColSize: return "Size"; case ColType: return "Type";
-                 case ColChanged: return "Date modified"; case ColRights: return "Rights"; case ColOwner: return "Owner"; case ColGroup: return "Group"; }
+    switch (c) { case ColName: return T("Name"); case ColSize: return T("Size"); case ColType: return T("Type");
+                 case ColChanged: return T("Date modified"); case ColRights: return T("Rights"); case ColOwner: return T("Owner"); case ColGroup: return T("Group");
+                 case ColExt: return T("Ext"); case ColLinkTarget: return T("Link target"); }
     return QString();
   }
   static int defaultWidth(Column c)
   {
-    switch (c) { case ColName: return 180; case ColSize: return 72; case ColType: return 118;
-                 case ColChanged: return qMax(132, panelTimeWidth()); case ColRights: return 80; case ColOwner: return 66; case ColGroup: return 60; }
+    const int width = englishWidth(c);
+    if (translate::current() == "EN") return width;
+    // room for the title with its arrow, and for what WinSCP calls the kinds of files
+    const QFontMetrics fm(denseFont(QApplication::font()));
+    int needs = fm.horizontalAdvance(columnTitle(c)) + 26;
+    if (c == ColType) for (const char * t : { TN("Parent directory"), TN("File folder"), TN("Symbolic link"), TN("Text Document") }) needs = qMax(needs, fm.horizontalAdvance(T(t)) + 14);
+    return qMax(width, qMin(needs, 220));
+  }
+  static int englishWidth(Column c)
+  {
+    switch (c) { case ColName: return 180; case ColSize: return gUi.sizeFormat == UiOptions::SizeBytes ? 104 : 72; case ColType: return 118;
+                 case ColChanged: return qMax(132, panelTimeWidth()); case ColRights: return 80; case ColOwner: return 66; case ColGroup: return 60;
+                 case ColExt: return 50; case ColLinkTarget: return 150; }
     return 80;
   }
+  // Where this panel's columns are kept: per side, as in WinSCP
+  QString settingsKey() const { return QString("panel/%1/").arg(FExplorer ? "explorer" : FRemote ? "remote" : FRight ? "otherlocal" : "local"); }
+  QString widthKey(Column c) const { return settingsKey() + QString("width%1").arg((int)c); }
+  QString oldWidthKey(Column c) const { return QString("panel/%1/width%2").arg(FRemote ? "remote" : "local").arg((int)c); }
+  std::vector<Column> columnOrder() const { std::vector<Column> v; for (int i = 0; i < (int)FColumns.size(); ++i) v.push_back(FColumns[(size_t)FView->horizontalHeader()->logicalIndex(i)]); return v; }
+  void storeColumns() { QStringList out; for (Column c : columnOrder()) out << QString::number((int)c); QSettings().setValue(settingsKey() + "columns", out.join(",")); }
   // WinSCP's default columns: local = Name, Size, Type, Changed; remote = Name, Size, Changed, Rights, Owner, Group.
   void configureColumns()
   {
     FConfiguring = true;
-    FColumns = FRemote ? std::vector<Column>{ ColName, ColSize, ColChanged, ColRights, ColOwner, ColGroup }
-                       : std::vector<Column>{ ColName, ColSize, ColType, ColChanged };
-    FModel->removeRows(0, FModel->rowCount());
-    FModel->setColumnCount((int)FColumns.size());
-    if (FSortCol >= (int)FColumns.size()) { FSortCol = 0; FSortAsc = true; }
     QSettings s;
+    FColumns.clear();
+    const QList<Column> all = availableColumns();
+    for (const QString & x : s.value(settingsKey() + "columns").toString().split(',', Qt::SkipEmptyParts))
+    { const Column c = (Column)x.toInt(); if (all.contains(c) && columnIndex(c) < 0) FColumns.push_back(c); }
+    if (FColumns.empty())
+      FColumns = FRemote ? std::vector<Column>{ ColName, ColSize, ColChanged, ColRights, ColOwner, ColGroup }
+                         : std::vector<Column>{ ColName, ColSize, ColType, ColChanged };
+    const QStringList sorted = s.value(settingsKey() + "sort").toString().split(',');
+    bool number = false; const Column key = (Column)sorted.value(0).toInt(&number);
+    FSortKey = number && all.contains(key) ? key : ColName;
+    FSortAsc = !(number && all.contains(key)) || sorted.value(1) != "0";
+    FModel->removeRows(0, FModel->rowCount());
+    FModel->setColumnCount(0);                       // (the places columns were dragged to)
+    FModel->setColumnCount((int)FColumns.size());
     for (int i = 0; i < (int)FColumns.size(); ++i)
     {
       FModel->setHeaderData(i, Qt::Horizontal, columnTitle(FColumns[i]));
       FView->horizontalHeader()->setSectionResizeMode(i, QHeaderView::Interactive);
-      const int w = s.value(QString("panel/%1/width%2").arg(FRemote ? "remote" : "local").arg((int)FColumns[i]), defaultWidth(FColumns[i])).toInt();
+      int w = s.value(widthKey(FColumns[i]), s.value(oldWidthKey(FColumns[i]), defaultWidth(FColumns[i]))).toInt();
+      if (w == englishWidth(FColumns[i])) w = defaultWidth(FColumns[i]);        // never touched, and stored in English
       FView->setColumnWidth(i, qBound(30, w, 1200));
     }
     FConfiguring = false;
@@ -1023,6 +1517,7 @@ private:
   // FAll -> FEntries: drop hidden files (when not shown) and the entries the filter excludes.
   void applyFilters()
   {
+    FRowsKnown = false;
     FEntries.clear(); FHiddenCount = 0; FFilteredCount = 0;
     std::vector<bool> match;
     engine::matchFileMask(s8(FFilter), FAll, match);
@@ -1030,6 +1525,7 @@ private:
     {
       const engine::DirEntry & e = FAll[i];
       if (!e.isParent && !e.name.empty() && e.name[0] == '.' && !gShowHidden) { ++FHiddenCount; continue; }
+      if (e.inaccessible && !gUi.showInaccessible) { ++FHiddenCount; continue; }
       if (!e.isParent && !match[i]) { ++FFilteredCount; continue; }
       FEntries.push_back(e);
     }
@@ -1056,6 +1552,7 @@ private:
   {
     FDirCombo->blockSignals(true);
     FDirCombo->clear();
+    if (FPath.isEmpty()) { if (FExplorer) FDirCombo->setEditText(QString()); FDirCombo->blockSignals(false); return; }
     const std::vector<panellogic::PathStep> steps = panellogic::pathHierarchy(s8(FPath));
     for (size_t i = 0; i < steps.size(); ++i)
       FDirCombo->addItem(i + 1 == steps.size() ? appIcon("opendir") : folderIcon(), QString(int(i) * 2, ' ') + u8(steps[i].label), u8(steps[i].path));
@@ -1068,20 +1565,38 @@ private:
       FDirCombo->addItem(appIcon("back"), r, r);
     }
     FDirCombo->setCurrentIndex(current);
+    if (FExplorer) FDirCombo->setEditText(addressText());
     FDirCombo->blockSignals(false);
   }
-  void updateNavButtons() { FBackBtn->setEnabled(FHistIdx > 0); FFwdBtn->setEnabled(FHistIdx + 1 < FHistory.size()); }
+  void updateNavButtons()
+  { FBackBtn->setEnabled(FHistIdx > 0); FFwdBtn->setEnabled(FHistIdx + 1 < FHistory.size()); }
+
+  // The rows by name: looked for with every file that is transferred, among 20,000 others
+  int rowOf(const QString & name) const
+  {
+    if (!FRowsKnown) { FRows.clear(); FRows.reserve((qsizetype)FEntries.size()); for (int r = (int)FEntries.size() - 1; r >= 0; --r) FRows.insert(u8(FEntries[(size_t)r].name), r); FRowsKnown = true; }      // (S3 can have two of a name: the first one)
+    return FRows.value(name, -1);
+  }
+  qint64 bytesOf(const engine::DirEntry & e) const
+  { return e.isDir ? FDirSizes.value(u8(e.name), 0) : (qint64)e.size; }
+  mutable QHash<QString, int> FRows; mutable bool FRowsKnown = false;        // of FEntries
+  mutable QSet<QString> FNames; mutable bool FNamesKnown = false;            // of FAll
+  QStringList FDone;                                                         // see operationDone
 
   PathCaption * FCaption;
   QComboBox * FDirCombo;
   QToolButton * FBackBtn, * FFwdBtn, * FFilterBtn, * FTreeBtn, * FTransferBtn;
   QAction * FNewLinkAct = nullptr;
-  QTableView * FView;
+  FileList * FView;
   QStandardItemModel * FModel;
   QLabel * FStatus, * FStatusRight;
   QTreeView * FTree = nullptr;
   QStandardItemModel * FTreeModel = nullptr;
   bool FTreePopulating = false;
+  QSplitter * FSplit = nullptr;
+  QWidget * FNav1 = nullptr, * FNav2 = nullptr, * FStatusRow = nullptr;
+  QList<QWidget *> FSeparators; QList<Tool> FTools, FFileTools;
+  bool FExplorer = false, FStandIn = false, FOff = false, FListed = false;
   QString FPath, FLabel, FFilter;
   bool FRemote = false;
   int FTint = 0;
@@ -1090,7 +1605,9 @@ private:
   bool FNav = false;
   bool FConfiguring = false;
   int FDirs = 0, FFiles = 0, FHiddenCount = 0, FFilteredCount = 0;
-  int FSortCol = 0; bool FSortAsc = true;
+  Column FSortKey = ColName; bool FSortAsc = true;
+  bool FRight = false;
+  QStringList FSavedNames;
   QPoint FDragStart;
   QStringList FHistory, FRecent;
   int FHistIdx = -1;

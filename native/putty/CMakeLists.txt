@@ -32,7 +32,7 @@ foreach(f ${PUTTY_SRC})
 endforeach()
 
 add_library(puttycore STATIC ${PUTTY_SRC})
-target_compile_definitions(puttycore PRIVATE WINSCP MPEXT NO_GSSAPI NDEBUG)
+target_compile_definitions(puttycore PRIVATE WINSCP MPEXT NDEBUG)
 target_include_directories(puttycore PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include    # unix platform.h (must precede source/putty/windows)
   ${PUTTY_DIR}
@@ -50,7 +50,15 @@ file(GLOB PUTTY_PLATFORM_SRC ${CMAKE_CURRENT_SOURCE_DIR}/src/*.c)
 # escaping; WinSCP's HierarchicalStorage calls them for stored-key-name consistency).
 list(APPEND PUTTY_PLATFORM_SRC ${PUTTY_DIR}/windows/utils/escape_registry_key.c)
 add_library(puttyplatform STATIC ${PUTTY_PLATFORM_SRC})
-target_compile_definitions(puttyplatform PRIVATE WINSCP MPEXT NO_GSSAPI NDEBUG)
+target_compile_definitions(puttyplatform PRIVATE WINSCP MPEXT NDEBUG)
 target_include_directories(puttyplatform PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include ${PUTTY_DIR} ${LIBS_DIR}/openssl/include)
 target_compile_options(puttyplatform PRIVATE -include platform.h -std=gnu11 -w -Wno-everything -fexceptions)
+target_link_libraries(puttyplatform PUBLIC ${CMAKE_DL_LIBS})   # uxgss.c
+
+# --- unit test: the system's GSSAPI library (uxgss.c) ---
+add_executable(test_gssapi test/test_gssapi.c)
+target_compile_definitions(test_gssapi PRIVATE WINSCP MPEXT)
+target_compile_options(test_gssapi PRIVATE -include platform.h -std=gnu11 -w)
+target_link_libraries(test_gssapi PRIVATE puttyplatform puttycore puttyplatform puttycore)   # (each needs the other)
+add_test(NAME gssapi COMMAND test_gssapi)

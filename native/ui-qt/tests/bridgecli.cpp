@@ -8,18 +8,24 @@
 //
 // Options:  host= port= user= pass= proto=sftp|scp|ftp|dav|s3  key=<file>  tls=0|1|implicit
 //           passive=0|1  tunnel=host:port:user:pass  tunnelkey=<file>
-//           proxy=socks4|socks5|http:host:port[:user:pass]
+//           proxy=socks4|socks5|http|telnet|local:host:port[:user:pass]
+//           x.<key>=<value>   (an option of Advanced Site Settings: engine::eachSiteOption)
 //           answers=a|b|c   (queue of answers for authentication prompts; unset = no prompt callback)
+//           log=<file> loglevel= logsensitive= logappend= logmax= logkeep= logxml=   (Preferences > Logging)
 //           reopen=<ms>     (Preferences > Endurance: keep reconnecting for; default unlimited)
 // Commands: see the dispatch table in main().
 // Exit code: 0 = every command succeeded, 1 = connect failed, 2 = a command failed, 3 = usage.
 //---------------------------------------------------------------------------
 #include "enginebridge.h"
+#include "translate.h"
 
 #include <algorithm>
 #include <cstdio>
 #include <strings.h>
+#include <unistd.h>
 #include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 #include <cstdlib>
 #include <deque>
 #include <map>
@@ -56,6 +62,12 @@ static void lookAfterQueue()
 
 int main(int argc, char ** argv)
 {
+  // English, whatever this computer says; FREESCP_LANG=ES: the engine's and the bridge's messages in that language
+  if (const char * language = std::getenv("FREESCP_LANG"); language != nullptr && *language != 0)
+  {
+    translate::setup(language);
+    engine::setTranslator([](const std::string & english) { return translate::text(QString::fromStdString(english)).toStdString(); });
+  }
   std::map<std::string, std::string> opt;
   std::vector<std::string> commands;
   bool inCommands = false;
@@ -93,6 +105,21 @@ int main(int argc, char ** argv)
     o.pingType = o.ftpPingType = std::atoi(arg(p, 0).c_str());
     o.pingInterval = o.ftpPingInterval = std::atoi(arg(p, 1, "30").c_str());
   }
+  for (const auto & kv : opt)
+    if (kv.first.compare(0, 2, "x.") == 0 && !engine::setSiteOption(o, kv.first.substr(2), kv.second)) { std::fprintf(stderr, "no site option %s\n", kv.first.c_str()); return 3; }
+  if (opt.count("encryptkey")) { o.encryptFiles = true; o.encryptKey = opt["encryptkey"]; }
+  o.certPass = opt["certpass"];                                         // certpass=<passphrase of x.tlsCert>
+  o.s3Token = opt["s3token"];                                           // s3token=<session token>
+  if (opt.count("forward")) o.agentForward = (opt["forward"] != "0");  // forward=1: agent forwarding
+  if (opt.count("log") || opt.count("logxml"))       // log=<file> loglevel=-1..2 logsensitive=1 logappend=0 logmax=<bytes> logkeep=<n> logxml=<file>
+  {
+    engine::LogSettings l;
+    l.enabled = opt.count("log") != 0; l.file = opt["log"]; l.level = std::atoi(opt["loglevel"].c_str()); l.sensitive = opt["logsensitive"] == "1";
+    l.append = opt["logappend"] != "0"; l.maxSize = std::atoll(opt["logmax"].c_str()); l.maxCount = std::atoi(opt["logkeep"].c_str());
+    l.xml = opt.count("logxml") != 0; l.xmlFile = opt["logxml"];
+    engine::setLoggingFailedCallback([](const std::string & why) { std::printf("LOGFAILED %s\n", why.c_str()); });
+    engine::setLogging(l);
+  }
   if (opt.count("agent")) o.useAgent = (opt["agent"] != "0");          // agent=0: do not use the ssh-agent
   if (opt.count("agentsock")) engine::setAgentSocket(opt["agentsock"]);   // instead of $SSH_AUTH_SOCK
   if (opt.count("tunnel"))
@@ -105,7 +132,7 @@ int main(int argc, char ** argv)
   if (opt.count("proxy"))
   {
     auto p = split(opt["proxy"], ':');
-    o.proxyMethod = arg(p, 0) == "socks4" ? 1 : arg(p, 0) == "socks5" ? 2 : 3;
+    o.proxyMethod = arg(p, 0) == "socks4" ? 1 : arg(p, 0) == "socks5" ? 2 : arg(p, 0) == "telnet" ? 4 : arg(p, 0) == "local" ? 5 : 3;
     o.proxyHost = arg(p, 1); o.proxyPort = std::atoi(arg(p, 2, "0").c_str());
     o.proxyUser = arg(p, 3); o.proxyPassword = arg(p, 4);
   }
@@ -115,8 +142,8 @@ int main(int argc, char ** argv)
   {
     for (const std::string & a : split(opt["answers"], '|')) answers.push_back(a);
     engine::setPromptCallback([&answers](const engine::PromptRequest & rq, std::vector<std::string> & out) -> bool {
-      std::printf("PROMPT kind=%d tunnel=%d fields=%zu name='%s' instructions='%s'\n",
-                  rq.kind, rq.forTunnel ? 1 : 0, rq.prompts.size(), rq.name.c_str(), rq.instructions.c_str());
+      std::printf("PROMPT kind=%d%s tunnel=%d fields=%zu name='%s' instructions='%s'\n",
+                  rq.kind, rq.newPassword ? " newpassword" : "", rq.forTunnel ? 1 : 0, rq.prompts.size(), rq.name.c_str(), rq.instructions.c_str());
       for (size_t i = 0; i < rq.prompts.size(); ++i)
       {
         std::printf("  field[%zu] echo=%d label='%s'\n", i, rq.echo[i] ? 1 : 0, rq.prompts[i].c_str());
@@ -130,13 +157,14 @@ int main(int argc, char ** argv)
   // "Accept" / "Yes"; Cancel for a changed key)
   // noquery=1: no one to ask (as a headless run): an unknown server is refused
   if (opt["noquery"] != "1") engine::setQueryCallback([](const engine::ServerQuery & q) -> int {
-    int chosen = (q.changed && q.cancelIndex >= 0) ? q.cancelIndex : (q.buttons.empty() ? -1 : 0);
+    int chosen = ((q.changed || q.careful) && q.cancelIndex >= 0) ? q.cancelIndex : (q.buttons.empty() ? -1 : 0);
     if (const char * want = std::getenv("WINSCP_QUERY_ANSWER"))
     {
       chosen = q.cancelIndex;
-      for (size_t i = 0; i < q.buttons.size(); i++) if (strcasecmp(q.buttons[i].c_str(), want) == 0) chosen = (int)i;
+      for (size_t i = 0; i < q.buttons.size(); i++) if (strcasecmp(q.buttons[i].c_str(), want) == 0 || q.buttons[i] == T(want).toStdString()) chosen = (int)i;
     }
     std::string bl; for (const std::string & b : q.buttons) bl += (bl.empty() ? "" : "|") + b;
+    if (q.careful) std::printf("COMMANDS %s\n", q.message.c_str());
     std::printf("CONFIRM %s%.60s... [%s] -> %s\n", q.changed ? "CHANGED " : "", q.mainInstruction.c_str(), bl.c_str(),
                 chosen >= 0 ? q.buttons[chosen].c_str() : "(none)");
     return chosen;
@@ -157,6 +185,9 @@ int main(int argc, char ** argv)
       else if (a[0] == "verify") { ok = engine::masterVerify(arg(a, 1), arg(a, 2)); std::printf("VERIFY ok=%d\n", ok ? 1 : 0); }   // verify|master|verifier
       else if (a[0] == "toppk")   // toppk|openssh-key|out.ppk|passphrase : make a .ppk fixture (as puttygen would)
       { int rc = freescp_test_openssh_to_ppk(arg(a, 1).c_str(), arg(a, 2).c_str(), arg(a, 3).c_str()); ok = (rc == 0); std::printf("TOPPK rc=%d\n", rc); }
+      else if (a[0] == "publine")   // publine|key|passphrase : the line for authorized_keys
+      { const engine::PublicKeyLine k = engine::publicKeyLine(arg(a, 1), arg(a, 2)); ok = !k.line.empty();
+        std::printf("PUBLINE %s\nneedpass=%d cert=%d error=%s\n", k.line.c_str(), k.needsPassphrase ? 1 : 0, k.certificate ? 1 : 0, k.error.c_str()); }
       else if (a[0] == "termkey")   // termkey|key|passphrase : the key file Open Terminal hands to ssh
       {
         engine::TerminalKey k = engine::terminalKeyFile(arg(a, 1), arg(a, 2));
@@ -173,6 +204,7 @@ int main(int argc, char ** argv)
   engine::ConnectResult r = engine::connect(o);
   if (!r.ok) { std::printf("CONNECT FAILED: %s\n", r.error.c_str()); engine::shutdown(3000); return 1; }
   std::printf("CONNECTED cwd=%s\n", r.currentDir.c_str());
+  if (!r.newPassword.empty()) std::printf("NEWPASSWORD <%s>\n", r.newPassword.c_str());       // (test data only)
 
   int failed = 0;
   for (const std::string & c : commands)
@@ -180,14 +212,14 @@ int main(int argc, char ** argv)
     std::vector<std::string> a = split(c, '|');
     const std::string & cmd = a[0];
     std::string err; bool ok = true;
-    if (cmd == "ls")
+    if (cmd == "ls" || cmd == "lsc")   // lsc: going to that directory in a panel (the site's directory cache may answer)
     {
-      auto list = engine::listRemoteDir(arg(a, 1), &err);
+      auto list = engine::listRemoteDir(arg(a, 1), &err, cmd == "lsc");
       ok = err.empty();
       std::printf("LS %s : %zu entries\n", engine::remoteCurrentDir().c_str(), list.size());
       for (const auto & e : list)
         std::printf("  %c %12lld %s  [%s] mtime=%lld%s\n", e.isDir ? 'd' : '-', (long long)e.size, e.name.c_str(),
-                    e.modified.c_str(), (long long)e.mtimeSecs, e.mtimeHasSeconds ? "" : " (minutes)");
+                    e.modified.c_str(), (long long)e.mtimeSecs, (e.mtimeHasSeconds ? std::string() : std::string(" (minutes)")).append(e.encrypted ? " encrypted" : e.undecryptable ? " undecryptable" : "").c_str());
     }
     else if (cmd == "put") ok = engine::uploadToRemote(arg(a, 1), arg(a, 2), &err);
     else if (cmd == "putplain") ok = engine::uploadToRemote(arg(a, 1), arg(a, 2), &err, true);
@@ -221,13 +253,21 @@ int main(int argc, char ** argv)
         else if (k == "textmask") x.textMask = v;
         else if (k == "time") x.preserveTime = (v != "0");
         else if (k == "rights") { x.setRights = !v.empty(); x.rightsOctal = v; }
-        else if (k == "case") x.fileNameCase = (v == "upper") ? 1 : (v == "lower") ? 2 : 0;
+        else if (k == "case") x.fileNameCase = (v == "upper") ? 1 : (v == "lower") ? 2 : (v == "lower83") ? 3 : 0;
+        else if (k == "addx") x.addXToDirs = (v != "0");
+        else if (k == "timedirs") x.preserveTimeDirs = (v != "0");
+        else if (k == "ignoreperm") x.ignorePermErrors = (v != "0");
+        else if (k == "readonly") x.preserveReadOnly = (v != "0");
+        else if (k == "size") x.calculateSize = (v != "0");
+        else if (k == "bom") x.removeBomEof = (v != "0");
+        else if (k == "emptydirs") x.excludeEmptyDirs = (v == "exclude");
         else if (k == "resume") x.resume = (v == "on") ? 0 : (v == "off") ? 2 : 1;
         else if (k == "threshold") x.resumeThresholdKB = std::atoll(v.c_str());
         else if (k == "speed") x.speedLimitKB = std::atoi(v.c_str());
         else if (k == "mask") { for (char & c : v) if (c == '^') c = '|'; x.fileMask = v; }   // '^' stands for '|' (the argument separator)
         else if (k == "newer") x.newerOnly = (v != "0");
         else if (k == "hidden") x.excludeHidden = (v == "exclude");
+        else if (k == "encrypt") x.encryptNewFiles = (v != "0");
         else { ok = false; err = "unknown setting " + k; }
       }
       engine::setTransferSettings(x);
@@ -281,10 +321,12 @@ int main(int argc, char ** argv)
       ok = rr.ok; err = rr.error;
       std::printf("RECONNECT ok=%d cwd=%s sessions=%d active=%d\n", rr.ok ? 1 : 0, rr.currentDir.c_str(), engine::sessionCount(), engine::activeSession());
     }
+    else if (cmd == "touchhost") { std::FILE * f = std::fopen(arg(a, 1).c_str(), "w"); ok = (f != nullptr); if (f) { std::fputs("x", f); std::fclose(f); } }   // a file somebody else makes meanwhile
     else if (cmd == "sleep") std::this_thread::sleep_for(std::chrono::seconds(std::atoi(arg(a, 1, "1").c_str())));
     else if (cmd == "mkdir") ok = engine::remoteMakeDir(arg(a, 1), &err);
     else if (cmd == "rename") { engine::listRemoteDir(std::string()); ok = engine::remoteRename(arg(a, 1), arg(a, 2), &err); }   // rename|old|new
     else if (cmd == "rm") { engine::listRemoteDir(std::string()); ok = engine::remoteDelete(arg(a, 1), &err); }
+    else if (cmd == "rmalt") { engine::listRemoteDir(std::string()); std::printf("RECYCLES %d/%d\n", engine::deleteRecycles(), engine::deleteRecycles(true)); ok = engine::remoteDelete(arg(a, 1), &err, true); }
     else if (cmd == "lsl")   // lsl[|dir] : long listing (rights, owner, group, link target) of the directory
     {
       auto list = engine::listRemoteDir(arg(a, 1), &err);
@@ -335,6 +377,27 @@ int main(int argc, char ** argv)
     else if (cmd == "qsuspend") ok = engine::queueSuspend(std::atoi(arg(a, 1).c_str()));
     else if (cmd == "qresume") ok = engine::queueResume(std::atoi(arg(a, 1).c_str()));
     else if (cmd == "qcancel") ok = engine::queueCancel(std::atoi(arg(a, 1).c_str()));
+    else if (cmd == "qspeed")     // qspeed|<id>[|<KB/s>] : the speed limit of an item; without a number only shown
+    { const int id = std::atoi(arg(a, 1).c_str()); int limit = -1; if (a.size() > 2) ok = engine::queueSetSpeed(id, std::atoi(arg(a, 2).c_str()));
+      const bool known = engine::queueSpeed(id, limit); ok = ok && known; std::printf("QSPEED %d %d\n", id, limit); }
+    else if (cmd == "con")        // con|<cancel after ms, 0 = never>|<command> : the console
+    {
+      const auto from = std::chrono::steady_clock::now(); const int limit = std::atoi(arg(a, 1).c_str());
+      auto ms = [&] { return (int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - from).count(); };
+      std::string command = arg(a, 2); for (size_t i = 3; i < a.size(); ++i) command += "|" + a[i];
+      if (!engine::consoleReady()) { ok = engine::openShellSession(&err); std::printf("SHELL %d\n", ok ? 1 : 0); }
+      long lines = 0;
+      const engine::ConsoleResult r = engine::consoleCommand(command, [&](const std::string & line, bool error) { if (++lines <= 200) std::printf("%s %s\n", error ? "ERR" : "OUT", line.c_str()); },
+                                                             [&] { return limit > 0 && ms() >= limit; });
+      std::printf("CON ok=%d cancelled=%d lost=%d dir=%s lines=%ld ms=%d\n", r.ok ? 1 : 0, r.cancelled ? 1 : 0, r.lost ? 1 : 0, r.directory.c_str(), lines, ms());
+      ok = r.ok; err = r.error;
+    }
+    else if (cmd == "listening")  // listening|<port> : somebody has that port of 127.0.0.1 (not by connecting: that would wait for this very thread)
+    {
+      const int s = ::socket(AF_INET, SOCK_STREAM, 0); sockaddr_in at{}; at.sin_family = AF_INET; at.sin_port = htons((unsigned short)std::atoi(arg(a, 1).c_str())); at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+      ok = ::bind(s, reinterpret_cast<sockaddr *>(&at), sizeof(at)) != 0; ::close(s); std::printf("LISTENING %d\n", ok ? 1 : 0);
+    }
+    else if (cmd == "certcheck") { bool enc = false; ok = engine::checkClientCertificate(arg(a, 1), &enc, &err); std::printf("CERT encrypted=%d\n", enc ? 1 : 0); }
     else if (cmd == "qexec") ok = engine::queueExecute(std::atoi(arg(a, 1).c_str()));
     else if (cmd == "qmove") ok = engine::queueMove(std::atoi(arg(a, 1).c_str()), arg(a, 2) == "up");
     else if (cmd == "qremove") engine::queueRemove(std::atoi(arg(a, 1).c_str()));
@@ -344,11 +407,28 @@ int main(int argc, char ** argv)
     { for (int ms = std::atoi(arg(a, 1).c_str()); ms > 0; ms -= 50) { lookAfterQueue(); std::this_thread::sleep_for(std::chrono::milliseconds(50)); } }
     else if (cmd == "qwait")      // until everything has ended (at most <s>, default 60)
     { int ms = std::atoi(arg(a, 1, "60").c_str()) * 1000; do { lookAfterQueue(); if (!engine::queueBusy()) break; std::this_thread::sleep_for(std::chrono::milliseconds(50)); } while ((ms -= 50) > 0); ok = !engine::queueBusy(); if (!ok) err = "the queue did not finish"; }
+    else if (cmd == "qanswer")      // qanswer|<label>[|<s>] : answers every question of the queue so, until all has ended; says how many there were
+    {
+      int asked = 0;
+      for (int ms = std::atoi(arg(a, 2, "30").c_str()) * 1000; ms > 0 && engine::queueBusy(); ms -= 50)
+      {
+        lookAfterQueue();
+        for (const engine::QueueItem & i : engine::queueItems())
+        {
+          engine::TransferQuestion q; engine::TransferAnswer answer;
+          if (i.state != engine::QueueItem::Question || !engine::queueQuestion(i.id, q)) continue;
+          for (const auto & b : q.buttons) if (b.label == arg(a, 1) || b.label == T(arg(a, 1).c_str()).toStdString()) answer.answer = b.answer;
+          ++asked; engine::queueAnswer(i.id, answer);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      }
+      ok = !engine::queueBusy(); std::printf("ASKED %d\n", asked);
+    }
     else if (cmd == "qlongest") std::printf("LONGEST %d ms\n", g_longestLook);   // one look at the queue: what the interface would stand still
     else if (cmd == "close") engine::closeSession(engine::activeSession());
     else if (cmd == "qlist")
     {
-      static const char * names[] = { "waiting", "connecting", "active", "suspended", "done", "failed", "cancelled" };
+      static const char * names[] = { "waiting", "connecting", "active", "suspended", "question", "done", "failed", "cancelled", "skipped" };
       for (const engine::QueueItem & i : engine::queueItems())
         std::printf("Q %d %s %s %d%% %s -> %s %s\n", i.id, names[i.state], i.upload ? "up" : "down", i.percent, i.source.c_str(), i.target.c_str(), i.error.c_str());
     }
@@ -370,13 +450,23 @@ int main(int argc, char ** argv)
            engine::runRemoteCommand(done, names, sc, out, &err);
       for (const std::string & l : out) std::printf("OUT %s\n", l.c_str());
     }
+    else if (cmd == "installkey")   // installkey|<key file>[|<passphrase>]
+    {
+      const engine::PublicKeyLine k = engine::publicKeyLine(arg(a, 1), arg(a, 2));
+      std::string message;
+      ok = !k.line.empty() && engine::installPublicKey(k.line, &message, &err);
+      if (k.line.empty()) err = k.error;
+      std::printf("SERVER %s openssh=%d\nINSTALLED %s\n", engine::sshImplementation().c_str(), engine::sshIsOpenSsh() ? 1 : 0, message.c_str());
+    }
+    else if (cmd == "passwd")       // Change Password; answers= has the current one, the new one, and the new one again
+    { std::string now; ok = engine::changePassword(now, &err); std::printf("PASSWD now=<%s>\n", now.c_str()); }
     else if (cmd == "caps")
     {
       using C = engine::Capability;
-      std::printf("CAPS chmod=%d chown=%d chgrp=%d symlink=%d hardlink=%d copy=%d move=%d space=%d\n",
+      std::printf("CAPS chmod=%d chown=%d chgrp=%d symlink=%d hardlink=%d copy=%d move=%d space=%d passwd=%d\n",
                   engine::remoteCapable(C::ChangeMode), engine::remoteCapable(C::ChangeOwner), engine::remoteCapable(C::ChangeGroup),
                   engine::remoteCapable(C::SymbolicLink), engine::remoteCapable(C::HardLink), engine::remoteCapable(C::RemoteCopy),
-                  engine::remoteCapable(C::RemoteMove), engine::remoteCapable(C::SpaceAvailable));
+                  engine::remoteCapable(C::RemoteMove), engine::remoteCapable(C::SpaceAvailable), engine::remoteCapable(C::ChangePassword));
     }
     else if (cmd == "df")   // df[|path]
     {

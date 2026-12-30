@@ -18,6 +18,7 @@ struct KeepUpToDateContext
   std::function<bool()> acquire;
   std::function<void()> release;
   std::function<void(const QString &)> log;   // session log line
+  std::function<void(const QString & localDir)> started;     // watching has begun
 };
 
 // Shows the dialog; returns when it is closed (watching has stopped by then).

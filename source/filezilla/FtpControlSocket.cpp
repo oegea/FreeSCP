@@ -1399,6 +1399,15 @@ void CFtpControlSocket::OnConnect(int nErrorCode)
 
 BOOL CFtpControlSocket::Send(CString str)
 {
+#ifndef _WIN32
+  // One command, one line. A name with a line break in it would be a second command.
+  if ((str.Find(L'\r') >= 0) || (str.Find(L'\n') >= 0))
+  {
+    ShowStatus(IDS_ERRORMSG_CANTSENDCOMMAND, FZ_LOG_ERROR);
+    DoClose();
+    return FALSE;
+  }
+#endif
   ShowStatus(str, FZ_LOG_COMMAND);
   str += L"\r\n";
   int res = 0;
@@ -2898,11 +2907,13 @@ void CFtpControlSocket::FileTransfer(t_transferfile *transferfile/*=0*/,BOOL bFi
     else
       pData->bPasv = GetOptionVal(OPTION_PASV);
 
+#ifdef _WIN32
     //Replace invalid characters in the local filename
     int pos=transferfile->localfile.ReverseFind(L'\\');
     for (int i=(pos+1);i<transferfile->localfile.GetLength();i++)
       if (transferfile->localfile[i]==L':')
         transferfile->localfile.SetAt(i, L'_');
+#endif
 
     pData->transferfile=*transferfile;
     pData->transferdata.transfersize=pData->transferfile.size;
@@ -4546,7 +4557,11 @@ int CFtpControlSocket::CheckOverwriteFile()
         pOverwriteData->pTransferFile = pTransferFile;
         if (pData->transferfile.get)
         {
+#ifdef _WIN32
           int pos = pData->transferfile.localfile.ReverseFind(L'\\');
+#else
+          int pos = pData->transferfile.localfile.ReverseFind(L'/');
+#endif
           // pos can be -1 here, e.g. in scripting, the code below still works then
           pOverwriteData->FileName1 = pData->transferfile.localfile.Mid(pos+1);
           pOverwriteData->FileName2 = pData->transferfile.remotefile;
@@ -4557,7 +4572,11 @@ int CFtpControlSocket::CheckOverwriteFile()
         }
         else
         {
+#ifdef _WIN32
           int pos = pData->transferfile.localfile.ReverseFind(L'\\');
+#else
+          int pos = pData->transferfile.localfile.ReverseFind(L'/');
+#endif
           // pos can be -1 here, e.g. in scripting, the code below still works then
           pOverwriteData->FileName1 = pData->transferfile.remotefile;
           pOverwriteData->FileName2 = pData->transferfile.localfile.Mid(pos+1);
@@ -4626,11 +4645,13 @@ void CFtpControlSocket::SetFileExistsAction(int nAction, COverwriteRequestData *
       else
       {
         pTransferData->transferfile.localfile = pData->path1+pData->FileName1;
+#ifdef _WIN32
         //Replace invalid characters in the local filename
         int pos = pTransferData->transferfile.localfile.ReverseFind(L'\\');
         for (int i = (pos+1); i < pTransferData->transferfile.localfile.GetLength(); i++)
           if (pTransferData->transferfile.localfile[i] == L':')
             pTransferData->transferfile.localfile.SetAt(i, L'_');
+#endif
 
         pTransferData->nWaitNextOpState=  FILETRANSFER_TYPE;
       }

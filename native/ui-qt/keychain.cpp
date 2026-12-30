@@ -1,5 +1,5 @@
 //---------------------------------------------------------------------------
-// keychain.cpp — see keychain.h.
+// keychain.cpp — see keychain.h: the macOS back end (Linux: keyring.cpp).
 //
 // macOS: generic password items (class kSecClassGenericPassword) in the file-based login keychain.
 // Each item's access list names the application that created it, so FreeSCP reads it without a
@@ -12,35 +12,27 @@
 #include <QtGlobal>
 #include "uicommon.h"
 
-#ifdef Q_OS_MACOS
 #include <Security/Security.h>
 #include <CoreFoundation/CoreFoundation.h>
-#endif
 
 namespace {
 
 enum class Backend { None, Default, File };
 Backend backend(QString * file)
 {
-#ifdef Q_OS_MACOS
   const QString env = qEnvironmentVariable("FREESCP_KEYCHAIN");
   if (env == "off") return Backend::None;
   if (env == "default") return Backend::Default;     // the login keychain also in a scripted run (manual checks)
   if (!env.isEmpty()) { if (file) *file = env; return Backend::File; }
   return uiScripted() ? Backend::None : Backend::Default;
-#else
-  Q_UNUSED(file);
-  return Backend::None;
-#endif
 }
 
-#ifdef Q_OS_MACOS
 QString statusText(OSStatus status)
 {
   // what the user did, not the Security framework's "The user name or passphrase you entered is not
   // correct" for an access that was denied
   if (status == errSecAuthFailed || status == errSecInteractionNotAllowed || status == errSecUserCanceled)
-    return QString("access to the keychain item was not allowed (%1)").arg(status);
+    return T("access to the keychain item was not allowed (%1)", status);
   QString text;
   if (CFStringRef msg = SecCopyErrorMessageString(status, nullptr))
   {
@@ -48,7 +40,7 @@ QString statusText(OSStatus status)
     if (CFStringGetCString(msg, buf, sizeof(buf), kCFStringEncodingUTF8)) text = QString::fromUtf8(buf);
     CFRelease(msg);
   }
-  return text.isEmpty() ? QString("error %1").arg(status) : QString("%1 (%2)").arg(text).arg(status);
+  return text.isEmpty() ? T("error %1", status) : QString("%1 (%2)").arg(text).arg(status);
 }
 
 CFStringRef cfString(const QString & s)
@@ -122,21 +114,28 @@ void setShown(CFMutableDictionaryRef d, const keychain::Item & item)
   CFDictionarySetValue(d, kSecAttrDescription, desc);
   CFRelease(label); CFRelease(desc);
 }
-#endif
 
 } // namespace
 
 namespace keychain {
 
-bool available() { return backend(nullptr) != Backend::None; }
+bool configured() { return backend(nullptr) != Backend::None; }
+bool available(QString * why)
+{
+  if (configured()) return true;
+  if (why) *why = T("No keychain is in use.");
+  return false;
+}
+bool openNow() { return configured(); }
+void retry() {}
 
 QString describe()
 {
   QString file;
   switch (backend(&file))
   {
-    case Backend::Default: return "the macOS Keychain";
-    case Backend::File: return "the keychain " + file;
+    case Backend::Default: return T("the macOS Keychain");
+    case Backend::File: return T("the keychain %1", file);
     default: return QString();
   }
 }
@@ -144,8 +143,7 @@ QString describe()
 Result read(const Item & item, QByteArray & secret, QString * error)
 {
   secret.clear();
-#ifdef Q_OS_MACOS
-  if (!available()) { if (error) *error = "No keychain is in use."; return Result::Failed; }
+  if (!available()) { if (error) *error = T("No keychain is in use."); return Result::Failed; }
   bool failed = false;
   CFMutableDictionaryRef q = query(item, false, error, &failed);
   if (failed) { CFRelease(q); return Result::Failed; }
@@ -160,17 +158,11 @@ Result read(const Item & item, QByteArray & secret, QString * error)
   secret = QByteArray(reinterpret_cast<const char *>(CFDataGetBytePtr(d)), static_cast<int>(CFDataGetLength(d)));
   CFRelease(data);
   return Result::Found;
-#else
-  Q_UNUSED(item);
-  if (error) *error = "No keychain is in use.";
-  return Result::Failed;
-#endif
 }
 
 bool write(const Item & item, const QByteArray & secret, QString * error)
 {
-#ifdef Q_OS_MACOS
-  if (!available()) { if (error) *error = "No keychain is in use."; return false; }
+  if (!available()) { if (error) *error = T("No keychain is in use."); return false; }
   bool failed = false;
   CFDataRef data = CFDataCreate(kCFAllocatorDefault, reinterpret_cast<const UInt8 *>(secret.constData()), secret.size());
   // replace what is there
@@ -201,16 +193,10 @@ bool write(const Item & item, const QByteArray & secret, QString * error)
   CFRelease(data);
   if (st != errSecSuccess) { if (error) *error = statusText(st); return false; }
   return true;
-#else
-  Q_UNUSED(item); Q_UNUSED(secret);
-  if (error) *error = "No keychain is in use.";
-  return false;
-#endif
 }
 
 bool remove(const Item & item, QString * error)
 {
-#ifdef Q_OS_MACOS
   if (!available()) return true;
   bool failed = false;
   CFMutableDictionaryRef q = query(item, false, error, &failed);
@@ -220,10 +206,6 @@ bool remove(const Item & item, QString * error)
   if (st == errSecSuccess || st == errSecItemNotFound) return true;
   if (error) *error = statusText(st);
   return false;
-#else
-  Q_UNUSED(item); Q_UNUSED(error);
-  return true;
-#endif
 }
 
 } // namespace keychain

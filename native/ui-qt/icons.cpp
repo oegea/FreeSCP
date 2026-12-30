@@ -147,6 +147,10 @@ const QHash<QString, Draw> & table()
     { "select",  [](P & p) { p.setPen(pen(kGray, 1.0)); p.setBrush(kPaper); p.drawRect(QRectF(2, 2, 12, 12)); p.setPen(pen(kGreenDark, 2.0)); p.drawLine(QPointF(4.8, 8), QPointF(11.2, 8)); p.drawLine(QPointF(8, 4.8), QPointF(8, 11.2)); } },
     { "unselect", [](P & p) { p.setPen(pen(kGray, 1.0)); p.setBrush(kPaper); p.drawRect(QRectF(2, 2, 12, 12)); p.setPen(pen(kRedDark, 2.0)); p.drawLine(QPointF(4.8, 8), QPointF(11.2, 8)); } },
     { "selectall", [](P & p) { p.setPen(pen(kGray, 1.0)); p.setBrush(kPaper); p.drawRect(QRectF(2, 2, 12, 12)); p.setPen(pen(kBlueDark, 2.0)); p.drawPolyline(poly({ { 4.6, 8.2 }, { 7.1, 10.8 }, { 11.4, 5.2 } })); } },
+    { "selectinvert", [](P & p) { p.setPen(pen(kGray, 1.0)); p.setBrush(kPaper); p.drawRect(QRectF(2, 2, 12, 12)); p.setPen(Qt::NoPen); p.setBrush(kBlue); p.drawPolygon(poly({ { 13.4, 2.6 }, { 13.4, 13.4 }, { 2.6, 13.4 } })); } },
+    { "selectnone", [](P & p) { p.setPen(pen(kGray, 1.0)); p.setBrush(kPaper); p.drawRect(QRectF(2, 2, 12, 12)); } },
+    { "update",  [](P & p) { p.setPen(pen(kBlueDark, 1.0)); p.setBrush(kBlue.lighter(150)); p.drawEllipse(QPointF(6.6, 6.6), 5.4, 5.4); p.drawEllipse(QPointF(6.6, 6.6), 2.4, 5.4); p.drawLine(QPointF(1.4, 6.6), QPointF(11.8, 6.6));
+        arrow(p, 11.4, 6.4, 11.4, 15.2, kGreen, 3.0, 5.0); } },
     { "sync",    [](P & p) { arrow(p, 2, 5.4, 14, 5.4, kGreen, 2.4, 4.6); arrow(p, 14, 10.8, 2, 10.8, kBlue, 2.4, 4.6); } },
     { "syncupnew",     [](P & p) { arrow(p, 1.4, 8, 14.6, 8, kGreen, 3.2, 6.0); } },
     { "syncdownnew",   [](P & p) { arrow(p, 14.6, 8, 1.4, 8, kGreen, 3.2, 6.0); } },
@@ -258,6 +262,12 @@ public:
       FBase.paint(painter, rect);
       const qreal s = qMin(rect.width(), rect.height()) / 16.0;
       painter->translate(rect.x(), rect.y()); painter->scale(s, s);
+      if (FName == "lock")
+      {
+        painter->translate(0, 7); painter->scale(0.58, 0.58);
+        painter->setPen(Qt::NoPen); painter->setBrush(QColor(255, 255, 255, 210)); painter->drawRoundedRect(QRectF(1.4, 0.4, 13.2, 15.2), 3, 3);
+        table().value("lock")(*painter); painter->restore(); return;
+      }
       painter->setPen(pen(kGray, 0.8)); painter->setBrush(QColor(255, 255, 255)); painter->drawRect(QRectF(0.4, 8.6, 7, 7));
       arrow(*painter, 1.8, 14.2, 6.2, 9.8, kBlueDark, 1.3, 3.0);
     }
@@ -318,6 +328,8 @@ QIcon tintedIcon(const QString & name, const QColor & color)
   }
   return icon;
 }
+
+QIcon lockOverlayIcon(const QIcon & base) { return QIcon(new DrawnIconEngine("lock", base, true)); }
 
 QIcon linkOverlayIcon(const QIcon & base)
 {

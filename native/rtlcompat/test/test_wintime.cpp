@@ -187,6 +187,14 @@ int main()
     assert(y == 2026 && m == 3 && d == 4 && h == 23 && mi == 59 && s == 59 && ms == 999);
   }
 
+  // --- the pictures of the session log and the XML log ---
+  {
+    const TDateTime t = EncodeDate(2026, 3, 4) + EncodeTime(5, 6, 7, 89);
+    assert(FormatDateTime(L" yyyy-mm-dd hh:nn:ss.zzz ", t) == UnicodeString(L" 2026-03-04 05:06:07.089 "));
+    assert(FormatDateTime(L"dddddd tt", t) == UnicodeString(L"Wednesday, March 4, 2026 05:06:07"));
+    assert(FormatDateTime(L"ddddd t", t) == UnicodeString(L"2026-03-04 05:06"));
+  }
+
   // --- wcstol / wcstoul over 2-byte wchar_t (through the WcsCompat shims) ---
   {
     wchar_t * end = nullptr;

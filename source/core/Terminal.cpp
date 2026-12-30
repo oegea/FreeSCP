@@ -3980,6 +3980,11 @@ bool __fastcall TTerminal::DeleteContentsIfDirectory(
   const UnicodeString & FileName, const TRemoteFile * File, int Params, TRmSessionAction & Action)
 {
   bool Dir = (File != NULL) && File->IsDirectory && CanRecurseToDirectory(File);
+#ifndef _WIN32
+  // "Follow symbolic links to directories" is about transfers: deleting a link emptied the directory it points to
+  // (UPSTREAM-PATCHES.md)
+  Dir = Dir && !File->IsSymLink;
+#endif
 
   if (Dir && FLAGCLEAR(Params, dfNoRecursive))
   {
@@ -4370,7 +4375,27 @@ bool __fastcall TTerminal::RecycleFile(const UnicodeString & AFileName, const TR
     Params.FileMask = FORMAT(L"*-%s.*", (FormatDateTime(L"yyyymmdd-hhnnss", Now())));
     Params.DontOverwrite = false;
 
+#ifndef _WIN32
+    // Files of the same name recycled within a second (index.html of several directories) replaced each other
+    // in the bin (UPSTREAM-PATCHES.md)
+    for (int Index = 2;
+         FileExists(UnixIncludeTrailingBackslash(Params.Target) + MaskFileName(UnixExtractFileName(FileName), Params.FileMask));
+         Index++)
+    {
+      Params.FileMask = FORMAT(L"*-%s-%d.*", (FormatDateTime(L"yyyymmdd-hhnnss", Now()), Index));
+    }
+#endif
+
     Result = DoMoveFile(FileName, File, &Params);
+
+#ifndef _WIN32
+    // "Preserve overwritten files": without this a file that could not be moved to the bin was overwritten
+    // after all, once the error was skipped (UPSTREAM-PATCHES.md)
+    if (!Result && (OperationProgress != NULL) && (OperationProgress->Operation == foCopy))
+    {
+      Abort();
+    }
+#endif
 
     if (Result && (OperationProgress != NULL) && (OperationProgress->Operation == foDelete))
     {
@@ -6067,6 +6092,9 @@ struct TSynchronizeFileData
 };
 //---------------------------------------------------------------------------
 const int sfFirstLevel = 0x01;
+#ifdef __APPLE__
+std::string winscp_local_key(const std::string & Name, bool FoldCase); // native/rtlcompat/src/LocalKey.cpp
+#endif
 struct TSynchronizeData
 {
   UnicodeString Directory1;
@@ -6077,12 +6105,19 @@ struct TSynchronizeData
   TSynchronizeDirectory OnSynchronizeDirectory;
   TSynchronizeOptions * Options;
   TStringList * LeftFileList;
+#ifdef __APPLE__
+  std::map<std::string, int> LeftKeys; // see MatchLeftFile
+  bool FoldCase = true;
+#endif
   int Flags;
   TSynchronizeChecklist * Checklist;
 
   void ClearLevelSpecific()
   {
     LeftFileList = NULL;
+#ifdef __APPLE__
+    LeftKeys.clear();
+#endif
   }
 
   TSynchronizeData CloneFor(const UnicodeString & ADirectory1, const UnicodeString & ADirectory2)
@@ -6116,6 +6151,31 @@ struct TSynchronizeData
   {
     int Index = LeftFileList->IndexOf(FileName);
     TSynchronizeFileData * Result = NULL;
+#ifdef __APPLE__
+    // WINSCP-NATIVE-PORT: the same file under another spelling of its name. Taken for two, it was downloaded over the local one, and then
+    // deleted as "obsolete". Its name is from here on the one that the server has (the disk finds it under both), or an upload would add a second one.
+    if (Index < 0)
+    {
+      if (LeftKeys.empty())
+      {
+        FoldCase = (pathconf(UTF8String(Directory1).c_str(), _PC_CASE_SENSITIVE) != 1);
+        for (int I = 0; I < LeftFileList->Count; I++)
+        {
+          LeftKeys[winscp_local_key(UTF8String(LeftFileList->Strings[I]).c_str(), FoldCase)] = I;
+        }
+      }
+      std::map<std::string, int>::const_iterator Key = LeftKeys.find(winscp_local_key(UTF8String(FileName).c_str(), FoldCase));
+      if (Key != LeftKeys.end())
+      {
+        Index = Key->second;
+        TSynchronizeFileData * Data = reinterpret_cast<TSynchronizeFileData *>(LeftFileList->Objects[Index]);
+        if (Data->New)
+        {
+          Data->Info.FileName = FileName;
+        }
+      }
+    }
+#endif
     if (Index >= 0)
     {
       Result = reinterpret_cast<TSynchronizeFileData *>(LeftFileList->Objects[Index]);
@@ -8069,6 +8129,17 @@ void __fastcall TTerminal::Source(
     throw ESkipFile();
   }
 
+#ifndef _WIN32  // WINSCP-NATIVE-PORT: names that Windows does not have (see UPSTREAM-PATCHES.md)
+  // FTP and SCP end a command with the line: the rest of the name would be a command of its own ("x<CR><LF>DELE y"), or content
+  if (((FSProtocol == cfsFTP) || (FSProtocol == cfsSCP)) &&
+      ((FileName.Pos(L"\n") > 0) || (FileName.Pos(L"\r") > 0)))
+  {
+    Exception E(L"The name contains a line break, which this protocol cannot transfer.");
+    FileOperationLoopQuery(E, OperationProgress, L"The name contains a line break, which this protocol cannot transfer.", folAllowSkip);
+    throw ESkipFile();
+  }
+#endif
+
   TLocalFileHandle Handle;
   if (CopyParam->OnTransferIn == NULL)
   {
@@ -8087,6 +8158,26 @@ void __fastcall TTerminal::Source(
   if (Handle.Directory)
   {
     Action.Cancel();
+#ifndef _WIN32  // WINSCP-NATIVE-PORT: moving "project" with a link "docs -> ~/Documents" in it emptied ~/Documents
+    if ((CopyParam->OnTransferIn == NULL) && winscp_is_symlink(FileName))
+    {
+      if (winscp_link_is_loop(FileName))
+      {
+        LogEvent(FORMAT(L"Skipping \"%s\", a link to a directory it is in.", (FileName)));
+        throw ESkipFile();
+      }
+      DirectorySource(
+        IncludeTrailingBackslash(FileName), TargetDir, DestFileName, Handle.Attrs,
+        CopyParam, Params & ~cpDelete, OperationProgress, Flags);
+      Handle.Release();
+      if (FLAGSET(Params, cpDelete))
+      {
+        LogEvent(FORMAT(L"\"%s\" is a link: what it points to is copied, and stays.", (FileName)));
+        throw ESkipFile();
+      }
+      return;
+    }
+#endif
     DirectorySource(
       IncludeTrailingBackslash(FileName), TargetDir, DestFileName, Handle.Attrs,
       CopyParam, Params, OperationProgress, Flags);
@@ -8546,6 +8637,12 @@ void __fastcall TTerminal::Sink(
     else
     {
       LogEvent(FORMAT(L"Skipping symlink to directory \"%s\".", (FileName)));
+#ifndef _WIN32  // WINSCP-NATIVE-PORT: it has not been transferred; a move deleted it all the same
+      if (FLAGSET(Params, cpDelete) || FLAGSET(Flags, tfFirstLevel))
+      {
+        throw ESkipFile();
+      }
+#endif
     }
   }
   else
@@ -9090,11 +9187,17 @@ TTerminal::TEncryptedFileNames::const_iterator __fastcall TTerminal::GetEncrypte
         throw;
       }
 
+#ifndef _WIN32
+      // Nothing is noted: a new file in a directory that cannot be read was then "known" not to be encrypted, and
+      // uploaded as it is (UPSTREAM-PATCHES.md)
+      LogEvent(2, FORMAT(L"Names of files in '%s' are not known", (FileDir)));
+#else
       if (FEncryptedFileNames.find(Path) == FEncryptedFileNames.end())
       {
         FEncryptedFileNames.insert(std::make_pair(Path, UnixExtractFileName(Path)));
         LogEvent(2, FORMAT(L"Name of file '%s' assumed not to be encrypted", (Path)));
       }
+#endif
     }
 
     FFoldersScannedForEncryptedFiles.insert(FileDir);
@@ -9135,7 +9238,11 @@ UnicodeString __fastcall TTerminal::EncryptFileName(const UnicodeString & Path, 
       }
     }
 
+#ifndef _WIN32
+    FileDir = EncryptFileName(FileDir, false); // the directories exist: one whose name is not known is not encrypted
+#else
     FileDir = EncryptFileName(FileDir, EncryptNewFiles);
+#endif
     Result = UnixCombinePathsForce(FileDir, FileName);
   }
   return Result;
@@ -9144,6 +9251,34 @@ UnicodeString __fastcall TTerminal::EncryptFileName(const UnicodeString & Path, 
 UnicodeString __fastcall TTerminal::DecryptFileName(const UnicodeString & Path, bool DecryptFullPath, bool DontCache)
 {
   UnicodeString Result = Path;
+#ifndef _WIN32
+  // A name that this key does not decrypt stays as it is on the server (as do those DecryptFileList leaves so),
+  // instead of ending the listing or becoming another name (UPSTREAM-PATCHES.md)
+  UnicodeString RawFileName = UnixExtractFileName(Path);
+  if (IsEncryptingFiles() && TEncryption::IsEncryptedFileName(RawFileName))
+  {
+    UnicodeString RawDir = DecryptFileName(UnixExtractFileDir(Path), DecryptFullPath, DontCache);
+    UnicodeString RawPath = UnixCombinePaths(RawDir, RawFileName);
+    TEncryptedFileNames::const_iterator RawIter = FEncryptedFileNames.find(RawPath);
+    bool Raw = (RawIter != FEncryptedFileNames.end()) && (RawIter->second == RawFileName);
+    if (!Raw)
+    {
+      try
+      {
+        TEncryption Encryption(FEncryptKey);
+        Encryption.DecryptFileName(RawFileName);
+      }
+      catch (Exception &)
+      {
+        Raw = true;
+      }
+    }
+    if (Raw)
+    {
+      return RawPath;
+    }
+  }
+#endif
   if (IsEncryptingFiles() && !IsUnixRootPath(Path))
   {
     UnicodeString FileName = UnixExtractFileName(Path);
@@ -9178,6 +9313,69 @@ UnicodeString __fastcall TTerminal::DecryptFileName(const UnicodeString & Path, 
   return Result;
 }
 //---------------------------------------------------------------------------
+#ifndef _WIN32
+// The names of a directory just read. What was known about it before is forgotten: a file that is gone would decide
+// whether a new one of its name is encrypted. A name is shown once: when several files decrypt to it (or one is not
+// encrypted at all), the others keep the names they have on the server - whatever was done to one of them was done to
+// the one listed last (UPSTREAM-PATCHES.md).
+void TTerminal::DecryptFileList(TRemoteFileList * FileList, const UnicodeString & Directory)
+{
+  UnicodeString Prefix = UnixIncludeTrailingBackslash(Directory);
+  TEncryptedFileNames::iterator Known = FEncryptedFileNames.lower_bound(Prefix);
+  while ((Known != FEncryptedFileNames.end()) && StartsStr(Prefix, Known->first))
+  {
+    if (UnixExtractFilePath(Known->first) == Prefix)
+    {
+      Known = FEncryptedFileNames.erase(Known);
+    }
+    else
+    {
+      ++Known;
+    }
+  }
+
+  std::map<UnicodeString, TRemoteFile *> Encrypted; // sorted: every connection has to come to the same result
+  for (int Index = 0; Index < FileList->Count; Index++)
+  {
+    TRemoteFile * File = FileList->Files[Index];
+    UnicodeString FileName = File->FileName;
+    if (IsRealFile(FileName))
+    {
+      if (TEncryption::IsEncryptedFileName(FileName))
+      {
+        Encrypted.insert(std::make_pair(FileName, File));
+      }
+      FEncryptedFileNames[Prefix + FileName] = FileName;
+    }
+  }
+
+  for (std::map<UnicodeString, TRemoteFile *>::const_iterator I = Encrypted.begin(); I != Encrypted.end(); ++I)
+  {
+    UnicodeString FileName;
+    try
+    {
+      TEncryption Encryption(FEncryptKey);
+      FileName = Encryption.DecryptFileName(I->first);
+    }
+    catch (Exception &)
+    {
+      LogEvent(FORMAT(L"Name of file '%s' cannot be decrypted with the key of this session", (Prefix + I->first)));
+      continue;
+    }
+    if (FEncryptedFileNames.find(Prefix + FileName) != FEncryptedFileNames.end())
+    {
+      LogEvent(FORMAT(L"Name of file '%s' decrypts to '%s', which there is already", (Prefix + I->first, FileName)));
+      continue;
+    }
+    FEncryptedFileNames.erase(Prefix + I->first);
+    FEncryptedFileNames[Prefix + FileName] = I->first;
+    LogEvent(2, FORMAT(L"Name of file '%s' decrypted from '%s'", (Prefix + FileName, I->first)));
+    I->second->SetEncrypted();
+    I->second->FileName = FileName;
+  }
+}
+//---------------------------------------------------------------------------
+#endif
 TRemoteFile * TTerminal::CheckRights(const UnicodeString & EntryType, const UnicodeString & FileName, bool & WrongRights)
 {
   std::unique_ptr<TRemoteFile> File;
@@ -9347,6 +9545,15 @@ UnicodeString TTerminal::UploadPublicKey(const UnicodeString & FileName)
 //---------------------------------------------------------------------------
 bool TTerminal::IsValidFile(TRemoteFile * File)
 {
+#ifndef _WIN32  // WINSCP-NATIVE-PORT: "..<NUL>x" is no "..", but the system calls take it for one
+  for (int Index = 1; Index <= File->FileName.Length(); Index++)
+  {
+    if (File->FileName[Index] == L'\0')
+    {
+      return false;
+    }
+  }
+#endif
   return
     !File->FileName.IsEmpty() &&
     (IsUnixRootPath(File->FileName) || UnixExtractFileDir(File->FileName).IsEmpty());

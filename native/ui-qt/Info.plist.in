@@ -3,7 +3,44 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>English</string>
+	<string>en</string>
+	<!-- translate.cpp: so that the system's own dialogs (files, colors) and System Settings > Language know them -->
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>be</string>
+		<string>bg</string>
+		<string>ca</string>
+		<string>cs</string>
+		<string>da</string>
+		<string>de</string>
+		<string>es</string>
+		<string>fi</string>
+		<string>fr</string>
+		<string>hr</string>
+		<string>hu</string>
+		<string>is</string>
+		<string>it</string>
+		<string>ja</string>
+		<string>ko</string>
+		<string>lt</string>
+		<string>mk</string>
+		<string>nb</string>
+		<string>nl</string>
+		<string>pl</string>
+		<string>pt-BR</string>
+		<string>pt-PT</string>
+		<string>ro</string>
+		<string>ru</string>
+		<string>sk</string>
+		<string>sl</string>
+		<string>sr</string>
+		<string>sv</string>
+		<string>ta</string>
+		<string>tr</string>
+		<string>zh-Hans</string>
+		<string>zh-Hant</string>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
 	<key>CFBundleGetInfoString</key>
@@ -26,6 +63,38 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>CFBundleURLName</key>
+			<string>FreeSCP session</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>sftp</string>
+				<string>scp</string>
+				<string>ftp</string>
+				<string>ftps</string>
+				<string>ftpes</string>
+				<string>dav</string>
+				<string>davs</string>
+				<string>s3</string>
+				<string>winscp-sftp</string>
+				<string>winscp-scp</string>
+				<string>winscp-ftp</string>
+				<string>winscp-ftps</string>
+				<string>winscp-ftpes</string>
+				<string>winscp-dav</string>
+				<string>winscp-davs</string>
+				<string>winscp-s3</string>
+				<string>winscp-http</string>
+				<string>winscp-https</string>
+			</array>
+		</dict>
+	</array>
 	<key>CSResourcesFileMapped</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>

@@ -8,6 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       openssh-server openssh-client xvfb file libxkbcommon-x11-0 libxcb-cursor0 \
       libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
       socat xxd time perl git ca-certificates curl gdb rsync fonts-dejavu-core openssl make tzdata \
+      dbus gnome-keyring libsecret-tools python3-dbus python3-gi \
     && rm -rf /var/lib/apt/lists/*
 # the SSH account the CI job creates (empty skeleton: login dotfiles that print break SFTP/SCP)
 RUN useradd -m -k /dev/null -s /bin/bash winscp && echo 'winscp:winscp123' | chpasswd && mkdir -p /run/sshd \

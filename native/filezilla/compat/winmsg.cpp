@@ -19,6 +19,8 @@
 #include <atomic>
 #include <sys/select.h>
 #include <sys/socket.h>
+#include <netdb.h>
+#include <netinet/in.h>
 
 HINSTANCE afxCurrentResourceHandle = nullptr;
 
@@ -397,4 +399,27 @@ BOOL KillTimer(HWND hWnd, UINT_PTR id)
   for (auto it = g_queue.begin(); it != g_queue.end(); )    // and its pending notifications
     if (it->hwnd == hWnd && it->message == WM_TIMER && it->wParam == (WPARAM)id) it = g_queue.erase(it); else ++it;
   return found ? TRUE : FALSE;
+}
+
+HANDLE WSAAsyncGetHostByName(HWND hWnd, UINT msg, const char * name, char * buf, int bufLen)
+{
+  static std::atomic<intptr_t> next{1};
+  const HANDLE handle = reinterpret_cast<HANDLE>(next++);
+  struct Answer { struct hostent entry; char * list[2]; char * aliases[1]; struct in_addr address; };
+  struct addrinfo hints, * found = nullptr;
+  memset(&hints, 0, sizeof hints);
+  hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM;
+  int error = 11001;                             // WSAHOST_NOT_FOUND
+  if (static_cast<size_t>(bufLen) >= sizeof(Answer) && getaddrinfo(name, nullptr, &hints, &found) == 0 && found != nullptr)
+  {
+    Answer * a = reinterpret_cast<Answer *>(buf);
+    memset(a, 0, sizeof *a);
+    a->address = reinterpret_cast<struct sockaddr_in *>(found->ai_addr)->sin_addr;
+    a->list[0] = reinterpret_cast<char *>(&a->address);
+    a->entry.h_addrtype = AF_INET; a->entry.h_length = sizeof a->address;
+    a->entry.h_addr_list = a->list; a->entry.h_aliases = a->aliases;
+    error = 0;
+  }
+  if (found != nullptr) freeaddrinfo(found);
+  return PostMessage(hWnd, msg, reinterpret_cast<WPARAM>(handle), static_cast<LPARAM>(error) << 16) ? handle : nullptr;
 }

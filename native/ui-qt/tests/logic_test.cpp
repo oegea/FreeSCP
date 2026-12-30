@@ -15,6 +15,11 @@
 #include "../editorlogic.h"
 #include "../terminallogic.h"
 #include "../sitelogic.h"
+#include "../dragfiles.h"
+#include "../queuerun.h"
+#include "../urllogic.h"
+#include <fstream>
+#include <sstream>
 
 using textdiff::Row;
 
@@ -265,6 +270,13 @@ static void testEditorLogic()
   { FileKind k = detect(std::string("\xFE\xFF\0h\0i\0\n", 8)); assert(k.encoding == Encoding::Utf16BE && !k.binary && k.eol == Eol::Lf); }
   { FileKind k = detect(std::string("\xFF\xFEh\0i", 5)); assert(k.binary); }       // odd length
   { FileKind k = detect(std::string("ab\0cd", 5)); assert(k.binary); }             // a NUL
+  // the Encoding button: read as what the user says
+  { FileKind k; assert(readAs("se\xC3\xB1or\r\n", Encoding::Latin1, k) && k.encoding == Encoding::Latin1 && k.eol == Eol::CrLf && k.bomSize == 0); }
+  { FileKind k; assert(readAs("\xEF\xBB\xBFx", Encoding::Latin1, k) && k.encoding == Encoding::Latin1 && k.bomSize == 0); }      // the mark is three characters then
+  { FileKind k; assert(readAs("\xEF\xBB\xBFx", Encoding::Utf8, k) && k.encoding == Encoding::Utf8Bom && k.bomSize == 3); }
+  { FileKind k; k.eol = Eol::Cr; assert(!readAs("se\xF1or", Encoding::Utf8, k) && k.eol == Eol::Cr); }                          // refused, nothing changed
+  { FileKind k; assert(!readAs(std::string("\xFF\xFEh\0", 4), Encoding::Latin1, k) && !readAs("x", Encoding::Utf16LE, k)); }
+  assert(sameChoice(Encoding::Utf8Bom, Encoding::Utf8) && !sameChoice(Encoding::Latin1, Encoding::Utf8));
   { FileKind k = detect(std::string("\x7F" "ELF\x02\x01\x01\0\0\0", 10)); assert(k.binary); }
   { std::string png = "\x89PNG\r\n\x1A\n"; png += std::string("\0\0\0\rIHDR", 8); assert(detect(png).binary); }
   { std::string ctl(100, 'a'); for (int i = 0; i < 10; ++i) ctl[static_cast<size_t>(i * 7)] = '\x01'; assert(detect(ctl).binary); }       // 10 % control characters
@@ -298,7 +310,23 @@ static void testEditorLogic()
       if (std::string(t).find('\n') != std::string::npos) assert(detect(file).eol == e);
     }
   assert(std::string(encodingName(Encoding::Latin1)) == "ISO-8859-1" && std::string(eolName(Eol::CrLf)) == "CR/LF");
+  // the default encoding: only for what does not tell
+  assert(detect("abc\n", Encoding::Latin1).encoding == Encoding::Latin1 && detect("", Encoding::Latin1).encoding == Encoding::Latin1);
+  assert(detect("ma\xC3\xB1", Encoding::Latin1).encoding == Encoding::Utf8 && detect("ma\xF1", Encoding::Utf8).encoding == Encoding::Latin1);
+  assert(detect("\xEF\xBB\xBF" "abc", Encoding::Latin1).encoding == Encoding::Utf8Bom);
   std::printf("editor logic: ok\n");
+  // file colors: what can be read stays as it is, anything else can be read afterwards - on light, dark and colored backgrounds
+  {
+    using namespace panellogic;
+    assert(contrast(0x000000, 0xFFFFFF) > 20.9 && contrast(0x123456, 0x123456) == 1.0);
+    assert(readableOn(0x1060D0, 0xFFFFFF, 4.5) == 0x1060D0 && readableOn(0x000000, 0x1E1E1E, 4.5) != 0x000000);
+    for (int background : { 0xFFFFFF, 0x1E1E1E, 0x000000, 0xFFF3A6, 0x808080, 0xB5D6FF })
+      for (int color = 0; color <= 0xFFFFFF; color += 0x0F0D0B)
+      {
+        assert(contrast(readableOn(color, background, 4.5), background) >= 4.5);
+        assert(contrast(dimmedOn(color, background), background) >= 3.0);
+      }
+  }
 }
 
 // The words bash makes of `cmd` (the first one, "ssh", replaced by a printer): what ssh would get.
@@ -320,6 +348,12 @@ static void testTerminalLogic()
   using namespace terminallogic;
   SshTarget t; t.host = "example.com"; t.user = "me"; t.port = 2222;
   assert(sshCommand(t) == "ssh -p 2222 -- 'me@example.com'");
+  { SshTarget f = t; f.gssapiDelegate = true; assert(sshCommand(f) == "ssh -p 2222 -- 'me@example.com'"); f.gssapi = true;
+    assert(sshCommand(f) == "ssh -o GSSAPIAuthentication=yes -o GSSAPIDelegateCredentials=yes -p 2222 -- 'me@example.com'"); }
+  { SshTarget f = t; f.agentForward = true; assert(sshCommand(f) == "ssh -o ForwardAgent=yes -p 2222 -- 'me@example.com'"); }
+  { SshTarget f = t; f.ipVersion = 6; f.compression = true; assert(sshCommand(f) == "ssh -6 -C -p 2222 -- 'me@example.com'"); }
+  { SshTarget f = t; f.proxyCommand = "nc '100%' 10.0.0.1 22"; const std::vector<std::string> w = bashWords(sshCommand(f)); assert(w[0] == "-o" && w[1] == "ProxyCommand=nc '100%%' 10.0.0.1 22"); }
+  { SshTarget f = t; f.tunnel = true; f.tunnelHost = "j"; f.ipVersion = 4; const std::vector<std::string> w = bashWords(sshCommand(f)); assert(w[0] == "-o" && w[1] == "ProxyCommand=ssh -4 -p 22 -W %h:%p -- 'j'"); }
   // names that would be ssh options or shell commands: refused
   for (const char * bad : { "-oProxyCommand=touch x", "a;touch x", "a$(touch x)", "a`x`", "a b", "a'b", "a\"b", "a|b", "a%h", "" })
   {
@@ -567,6 +601,78 @@ int main()
     // names are compared exactly (a remote file system is case sensitive)
     r = compareDirectories({ F("Readme", 1, 1) }, { F("readme", 1, 1) }, byTime);
     assert(J(r.left) == "Readme," && J(r.right) == "readme,");
+  }
+
+  // dragfiles: files get their place when they are complete, and never replace anything
+  {
+    namespace fs = std::filesystem;
+    using namespace dragfiles;
+    assert(numbered("a.txt", 1, false) == "a.txt" && numbered("a.txt", 2, false) == "a 2.txt" && numbered("a.b", 3, true) == "a.b 3");
+    assert(numbered(".profile", 2, false) == ".profile 2" && numbered("plain", 2, false) == "plain 2");
+    char t[] = "/tmp/fsc-logic-XXXXXX";
+    const std::string base = ::mkdtemp(t);
+    auto write = [](const std::string & p, const char * x) { std::ofstream(p) << x; };
+    auto read = [](const std::string & p) { std::ifstream f(p); std::stringstream s; s << f.rdbuf(); return s.str(); };
+    std::string e;
+    write(base + "/x.txt", "old");
+    std::string st = stagingIn(base, e);
+    struct stat m; assert(!st.empty() && ::stat(st.c_str(), &m) == 0 && (m.st_mode & 077) == 0);
+    assert(arrived(st).empty());
+    write(st + "/x.txt", "new");
+    assert(arrived(st) == st + "/x.txt");
+    assert(place(st + "/x.txt", base, "x.txt", e) == "x 2.txt" && read(base + "/x.txt") == "old" && read(base + "/x 2.txt") == "new");
+    // a link that leads nowhere takes the name as well; so does an empty directory
+    fs::create_symlink("nowhere", base + "/l"); write(st + "/l", "new");
+    assert(place(st + "/l", base, "l", e) == "l 2" && fs::is_symlink(base + "/l"));
+    fs::create_directory(base + "/d"); fs::create_directories(st + "/d/sub");
+    assert(!holdsFiles(st + "/d"));
+    write(st + "/d/sub/f", "f");
+    assert(holdsFiles(st + "/d"));
+    assert(place(st + "/d", base, "d", e) == "d 2" && fs::is_empty(base + "/d") && read(base + "/d 2/sub/f") == "f");
+    write(st + "/y", "y");
+    assert(place(st + "/y", base + "/missing", "y", e).empty() && !e.empty() && read(st + "/y") == "y");
+    discard(st); assert(!present(st)); discard(""); assert(stagingIn(base + "/missing", e).empty());
+    fs::remove_all(base);
+  }
+  // queuerun: the Dock icon and the notification
+  {
+    QueueRun r;
+    const auto english = [](const std::string & text, int n) { return std::string(text).replace(text.find("%1"), 2, std::to_string(n)); };
+    assert(r.percent() == 0 && r.unfinished() == 0 && r.summary(english).empty());
+    r.add(1, true); r.add(2, true); r.add(-1, false);
+    r.progress(1, 50); r.progress(2, 400); r.progress(9, 10); r.state(9, QueueRun::Done);
+    assert(r.unfinished() == 3 && r.percent() == 50);
+    r.state(1, QueueRun::Done); r.state(-1, QueueRun::Failed); r.state(2, QueueRun::Cancelled);
+    assert(r.unfinished() == 0 && r.percent() == 100 && r.summary(english) == "1 item transferred.");       // what an editor saves is not counted
+    r.state(2, QueueRun::Failed);
+    assert(r.summary(english) == "1 item transferred, 1 failed.");
+    r.state(1, QueueRun::Failed);
+    assert(r.summary(english) == "0 items transferred, 2 failed.");
+    r.state(1, QueueRun::Skipped); r.state(2, QueueRun::Done);          // left out by the transfer settings: ended, too
+    assert(r.unfinished() == 0 && r.summary(english) == "1 item transferred, 1 skipped.");
+    r.state(1, QueueRun::Cancelled); r.state(2, QueueRun::Cancelled);
+    assert(r.summary(english).empty());
+  }
+
+  // urllogic: session URLs from outside
+  {
+    using namespace urllogic;
+    assert(withoutSettings("sftp://user;x-hostname=evil.test@bank.example/dir;x/") == "sftp://user@bank.example/dir;x/");
+    assert(withoutSettings("sftp://u:p;fingerprint=a;x-b=c@h:22/") == "sftp://u:p@h:22/");
+    assert(withoutSettings("sftp://h/a;b@c") == "sftp://h/a;b@c" && withoutSettings("sftp://u@h") == "sftp://u@h" && withoutSettings("sftp://;x-a=b@h/") == "sftp://@h/");
+    assert(isSessionUrl("sftp://h") && isSessionUrl("SFTP://h") && isSessionUrl("winscp-s3://h/") && isSessionUrl("winscp-https://h/"));
+    for (const char * no : { "", "sftp:h", "http://h/", "https://h/", "file:///etc/passwd", "javascript:alert(1)//", "ssh://h", "-platform", "x sftp://h", "sftps://h", "://h" }) assert(!isSessionUrl(no));
+    for (const char * ok : { "sftp://u:p%40@h:22/dir/", "ftp://h", "sftp://u@[::1]:22/", "dav://ñ@h/a%20b/%F0%9F%91%A8%E2%80%8D%F0%9F%91%A9.txt", "sftp://u;x-name=1@h/;save", "sftp://dom%5Cu@h" }) assert(problem(ok).empty());
+    // control characters, escaped or not; what is no UTF-8; invisible and right-to-left characters in the names; no host or a strange one
+    for (const char * bad : { "sftp://u@h/a%0Ab", "sftp://u@h/a%00b", "sftp://h%00.example.com/", "sftp://u%1B[2J@h/", "sftp://u@h/\x01", "sftp://u@h/%7F", "sftp://u@h/%C2%85", "sftp://u@h/%FF", "sftp://u@h/%C0%AF",
+                              "sftp://u@h/%E2%82", "sftp://u@h/%ED%A0%80", "sftp://u@h/%E2%80%A8", "sftp://u%E2%80%AE@h/", "sftp://exam%E2%80%8Bple.com/", "sftp://%EF%BB%BFh/", "sftp://", "sftp:///etc", "sftp://u@/x", "sftp://u@:22/",
+                              "sftp://-oProxyCommand=x/", "sftp://a%20b/", "sftp://a%2Fb/", "sftp://a%24(x)/", "sftp://a%60x%60/", "http://h/", "" }) assert(!problem(bad).empty());
+    assert(!problem("sftp://" + std::string(300, 'a') + "/").empty() && !problem("sftp://h/" + std::string(9000, 'a')).empty() && problem("sftp://h/" + std::string(8000, 'a')).empty());
+    assert(problem("https://h/dav/", true).empty() && !problem("https://h%0A/", true).empty() && !problem("text", true).empty());
+    assert(fromArguments({ "--x", "file", "sftp://a", "ftp://b" }) == "sftp://a" && fromArguments({ "a" }).empty() && fromArguments({}).empty());
+    assert(decoded("%41%zz%4") == "A%zz%4");
+    assert(desktopExec("/opt/My App/x") == "\"/opt/My App/x\"" && desktopExec("/a%b$c`d\"e\\f") == "\"/a%%b\\\\$c\\\\`d\\\\\"e\\\\\\\\f\"");
+    assert(desktopMimeTypes().find("x-scheme-handler/sftp;") == 0 && desktopMimeTypes().find("x-scheme-handler/winscp-ftp;") != std::string::npos);
   }
 
   std::printf("ui logic: all assertions passed\n");

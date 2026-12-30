@@ -93,7 +93,8 @@ inline Eol dominantEol(const std::string & s, size_t from = 0, size_t unit = 1, 
 // What kind of file these bytes are. A byte-order mark decides; otherwise valid UTF-8 is UTF-8 and
 // anything else is taken as ISO-8859-1 (every byte maps to one character and back, so nothing is
 // lost on save). A NUL byte (without a UTF-16 mark) or many control characters = not text.
-inline FileKind detect(const std::string & s)
+// `unknown`: the encoding of a text that does not tell - ASCII characters only, no mark (Preferences: "Default encoding").
+inline FileKind detect(const std::string & s, Encoding unknown = Encoding::Utf8)
 {
   FileKind k;
   const size_t n = s.size();
@@ -134,10 +135,34 @@ inline FileKind detect(const std::string & s)
   }
   if (n - k.bomSize > 0 && control * 20 > (n - k.bomSize)) { k.binary = true; return k; }     // more than 5 %
   if (k.encoding == Encoding::Utf8Bom) { if (!validUtf8(s.substr(3))) { k.binary = true; return k; } }
-  else k.encoding = validUtf8(s) ? Encoding::Utf8 : Encoding::Latin1;
+  else
+  {
+    bool ascii = true;
+    for (size_t i = 0; ascii && i < n; ++i) ascii = b(i) < 0x80;
+    k.encoding = ascii ? unknown : validUtf8(s) ? Encoding::Utf8 : Encoding::Latin1;
+  }
   k.eol = dominantEol(s, k.bomSize, 1, false, &k.mixedEol);
   return k;
 }
+
+// These bytes read as UTF-8 or ISO-8859-1, because the user says so (the editor's Encoding button). False: they are not text in it, and
+// would not come back as they were.
+inline bool readAs(const std::string & s, Encoding wanted, FileKind & kind)
+{
+  FileKind k; k.encoding = wanted;
+  if (s.find('\0') != std::string::npos) return false;
+  if (wanted == Encoding::Utf8 || wanted == Encoding::Utf8Bom)
+  {
+    const bool mark = s.compare(0, 3, "\xEF\xBB\xBF") == 0;
+    k.encoding = mark ? Encoding::Utf8Bom : Encoding::Utf8; k.bomSize = mark ? 3 : 0;
+    if (!validUtf8(s.substr(k.bomSize))) return false;
+  }
+  else if (wanted != Encoding::Latin1) return false;
+  k.eol = dominantEol(s, k.bomSize, 1, false, &k.mixedEol);
+  kind = k;
+  return true;
+}
+inline bool sameChoice(Encoding a, Encoding b) { auto u = [](Encoding e) { return e == Encoding::Utf8Bom ? Encoding::Utf8 : e; }; return u(a) == u(b); }
 
 // Text with "\n" line ends -> the file's own line ends.
 inline std::string withEol(const std::string & lfText, Eol eol)

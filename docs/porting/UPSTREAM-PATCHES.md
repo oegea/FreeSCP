@@ -11,8 +11,10 @@ Windows/C++Builder build is byte-identical.
   `typedef int SOCKET` so the two coexist as a legal redefinition. This keeps the header
   self-contained for the header-parse guard (which omits putty includes) while matching the
   putty backend's fd type. Avoids the engine↔putty SOCKET type clash.
-- **source/core/PuttyIntf.cpp** — `HasGSSAPI()` body guarded with `#ifdef NO_GSSAPI` (returns
-  false); GSSAPI/Kerberos is not yet wired on the native build.
+- **source/putty/ssh/kex2-client.c** — under `#ifndef _WIN32`, `ssh2_gss_confirm_host_key()`: the host key that a session with GSSAPI key
+  exchange learns is compared with the known one; PuTTY does not look at it ([ADR 13](../adr/0013-kerberos.md)).
+- **source/putty/ssh/transport2.c** — under `#ifndef _WIN32`, the GSSAPI key exchange asks for the service of `CONF_loghost`, as
+  WinSCP's change in userauth2-client.c does for the login: through a tunnel it was that of 127.0.0.1.
 - **source/core/Terminal.h** — under `#ifndef _WIN32`, two inline bridges `WinscpToEventEx` /
   `WinscpToEvent` between the 3-arg `TProcessFileEvent` and 4-arg `TProcessFileEventEx`. Delphi
   permits casting between these closures; the ported `std::function` types can't convert, so
@@ -31,6 +33,9 @@ Windows/C++Builder build is byte-identical.
   `#ifdef _WIN32`; on the native build they `throw` "not supported yet" instead of instantiating
   `T{FTP,WebDAV,S3}FileSystem` (those backends are Phase 4). Keeps the engine SFTP/SCP-only so it
   links without pulling the unported filesystem classes.
+- **source/core/SecureShell.cpp** — `EventSelectLoop`: under `#ifndef _WIN32` the forwarded sockets are served from a copy of their set. Serving one can close
+  it, which takes it out of the set and left the iterator invalid: with libc++ the tunnel's thread then never came out of the loop, and closing the session
+  waited for that thread for ever.
 - **source/core/SessionInfo.cpp** — `TSessionLog::GetCmdLineLog` guards the `TManagementScript`
   (scripting, unported) password-masking under `#ifdef _WIN32`; the headless engine logs no
   command line so there is nothing to mask.
@@ -282,3 +287,74 @@ All `#ifndef _WIN32`; upstream behaves the same as we did.
 - **source/core/Terminal.cpp**, `#ifndef _WIN32`: `OpenTunnel()` reserves the local port it chooses (`ReserveTunnelPort`) until
   `CloseTunnel()`. Upstream checks that it is free, but binds it only after the tunnel has authenticated; parallel transfers could choose the
   same one. `IsListenerFree()` sets `SO_REUSEADDR`: on Unix a port is refused for up to a minute after its last connection.
+- **source/core/SessionInfo.cpp** — `TSessionLog::DoAddToSelf` returns when `CheckSize` has rotated the log and the new file could not be
+  opened (no permission any more, or the path was changed in Preferences meanwhile): it wrote to a NULL file and crashed. Guarded
+  with `#ifndef _WIN32`; the same is wrong on Windows.
+
+## Remote recycle bin
+
+All `#ifndef _WIN32`; upstream behaves the same as we did.
+
+- **source/core/Terminal.cpp**, `RecycleFile()`: files of one name recycled within a second (the `index.html` of several directories,
+  deleted by Synchronize) got the same name in the bin and replaced each other: the later ones get `-2`, `-3`. And when an overwritten file
+  could not be moved to the bin and the error was skipped, the transfer overwrote it after all: now that transfer ends.
+- **source/core/SftpFileSystem.cpp**, `SFTPOpenRemote()`: with "Preserve overwritten remote files", the `.filepart` of an upload to be resumed
+  was itself moved to the bin and the rest written into a new file: the result lacked its beginning.
+- **source/core/Terminal.cpp**, `DeleteContentsIfDirectory()`: with "Follow symbolic links to directories", deleting a link to a directory
+  deleted what is in that directory. Links are now only followed by transfers.
+
+## Internet protocol version and buffers with a tunnel
+
+`#ifndef _WIN32`; upstream behaves the same as we did.
+
+- **source/core/SessionData.cpp**, `CreateTunnelData()`: the tunnel's session takes `AddressFamily` and `SendBuf` from the session, as the proxy and
+  the ciphers already. **source/core/SecureShell.cpp**, `StoreToConfig()`: the session that goes through the tunnel connects to 127.0.0.1 whatever the
+  version is (with "IPv6" it could not).
+
+## Timestamps before 1970 (SFTP)
+
+- **source/core/SftpFileSystem.cpp**, `TSFTPPacket::GetFile()` (`#ifndef _WIN32`): the signed 32-bit time of SFTP version 3 is read through `long`, which
+  has 64 bits here: 1960 became 2096.
+
+## File encryption
+
+All `#ifndef _WIN32`. Upstream behaves the same as we did; found with files of another key, mixed directories and a drop directory.
+
+- **source/core/Cryptography.cpp**: `DecryptFileName()` throws when the result cannot be a file name (not UTF-8, a slash, control characters): that is
+  how a wrong key shows, upstream makes a name of whatever comes out. `EncryptFileName()` refuses the same names. `~TEncryption()` does not throw
+  while another exception is on its way.
+- **source/core/Terminal.cpp**, `DecryptFileName()`: a name that cannot be decrypted (another key, or only the extension of an encrypted one) stays
+  as it is; upstream the listing of the whole directory failed.
+- **source/core/Terminal.cpp / .h**, new `DecryptFileList()`, called by **SftpFileSystem.cpp**, `ReadDirectory()`, instead of decrypting name by name:
+  what was known about a directory is forgotten when it is read again (a new file under the name of a renamed, unencrypted one was uploaded
+  unencrypted), and of several files with one decrypted name only one gets it (deleting one of them deleted another).
+- **source/core/Terminal.cpp**, `GetEncryptedFileName()`, `EncryptFileName()`: the first new file in a directory that cannot be listed was "assumed
+  not to be encrypted" and uploaded readable. Now only its parent directories are.
+
+## Local paths in the FTP engine
+
+- **source/filezilla/FtpControlSocket.cpp** — local paths (`#ifdef _WIN32` / `#else`): the overwrite question splits the local
+  path at the last `/` instead of `\\`. The whole path was taken for the file's name, and a new name typed there was created in the
+  working directory of the process. `:` is no longer replaced by `_` in local paths: it is allowed here (and the whole path was
+  searched, directories too).
+
+## File names and links that Windows does not have
+
+All `#ifndef _WIN32`. Section `losses` of `e2e-features.sh`.
+
+- **source/core/Common.cpp**, `ApiPath()`: no `\\?\` in front of long paths: it became a directory of that name.
+- **source/core/Terminal.cpp**, `Source()`: a name with a line break is refused for FTP and SCP. A link to a directory is copied without `cpDelete`, and
+  counts as skipped in a move; one that leads back to a directory it is in is skipped. `SinkFile`: a link to a directory that is not
+  followed counts as skipped when it is moved, or chosen itself (upstream deletes it). `IsValidFile()`: no NUL in names.
+- **source/filezilla/FtpControlSocket.cpp**, `Send()`: refuses a command with a line break in it.
+
+## The engine's settings are replaced, not overwritten
+
+- **source/core/HierarchicalStorage.cpp**, `#ifndef _WIN32`: `TIniFileStorage::Flush()` writes the INI (accepted host keys, certificates) with
+  `winscp_replace_file` (rtlcompat `IniFiles.cpp`): a new file with mode 0600 that takes the place of the old one when all of it is on the disk. Written
+  in place, a full disk or a crash left it cut off. If the directory takes no new files, the code of WinSCP goes on as before.
+
+## Names that are one file on a Mac
+
+- **source/core/Terminal.cpp**, `#ifdef __APPLE__`: `TSynchronizeData::MatchLeftFile()` finds a local file also under another spelling of its name (composed or
+  not, upper or lower case where the disk does not distinguish them; `winscp_local_key`, rtlcompat `LocalKey.cpp`), and calls it as the server does.

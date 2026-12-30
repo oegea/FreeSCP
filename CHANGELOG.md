@@ -3,6 +3,255 @@
 What users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/); the
 [releases](https://github.com/oegea/FreeSCP/releases) have the full notes and the downloads.
 
+## 0.9.0 - 2026-12-30
+
+### Added
+- **Console** (Commands > Open Console), as in WinSCP: commands in the shell of the server, or commands of the protocol with FTP, and what they print. After a `cd` the
+  panel follows. Over SFTP the shell is a separate session, for which you are asked. A command that waits for input or never ends can be cancelled: it runs on a
+  connection of its own over SFTP, with SCP and FTP the session has to be opened again. What you type is written to no log.
+- **Command line** below the panels of the Commander (Options > Command Line, Ctrl+Shift+M): Enter runs the command on the server and shows it in the console, or starts
+  a program in the directory of the local panel. Ctrl+Enter inserts the names of the selected files. It has a history; what looks like a password, or begins with a blank,
+  is not in it.
+- **Speed limit of a transfer in the queue**, also while it runs: *Speed* in the queue's menu.
+- **Client certificates** for FTP and WebDAV over TLS (Advanced > Connection > TLS/SSL): PEM and PKCS #12. The passphrase is kept as the passwords are, or asked for.
+  Also there: the minimum and maximum TLS version (1.2 and 1.3, as before), and *Reuse TLS session ID for data connections* for FTP.
+- Advanced > SSH: *Bypass authentication entirely*, keyboard-interactive authentication and whether the password answers its first question, *Certificate to use with
+  the private key*, legacy single-DES, the page *Bugs*; *Local tunnel port* of the SSH tunnel; and for WebDAV *Tolerate non-encoded special characters in filenames*
+  and *Allow redirects to other hosts* (which get your password; an imported site with it is asked about). Import Sites takes them over.
+- Properties of files on the server have a *Checksum* tab, as in WinSCP. Over SFTP that usually needs a separate shell session, for which you are asked.
+- **Synchronize only the selected files**: *Selected files only* in the Synchronize dialog, as in WinSCP, when files are marked in one of the panels. Nothing else is
+  compared, transferred or deleted.
+- **FreeSCP speaks your language.** It follows the system's, or the one you choose in Preferences > Environment > Languages (from the next
+  start on). Spanish is complete; 31 more languages have WinSCP's own translations, and what is new in FreeSCP is in English there.
+- **WinSCP's Explorer interface**: the remote panel alone, with the directory tree beside it, an address bar, its own menus and toolbars, and
+  the keys of a file explorer (F5 refreshes, Ctrl+T downloads, Ctrl+D makes a folder). Downloads go to the directory you say, the last one is
+  proposed. Choose it in Preferences > Environment > Interface; it applies on the next start. The Commander stays the default.
+- **Transfer settings presets**, as in WinSCP: Text, Binary, New and updated files only, Exclude directories and your own (Preferences >
+  Transfer). Choose one in the toolbar, or give it a rule - hostname, username, remote or local directory - and it is selected by itself.
+- The Upload / Download, Synchronize and Keep Remote Directory up to Date dialogs have a list with the presets next to *Transfer settings...*
+- Transfer settings: timestamps of directories, add X to directories, ignore permission errors, remove BOM and EOF marks, preserve
+  read-only, calculate total size, exclude empty directories, lower case 8.3.
+- SSH agent forwarding for a site (Advanced > SSH > Authentication > Allow agent forwarding), also in Open Terminal. Off by default.
+- **Login with Kerberos** (GSSAPI) for SFTP, SCP and the SSH tunnel: with a valid ticket (`kinit`, or the login to your organization) no
+  password is asked for. On by default as in WinSCP (Advanced > SSH > Authentication); without a ticket nothing changes. *Allow GSSAPI
+  credential delegation* and *Attempt GSSAPI key exchange* are off by default. FreeSCP uses the system's Kerberos and never gets or stores a
+  ticket itself.
+- **Linux: saved passwords are kept in the desktop's keyring** (GNOME Keyring, KWallet, KeePassXC), as in the Keychain on macOS. Those stored
+  so far are moved there at start. Without a keyring everything stays as it was; *Preferences > Security* says how passwords are stored
+  and can turn it off.
+- **Remote files and folders can be dragged to Finder** (and other macOS applications that accept promised files): nothing is downloaded
+  before they are dropped, they go through the transfer queue, and they appear when they are complete. What is already there is never
+  replaced; the new one is called "name 2".
+- On Linux, folders can be dragged to a file manager, too. What takes longer than a moment to download is dragged a second time, when it is
+  ready (the status bar says so).
+- While transfers run, the Dock icon (macOS) or the launcher (Linux desktops that support it) shows their progress and how many are left.
+- A notification when the transfer queue is empty and another application is in front (Preferences > Environment turns it off).
+- **File encryption** for SFTP sites, as in WinSCP and compatible with it (Advanced > Environment > Encryption): files and their names are
+  encrypted (AES-256) before they leave the computer. The key is kept as the passwords are; **without it the files cannot be read again, keep a
+  copy**. Encrypted files have a lock on their icon. New files can be left unencrypted with *Encrypt new files* in the transfer settings.
+  Interrupted transfers of encrypted files start again from the beginning, and text mode, links and custom commands on the server are not
+  available for these sites, as in WinSCP. A wrong key is noticed by the names that make no sense; nothing is synchronized then.
+- **Install Public Key into Server** (Tabs menu, Login > Tools, Advanced > SSH > Authentication > Tools): adds a key to `authorized_keys` on
+  the server. The file is only added to, never rewritten. Also there: *Generate New Key Pair* (with `ssh-keygen`) and *Display Public Key*.
+- **Change Password** (Tabs menu) on SSH servers that offer it - not OpenSSH, as in WinSCP. A password that has expired is asked for when you log
+  in. The password stored with the site follows once the server has accepted the new one.
+- **When a file exists already** WinSCP's question comes for that file, with the sizes and dates of both: *Yes*, *No*, *Newer only*, *Append*,
+  *Resume*, *New name*, *Yes / No to All*, *Cancel*, *Never ask me again* - also for transfers in the queue, which waits as *Query*. An
+  append that is cut off by a lost connection is not begun again; the queue says so.
+- **Columns** can be shown, hidden, dragged to another place, sized automatically and reset, with *Ext* and *Link target* (and permissions of
+  local files); each side remembers its own, and its sort order. A menu on the column headers and on the empty part of a list.
+- **Search by typing** as in WinSCP: the status line shows it, Tab goes to the next one.
+- Mark > *Restore Selection* and *Select / Unselect Files with Same Extension*; Go To > *Explore Directory* and *Path from Other Panel*; *Clear Caches*.
+- **Copy to Clipboard and Paste** for files: between the panels, with Finder and other applications (remote files to other applications: macOS
+  only). A pasted URL opens the Login dialog with it, a pasted path goes there.
+- **Copying from one server to another**, between any two protocols: *Duplicate* (Shift+F5) has a target session now, as in WinSCP; or drop the
+  files on the tab of the other session, or copy them in one session and paste them in the other one. They go through a private temporary copy on
+  your computer, in the transfer queue, with the usual question when a file exists. Everything of a file or folder is read before anything of it is
+  written, and the source is never changed. As in WinSCP there is no moving from one server to another.
+  Files of a site that encrypts them arrive readable at a server that does not (and the other way round); names that the key of the session does not
+  decrypt are not copied.
+- *Duplicate* also works where the server cannot do it: for folders over SFTP (in a separate shell session, or via a temporary copy), on FTP and for
+  folders on S3; and it takes masks for the new names (`*.bak`).
+- **Links open FreeSCP**: `sftp://`, `scp://`, `ftp://`, `ftps://`, `ftpes://`, `dav://`, `davs://`, `s3://`, and the same with `winscp-` before them, from
+  web pages and other programs or on the command line. They fill in the Login dialog, so you see host and user before anything is connected; settings,
+  fingerprints and `;save` in a link are ignored, and no saved password is used for it. A link to a file selects it and offers the download. If a
+  window is open the link goes there. FreeSCP does not make itself the default for these links: *Preferences > Integration* does, when you ask for it;
+  the Linux AppImage is registered there, too.
+- **Edit With**: one of the configured editors, the internal one, or another one for this time. **Edit Link**: where a symbolic link points to.
+- **File mask editor**: *Edit...* next to the mask in Select, Filter, Find and the transfer settings.
+- **Generate Session URL / Code** and **Generate File URL**. A password is only in them when you tick it.
+- **Queue**: the files of an item (*File List*), *Once Empty* (disconnect, sleep, shut down - with a minute to cancel it), *Show / Hide when
+  Empty / Hide*.
+- **Bookmarks of a site** besides the shared ones, and **location profiles**: a local and a remote directory that are opened together.
+- **Toolbars** can be shown and hidden, and so can each of their buttons (Options > Toolbars, Left Panel, Right Panel, or a right-click on a
+  toolbar > Customize Toolbar); *Toolbar Icons Size* (normal, large, very large) and *Show Selective Text Labels*. New ones, off at first:
+  Sessions and Tabs, Sort, Custom Commands, Update. The tabs, the status bars and the queue's toolbar can be hidden, too.
+- Queue > *Reset Columns Layout*.
+- Internal editor: the **Encoding** button reads the file again as UTF-8 or ISO-8859-1 and saves it so. It asks when there are changes, and a file
+  that is no text in that encoding stays as it was.
+- **A search box in Preferences** and in Advanced Site Settings, as in WinSCP: it lists where the text is, leaves only those pages in the tree
+  and marks it there (Ctrl+F).
+- **Session log** (Preferences > Logging): to a file of your choice with WinSCP's patterns (`!S`, `!Y`, `!T`...), in four levels, append or
+  overwrite, with a maximal size and number of files; and an XML log of what is changed on the servers. Only you can read the files, and
+  passwords are not in them unless you ask for it. If a log cannot be written, FreeSCP says so and the session goes on.
+- **Light or dark theme** whatever the system uses (Preferences > Environment > Interface); also on Linux desktops that have no such setting.
+- Panels: a font of your choice, and file sizes in bytes, kilobytes or a short format (Preferences > Panels).
+- Internal editor: font, colors, tabulator size, word wrap and the encoding of new files (Preferences > Editors > Internal editor).
+- What a double-click on a file does: open, copy or edit it (Preferences > Panels).
+- Preferences > Environment: confirmations for dragging files to the other panel, for closing FreeSCP with open sessions, for the separate shell
+  session and the summary after synchronizing; a beep when something that took long has finished.
+- Transfer queue: always shown, hidden when empty or always hidden; completed transfers can disappear after a while (Preferences > Transfer >
+  Background). Failed ones stay.
+- **File colors**: names in the colors you give to file masks, by name, directory, size or age, in both panels; the first mask that matches wins
+  (Preferences > Panels > File colors). They stay readable in the light and the dark theme.
+- Remote directories you have no permission to enter can be left out of the panel (Preferences > Panels > Remote).
+- **Remote recycle bin** for a site (Advanced > Environment > Recycle bin): deleted files, and with SFTP overwritten ones, are moved to a
+  directory of the server. What cannot be moved there is not deleted. Shift+Delete deletes for good.
+- A site's daylight saving time mode and time zone offset (Advanced > Environment), and MLSD on or off (Advanced > Environment > FTP).
+- Advanced > Environment > Directories: *Remember last used directory*, *Synchronize browsing* for a site, caches of visited directories and
+  directory changes, *Resolve symbolic links* and *Follow symbolic links to directories* (in transfers; deleting a link never touches what
+  it points to).
+- Advanced > Connection: Internet protocol version (Auto, IPv4, IPv6) and *Optimize connection buffer size*.
+- Proxies of type Telnet and **Local** (a command, as OpenSSH's ProxyCommand) for SFTP, SCP and the SSH tunnel; proxies for connections to this
+  computer; where host names are resolved.
+- FTP: account, post login commands, listing of hidden files, the address for passive mode, the HOST command.
+- SSH: compression, the order of ciphers and key exchange methods, when keys are exchanged again. SFTP: server command, protocol version, SCP
+  fallback, POSIX rename, known bugs. SCP/Shell: shell, return code variable, listing command, aliases, `ls` warnings and timestamps.
+- S3: default region, URL style, requester pays, session token (kept as the passwords are), and credentials from the AWS environment or a
+  profile (in the Login dialog).
+- Import Sites takes all of these over. Commands that come with an imported site (a local proxy command, post login commands, shell...) are shown, and only
+  run after you have confirmed them.
+
+### Changed
+- **Upload, Download, Copy and the same with "and Delete"** (F5, F6): the target is a directory *with a name or a mask*, as in WinSCP. `/dir/*.*` keeps the names,
+  `/dir/new.txt` renames the file, `/dir/*.bak` gives all of them another extension. A directory without the slash at its end is still taken for one, if it exists. One name for several
+  files is asked about; files that would become one because of a mask are refused. A directory that does not exist is said and the dialog stays open (a local one
+  can be made); the other panel stays where it is.
+- **Rename in the list** (F2, or a second click on the name), without a dialog: the extension is not selected, Escape cancels.
+- **Closing FreeSCP with a session open asks**, as in WinSCP, with *Never ask me again*. If you have saved the Preferences before, your choice stays.
+- Login: while a site is edited, Enter saves it, Escape gives up only the edit, and closing the window asks.
+- Messages have WinSCP's icon (question, warning, error, information), and only their first sentence is in bold.
+- Sizes and numbers have the separators of the system's settings.
+- The Commander's window can be made as narrow as 700 pixels: the toolbars leave out their texts, and stand closer together.
+- Hidden files are not shown when FreeSCP is started for the first time, as in WinSCP. Who has used it before sees what they saw.
+- Spanish: *directorio*, *eliminar*, *añadir* and *equipo* everywhere, and the keys as they are on a Spanish keyboard (Supr, Retroceso, Alt+Izquierda).
+- Completed transfers leave the queue after 15 seconds, as in WinSCP (Preferences > Transfer > Background); those that failed stay.
+- *Create folder* has WinSCP's *Set permissions* for a folder on the server, and *Use same settings next time*.
+- File masks and directories you have entered are remembered, in a drop-down list of the field (also with the arrow keys): Select, Filter, Find Files, Upload / Download,
+  Move To, Duplicate, Synchronize, Keep Remote Directory up to Date.
+- In a session that encrypts files, the question whether to overwrite a file says so when that file is not encrypted on the server: it stays so, and what is
+  written into it is not encrypted.
+- **More keys are those of WinSCP** ([the whole table](docs/keyboard-shortcuts.md)): Ctrl+T New Tab (it was Open Terminal, now Ctrl+Shift+T), Ctrl+Shift+D and
+  Ctrl+W Close Tab, Alt+F7 Find Files (it was Ctrl+Alt+F, now *Filter*), Alt+F1 and Alt+F2 the paths of the two panels, Ctrl+Alt+P Preferences, Ctrl+Alt+B
+  Synchronize Browsing, Escape and F10 close the editor (it asks if something was changed), Ctrl+L and Alt+D the address bar of the Explorer interface.
+  Compare Files has Ctrl+Shift+F. On macOS Cmd+T, Cmd+W and Cmd+, do what they do everywhere, and the queue has Control+Q: Cmd+Q quits.
+- The queue commands (Execute Now, Suspend, Resume, Cancel, Move Up / Down...) are in Commands > Queue, too.
+- After a login that failed or was cancelled the Login dialog is there again with what you typed. The session log no longer opens by itself.
+- When a password is asked for again, the window says that it was not accepted, and of which user and server.
+- Commands in the menus that cannot be used now - no session, no file - are gray. Hints name the keys as they are on a Mac's keyboard. A long path above a panel is
+  shortened at its beginning.
+- **Local files are deleted to the recycle bin** (the Trash), as in WinSCP; the question says so. Shift+Delete deletes them for good, and Preferences > Panels >
+  Local turns it off. On a disk without one you are asked - nothing is deleted for good without saying so. Also what
+  Synchronize deletes on this computer.
+- **Deleting, moving, duplicating on the server and changing properties** show WinSCP's progress window with *Cancel*, and the window does not stop meanwhile.
+  What could not be done, or was not done because you cancelled, is said and stays marked. Many files are deleted several times as fast. Closing
+  FreeSCP meanwhile asks.
+- Questions about existing files when moving on the server have *Yes to All* and *No to All*.
+- In questions the button that Enter presses is the one of WinSCP (*Yes* or *OK*), except where something would be lost for good.
+- **Marking files is as in WinSCP's Commander**: the arrow keys, Home, End and Page keys only move the focus - a frame around the row - and leave the marks
+  alone. Insert marks the file and goes on, Space marks it, Shift with these keys marks what they pass. A click still marks one file, Ctrl / Cmd and Shift
+  as before. Commands work on what is marked, or on the focused file when nothing is. ".." is never marked. If you want the keyboard to mark as before:
+  Preferences > Panels > *Explorer-style selection: Mouse and Keyboard*. The Explorer interface marks as it did.
+- In the panel that is not active the marked files are gray.
+- With several files marked, F2 renames the focused one.
+- The transfer settings you had are now the *Default* preset; files are transferred as before.
+- *Transfer settings...* in those dialogs is for that one transfer. To keep it: *Set as Default* or *Save as Preset...* in its list.
+- When transfers are resumed is set in Preferences > Transfer > Endurance, for all presets.
+- Synchronizing by time always keeps the files' time, and ignores "New and updated files only", as WinSCP does.
+- Transfer settings that cannot be read (damaged, or saved by a newer version) are no longer replaced by the defaults without a word.
+- Dragging a large remote file to the other panel no longer waits until it has been downloaded once for nothing.
+- Local folders can be dragged to other applications, not only files.
+- *Copy Path to Clipboard* in the Files menu is now File Names > *Copy to Clipboard* (Ctrl+Shift+C: names) and *... (Include Paths)*
+  (Ctrl+Alt+C); for the URL there is *Generate File URL*.
+- Sorting by size or date begins with the largest and the newest, as in WinSCP.
+- The directory tree of a panel follows the panel, lists a folder when it is opened, and takes files dropped on its folders.
+- *Hot Keys Toolbar* is in Options > Toolbars now, as in WinSCP.
+- With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
+
+### Fixed
+- A site is no longer said to be saved when the settings could not be written, for example because the disk is full.
+- Copying a directory into itself, with both panels on this computer, went on until the path was too long. It is refused now. A link copied over itself was deleted.
+- The error of a failed login said "Using username "x".Access denied" without a line between, and its first sentence twice.
+- *New File* and *Create Folder* were narrow, and New File took an empty name. The first column of the queue cut "Download" off.
+- *No* to the question whether to overwrite a file when renaming left "Rename failed" in the status bar.
+- A session through an SSH tunnel could hang for ever when it was closed while data was still arriving.
+- Custom commands over SFTP with accents or other non-English letters in them found no file when the server's shell has no language set, and their output was garbled.
+- Found by a second review:
+  - **Files that could be lost:**
+    - macOS: two files of the server whose names are one name on a Mac's disk (`Äb`, `äb`; or two spellings of `é`), moved down together: one was deleted
+      on the server and arrived nowhere. *Synchronize* with *Delete files* downloaded such a file over the local one and then deleted it.
+    - Renaming a local link to the name of the file it points to replaced that file.
+    - Copying and moving on this computer asks about files that came after the panel was read, and about `file.txt` when `File.txt` is copied. A directory is
+      not moved or copied onto or into itself, also not through a link.
+  - A file saved in another program while FreeSCP deletes or moves many files stopped the window until the end. Programs that delete the file and write a new
+    one are followed.
+  - A file name or a link's target from the server that looks like HTML was read as such in Properties, Move To and Duplicate. `<img src="/dev/zero">` stopped
+    FreeSCP for good. Names are always shown as they are now.
+  - Another server saved under the name of a site, without unlocking the passwords, kept that site's password and would have sent it there.
+  - The file with the accepted host keys is replaced in one go, and readable by you only. A full disk or a crash could leave it cut off.
+  - Linux: without a `~/.local/share`, files deleted to the recycle bin could end up in another folder. Without a terminal, *Open Terminal* says so, and does not leave
+    its script and a converted key behind.
+- Find Files: Enter started the search and stopped it at once.
+- Escape in the question whether a file may be overwritten when renaming did nothing.
+- The Explorer interface: Escape did not leave the address bar.
+- **The place in the list**: Backspace focuses the directory you come from; after deleting, the next file is focused; a renamed or new file or folder is focused;
+  and the list stays where it is instead of going to its beginning.
+- A file that could not be renamed or created is told in a window with the reason, not only in the status bar.
+- Escape did nothing in questions with *Yes* and *No*. It is *No* now, and so is the close button.
+- Directories with thousands of files: Select All, Invert Selection, selecting by mask and every finished transfer took seconds up to minutes, in which
+  the window did not react.
+- FreeSCP could stop responding for ever when a menu was opened while the question about an existing file was waiting, on a connection with one-time
+  codes; and opening a menu during a long transfer there stopped the window until the end of the transfer. A transfer you cancel is no longer
+  reported as failed there.
+- The question whether to overwrite a file said "3e+06 bytes" for sizes from a million on.
+- **Files that could be lost or end up in the wrong place** (found by a review; most of it was in 0.8.1, too):
+  - Names with `:` or `\` (a "/" typed in Finder is stored as ":") were cut on upload: `a:x.txt` and `b:x.txt` both became `x.txt`, one over the
+    other, over the `x.txt` of the server, and moving them deleted both. Also in Synchronize and in the editors.
+  - Paths of more than 248 characters: parts of a moved directory ended up in a directory called `\\?\`.
+  - Two files of one name, pasted or dropped together, were mixed in one file.
+  - FTP and SCP: a line break in a file name was sent as a command of its own. Such files are refused.
+  - Moving a directory with a link to another directory emptied that one. What a link points to is copied, and stays.
+  - Moving a link to a directory from an SFTP server deleted it without transferring anything.
+  - A write-protected file on the server was deleted and made anew without a question. You are asked, as in WinSCP.
+  - Files edited in another application are uploaded over their own session, whichever tab is shown. If that fails, a message says where your
+    changes are, and closing FreeSCP asks.
+  - A local directory that cannot be read counted as empty. Moving on this computer lost dates, permissions and links. *New File* could empty a file that
+    the panel did not show yet.
+- **Passwords that could be given to somebody else** (found by a review; the first two were in 0.8.1, too):
+  - The connections of the transfer queue answered every question with the session's password, also a proxy that asked for one.
+  - Importing a WinSCP.ini replaced host keys you had accepted. Known ones stay now, and new ones are listed.
+  - The passphrase of a private key could be sent to a server as a password, and the password of a tunnel to a server that pretended to be it.
+  - The question before the first connection of an imported site shows hidden characters, and includes agent forwarding and Kerberos delegation.
+- SSH tunnels opened at the same time by several programs could choose the same port.
+- S3 on macOS: files with names that are not plain ASCII (accents, Chinese...) could not be uploaded or downloaded in the application.
+- Duplicating or moving a remote file whose name has a `*` or `?` in it gave it another name.
+- Ctrl+R (Cmd+R) did not refresh the panel on macOS and some Linux desktops, and F5 did not copy on others: the key was taken twice.
+- Dark theme on Linux: the outlines of check boxes, radio buttons and input fields could hardly be seen.
+- The directory tree kept showing the folders of the former server after changing the tab.
+- With the keyboard in the directory tree, Delete was for the file the list stood on.
+- Internal editor: Unicode paragraph separators in a file became line ends when it was saved. Such a file is not opened anymore.
+- SFTP: files from before 1970 were shown with dates after 2038.
+- **Moving files with a file mask (or "New and updated files only") in a session with one-time codes deleted also the files that had been
+  left out**, without transferring them.
+- What the transfer settings leave out of a transfer or a move is shown in the queue as *Skipped* and stays selected; it was shown as
+  completed.
+- SCP: "Exclude hidden files" had no effect on downloads.
+- A site whose second password the Keychain refused was not saved, but its first password had been changed already.
+- **FTP: "New and updated files only" overwrote a local file that was newer**: the time of the local file was not read.
+- FTP: a local file whose name is not ASCII was overwritten without being asked about; `:` in local names and directories became `_`.
+- Pasting or dropping a local file into the directory it is in, or a directory into itself, is refused.
+- Messages of the engine with a date (a server's certificate, for example) showed "Tuesday tt" instead of it.
+
 ## 0.8.1 - 2026-12-29
 
 ### Added

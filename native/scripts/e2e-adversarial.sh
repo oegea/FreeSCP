@@ -25,6 +25,7 @@ C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
 else APP="$BUILD/ui-qt/winscp-qt"; fi
 W=/tmp/freescp-adv; rm -rf "$W"; mkdir -p "$W/dl" "$W/l"; OUT="$W/out"; GO="$W/gui.out"
+export KRB5CCNAME="FILE:$W/no-tickets"      # not the user's own tickets
 export WINSCP_INI="$W/engine.ini"
 export FREESCP_LOG_DIR="$W/logs"; LOG="$FREESCP_LOG_DIR/freescp-session.log"
 FAILED=0; PASSED=0
@@ -179,6 +180,7 @@ mkdir -p $W/many/sub; for i in $(seq 1 400); do echo "file $i" > $W/many/f$i.txt
 echo "== 500 files up and down in ONE session: no descriptor leak, identical tree (the default limit is 256 descriptors)"
 for p in "sftp|$SSH|/config|$D/sshhome" "scp|$SSH proto=scp|/config|$D/sshhome" "ftp|$FTP|/home/winscp|$D/ftphome" "dav|$DAV||$D/davdata/data" "s3|$S3|/testbucket|$D/s3data/testbucket"; do
   IFS='|' read -r name opts base host <<< "$p"; rm -rf $host/many $W/dl; mkdir -p $W/dl; sleep 3   # (a host-side delete reaches the container with a delay)
+  [ $name != s3 ] || run $opts -- "ls|$base" "rm|many"            # (its files are not on this side)
   ( ulimit -n 256; run $opts -- fds "put|$W/many|${base:-/}" fds "get|$base/many|$W/dl" fds; echo $RC > $W/rc )
   RC=$(cat $W/rc); F=$(grep -a '^FDS' $OUT | awk '{print $2}' | tr '\n' ' ')
   set -- $F
@@ -246,8 +248,8 @@ gui WINSCP_DIALOG_SHOTS=$W WINSCP_LOGIN_SELECT_SITE=old-ftp WINSCP_UITEST="login
 
 echo "== Copy dialog with a target directory that does not exist: nothing is transferred elsewhere"
 rm -f $D/sshhome/adv4/local.txt; sleep 2
-gui $AC WINSCP_DIALOG_ACCEPT=copy WINSCP_COPY_TARGET=/config/adv4/no-such-dir WINSCP_UITEST="nav|left|$W/l;nav|right|/config/adv4;select|left|local.txt;copy|left;waitidle;print|right"
-chk "upload to a missing directory is cancelled with an error (not dropped into the previous directory)" "ghas 'Error changing directory' && [ ! -f $D/sshhome/adv4/local.txt ]"
+gui $AC WINSCP_DIALOG_ACCEPT=copy WINSCP_COPY_TARGET=/config/adv4/no-such-dir/ WINSCP_UITEST="nav|left|$W/l;nav|right|/config/adv4;select|left|local.txt;copy|left;waitidle;print|right"
+chk "upload to a missing directory is cancelled with an error (not dropped into the previous directory)" "ghas \"Directory '/config/adv4/no-such-dir' does not exist\" && [ ! -f $D/sshhome/adv4/local.txt ] && [ ! -e $D/sshhome/adv4/no-such-dir ]"
 gui $AC WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="nav|left|$W/l;nav|right|/config/adv4;select|left|local.txt;copy|left;waitidle;print|right"
 chk "the same dialog accepted with its default target uploads the file" "[ -f $D/sshhome/adv4/local.txt ]"
 

@@ -12,6 +12,11 @@
 #include <utility>
 #include <cstdio>
 #include <string>
+#include <cerrno>
+#include <climits>
+#include <cstdlib>
+#include <sys/stat.h>
+#include <unistd.h>
 
 //---------------------------------------------------------------------------
 struct Impl
@@ -94,55 +99,55 @@ void __fastcall TCustomIniFile::EnsureLoaded()
 }
 
 //---------------------------------------------------------------------------
-UnicodeString __fastcall TCustomIniFile::ReadString(const UnicodeString & Section, const UnicodeString & Ident, const UnicodeString & Default)
+UnicodeString __fastcall TCustomIniFile::ReadString(const UnicodeString Section, const UnicodeString Ident, const UnicodeString Default)
 {
   EnsureLoaded();
   if (Impl::Section * s = D().Find(Section))
     for (auto & kv : s->Items) if (SameText(kv.first, Ident)) return kv.second;
   return Default;
 }
-void __fastcall TCustomIniFile::WriteString(const UnicodeString & Section, const UnicodeString & Ident, const UnicodeString & Value)
+void __fastcall TCustomIniFile::WriteString(const UnicodeString Section, const UnicodeString Ident, const UnicodeString Value)
 {
   EnsureLoaded();
   Impl::Section & s = D().Ensure(Section);
   for (auto & kv : s.Items) if (SameText(kv.first, Ident)) { kv.second = Value; return; }
   s.Items.push_back({Ident, Value});
 }
-int __fastcall TCustomIniFile::ReadInteger(const UnicodeString & Section, const UnicodeString & Ident, int Default)
+int __fastcall TCustomIniFile::ReadInteger(const UnicodeString Section, const UnicodeString Ident, int Default)
 {
   UnicodeString S = ReadString(Section, Ident, UnicodeString());
   if (S.IsEmpty()) return Default;
   try { return StrToInt(S); } catch (...) { return Default; }
 }
-void __fastcall TCustomIniFile::WriteInteger(const UnicodeString & Section, const UnicodeString & Ident, int Value)
+void __fastcall TCustomIniFile::WriteInteger(const UnicodeString Section, const UnicodeString Ident, int Value)
 { WriteString(Section, Ident, IntToStr(Value)); }
-bool __fastcall TCustomIniFile::ReadBool(const UnicodeString & Section, const UnicodeString & Ident, bool Default)
+bool __fastcall TCustomIniFile::ReadBool(const UnicodeString Section, const UnicodeString Ident, bool Default)
 { return ReadInteger(Section, Ident, Default ? 1 : 0) != 0; }
-void __fastcall TCustomIniFile::WriteBool(const UnicodeString & Section, const UnicodeString & Ident, bool Value)
+void __fastcall TCustomIniFile::WriteBool(const UnicodeString Section, const UnicodeString Ident, bool Value)
 { WriteInteger(Section, Ident, Value ? 1 : 0); }
-bool __fastcall TCustomIniFile::ValueExists(const UnicodeString & Section, const UnicodeString & Ident)
+bool __fastcall TCustomIniFile::ValueExists(const UnicodeString Section, const UnicodeString Ident)
 {
   EnsureLoaded();
   if (Impl::Section * s = D().Find(Section))
     for (auto & kv : s->Items) if (SameText(kv.first, Ident)) return true;
   return false;
 }
-bool __fastcall TCustomIniFile::SectionExists(const UnicodeString & Section)
+bool __fastcall TCustomIniFile::SectionExists(const UnicodeString Section)
 { EnsureLoaded(); return D().Find(Section) != nullptr; }
-void __fastcall TCustomIniFile::DeleteKey(const UnicodeString & Section, const UnicodeString & Ident)
+void __fastcall TCustomIniFile::DeleteKey(const UnicodeString Section, const UnicodeString Ident)
 {
   EnsureLoaded();
   if (Impl::Section * s = D().Find(Section))
     for (size_t k = 0; k < s->Items.size(); ++k)
       if (SameText(s->Items[k].first, Ident)) { s->Items.erase(s->Items.begin() + k); return; }
 }
-void __fastcall TCustomIniFile::EraseSection(const UnicodeString & Section)
+void __fastcall TCustomIniFile::EraseSection(const UnicodeString Section)
 {
   EnsureLoaded();
   auto & v = D().Sections;
   for (size_t k = 0; k < v.size(); ++k) if (SameText(v[k].Name, Section)) { v.erase(v.begin() + k); return; }
 }
-void __fastcall TCustomIniFile::ReadSection(const UnicodeString & Section, TStrings * Strings)
+void __fastcall TCustomIniFile::ReadSection(const UnicodeString Section, TStrings * Strings)
 {
   EnsureLoaded();
   if (Strings == nullptr) return;
@@ -155,6 +160,30 @@ void __fastcall TCustomIniFile::ReadSections(TStrings * Strings)
   if (Strings == nullptr) return;
   Strings->Clear();
   for (auto & s : D().Sections) Strings->Add(s.Name);
+}
+
+// Replaces a file by a new one that takes its place when all of it is on the disk: a full disk or a crash half-way left the accepted host keys
+// cut off. For the user only. (A link stays one: what it points to is replaced.) 0: done; an error number: not done, the old one is as it was;
+// -1: the directory does not take new files.
+int winscp_replace_file(const char * name, const char * data, size_t size)
+{
+  std::string path = name;
+  if (char real[PATH_MAX]; realpath(name, real) != nullptr) path = real;
+  if (access(path.c_str(), F_OK) == 0 && access(path.c_str(), W_OK) != 0) return EACCES;       // (made read-only on purpose)
+  std::string temp = path + ".XXXXXX";
+  const int fd = mkstemp(&temp[0]);              // 0600
+  if (fd < 0) return errno == EACCES || errno == EROFS || errno == EPERM || errno == ENAMETOOLONG ? -1 : errno;
+  int error = 0;
+  for (size_t at = 0; error == 0 && at < size; )
+  {
+    const ssize_t n = write(fd, data + at, size - at);
+    if (n > 0) at += (size_t)n; else if (n == 0) error = ENOSPC; else if (errno != EINTR) error = errno;
+  }
+  if (error == 0 && fsync(fd) != 0) error = errno;
+  if (close(fd) != 0 && error == 0) error = errno;
+  if (error == 0 && std::rename(temp.c_str(), path.c_str()) != 0) error = errno;
+  if (error != 0) unlink(temp.c_str());
+  return error;
 }
 
 void __fastcall TCustomIniFile::UpdateFile()
@@ -174,8 +203,11 @@ void __fastcall TCustomIniFile::UpdateFile()
     out += "\n";
   }
   std::string path(UTF8String(FFileName).c_str());
+  if (winscp_replace_file(path.c_str(), out.data(), out.size()) >= 0) return;
+  // the directory does not take new files, but this one may be written
   std::FILE * f = std::fopen(path.c_str(), "wb");
   if (f == nullptr) return;
+  fchmod(fileno(f), 0600);
   if (!out.empty()) std::fwrite(out.data(), 1, out.size(), f);
   std::fclose(f);
 }

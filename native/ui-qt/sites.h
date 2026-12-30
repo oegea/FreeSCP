@@ -6,8 +6,10 @@
 #define WINSCP_UIQT_SITES_H
 
 #include <QList>
+#include <QMap>
 #include <QString>
 #include <QStringList>
+#include <QVariant>
 #include "enginebridge.h"
 
 class QWidget;
@@ -21,13 +23,25 @@ bool loadSite(const QString & name, engine::ConnectOptions & o);
 // EMPTY password in `o` means "could not be read", not "none": the value stored for that site is
 // kept as it is. Renaming (`carryFrom` != `name`, then deleteSite(carryFrom)) moves the keychain items.
 // deleteSite deletes the site's keychain items too.
-bool saveSite(const QString & name, const engine::ConnectOptions & o, const QString & carryFrom = QString());
+// `ask` = false: one of many (import): a keychain that refused, or a master password that was not given,
+// is not asked for again for each.
+bool saveSite(const QString & name, const engine::ConnectOptions & o, const QString & carryFrom = QString(), bool ask = true);
+QString siteNotSaved();              // ...and why it was not, as a sentence
 void deleteSite(const QString & name);
 // Save under `to`, then delete `from` (Login > Manage > Rename). False: nothing was changed.
 bool renameSite(const QString & from, const QString & to);
 
-
+// The engine::SiteOptions of `o` that differ from the defaults, by their keys.
+QMap<QString, QVariant> changedSiteOptions(const engine::ConnectOptions & o);
+// "Remember last used directory": stores only these, if the site (still) wants it.
+void rememberSiteDirectories(const QString & name, const QString & remote, const QString & local, bool syncBrowsing);
+// The user has confirmed the commands of an imported site: it does not ask again, as long as they are these.
+void confirmSiteCommands(const QString & name, const engine::ConnectOptions & o);
+// The account's password was changed on the server: stored with the site, if it is this account's and has one stored.
+enum class PasswordUpdate { NotStored, Stored, Failed };
+PasswordUpdate updateSitePassword(const engine::ConnectOptions & o, const std::string & password);
 int siteColor(const QString & name);             // without reading (and asking for) its passwords
+bool siteEncrypts(const QString & name);         // it has an encryption key (which goes when the site is deleted)
 QString siteSearchText(const QString & name);     // host, user and note
 QString siteFolder(const QString & name);        // "a/b/c" -> "a/b"
 QString siteBaseName(const QString & name);      // "a/b/c" -> "c"

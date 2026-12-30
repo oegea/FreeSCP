@@ -168,7 +168,12 @@ Conf * __fastcall TSecureShell::StoreToConfig(TSessionData * Data, bool Simple)
   conf_set_bool(conf, CONF_compression, Data->Compression);
   conf_set_bool(conf, CONF_tryagent, Data->TryAgent);
   conf_set_bool(conf, CONF_agentfwd, Data->AgentFwd);
+#ifdef _WIN32
   conf_set_int(conf, CONF_addressfamily, Data->AddressFamily);
+#else
+  // through a tunnel the session itself connects to its local end, 127.0.0.1 (UPSTREAM-PATCHES.md)
+  conf_set_int(conf, CONF_addressfamily, Data->Tunnel ? afAuto : Data->AddressFamily);
+#endif
   conf_set_str(conf, CONF_ssh_rekey_data, AnsiString(Data->RekeyData).c_str());
   conf_set_int(conf, CONF_ssh_rekey_time, Data->RekeyTime);
 
@@ -2125,12 +2130,25 @@ bool __fastcall TSecureShell::EventSelectLoop(unsigned int MSec, bool ReadEventR
         }
 
         {
+#ifndef _WIN32
+          // A socket that is closed while it is served is removed from the set.
+          // The iterator was not valid anymore then, and the tunnel's thread never came out of here.
+          const TSockets Sockets(FPortFwdSockets);
+          for (TSockets::const_iterator i = Sockets.begin(); i != Sockets.end(); i++)
+          {
+            if (FPortFwdSockets.find(*i) != FPortFwdSockets.end())
+            {
+              ProcessNetworkEvents(*i);
+            }
+          }
+#else
           TSockets::iterator i = FPortFwdSockets.begin();
           while (i != FPortFwdSockets.end())
           {
             ProcessNetworkEvents(*i);
             i++;
           }
+#endif
         }
       }
       else if (WaitResult == WAIT_TIMEOUT)

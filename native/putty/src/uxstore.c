@@ -9,6 +9,8 @@
 #include <string.h>
 #include <unistd.h>
 #include <pwd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 
 #include "putty.h"
 #include "storage.h"
@@ -47,7 +49,9 @@ static const char *seed_path(void)
 }
 void write_random_seed(void *data, int len)
 {
-    FILE *f = fopen(seed_path(), "wb");
+    int fd = open(seed_path(), O_WRONLY | O_CREAT | O_TRUNC, 0600);     /* for the user only */
+    FILE *f = fd >= 0 ? fdopen(fd, "wb") : NULL;
+    if (fd >= 0) fchmod(fd, 0600);
     if (f) { fwrite(data, 1, (size_t)len, f); fclose(f); }
 }
 void read_random_seed(noise_consumer_t consumer)
@@ -59,8 +63,6 @@ void read_random_seed(noise_consumer_t consumer)
     fclose(f);
 }
 
-/* ---- local proxy / subprocess: not supported on the native port (yet) ---- */
-char *platform_setup_local_proxy(Socket *socket, const char *cmd)
-{ (void)socket; (void)cmd; return dupstr("local proxy not supported"); }
+/* ---- a subprocess for PuTTY's own purposes: not used by WinSCP (the local proxy is in uxnet.c) ---- */
 Socket *platform_start_subprocess(const char *cmd, Plug *plug, const char *prefix, SubprocessWaiter **waiter)
 { (void)cmd; (void)plug; (void)prefix; if (waiter) *waiter = NULL; return NULL; }

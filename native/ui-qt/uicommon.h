@@ -13,15 +13,28 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QSpacerItem>
-#include <QPixmap>
 #include <QTimer>
+#include <QTreeWidget>
+#include <QListWidget>
+#include <QAction>
 #include <QLineEdit>
 #include <QCheckBox>
 #include <QRadioButton>
 #include <QComboBox>
 #include <QSpinBox>
 #include <QAbstractButton>
+#include <QListWidget>
+#include <QPlainTextEdit>
 #include <QPushButton>
+#include <QPlainTextEdit>
+#include <QCoreApplication>
+#include <QLayout>
+#include <QTabBar>
+
+#include "messagetext.h"
+#include "mnemonics.h"
+#include "textcheck.h"
+#include "translate.h"
 
 inline QString u8(const std::string & s) { return QString::fromUtf8(s.c_str(), static_cast<qsizetype>(s.size())); }
 inline std::string s8(const QString & s) { QByteArray b = s.toUtf8(); return std::string(b.constData(), static_cast<size_t>(b.size())); }
@@ -45,18 +58,28 @@ inline void ownMessageBox(QMessageBox & box)
 #endif
 }
 
-// App-branded message box: shows the FreeSCP icon (like a native macOS NSAlert) instead of a generic
-// severity icon, so alerts never look empty/unbranded. Returns the clicked button.
-// In scripted runs it does not block: the text goes to the diagnostics output and the default
+inline void setPlainInformativeText(QMessageBox & box, const QString & text);
+
+// WinSCP's message box. Returns the clicked button.
+// `icon`: how serious it is. Not given, a choice is a question and what can only be confirmed an error (as WinSCP's qtConfirmation and
+// SimpleErrorDialog); see appWarning and appInformation. `never`: with "Never ask me again", set if that was ticked and the answer was Yes or OK.
+// `def`: what Enter presses. As in WinSCP's questions that is Yes or OK, unless something would be lost that cannot be got back.
+// Escape and the window's close button are Cancel, or No where there is no Cancel (WinSCP's CancelAnswer).
+// In scripted runs it does not block: the text goes to the diagnostics output and `scripted`, or the default
 // button (or the first "positive" one) is returned.
 inline QMessageBox::StandardButton appMessage(
     QWidget * parent, const QString & title, const QString & text,
     QMessageBox::StandardButtons buttons = QMessageBox::Ok,
-    QMessageBox::StandardButton def = QMessageBox::NoButton)
+    QMessageBox::StandardButton def = QMessageBox::NoButton,
+    QMessageBox::StandardButton scripted = QMessageBox::NoButton,
+    QMessageBox::Icon icon = QMessageBox::NoIcon, bool * never = nullptr)
 {
   if (uiScripted())
   {
     fprintf(stderr, "[dialog] %s: %s\n", title.toUtf8().constData(), text.toUtf8().constData());
+    if ((buttons & QMessageBox::Ok) && !qEnvironmentVariableIsEmpty("WINSCP_MESSAGE_OK")) return QMessageBox::Ok;
+    if ((buttons & QMessageBox::Cancel) && !qEnvironmentVariableIsEmpty("WINSCP_MESSAGE_CANCEL")) return QMessageBox::Cancel;
+    if (scripted != QMessageBox::NoButton) return scripted;
     if (def != QMessageBox::NoButton) return def;
     for (QMessageBox::StandardButton b : { QMessageBox::Ok, QMessageBox::Yes, QMessageBox::Save, QMessageBox::Close, QMessageBox::Cancel })
       if (buttons & b) return b;
@@ -64,13 +87,36 @@ inline QMessageBox::StandardButton appMessage(
   }
   QMessageBox box(parent); ownMessageBox(box);
   box.setWindowTitle(title);
+  if (icon == QMessageBox::NoIcon) icon = (buttons & ~(QMessageBox::Ok | QMessageBox::Close)) != 0 ? QMessageBox::Question : QMessageBox::Critical;
+  box.setIcon(icon);
   box.setTextFormat(Qt::PlainText);      // file names and server messages are never markup
-  box.setText(text);
+  QString main, more; splitMessage(text, main, more);
+  box.setText(main);
+  if (!more.isEmpty()) setPlainInformativeText(box, more);
   box.setStandardButtons(buttons);
+  auto * ask = never != nullptr ? new QCheckBox(T("&Never ask me again")) : nullptr; if (ask != nullptr) box.setCheckBox(ask);
   if (def != QMessageBox::NoButton) box.setDefaultButton(def);
-  QPixmap p(":/winscp.png");
-  if (!p.isNull()) box.setIconPixmap(p.scaled(64, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-  return static_cast<QMessageBox::StandardButton>(box.exec());
+  // (Qt finds no answer for Escape among Yes and No, and does nothing)
+  for (QMessageBox::StandardButton b : { QMessageBox::Cancel, QMessageBox::No, QMessageBox::Abort, QMessageBox::Ok }) if (buttons & b) { box.setEscapeButton(b); break; }
+  const auto answer = static_cast<QMessageBox::StandardButton>(box.exec());
+  if (ask != nullptr) *never = ask->isChecked() && (answer == QMessageBox::Ok || answer == QMessageBox::Yes);
+  return answer;
+}
+inline QMessageBox::StandardButton appWarning(QWidget * parent, const QString & title, const QString & text, QMessageBox::StandardButtons buttons = QMessageBox::Ok,
+                                              QMessageBox::StandardButton def = QMessageBox::NoButton, QMessageBox::StandardButton scripted = QMessageBox::NoButton)
+{ return appMessage(parent, title, text, buttons, def, scripted, QMessageBox::Warning); }
+inline void appInformation(QWidget * parent, const QString & title, const QString & text)
+{ appMessage(parent, title, text, QMessageBox::Ok, QMessageBox::Ok, QMessageBox::NoButton, QMessageBox::Information); }
+
+// Scripted runs: is `label` the button called `wanted`? Tests name it in English, whatever the language is.
+inline bool sameLabel(const QString & label, const QString & wanted)
+{ return label.compare(wanted, Qt::CaseInsensitive) == 0 || label.compare(T(wanted), Qt::CaseInsensitive) == 0; }
+
+// ... or the menu entry: without its mnemonic, dots and shortcut
+inline bool isCalled(const QString & shown, const QString & wanted)
+{
+  auto plain = [](const QString & s) { return s.section('\t', 0, 0).remove('&').remove(QChar(0x2026)); };
+  return plain(shown) == wanted || plain(shown) == plain(T(wanted));
 }
 
 // A question of the engine (engine::ServerQuery, passed as a QueryView so this header does not
@@ -84,7 +130,8 @@ inline QMessageBox::StandardButton appMessage(
 // "[query] <main instruction> [<buttons>] -> <answer>".
 struct QueryView
 {
-  QString title;                 // "Warning", "Error", ...
+  QString title;                 // "Warning", "Error", ... in the user's language
+  QMessageBox::Icon icon = QMessageBox::Warning;
   bool changed = false;          // a changed host key: Cancel is the default button
   QString mainInstruction, message;
   QStringList buttons;
@@ -94,15 +141,26 @@ struct QueryView
   int pollMs = 0;
   std::function<bool()> poll;
 };
+// Tooltips are drawn as rich text when they look like it: for names from a server, or from a file somebody sent
+inline QString plainTip(const QString & text) { return Qt::mightBeRichText(text) ? "<span>" + text.toHtmlEscaped().replace('\n', "<br>") + "</span>" : text; }
+// The second text of a message box, as it is. Its label does not take over the format of the first one in every version of Qt: with 6.2
+// a "<!--" in a command hid the rest of it, in the very question whether it may be run.
+inline void setPlainInformativeText(QMessageBox & box, const QString & text)
+{
+  box.setTextFormat(Qt::PlainText);
+  box.setInformativeText(QString(" "));
+  if (auto * l = box.findChild<QLabel *>("qt_msgbox_informativelabel")) { l->setTextFormat(Qt::PlainText); l->setOpenExternalLinks(false); }
+  box.setInformativeText(text);
+  if (auto * l = box.findChild<QLabel *>("qt_msgbox_informativelabel")) l->setTextFormat(Qt::PlainText);
+}
 inline int askQuery(QWidget * parent, const QueryView & q)
 {
   QMessageBox box(parent); ownMessageBox(box);
   box.setWindowTitle(q.title);
-  box.setIcon(q.title == "Error" ? QMessageBox::Critical : q.title == "Information" ? QMessageBox::Information
-              : q.title == "Confirm" ? QMessageBox::Question : QMessageBox::Warning);
+  box.setIcon(q.icon);
   box.setTextFormat(Qt::PlainText);
   box.setText(q.mainInstruction.isEmpty() ? q.message : q.mainInstruction);
-  if (!q.mainInstruction.isEmpty() && !q.message.isEmpty()) box.setInformativeText(q.message);
+  if (!q.mainInstruction.isEmpty() && !q.message.isEmpty()) setPlainInformativeText(box, q.message);
   // the indented lines (fingerprints) are to be compared by eye: never broken in two
   if (auto * info = box.findChild<QLabel *>("qt_msgbox_informativelabel"))
   {
@@ -120,7 +178,7 @@ inline int askQuery(QWidget * parent, const QueryView & q)
   else if (q.defaultIndex >= 0 && q.defaultIndex < pushed.size()) box.setDefaultButton(pushed[q.defaultIndex]);
   else if (q.timeoutIndex >= 0) box.setDefaultButton(pushed[q.timeoutIndex]);
   else if (!pushed.isEmpty()) box.setDefaultButton(pushed[0]);
-  if (q.cancelIndex >= 0) box.setEscapeButton(pushed[q.cancelIndex]);
+  if (q.cancelIndex >= 0) box.setEscapeButton(pushed[q.cancelIndex]); else if (pushed.size() == 1) box.setEscapeButton(pushed[0]);
   int result = -1;
   // the countdown on the button that presses itself, and the poll that can close the question
   QTimer countdown, poller;
@@ -159,7 +217,7 @@ inline int askQuery(QWidget * parent, const QueryView & q)
     {
       chosen = -1;
       for (int i = 0; i < q.buttons.size(); i++)
-        if (q.buttons[i].compare(want, Qt::CaseInsensitive) == 0) chosen = i;
+        if (sameLabel(q.buttons[i], want)) chosen = i;
       if (chosen < 0) chosen = q.cancelIndex;
     }
   }
@@ -174,6 +232,7 @@ inline int askQuery(QWidget * parent, const QueryView & q)
     box.exec();
     chosen = (result != -1) ? result : static_cast<int>(pushed.indexOf(static_cast<QPushButton *>(box.clickedButton())));
   }
+  if (uiScripted() && !qEnvironmentVariableIsEmpty("FREESCP_LANG")) fprintf(stderr, "[icon] %d\n", static_cast<int>(q.icon));
   if (uiScripted())
     fprintf(stderr, "[query] %s [%s] -> %s\n", (q.mainInstruction.isEmpty() ? q.message.section('\n', 0, 0) : q.mainInstruction).toUtf8().constData(),
             q.buttons.join('|').toUtf8().constData(),
@@ -198,29 +257,60 @@ inline void applyDialogPresets(QDialog & d, const QString & name)
     const QString key = kv.section('=', 0, 0), value = kv.section('=', 1);
     if (key.section('.', 0, 0) != name) continue;
     const QString obj = key.section('.', 1);
+    if (auto * w = d.findChild<QWidget *>(obj); w != nullptr && w->property("color").isValid()) { w->setProperty("color", value); continue; }     // ColorButton
     if (auto * e = d.findChild<QLineEdit *>(obj)) { e->setText(value); continue; }
+    if (auto * e = d.findChild<QPlainTextEdit *>(obj)) { e->setPlainText(QString(value).replace("\\n", "\n")); continue; }
     if (auto * c = d.findChild<QCheckBox *>(obj)) { c->setChecked(value != "0"); continue; }
+    if (auto * b = d.findChild<QPushButton *>(obj)) { for (int i = 0; i < qMax(1, value.toInt()); ++i) b->click(); continue; }
+    if (auto * l = d.findChild<QListWidget *>(obj)) { l->setCurrentRow(value.toInt()); continue; }
     if (auto * r = d.findChild<QRadioButton *>(obj)) { if (value != "0") r->setChecked(true); continue; }
     if (auto * c = d.findChild<QComboBox *>(obj))
     {
       // a combo box that is typed into takes the value as text ("1000" is a group id, not the 1000th item)
       bool isNum = false; const int ix = value.toInt(&isNum);
-      if (isNum && !c->isEditable()) c->setCurrentIndex(ix); else c->setCurrentText(value);
+      if (isNum && !c->isEditable()) c->setCurrentIndex(ix); else c->setCurrentText(!c->isEditable() && c->findText(value) < 0 ? T(value) : value);          // (named in English)
       continue;
     }
+    if (auto * t = d.findChild<QPlainTextEdit *>(obj)) { t->setPlainText(QString(value).replace("\\n", "\n")); continue; }
     if (auto * sp = d.findChild<QSpinBox *>(obj)) { sp->setValue(value.toInt()); continue; }
+    if (auto * b = d.findChild<QAbstractButton *>(obj)) { b->click(); continue; }           // may open another dialog
+    if (auto * a = d.findChild<QAction *>(obj)) { a->trigger(); continue; }                 // an entry of a button's menu
+    if (auto * t = d.findChild<QTreeWidget *>(obj))        // "2", or "0.1" for the second entry in the first one
+    {
+      auto * it = t->topLevelItem(value.section('.', 0, 0).toInt());
+      if (it != nullptr && value.contains('.')) it = it->child(value.section('.', 1).toInt());
+      t->setCurrentItem(it); continue;
+    }
+    if (auto * l = d.findChild<QListWidget *>(obj)) { l->setCurrentRow(value.toInt()); continue; }
     fprintf(stderr, "[dialog] %s: no field named %s\n", name.toUtf8().constData(), obj.toUtf8().constData());
   }
 }
 
+// A dialog cannot be made so small that its texts or tabs are cut off (Qt forgets how high texts of several lines get when it is narrower).
+inline void keepTextsVisible(QDialog & d)
+{
+  for (QTabBar * t : d.findChildren<QTabBar *>()) t->setUsesScrollButtons(false);
+  QLayout * l = d.layout(); if (l == nullptr || !l->hasHeightForWidth()) return;
+  l->activate();
+  const int w = qMax(d.minimumWidth(), d.testAttribute(Qt::WA_Resized) ? qMin(d.width(), d.sizeHint().width()) : d.sizeHint().width());
+  d.setMinimumSize(w, qMax(d.minimumHeight(), l->totalMinimumHeightForWidth(w)));
+}
+// The width of a column: `width` for the English title, more if a translated one needs it
+inline int columnFor(const QWidget * view, const QString & title, int width)
+{ return translate::current() == "EN" ? width : qMax(width, view->fontMetrics().horizontalAdvance(title) + 18); }
+
 inline int execDialog(QDialog & d, const QString & name)
 {
+  keepTextsVisible(d);
   const QString dir = qEnvironmentVariable("WINSCP_DIALOG_SHOTS");
   if (!dir.isEmpty() || uiScripted())      // scripted without a shots directory: just do not wait for a human
   {
     const bool accept = qEnvironmentVariable("WINSCP_DIALOG_ACCEPT").split(',').contains(name);
-    QTimer::singleShot(60, &d, [&d, name] { applyDialogPresets(d, name); });
-    QTimer::singleShot(250, &d, [&d, dir, name, accept] {
+    // (what is pressed in it may open another dialog, which has to be over first)
+    QTimer::singleShot(60, &d, [&d, dir, name, accept] { applyDialogPresets(d, name); QTimer::singleShot(190, &d, [&d, dir, name, accept] {
+      // WINSCP_DIALOG_SIZE=min: as small as it can be made; <w>x<h>: that size
+      if (const QString size = qEnvironmentVariable("WINSCP_DIALOG_SIZE"); !size.isEmpty())
+      { if (size == "min") d.resize(d.minimumSizeHint().expandedTo(d.minimumSize())); else d.resize(size.section('x', 0, 0).toInt(), size.section('x', 1).toInt()); QCoreApplication::processEvents(); }
       if (!dir.isEmpty()) d.grab().save(dir + "/" + name + ".png");
       // WINSCP_DIALOG_DUMP=1: what the named fields hold (and a drop-down's choices), for scripted checks
       if (!qEnvironmentVariableIsEmpty("WINSCP_DIALOG_DUMP"))
@@ -235,14 +325,28 @@ inline int execDialog(QDialog & d, const QString & name)
         for (QLineEdit * e : d.findChildren<QLineEdit *>())
           if (!e->objectName().isEmpty() && !e->objectName().startsWith("qt_"))
             fprintf(stdout, "[field] %s.%s=<%s>\n", name.toUtf8().constData(), e->objectName().toUtf8().constData(), e->text().toUtf8().constData());
+        for (QPlainTextEdit * e : d.findChildren<QPlainTextEdit *>())
+          if (!e->objectName().isEmpty())
+            fprintf(stdout, "[field] %s.%s=<%s>\n", name.toUtf8().constData(), e->objectName().toUtf8().constData(), e->toPlainText().replace('\n', "\\n").toUtf8().constData());
+        for (QTreeWidget * t : d.findChildren<QTreeWidget *>())
+          if (t->objectName() == "checksums")
+          {
+            QStringList l; for (int i = 0; i < t->topLevelItemCount(); ++i) l << t->topLevelItem(i)->text(0) + " " + t->topLevelItem(i)->text(1);
+            fprintf(stdout, "[field] %s.checksums=<%s>\n", name.toUtf8().constData(), l.join("|").toUtf8().constData());
+          }
+        for (QCheckBox * c : d.findChildren<QCheckBox *>())
+          if (!c->objectName().isEmpty())
+            fprintf(stdout, "[field] %s.%s=<%d>%s\n", name.toUtf8().constData(), c->objectName().toUtf8().constData(), c->isChecked() ? 1 : 0, c->isEnabled() ? "" : " disabled");
         fflush(stdout);
       }
+      if (!qEnvironmentVariableIsEmpty("FREESCP_LANG")) { fprintf(stdout, "[mnemonics] %s twice=<%s>\n", name.toUtf8().constData(), mnemonics::clashes(&d).join(" ; ").toUtf8().constData());
+        fprintf(stdout, "[cutoff] %s <%s>\n", name.toUtf8().constData(), cutOffTexts(&d).join(" ; ").toUtf8().constData()); fflush(stdout); }
       if (!accept) { d.reject(); return; }
       // A dialog that checks its input on OK names that button "dialogOk": click it, so the checks
       // run as they do for a user; if it refuses (the message went to the diagnostics output), cancel.
       if (auto * ok = d.findChild<QPushButton *>("dialogOk")) { ok->click(); if (d.isVisible()) d.reject(); }
       else d.done(QDialog::Accepted);
-    });
+    }); });
   }
   return d.exec();
 }

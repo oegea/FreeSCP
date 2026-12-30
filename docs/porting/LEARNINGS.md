@@ -724,3 +724,131 @@ about a keychain they do not know. Read the passwords through the app; `security
 (`gethostbyname` on Linux): two parallel FTP connections read each other's half-written address on macOS, once in some 250 runs.
 The engine's sources get per-thread versions (`winscp/PerThread.h`). When upstream starts to use another one, add it there
 (`nm -u` on the application lists what is imported). Do not rerun a check that fails once in a while: repeat it in a loop, with the session log.
+
+**l. Secret Service: what the specification does not say.** KeePassXC shows a question for every item that is deleted, and 2.6 answers the
+call `Prompt` only after the user did: a normal time limit takes that for a service that hangs. A locked KeePassXC database finds
+nothing instead of "found, but locked"; "no such item" is only true when the default keyring is open. The host's libsecret is
+not an option in the AppImage: its older GLib is loaded first, and a newer libsecret may need more. Tests: never on the session bus (it starts the user's keyring by itself), but on a
+`dbus-daemon` of their own without service directories, and the application gets that address (`FREESCP_KEYCHAIN`).
+
+**m. File promises cannot be tried without a real drag.** `NSFilePromiseReceiver` reads the names from any pasteboard, but in our
+trials (macOS 26, one process and two) it never asked the provider to write a file. The tests therefore call the provider's
+delegate themselves (`dragout::collect`); that Finder does it has to be checked by hand. Two things Qt does for its own drags and
+nobody does for ours: the view must be sent the release of the button (else `QApplication::mouseButtons()` says "pressed" for ever and
+the queue stops refreshing the panels), and the pasteboard needs the type `com.trolltech.qt.MimeTypeName`, or Qt's views do not see the drag.
+
+**n. Docker on macOS: the servers see this side's changes up to a second late.** A file deleted on the Mac still "exists" for the server
+(14 of 15 times at once, 7 of 15 after half a second, never after one second: `native/scripts/e2e/mountlag.py`), and can then neither be
+replaced nor deleted: "Error deleting file", "Could not create file". A check that prepares a server directory from outside waits two seconds
+on macOS before the application looks at it. On Linux there is no delay. Two runs at once were the other cause of such failures: the
+sections take turns now (`turn` in `e2e-features.sh`).
+
+**o. No `TSessionData` on the stack.** VCL objects are born zero-filled, and the engine relies on it: the constructor of `TSessionData` calls
+`Modify()`, which writes through `FUnsafeSettings`, before it sets that pointer to NULL. `Object.h` gives us zeroed memory for `new`
+only. `TSessionData d(L"");` works as long as the stack happens to hold zeros there: *Generate Session URL* passed its tests in one branch and
+crashed after merging another. Always `std::unique_ptr<TSessionData> d(new TSessionData(L""))`.
+
+**p. `TTerminal::UploadPublicKey` must not be used here.** It ends with `RecursiveDeleteFile(Configuration->TemporaryDir())`, which in WinSCP is a
+directory made for that call and in the bridge is `/tmp`. It also rewrites `authorized_keys` as a whole (a connection cut in the middle locks
+the user out, bytes that are not UTF-8 change). `engine::installPublicKey` appends. Appending with `cpAppend` starts at the size the server
+gives for the path: for a symbolic link that is the size of the link, so the link has to be resolved first; and a session that encrypts files
+cannot append, the engine overwrites instead.
+
+**q. `cmd | grep -q` under `set -o pipefail` can fail although it matches:** `grep -q` ends at the first match and `cmd` dies of SIGPIPE; with a `!` in
+front, a check for a leaked secret then passes. Write to a file first.
+
+**r. `isalnum()` in a UTF-8 locale of macOS says yes to single bytes above 127**, and Qt sets the user's locale at start. libs3 decides with it
+which bytes of an object's name become `%XX`: every S3 file with a name that is not ASCII was refused in the application, while the same
+code worked in the command-line test tool, which has no locale. `native/libs3/ascii_ctype.h` replaces it. Test names that are not ASCII
+through the application, too.
+
+## 26. Light and dark at run time, log files (2026-12-29)
+
+- **A widget with a style sheet keeps the palette it was first drawn with, and so does everything inside of it.** `QApplication::setPalette()`
+  or `setColorScheme()` left the panel toolbars, the tab row and the queue light in a dark window. `theme::renew()` sets the style sheets again.
+- `setBackgroundRole(QPalette::Base)` changes the foreground role, too: the text of such a `QLabel` is `QPalette::Text`, not `WindowText`.
+- The offscreen platform ignores `setColorScheme()`; so do Qt before 6.8 and some desktops. `theme.cpp` has colors of its own for them.
+- `FormatDateTime` of the runtime writes what it does not know as it is: `zzz` was in every line of the session log.
+- A log that cannot be written is reported by the engine through the same handler as a failed operation (`IsLoggingFailure`).
+- Do not reflect logging settings from `Configuration->OnChange`: it runs under the configuration's lock, and a session that writes to its
+  log takes the two locks in the other order.
+
+## 27. Kerberos (2026-12-29)
+
+- **`gss_OID_desc` is packed in Apple's library on Intel, and only there** (`#pragma pack(2)` in GSS/gssapi.h, for i386 and x86_64). PuTTY's
+  `pgssapi.h` declares it without: the first call crashed under Rosetta, and works on ARM. `platform.h` corrects it, `uxgss.c` asserts it.
+- The library has no time limit: see `limited_init_sec_context` in `uxgss.c`. Apple's asks by UDP first and needs the KDC's UDP port published by
+  the container; MIT's goes by the krb5.conf of the tests to TCP.
+- Heimdal ignores a ticket cache that others can read, and says "no credentials". `cp` of a 0644 file is such a one.
+- In the AppImage `libgssapi_krb5.so.2` is Ubuntu 22.04's: Qt Network is linked with it, so it was in the bundle before.
+- zsh: `-v $D:$D:ro` mounts something else (`:r` is a modifier). Write `"${D}:${D}:ro"`.
+
+## 28. Shortcuts, toolbars (2026-12-29)
+
+- **A key bound twice does nothing**: Qt reports it as ambiguous and runs neither action. `QKeySequence(QKeySequence::Refresh)` is Ctrl+R on some
+  platforms and F5 on others, and both were bound already. The scripted command `clashes` lists keys and mnemonics used twice.
+- A hidden `QToolBar` still counts as a line of the main window: the style draws the last visible one as if another followed (two rows of
+  pixels). `Toolbars::apply()` takes hidden ones out of the window.
+- `QAction::setVisible(false)` hides it in the menus, too. What a toolbar can hide needs an action of its own there.
+- Do not edit `e2e-features.sh` while it runs: the shell reads it piece by piece and goes on in the middle of a line. Run a copy.
+
+## 29. What the reviews found (2026-12-30)
+
+- **`\\` and `:` are ordinary characters of a name here.** Windows' path functions in rtlcompat divide at "/" only. When upstream code is taken over,
+  look for what it takes for impossible in a name: line breaks, NUL, a name that differs only in case.
+- **A handler that answers "Yes" for the user is a decision.** `RecoverWithYes` deleted protected files, and the prompt handlers gave the stored password to
+  whoever asked. `StoredAnswer()` is the only place that gives a secret away without the user; it looks at what is asked, not at the text.
+- A text from a server proves nothing: "Authenticating tunnel through ..." can be written by anybody.
+- Scripted hooks that call functions directly do not see what keys do. Real key events found half of the defects of the interface.
+- Tests that run at the same time: no fixed ports, no shared file names on a server, and every section leaves the environment as it found it.
+
+## 30. Languages (2026-12-30)
+
+- **A text on the screen is never data.** What had to change when the interface was translated: pages found by their title, the operation of a row of
+  the queue, the names of the hot keys and of toolbar buttons in the settings, `"Append"` on a button, the file's name taken from between the
+  quotes of a question (every language has its own quotes: `ArgumentOf` in enginebridge.cpp), "<none>" and "Ad Hoc". Names of keychain items
+  stay English: translated, the passwords would not be found any more. Keep an id beside the text.
+- `QString::arg()` after `arg()` replaces a `%2` that was in the first argument, a file's name for instance. `T("...", a, b)` fills in once.
+- The texts of a menu change with its state, and so do the clashes of mnemonics: they are resolved when it opens (mnemonics.h).
+- A dialog forgets how high its texts of several lines get when it is made narrower: `keepTextsVisible()`.
+- The settings domain on macOS is in small letters (`com.my-org.WinSCP` for `My-Org`): `defaults delete` with capitals deletes nothing.
+- In `e2e-features.sh`, answers and menu entries are named in English in every language (`sameLabel`, `isCalled` in uicommon.h).
+
+## 31. With real keys (2026-12-30)
+
+- `scripts/e2e/keys.cpp` is a user at the keyboard: it is loaded into the application, presses real keys and lets the dialogs open and wait
+  (section `keys` of the suite). A new command needs a check there, not only a `uiCmd`.
+- **A question of a transfer on the session itself is asked while its thread holds the engine.** Anything the UI thread wanted from the engine in that
+  moment waited for ever; macOS lets the menus be opened while a dialog waits. The thread lends the engine now (`Lent`, `EngineLock` in
+  `enginebridge.cpp`). A menu must not ask the engine anything without `engineFree()`, except what is in the list of the sessions (`SESSIONS_LOCK`).
+- **A test driver must not process events by itself.** `processEvents()` in a step let a question open *inside* that step, which then never came to its end. It
+  looked like a hang of the application, one run in twenty.
+- **A driver that goes on after something went wrong is dangerous.** The directory of the test had not been opened, the next lines were Select All and
+  Delete, and they deleted the home directory of the test server, with the keys other runs logged in with. `keys.cpp` ends the run at the first line that waits in vain or finds
+  nothing.
+- `panels` cuts all sessions of the jump host for one check: a second run that uses a tunnel in that second loses its connection, too.
+- `std::filesystem::equivalent` follows links: it says "the same" for a link and its target. Whether two *entries* are one is `lstat` (device, inode) and the name
+  (`sameLocalEntry`); "replace nothing" is one step of the system (`renameToNew`), not a check followed by a rename.
+- Upper and lower case is not A to Z, and a Mac's disk also takes both spellings of "é" for one name: `winscp_local_key`. The directories Docker shares with a
+  Mac behave like the Mac's; to have both names on a server, use the container's own `/tmp`.
+- The panel's listing is old. Whoever overwrites asks the disk (or the server) again.
+- **A Delphi "open array" is passed with the index of its last element, not with its length** (`UTF8ArrayToString(Str, Length - 1)` in WinSCP's code means all of it). The shim took it for the
+  length and lost the last character, which was a line end.
+- A transfer's new name (`TransferSettings::newNames`) is part of its settings, so that the queue, the check for unfinished transfers and the question about an existing file all see the name
+  that is written. `ChangeFileName()` throws for a name the engine does not allow: `nameThere()` catches it.
+- Text that Qt shows for a while in a file list (the field to rename in) must not belong to a row: the rows are made anew with every refresh.
+
+## 32. Console, client certificates (2026-12-30)
+
+- **Closing an SSH connection waits as long as something still arrives** (`TSecureShell::Close`): for ever, when the other end runs `yes`. Whoever closes one to stop
+  something shuts the socket down first (`CutShell` in enginebridge.cpp).
+- The engine keeps everything a command of the shell prints (`TSCPFileSystem::FOutput`), only to ask whether there was any. The console empties it on the way.
+- **FTP: a `CWD` typed by the user is not noticed.** The engine listed the new directory and took it for the former one. `consoleCommand` asks with `PWD` and goes there
+  with `ChangeDirectory`.
+- The shell session of SFTP asks the server for `LANG`, and without one takes everything for Latin-1: names with accents were not found.
+- The command is in the exception of a command that fails, in the session log, in the XML log and in our own: all four have to be silent, not only the one that is seen.
+- OpenSSL 3 answers a missing passphrase of an encrypted key with "bad decrypt", which `ParseCertificate` takes for a damaged file: `ReadCertificate` tries again
+  with one that is wrong, to tell the two apart.
+- An editable `QComboBox` has the focus itself, not the line edit in it: an event filter for keys belongs on the box.
+- `set -o pipefail` and `grep -q` in a test: `grep` leaves at the first hit, the program before it gets SIGPIPE, and the check fails although the text is there.
+- bash reads a script while it runs: do not change `e2e-features.sh` while a section is running; copy the directory first.

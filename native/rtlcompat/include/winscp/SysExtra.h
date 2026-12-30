@@ -91,6 +91,8 @@ bool __fastcall TryStrToInt64(const UnicodeString & S, __int64 & Value);
 
 //--- path / file helpers (std::filesystem-backed) ---
 UnicodeString __fastcall ExtractFilePath(const UnicodeString & FileName);
+bool __fastcall winscp_is_symlink(const UnicodeString & Path);
+bool __fastcall winscp_link_is_loop(const UnicodeString & Path);
 UnicodeString __fastcall ExtractFileName(const UnicodeString & FileName);
 UnicodeString __fastcall ExtractFileExt(const UnicodeString & FileName);
 UnicodeString __fastcall ExtractFileDir(const UnicodeString & FileName);
@@ -121,7 +123,7 @@ void __fastcall FindClose(TSearchRec & F);
 
 //--- misc string ---
 UnicodeString __fastcall UTF8ToString(const RawByteString & S);
-UnicodeString __fastcall UTF8ArrayToString(const char * Str, int Length);
+UnicodeString __fastcall UTF8ArrayToString(const char * Str, int High);
 UnicodeString __fastcall AnsiLowerCase(const UnicodeString & S);
 UnicodeString __fastcall AnsiReplaceStr(const UnicodeString & Text, const UnicodeString & From, const UnicodeString & To);
 UnicodeString __fastcall RightStr(const UnicodeString & S, int Count);

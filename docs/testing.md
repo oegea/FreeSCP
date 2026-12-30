@@ -9,7 +9,7 @@
 
 ## The servers
 
-`native/scripts/e2e/servers.sh up <dir>` starts OpenSSH, vsftpd, Apache (WebDAV) and MinIO in Docker, with test keys and
+`native/scripts/e2e/servers.sh up <dir>` starts OpenSSH, vsftpd, Apache (WebDAV), MinIO and a Kerberos realm in Docker, with test keys and
 data in `<dir>`; `down <dir>` removes them. Then:
 
 ```sh
@@ -37,3 +37,11 @@ architecture is emulated and slow.
 
 `chk "<what holds>" "<shell condition>"`. The text says the expected behaviour, so that a failure reads like a report. A new
 section goes into the default list of its script and into a group in `.github/workflows/linux.yml`.
+
+There are two ways to drive the application:
+
+- `WINSCP_UITEST="command|argument;..."` calls the functions behind the menus (`uiCmd` in `main.cpp`). Dialogs answer by themselves, or with
+  `WINSCP_DIALOG_SET` and `WINSCP_DIALOG_ACCEPT`. Quick, and right for what an operation does.
+- The section `keys` presses real keys (`native/scripts/e2e/keys.cpp`, loaded into the application; its commands are described at its beginning), and the dialogs
+  really open and wait. Use it for keys, focus, marks, questions, and whatever goes on while something else waits. It never presses a key that
+  would open another application.

@@ -15,6 +15,7 @@
 #include <random>
 #include <vector>
 #include <unistd.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <cerrno>
@@ -93,10 +94,11 @@ void __fastcall DecodeTime(const TDateTime & DT, Word & Hour, Word & Min, Word &
 
 TDateTime __fastcall Now()
 {
-  std::time_t t = std::time(nullptr);
-  std::tm lt{}; localtime_r(&t, &lt);
+  // with milliseconds, as Delphi's: the session log shows them
+  struct timespec ts{}; ::clock_gettime(CLOCK_REALTIME, &ts);
+  std::tm lt{}; localtime_r(&ts.tv_sec, &lt);
   return EncodeDate(lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday) +
-         EncodeTime(lt.tm_hour, lt.tm_min, lt.tm_sec, 0);
+         EncodeTime(lt.tm_hour, lt.tm_min, lt.tm_sec, static_cast<int>(ts.tv_nsec / 1000000));
 }
 TDateTime __fastcall Date() { long d; double f; TDateTime n = Now(); Split(n, d, f); return TDateTime(static_cast<double>(d)); }
 TDateTime __fastcall Time() { long d; double f; TDateTime n = Now(); Split(n, d, f); return TDateTime(f); }
@@ -128,6 +130,7 @@ __int64 __fastcall MilliSecondOfTheYear(const TDateTime & DT) { Word y,m,d; Deco
   return static_cast<__int64>((double)DT - (double)EncodeDate(y,1,1)) * MSecsPerDay + MilliSecondOfTheDay(DT); }
 
 // Delphi-picture FormatDateTime: yyyy/yy, m/mm/mmm/mmmm (month), d/dd/ddd/dddd (day),
+// ddddd (short date), dddddd (long date), t (short time), tt (long time), z/zzz (millisecond),
 // h/hh (hour), n/nn (minute), s/ss (second), 'literal'/"literal", am/pm. English names (correct
 // for the WebDAV HTTP-date header and fine for display). An empty picture -> ISO default.
 namespace {
@@ -163,7 +166,10 @@ UnicodeString __fastcall FormatDateTime(const UnicodeString & Fmt, const TDateTi
     int run = 1; while (i + run <= n && (wchar_t)Fmt[i + run] == c) ++run;
     wchar_t lc = (wchar_t)towlower(c);
     bool handled = true;
-    if (lc == L'y') { if (run >= 4) appendNum(out, y, 4); else appendNum(out, y % 100, 2); }
+    if (lc == L'd' && run >= 5) out += FormatDateTime(run == 5 ? L"yyyy-mm-dd" : L"dddd, mmmm d, yyyy", DT);
+    else if (lc == L't') out += FormatDateTime(run == 1 ? L"hh:nn" : L"hh:nn:ss", DT);
+    else if (lc == L'z') appendNum(out, (int)ms, run >= 3 ? 3 : 1);
+    else if (lc == L'y') { if (run >= 4) appendNum(out, y, 4); else appendNum(out, y % 100, 2); }
     else if (lc == L'm') {
       if (run == 1) out += IntToStr((int)m);
       else if (run == 2) appendNum(out, (int)m, 2);
@@ -174,11 +180,17 @@ UnicodeString __fastcall FormatDateTime(const UnicodeString & Fmt, const TDateTi
       if (run == 1) out += IntToStr((int)d);
       else if (run == 2) appendNum(out, (int)d, 2);
       else if (run == 3) out += UnicodeString(kDayShort[dow]);
-      else out += UnicodeString(kDayLong[dow]);
+      else if (run == 4) out += UnicodeString(kDayLong[dow]);
+      // the short and the long date of the system's settings, which this layer does not know: ISO, readable everywhere
+      else if (run == 5) { appendNum(out, y, 4); out += L"-"; appendNum(out, (int)m, 2); out += L"-"; appendNum(out, (int)d, 2); }
+      else { out += IntToStr((int)d); out += L" "; out += UnicodeString(kMonLong[(m>=1&&m<=12)?m-1:0]); out += L" "; out += IntToStr((int)y); }
     }
     else if (lc == L'h') { int hv = ampm ? hour12 : h; if (run >= 2) appendNum(out, hv, 2); else out += IntToStr(hv); }
     else if (lc == L'n') { if (run >= 2) appendNum(out, (int)mi, 2); else out += IntToStr((int)mi); }
     else if (lc == L's') { if (run >= 2) appendNum(out, (int)s, 2); else out += IntToStr((int)s); }
+    else if (lc == L't') {   // the system's short / long time
+      appendNum(out, (int)h, 2); out += L":"; appendNum(out, (int)mi, 2); if (run >= 2) { out += L":"; appendNum(out, (int)s, 2); }
+    }
     else if (lc == L'a') {   // am/pm or a/p token
       UnicodeString rest = Fmt.SubString(i, 5).LowerCase();
       if (rest == L"am/pm") { out += UnicodeString(h < 12 ? L"AM" : L"PM"); run = 5; }
@@ -214,7 +226,13 @@ TDateTime __fastcall ISO8601ToDate(const UnicodeString & S, bool /*ReturnUTC*/)
   if (y == 0) return TDateTime();
   return EncodeDate(y, mo, d) + EncodeTime(h, mi, sec, 0);
 }
-UnicodeString __fastcall FormatFloat(const UnicodeString &, double Value) { return Format(L"%g", ARRAYOFCONST((Value))); }
+// "#,##0" (all that is used: sizes) has no decimals; "%g" made "3e+06 bytes" of three million
+UnicodeString __fastcall FormatFloat(const UnicodeString & Picture, double Value)
+{
+  if (Picture.Pos(L".") > 0) return Format(L"%g", ARRAYOFCONST((Value)));
+  char Digits[400]; snprintf(Digits, sizeof(Digits), "%.0f", Value);
+  return UnicodeString(Digits);
+}
 TDateTime __fastcall SystemTimeToDateTime(const SYSTEMTIME & ST)
 { return EncodeDate(ST.wYear, ST.wMonth, ST.wDay) + EncodeTime(ST.wHour, ST.wMinute, ST.wSecond, ST.wMilliseconds); }
 TTimeStamp __fastcall DateTimeToTimeStamp(const TDateTime & DT)
@@ -228,25 +246,41 @@ bool __fastcall TryStrToInt64(const UnicodeString & S, __int64 & Value)
   if (e==n.c_str()||*e) return false; Value=v; return true; }
 
 //=== paths ===
+// Only "/" divides a path here. ":" and "\\" can be in a name ("10:30.txt"; a "/" typed in Finder is stored as ":"): taken for the end of
+// a drive or directory, "a:x.txt" and "b:x.txt" were both uploaded as "x.txt", one over the other, and moving them deleted both.
 UnicodeString __fastcall ExtractFilePath(const UnicodeString & FileName)
-{ int p = FileName.LastDelimiter(UnicodeString(L"/\\:")); return (p > 0) ? FileName.SubString(1, p) : UnicodeString(); }
+{ int p = FileName.LastDelimiter(UnicodeString(L"/")); return (p > 0) ? FileName.SubString(1, p) : UnicodeString(); }
 UnicodeString __fastcall ExtractFileDir(const UnicodeString & FileName)
-{ int p = FileName.LastDelimiter(UnicodeString(L"/\\:")); if (p > 1) return FileName.SubString(1, p - 1);
+{ int p = FileName.LastDelimiter(UnicodeString(L"/")); if (p > 1) return FileName.SubString(1, p - 1);
   return (p == 1) ? FileName.SubString(1, 1) : UnicodeString(); }
 UnicodeString __fastcall ExtractFileDrive(const UnicodeString &) { return UnicodeString(); }
 UnicodeString __fastcall ChangeFileExt(const UnicodeString & FileName, const UnicodeString & Ext)
-{ int p = FileName.LastDelimiter(UnicodeString(L"./\\:"));
+{ int p = FileName.LastDelimiter(UnicodeString(L"./"));
   if (p > 0 && FileName[p] == L'.') return FileName.SubString(1, p - 1) + Ext;
   return FileName + Ext; }
 UnicodeString __fastcall IncludeTrailingBackslash(const UnicodeString & S)
-{ if (S.IsEmpty() || (S[S.Length()] != L'/' && S[S.Length()] != L'\\')) return S + UnicodeString(L"/"); return S; }
+{ if (S.IsEmpty() || S[S.Length()] != L'/') return S + UnicodeString(L"/"); return S; }
 UnicodeString __fastcall IncludeTrailingPathDelimiter(const UnicodeString & S) { return IncludeTrailingBackslash(S); }
 UnicodeString __fastcall ExcludeTrailingBackslash(const UnicodeString & S)
-{ if (!S.IsEmpty() && (S[S.Length()] == L'/' || S[S.Length()] == L'\\')) return S.SubString(1, S.Length() - 1); return S; }
+{ if (!S.IsEmpty() && S[S.Length()] == L'/') return S.SubString(1, S.Length() - 1); return S; }
 UnicodeString __fastcall ExpandFileName(const UnicodeString & FileName)
 { std::error_code ec; auto p = fs::absolute(ToU8(FileName), ec); return ec ? FileName : FromU8(p.string()); }
 UnicodeString __fastcall ExtractShortPathName(const UnicodeString & FileName) { return FileName; }
 UnicodeString __fastcall GetCurrentDir() { std::error_code ec; auto p = fs::current_path(ec); return FromU8(p.string()); }
+bool __fastcall winscp_is_symlink(const UnicodeString & Path)
+{ std::error_code ec; return fs::is_symlink(fs::symlink_status(ToU8(ExcludeTrailingBackslash(Path)), ec)); }
+// Does the link lead back to a directory it is in ("self -> .")? Whoever follows it never comes to an end.
+bool __fastcall winscp_link_is_loop(const UnicodeString & Path)
+{
+  std::error_code ec;
+  const fs::path link(ToU8(ExcludeTrailingBackslash(Path))), to = fs::canonical(link, ec);
+  if (ec) return true;
+  const fs::path in = fs::canonical(link.parent_path().empty() ? fs::path(".") : link.parent_path(), ec);
+  if (ec) return false;
+  auto a = to.begin(), b = in.begin();
+  while (a != to.end() && b != in.end() && *a == *b) { ++a; ++b; }
+  return a == to.end();
+}
 bool __fastcall DirectoryExists(const UnicodeString & Dir) { std::error_code ec; return fs::is_directory(ToU8(Dir), ec); }
 bool __fastcall FileExists(const UnicodeString & FileName) { std::error_code ec; return fs::exists(ToU8(FileName), ec) && !fs::is_directory(ToU8(FileName), ec); }
 bool __fastcall DeleteFile(const UnicodeString & FileName) { std::error_code ec; return fs::remove(ToU8(FileName), ec); }
@@ -394,7 +428,9 @@ int __fastcall FindFirst(const UnicodeString & Path, int /*Attr*/, TSearchRec & 
       UnicodeString name = FromU8(e.path().filename().string());
       if (FindMaskMatches(mask, name.raw())) st->entries.push_back(e);
     }
-    if (ec) { delete st; return ERROR_FILE_NOT_FOUND; }   // Delphi returns an OS error code, not -1
+    // Delphi returns an OS error code, not -1. A directory that cannot be read is not an empty one: "not found" is no error for the
+    // engine, and it was uploaded as empty, and Synchronize found nothing to do.
+    if (ec) { const bool gone = (ec == std::errc::no_such_file_or_directory); delete st; return gone ? ERROR_FILE_NOT_FOUND : ERROR_ACCESS_DENIED; }
   }
   { std::lock_guard<std::mutex> lock(g_findsMtx); int h = g_nextHandle++; g_finds[h] = st; F.FindHandle = h; }
   int r = FindNext(F);
@@ -429,10 +465,12 @@ void __fastcall FindClose(TSearchRec & F)
 }
 
 //=== misc string ===
-UnicodeString __fastcall UTF8ArrayToString(const char * Str, int Length)
+// A Delphi "open array": what is passed with it is the index of its last element, not how many there are. (Taken for the length, the last
+// character was lost: the line end of PuTTY's messages, so that two of them ran together in the error of a failed login.)
+UnicodeString __fastcall UTF8ArrayToString(const char * Str, int High)
 {
-  if (Str == nullptr || Length <= 0) return UnicodeString();
-  return UTF8ToString(RawByteString(Str, Length));
+  if (Str == nullptr || High < 0) return UnicodeString();
+  return UTF8ToString(RawByteString(Str, High + 1));
 }
 UnicodeString __fastcall UTF8ToString(const RawByteString & S)
 {
@@ -731,15 +769,40 @@ int   __fastcall LoadString(HINSTANCE, UINT, wchar_t *, int) { return 0; }
 DWORD __fastcall GetTempPath(DWORD, wchar_t * buf) { if (buf) buf[0] = 0; return 0; }
 BOOL  __fastcall GetCPInfoEx(UINT, DWORD, CPINFOEX * info) { if (info) info->MaxCharSize = 1; return TRUE; }
 std::FILE * __fastcall _wfopen(const wchar_t * Path, const wchar_t * Mode)
-{ UnicodeString p(Path), m(Mode); std::string np, nm;
-  for (char16_t c : p.raw()) np.push_back((char)c); for (char16_t c : m.raw()) nm.push_back((char)c);
-  return ::fopen(np.c_str(), nm.c_str()); }
+{ return ::fopen(ToU8(UnicodeString(Path)).c_str(), ToU8(UnicodeString(Mode)).c_str()); }
+// The session log and the XML log (SessionInfo.cpp calls this instead of _wfopen, see native/core/CMakeLists.txt): names of hosts,
+// users and files, and passwords if the user wants them there. So the file is the user's alone, whatever the umask, and a link
+// somebody else put in its place (/tmp) is not followed. "Overwrite" empties the file only when nobody is writing to it: a second
+// tab, a parallel connection or a second window of the same site adds to it instead of destroying what the first one writes.
+std::FILE * __fastcall winscp_log_fopen(const wchar_t * Path, const wchar_t * Mode)
+{
+  const std::string Name = ToU8(UnicodeString(Path));
+  // (O_NONBLOCK: a pipe without a reader must not stop the session)
+  const int Fd = ::open(Name.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
+  if (Fd < 0) return nullptr;
+  struct stat St;
+  int Error = 0;
+  if (::fstat(Fd, &St) != 0) Error = errno;
+  else if (!S_ISREG(St.st_mode)) Error = EINVAL;
+  else if (St.st_uid != ::geteuid()) Error = EPERM;
+  else if (((St.st_mode & 077) != 0) && (::fchmod(Fd, 0600) != 0)) Error = errno;
+  if ((Error == 0) && (Mode[0] == L'w') && ((::flock(Fd, LOCK_EX | LOCK_NB) == 0) || (errno != EWOULDBLOCK)) && (::ftruncate(Fd, 0) != 0)) Error = errno;
+  std::FILE * Result = nullptr;
+  if (Error == 0)
+  {
+    ::flock(Fd, LOCK_SH | LOCK_NB);         // "in use", until it is closed
+    Result = ::fdopen(Fd, "a");
+    if (Result == nullptr) Error = errno;
+  }
+  if (Result == nullptr) { ::close(Fd); errno = Error; }
+  return Result;
+}
 
 //=== additional bodies (overload/signature matches for Common.cpp) ===
 UnicodeString __fastcall ExtractFileName(const UnicodeString & FileName)
-{ int p = FileName.LastDelimiter(UnicodeString(L"/\\:")); return (p > 0) ? FileName.SubString(p + 1, FileName.Length()) : FileName; }
+{ int p = FileName.LastDelimiter(UnicodeString(L"/")); return (p > 0) ? FileName.SubString(p + 1, FileName.Length()) : FileName; }
 UnicodeString __fastcall ExtractFileExt(const UnicodeString & FileName)
-{ int p = FileName.LastDelimiter(UnicodeString(L"./\\:")); return (p > 0 && FileName[p] == L'.') ? FileName.SubString(p, FileName.Length()) : UnicodeString(); }
+{ int p = FileName.LastDelimiter(UnicodeString(L"./")); return (p > 0 && FileName[p] == L'.') ? FileName.SubString(p, FileName.Length()) : UnicodeString(); }
 DWORD __fastcall ExpandEnvironmentStrings(const wchar_t * Src, wchar_t * Dst, DWORD Size)
 { UnicodeString r = ExpandEnvironmentStrings(UnicodeString(Src));
   DWORD n = static_cast<DWORD>(r.Length()) + 1;

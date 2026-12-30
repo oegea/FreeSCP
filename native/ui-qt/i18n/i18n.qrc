@@ -1,0 +1,37 @@
+<RCC>
+  <qresource prefix="/i18n">
+    <file>BE.json</file>
+    <file>BG.json</file>
+    <file>CA.json</file>
+    <file>CH.json</file>
+    <file>CHS.json</file>
+    <file>CS.json</file>
+    <file>DA.json</file>
+    <file>DE.json</file>
+    <file>ES.json</file>
+    <file>FI.json</file>
+    <file>FR.json</file>
+    <file>HR.json</file>
+    <file>HU.json</file>
+    <file>IS.json</file>
+    <file>IT.json</file>
+    <file>JP.json</file>
+    <file>KO.json</file>
+    <file>LT.json</file>
+    <file>MK.json</file>
+    <file>NL.json</file>
+    <file>NO.json</file>
+    <file>PL.json</file>
+    <file>PT.json</file>
+    <file>PTG.json</file>
+    <file>RO.json</file>
+    <file>RU.json</file>
+    <file>SK.json</file>
+    <file>SL.json</file>
+    <file>SRL.json</file>
+    <file>SV.json</file>
+    <file>TA.json</file>
+    <file>TR.json</file>
+    <file>own_ES.json</file>
+  </qresource>
+</RCC>

@@ -130,9 +130,12 @@ UnicodeString __fastcall Format(const UnicodeString & Fmt, const TVarRec * Args,
 // Resource strings — real text from the generated table (native/tools/genstrings.py over
 // source/resource/*.{h,rc}); falls back to "str#NNN" for any id not in the table.
 const wchar_t * winscp_lookup_resstr(int id);
+// The user's language (native/ui-qt/translate.cpp): NULL, or a function that returns NULL for what is not translated.
+const wchar_t * (*winscp_translate_resstr)(int id) = nullptr;
 UnicodeString __fastcall LoadStr(int Ident)
 {
-  const wchar_t * s = winscp_lookup_resstr(Ident);
+  const wchar_t * s = (winscp_translate_resstr != nullptr) ? winscp_translate_resstr(Ident) : nullptr;
+  if (s == nullptr) s = winscp_lookup_resstr(Ident);
   return s ? UnicodeString(s) : (UnicodeString(L"str#") + UnicodeString(Ident));
 }
 

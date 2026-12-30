@@ -2721,6 +2721,13 @@ TSessionData * TSessionData::CreateTunnelData(int TunnelLocalPortNumber)
   TunnelData->ProxyDNS = ProxyDNS;
   TunnelData->ProxyLocalhost = ProxyLocalhost;
 
+#ifndef _WIN32
+  // The connection to the server is the tunnel's: "Internet protocol version" and "Optimize connection buffer size"
+  // had no effect on a session with a tunnel (UPSTREAM-PATCHES.md, see also TSecureShell::StoreToConfig)
+  TunnelData->AddressFamily = AddressFamily;
+  TunnelData->SendBuf = SendBuf;
+#endif
+
   // inherit most SSH options of the main session (except for private key and bugs)
   TunnelData->Compression = Compression;
   TunnelData->CipherList = CipherList;
