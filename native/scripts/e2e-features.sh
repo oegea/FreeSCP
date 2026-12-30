@@ -79,6 +79,8 @@
 #            breaks, long paths, two files of one name, links, protected files, times, unreadable directories, outside editors
 #   keys     as somebody at the keyboard uses it (e2e/keys.cpp): real key presses, dialogs that really open and wait - questions while a
 #            transfer waits, marks and focus, the place in the list, deleting, the keys of WinSCP
+#   daily    the daily use as in WinSCP: a site being edited, the target of F5 and F6 (a directory with a name or a mask), closing with a session
+#            open, the message boxes, numbers as in the system's settings, renaming in the list, a narrow window, hidden files, Spanish
 #   toolbars the toolbars and their buttons shown and hidden, icon sizes, texts, tabs and status bar, the menu of a tab
 #   language the interface in another language: which one, Preferences > Languages, texts and mnemonics that fit, whole operations in
 #            Spanish, what is stored
@@ -96,7 +98,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses language keys}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses language keys daily}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -5430,8 +5432,9 @@ if want losses; then
 fi
 
 #==============================================================================================
-if want keys; then
-  X="${W:?}/keys"; SH="$X/shots"; rm -rf "$X"; mkdir -p "$X" "$SH"; H="$DATA/sshhome/e2e-keys"; R=/config/e2e-keys
+# For the sections with somebody at the keyboard (e2e/keys.cpp): their directories, and what they are written with. $1: the section
+keyboard() {
+  X="${W:?}/$1"; SH="$X/shots"; rm -rf "$X"; mkdir -p "$X" "$SH"; H="$DATA/sshhome/e2e-$1"; R=/config/e2e-$1
   KH="$X/home"
   KSO="${E2E_KEYS:-$BUILD/ui-qt/freescp-e2e-keys.so}"; [ -f "$KSO" ] || bad "the driver was not built (Qt's Test module is missing): $KSO"
   far() { rm -rf "${H:?}"; mkdir -p "$H/docs" "$H/web"; for i in 1 2 3 4 5 6; do echo "file $i" > "$H/file$i.txt"; done; chmod -R 777 "$H"; }
@@ -5459,7 +5462,10 @@ if want keys; then
   nth() { grep -a "^.$1. " "$OUT" | sed -n "$2p" | sed "s/^.$1. //"; }      # nth list 2 : what the second "list" has printed
   login() { printf '%s\n' "key Ctrl+N" "until Login" "click host" "key Ctrl+A" "type 127.0.0.1" "key Tab" "key Ctrl+A" "type ${1:-2223}" "key Tab" "type ${2:-winscp}" "key Tab" "type ${3:-winscp123}" "key Return"; }
   goto() { printf '%s\n' "panel $1" "key Ctrl+O" "until Open" "key Ctrl+A" "type $2" "key Return" "untilrow .."; }
-  there() { login; printf '%s\n' "until @127.0.0.1 –"; goto right "$R"; printf '%s\n' "until e2e-keys "; }
+  there() { login; printf '%s\n' "until @127.0.0.1 –"; goto right "$R"; printf '%s\n' "until ${R##*/} "; }
+}
+if want keys; then
+  keyboard keys
   # the server's key is known: the question about it is what `hostkey` is for
   run $SSH -- ls; [ "${E2E_HAVE_KBDINT:-0}" = 1 ] && run port=2231 user=twofa pass=pw-secret "answers=pw-secret|246810" -- ls
 
@@ -6363,6 +6369,400 @@ K
   kclean
 
   rm -rf "${H:?}"
+fi
+
+#==============================================================================================
+if want daily; then
+  keyboard daily
+  run $SSH -- ls
+  L="$KH/l"
+  # what the sides hold: "name=content" of every file, in one line
+  all() { (cd "$1" 2>/dev/null && find . -type f ! -name .DS_Store | LC_ALL=C sort | while IFS= read -r f; do printf '%s=%s ' "${f#./}" "$(cat "$f")"; done); }
+
+  echo "== daily: a site that is being edited"
+  KPRE=";savesite|one|127.0.0.1:2223:winscp:winscp123"
+  kb <<K
+key Ctrl+N
+until Login
+key Down
+click Edit
+where
+key Ctrl+A
+type escaped.host
+key Escape
+where
+text
+click Edit
+key Ctrl+A
+type saved.host
+key Return
+wait 200
+where
+text
+click Edit
+key Ctrl+A
+type closed.host
+close
+until editing a site
+box
+key Escape
+wait 300
+where
+close
+until editing a site
+click No
+wait 200
+where
+key Ctrl+N
+until Login
+wait 200
+text
+click Edit
+key Tab*20
+close
+until editing a site
+click Yes
+wait 200
+where
+K
+  chk "Escape gives up the edit only: the dialog stays, with what was saved" "kend && nth where 2 | grep -q 'window=<Login>.*default=<Login>' && nth text 1 | grep -q '{127.0.0.1}' && ! nth text 1 | grep -q escaped"
+  chk "Enter saves (Save is the default button)" "nth where 1 | grep -q 'default=<Save>' && nth where 3 | grep -q 'window=<Login>.*default=<Login>' && nth text 2 | grep -q '{saved.host}.*.Edit.'"
+  chk "closing the window asks: Cancel goes on editing, No loses the change, Yes keeps it" "nth box 1 | grep -q '^question <You are editing a site.> <Do you want to save' && nth where 4 | grep -q '<closed.host>.*default=<Save>' && nth where 5 | grep -q 'window=<FreeSCP>' && nth text 3 | grep -q '{saved.host}' && nth where 6 | grep -q 'window=<FreeSCP>'"
+  kclean
+
+  echo "== daily: the target of F5 and F6 is a directory with a name or a mask"
+  far; mkdir "$H/old"
+  { there; goto left "$KH"; cat; } <<K | kb
+clickrow note1.txt
+key F5
+until Upload
+where
+type $R/nope/x.txt
+key Return
+until does not exist
+box
+key Return
+wait 300
+where
+key Ctrl+A
+type $R/new name.txt
+key Return
+untilqueue 1
+clickrow note2.txt
+key F6
+until Upload
+type $R/docs
+key Return
+untilqueue 2
+clickrow note1.txt
+clickrow ^note3.txt
+key F5
+until Upload
+type $R/n?.x
+key Return
+until would become
+box
+key Return
+wait 300
+key Ctrl+A
+type $R/docs/same
+key Return
+until Are you sure
+box
+key Escape
+wait 300
+where
+key Escape
+wait 200
+count
+clickrow note3.txt
+key F5
+until Upload
+type $R/\\
+key Return
+until is not a valid name
+key Return
+wait 300
+key Escape
+panel right
+key Ctrl+R
+untilrow new name.txt
+clickrow new name.txt
+key F6
+until Download
+type $KH/made/up/*.md
+key Return
+until exist
+box
+key Escape
+wait 300
+where
+key Return
+until exist
+key Return
+untilqueue 3
+queue
+K
+  chk "the field proposes the directory with *.*, all of it selected" "kend && nth where 1 | grep -qF '<$R/*.* [sel:$R/*.*]>'"
+  chk "a directory that does not exist: said, and the dialog stays with what was typed" "nth box 1 | grep -q \"^error <Directory '$R/nope' does not exist.>\" && nth where 2 | grep -q 'window=<Upload>.*nope/x.txt'"
+  chk "a directory without the slash at its end is one; F6 moved into it" "[ \"\$(all $H/docs)\" = 'note2.txt=note 2 ' ]"
+  chk "two files of one name because of the mask: refused; one name for two files: asked, Cancel leaves the dialog open" "nth box 2 | grep -q 'would become the same file' && nth box 3 | grep -q \"^question <Are you sure you want to transfer multiple files to a single file 'same'\" && nth where 3 | grep -q 'window=<Upload>'"
+  chk "a new name with a mask, into a directory made after a question; Cancel there leaves the dialog open" "nth box 4 | grep -q '^question <Directory .* exist' && nth where 4 | grep -q 'window=<Download and Delete>' && [ \"\$(all $KH/made)\" = 'up/new name.md=note 1 ' ] && [ ! -e '$H/new name.txt' ]"
+  chk "nothing else has changed on either side" "[ \"\$(all $H)\" = 'docs/note2.txt=note 2 file1.txt=file 1 file2.txt=file 2 file3.txt=file 3 file4.txt=file 4 file5.txt=file 5 file6.txt=file 6 ' ] && [ -f $KH/note1.txt ] && [ ! -e $KH/note2.txt ] && [ -f $KH/note3.txt ]"
+  KEEP=1; { there; goto left "$KH"; cat; } <<K | kb
+panel left
+clickrow note1.txt
+key F5
+until Upload
+key Alt+Down
+menu
+click target
+K
+  KEEP=""; hist() { if [ "$(uname)" = Darwin ]; then defaults read "com.fse-k-$(echo "$ORG" | tr -cd 'A-Za-z0-9').WinSCP" history.RemoteTarget; else grep -h -A0 '^RemoteTarget' "$KH/.config/fse-k-$(echo "$ORG" | tr -cd 'A-Za-z0-9')/WinSCP.conf"; fi 2>/dev/null; }
+  chk "the history has what was used, not what did not exist" "hist | grep -q 'new name.txt' && ! hist | grep -q 'nope\|same'"
+
+  # each protocol, both ways, on both sides
+  T9="$X/m"; gd() { GO="$X/gui.out"; tmo 150 env QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 "WINSCP_PROMPT_ANSWERS=pw-secret|246810" WINSCP_DIALOG_ACCEPT=copy "$@" "$APP" > "$GO" 2>&1; cp "$GO" "$OUT"; }
+  asked() { grep -ac '^\[ask\] [OD]' "$OUT"; }
+  for e in "sftp|127.0.0.1:2223:winscp:winscp123:sftp|/config/e2e-daily|$DATA/sshhome/e2e-daily" "scp|127.0.0.1:2223:winscp:winscp123:scp|/config/e2e-daily|$DATA/sshhome/e2e-daily" \
+           "ftp|127.0.0.1:21:winscp:winscp123:ftp|/home/winscp/e2e-daily|$DATA/ftphome/e2e-daily" "dav|127.0.0.1:8087:winscp:winscp123:dav|/e2e-daily|$DATA/davdata/data/e2e-daily" \
+           "no queue|127.0.0.1:2231:twofa:pw-secret:sftp|/e2e-daily|$DATA/kbroot/e2e-daily" "local|||$X/other"; do
+    IFS='|' read -r name ac rd rh <<< "$e"
+    [ "$name" != "no queue" ] || [ "${E2E_HAVE_KBDINT:-0}" = 1 ] || { skip "without a queue (asyncssh)"; continue; }
+    for d in up down; do
+      if [ "$name" = local ]; then [ $d = up ] || continue; ac2="A=1"; rd="$rh"; else ac2="WINSCP_AUTOCONNECT=$ac"; fi
+      if [ $d = up ]; then S="$T9"; D9="$rh"; from=left; td="$rd"; else S="$rh"; D9="$T9"; from=right; td="$T9"; fi
+      two() { rm -rf "${T9:?}" "${rh:?}"; mkdir -p "$T9" "$rh"; (cd "$S" && printf star > 'a*b?.txt'; printf back > 'c\d.txt'; printf colon > 'e:f.txt'; printf 1 > k1.txt; printf 2 > k2.txt; mkdir dir; printf in > dir/in.txt); chmod -R 777 "$rh"; sleep 1; }
+      NV9="go|left|$T9;go|right|$rd"; [ "$name" != local ] || NV9="nav|left|$T9;nav|right|$rd"
+      # go <copy/move> <files> <what is typed as the target> [VAR=value ...]
+      go() { local op="$1" f="$2" t="$3"; shift 3; [ -z "${E9:-}" ] || export WINSCP_MESSAGE_OK=1; gd "$ac2" "$@" "WINSCP_DIALOG_SET=copy.target=$t" WINSCP_UITEST="$NV9;select|$from|$f;$op|$from;waitidle;queueprint"; unset WINSCP_MESSAGE_OK; }
+      # (a "\" is refused for a file here, by the engine: it can only stay)
+      BS=yes; [ $d = up ] || BS=no
+      two; if [ $BS = no ]; then rm "$S/c\\d.txt"; go copy 'a*b?.txt, e:f.txt' "$td/"; W9='a*b?.txt=star e:f.txt=colon '; else go copy 'a*b?.txt, c?d.txt, e:f.txt' "$td/"; W9='a*b?.txt=star c\d.txt=back e:f.txt=colon '; fi
+      chk "$name, $d: names with * ? \\ : are the same there" "[ \"\$(all $D9)\" = \"\$W9\" ] && [ -f '$S/a*b?.txt' ] && [ -f '$S/e:f.txt' ]"
+      go move 'a*b?.txt' "$td/x\\*y\\?.t:t"
+      chk "$name, $d: moved to a name with * ? :" "all $D9 | grep -qF 'x*y?.t:t=star ' && [ ! -e '$S/a*b?.txt' ]"
+      printf back > "$S/c\\d.txt"; chmod 777 "$S/c\\d.txt"; sleep 1; go move 'c?d.txt' "$td/*.b?k"
+      if [ $BS = no ]; then chk "$name, $d: ... with \\ it stays" "[ \"\$(cat '$S/c\\d.txt')\" = back ]"
+      else chk "$name, $d: ... with \\, and a mask" "all $D9 | grep -qF 'c\\d.bxk=back ' && [ ! -e '$S/c\\d.txt' ]"; fi
+      go move 'e:f.txt' "$td/*.b?k"; chk "$name, $d: ... with :, and a mask" "all $D9 | grep -qF 'e:f.bxk=colon ' && [ ! -e '$S/e:f.txt' ]"
+      go copy dir "$td/dir2"
+      chk "$name, $d: a directory with another name" "[ \"\$(cat $D9/dir2/in.txt)\" = in ] && [ ! -e $D9/dir ] && [ ! -e $D9/dir2/dir ] && [ -f $S/dir/in.txt ]"
+      B4="$(all "$D9")"; go move "k1.txt, k2.txt" "$td/one" WINSCP_MESSAGE_CANCEL=1
+      chk "$name, $d: two files, one name, not confirmed: nothing happens" "[ \"\$(all $D9)\" = \"\$B4\" ] && [ -f $S/k1.txt ] && [ -f $S/k2.txt ]"
+      if [ "$name" != scp ] && [ "$name" != local ] || [ "$name$d" = scpdown ]; then
+        E9=1 go move "k1.txt, k2.txt" "$td/one" FREESCP_ASK=No
+        chk "$name, $d: ... confirmed: one after the other; the second one is asked about, No keeps both" "[ \$(asked) = 1 ] && [ \"\$(cat $D9/one)\$(ls $S | grep k | tr '\\n' ' ')\" = '1k2.txt ' ]"
+      else
+        E9=1 go move "k1.txt, k2.txt" "$td/one"
+        chk "$name, $d: ... confirmed: the last one is there" "[ \"\$(cat $D9/one)\" = 2 ] && [ ! -e $S/k1.txt ] && [ ! -e $S/k2.txt ]"
+      fi
+      two; go move k1.txt "$td/none/x.txt" WINSCP_MESSAGE_CANCEL=1
+      chk "$name, $d: a directory that does not exist: said, nothing is transferred" "has \"Directory '$td/none' does.* exist\" && [ -f $S/k1.txt ] && [ -z \"\$(all $D9)\" ] && [ ! -e $D9/none ]"
+      # a move that fails: the target cannot be written to
+      if [ "$name" != dav ] && [ "$name$d" != ftpup ]; then
+        two; mkdir "$D9/ro"; chmod 555 "$D9/ro"; go move "k1.txt, k2.txt" "$td/ro/*.new"; chmod 755 "$D9/ro"
+        chk "$name, $d: a move that fails keeps the files" "[ -f $S/k1.txt ] && [ -f $S/k2.txt ] && [ -z \"\$(ls $D9/ro)\" ]"
+      fi
+      # ... or is cancelled in the middle
+      if [ "$name" != local ] && [ "$name" != "no queue" ]; then
+        two; head -c 30000000 /dev/zero > "$S/big.bin"; chmod 777 "$S/big.bin"
+        gd "$ac2" "WINSCP_DIALOG_SET=copy.target=$td/other.*" WINSCP_UITEST="go|left|$T9;go|right|$rd;setxfer|speed=2000;select|$from|big.bin;move|$from;wait|3000;queue|cancel;waitidle;queueprint"
+        chk "$name, $d: a move cancelled in the middle keeps the file, and is not at the target as if it were whole" "[ \$(wc -c < $S/big.bin) = 30000000 ] && ! { [ -f $D9/other.bin ] && [ \$(wc -c < $D9/other.bin) = 30000000 ]; } && ! has 'bin=done'"
+      fi
+    done
+    rm -rf "${rh:?}"
+  done
+  # copying on this computer: into itself, over itself, a link over itself
+  rm -rf "$X/loc"; mkdir -p "$X/loc/d/sub"; echo x > "$X/loc/d/f.txt"; echo t > "$X/loc/t.txt"; ln -s t.txt "$X/loc/lnk"
+  gd WINSCP_UITEST="nav|left|$X/loc;nav|right|$X/loc/d;select|left|d;copy|left;waitidle;select|left|d;move|left;waitidle;queueprint"
+  chk "a directory is not copied or moved into itself" "[ \"\$(all $X/loc)\" = 'd/f.txt=x t.txt=t ' ] && [ ! -e $X/loc/d/d ]"
+  gd WINSCP_UITEST="nav|left|$X/loc;nav|right|$X/loc;select|left|lnk, t.txt;xfer|left|right;waitidle;queueprint"
+  chk "a file and a link are not copied over themselves" "[ -L $X/loc/lnk ] && [ \"\$(cat $X/loc/t.txt)\" = t ]"
+
+  echo "== daily: closing with a session open"
+  far
+  { there; cat; } <<K | kb
+closemain
+until Terminate
+box
+where
+key Escape
+wait 200
+where
+closemain
+until Terminate
+click No
+until Save workspace
+text
+key Escape
+wait 200
+title
+closemain
+until Terminate
+click Never ask me again
+click Yes
+wait 2000
+mark still there
+K
+  chk "it asks, as WinSCP; Escape and a workspace that is not saved keep it open" "nth box 1 | grep -q \"^question <Terminate session 'winscp@127.0.0.1' and close application without saving a workspace?> <Press 'No' to enable\" && nth where 1 | grep -q 'default=<Yes>' && nth where 2 | grep -q e2e-daily && nth text 1 | grep -q 'automatic saving of this workspace \*' && has '^.title. e2e-daily' && ! has 'still there'"
+  KEEP=1; { login; printf '%s\n' "until @127.0.0.1 –" closemain "wait 2000" "mark still there"; } | kb; KEEP=""
+  chk "never again: the next time it closes at once" "! has 'still there' && ! has TIMEOUT"
+  kset prefs/confirmClosing false; { login; printf '%s\n' "until @127.0.0.1 –" closemain "wait 2000" "mark still there"; } | kb; kclean
+  chk "who has switched it off keeps that" "! has 'still there' && ! has TIMEOUT"
+
+  echo "== daily: message boxes"
+  { login 2223 winscp wrong; cat; } <<K | kb
+wait 3000
+key Escape
+until failed
+box
+K
+  chk "the error of a login: its icon, one main sentence, the lines apart" "nth box 1 | grep -q '^error <Authentication failed.> <Authentication log.*Using username \"winscp\".\\\\nAccess denied.>\$'"
+  kb <<K
+clickrow note1.txt
+key F8
+until recycle bin
+box
+key Escape
+wait 300
+key F2
+key Ctrl+A
+type note2.txt
+key Return
+until Error renaming
+box
+K
+  chk "a question has the question mark, an error the cross; only its first sentence is bold" "nth box 1 | grep -q '^question <Are you sure you want to move .*?> <>' && nth box 2 | grep -q \"^error <Error renaming file 'note1.txt' to 'note2.txt'.> <\\\"note2.txt\\\" already exists.>\""
+
+  echo "== daily: numbers"
+  num() { rm -rf "$X/n"; mkdir -p "$X/n"; head -c 12345678 /dev/zero > "$X/n/big.bin"; gd "$@" WINSCP_UITEST="nav|left|$X/n;print|left;status|left"; }
+  num FREESCP_TEST_LOCALES=en_US; chk "English separators" "has '12,057 KB' && has '11.8 MB'"
+  num FREESCP_TEST_LOCALES=de_DE; chk "German ones" "has '12.057 KB' && has '11,8 MB'"
+  num FREESCP_TEST_LOCALES=fr_FR; chk "French ones" "has '12.\{1,3\}057 KB' && ! has '12[.,]057' && has '11,8 MB'"
+  run $SSH -- ls; chk "the command-line tool as before" "! has '[0-9],[0-9]* MB'"
+
+  echo "== daily: renaming in the list"
+  far
+  { there; goto left "$KH"; cat; } <<K | kb
+clickrow note1.txt
+key F2
+where
+type first
+key F8
+key F5
+where
+key Return
+untilrow first.txt
+list
+key F2
+type second
+key Escape
+where
+list
+key F2
+key Ctrl+A
+type a/b
+key Return
+until cannot contain
+key Return
+wait 200
+where
+key Escape
+clickrow note2.txt
+key F2
+type elsewhere
+clickrow note3.txt
+untilrow elsewhere.txt
+list
+clickrow first.txt
+wait 900
+clickrow first.txt
+wait 1200
+where
+key Escape
+clickrow !first.txt
+wait 1500
+where
+close
+wait 300
+panel right
+clickrow docs
+key F2
+where
+key Escape
+clickrow file1.txt
+key F2
+type renamed
+key Return
+untilrow renamed.txt
+list
+key F2
+key Ctrl+A
+type file2.txt
+key Return
+until Overwrite
+box
+click No
+wait 300
+status
+list
+K
+  chk "F2: over the name, without the extension; F8 and F5 do nothing there; Enter renames" "kend && nth where 1 | grep -q 'rename <note1.txt .sel:note1.>' && nth where 2 | grep -q 'rename <first.txt>' && [ \"\$(nth list 1 | sed 's/Documents, //')\" = '.., >first.txt, note2.txt, note3.txt' ]"
+  chk "Escape does not" "nth where 3 | grep -q 'left panel <first.txt>' && nth list 2 | grep -q first.txt && ! nth list 2 | grep -q second"
+  chk "a name with a slash is refused, and can be corrected" "nth where 4 | grep -q 'rename <a/b'"
+  chk "a click on another file takes the name, and the focus stays where it was clicked" "nth list 3 | grep -q 'elsewhere.txt.*>note3.txt'"
+  chk "a slow second click on the name renames, a double click opens" "nth where 5 | grep -q 'rename <first.txt' && nth where 6 | grep -q 'window=<first.txt'"
+  chk "remote: a directory with its whole name, a file" "nth where 7 | grep -q 'rename <docs .sel:docs.>' && nth list 4 | grep -q '>renamed.txt'"
+  chk "an existing name is asked about: No keeps both, and is no failure" "nth box 1 | grep -q \"question <File 'file2.txt' already exists. Overwrite?\" && [ -z \"\$(nth status 1)\" ] && nth list 5 | grep -q '>renamed.txt' && [ \"\$(cat $H/file2.txt) \$(cat $H/renamed.txt)\" = 'file 2 file 1' ]"
+
+  # the panel is read again while a name is being typed: a download ends in it, with files that come before this one
+  reread() { far; echo early > "$H/aaa.txt"; head -c 300000000 /dev/zero > "$H/aab.bin"; chmod -R 777 "$H"; rm -f "$X/now.png"
+    there; goto left "$KH"; printf '%s\n' "panel right" "clickrow aaa.txt" "clickrow ^aab.bin" "key F5" "until Download" "key Return" "panel left" "clickrow note2.txt" "key F2" "type mine" "mainshot $X/now.png" "untilstatus Transferred 2/2" "wait 1500" list where "key Return" "wait 700" list; }
+  reread > "$X/reread"; kb < "$X/reread"
+  chk "the list is read again meanwhile: the field stays with its file, and that one is renamed" "kend && nth list 1 | grep -q aaa.txt && nth where 1 | grep -q 'rename <mine.txt' && [ \"\$(cat $KH/mine.txt) \$(cat $KH/note1.txt) \$(cat $KH/note3.txt) \$(cat $KH/aaa.txt)\" = 'note 2 note 1 note 3 early' ]"
+  reread > "$X/reread"
+  (for i in $(seq 600); do [ -s "$X/now.png" ] && { rm -f "$KH/note2.txt"; break; }; sleep 0.1; done) & kb < "$X/reread"; wait
+  chk "...or the file is gone by then: the field, too, and no other file is touched" "kend && nth where 1 | grep -q 'left panel' && [ ! -e $KH/mine.txt ] && [ \"\$(cat $KH/note1.txt) \$(cat $KH/note3.txt)\" = 'note 1 note 3' ]"
+  far
+  kset interface/explorer true
+  { login; printf '%s\n' "until @127.0.0.1 –" "panel right" "key Ctrl+O" "until Open" "key Ctrl+A" "type $R" "key Return" "untilrow file3.txt" "clickrow file3.txt" "key F2" where "type third" "key Return" "untilrow third.txt" list; } | kb; kclean
+  chk "the Explorer interface, too" "kend && nth where 1 | grep -q 'rename <file3.txt .sel:file3.>' && [ \"\$(cat $H/third.txt)\" = 'file 3' ]"
+  kb <<K
+key Shift+F4
+until file
+where
+type x
+where
+key Escape
+key F7
+until folder
+where
+K
+  chk "New File and Create Folder: OK is gray without a name" "kend && nth where 1 | grep -q 'default=<OK (gray)>' && nth where 2 | grep -q 'default=<OK>' && nth where 3 | grep -q 'default=<OK (gray)>'"
+
+  echo "== daily: a narrow window, the queue, hidden files, Spanish"
+  wide() { python3 -c 'import struct, sys; print(struct.unpack(">I", open(sys.argv[1], "rb").read(24)[16:20])[0])' "$1"; }
+  for l in EN ES; do
+    kset interface/language $l; kset toolbars/commander/hotkeys true
+    printf '%s\n' "resize 300x500" "wait 200" "mainshot $SH/narrow-$l.png" | kb FREESCP_LANG=setting
+    chk "the Commander gets as narrow as 700 pixels ($l)" "kend && [ \$(wide $SH/narrow-$l.png) -le 720 ]"; kclean
+  done
+  kset interface/language ES
+  { printf '%s\n' "key Ctrl+N" "until Iniciar" "click host" "type 127.0.0.1" "key Tab" "key Ctrl+A" "type 2223" "key Tab" "type winscp" "key Tab" "type winscp123" "key Return" "until @127.0.0.1 –" "tip Directorio superior" "tip Seleccionar archivos por"; } | kb FREESCP_LANG=setting; kclean
+  chk "the keys are called as on a Spanish keyboard" "kend && nth tip 1 | grep -q '(Retroceso)'"
+  hidden() { kb <<K
+panel left
+list
+K
+  }
+  touch "$X/.hidden"; kset interface/language EN; hidden; touch "$KH/.hidden"; KEEP=1; hidden
+  chk "hidden files are not shown to who starts FreeSCP for the first time, nor later" "kend && ! has '\.hidden' && has note1.txt"
+  # an earlier version has stored something, but nothing about them
+  if [ "$(uname)" = Darwin ]; then KD9="com.fse-k-$(echo "$ORG" | tr -cd 'A-Za-z0-9').WinSCP"; defaults delete "$KD9"; defaults write "$KD9" ui.welcomeShown -bool true
+  else printf '[ui]\nwelcomeShown=true\n' > "$KH/.config/fse-k-$(echo "$ORG" | tr -cd 'A-Za-z0-9')/WinSCP.conf"; fi
+  hidden; chk "who has used it before keeps seeing them" "kend && has '\.hidden'"; hidden; chk "...also the next time" "has '\.hidden'"; KEEP=""
+  kclean; rm -rf "${H:?}"
 fi
 
 echo

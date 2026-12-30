@@ -206,7 +206,7 @@ jobs:
           - { name: explorer,   suite: features,    sections: "explorer toolbars" }
           - { name: leaks,      suite: features,    sections: "leaks losses" }
           - { name: keys,       suite: features,    sections: "keys" }
-          - { name: transfers,  suite: features,    sections: "xfer gui agent" }
+          - { name: transfers,  suite: features,    sections: "xfer gui agent daily" }
           - { name: kerberos,   suite: features,    sections: "kerberos" }
           - { name: language,   suite: features,    sections: "language" }
           - { name: sessions,   suite: features,    sections: "conn tunnel resume hostkey" }
