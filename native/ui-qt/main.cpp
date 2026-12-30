@@ -2076,15 +2076,15 @@ int main(int argc, char ** argv)
     const QString last = st.value("workspace/last").toString(), automatic = st.value("workspace/autoName").toString();
     return !last.isEmpty() ? last : !automatic.isEmpty() ? automatic : T("My Workspace");
   };
-  auto doSaveWorkspace = [&] {
-    if (busy() || tabBar->count() == 0) return;
+  auto saveWorkspaceAs = [&](bool enableAutomatic) -> bool {
+    if (busy() || tabBar->count() == 0) return false;
     QDialog d(&window); d.setWindowTitle(T("Save workspace as")); d.setMinimumWidth(360);
     auto * lay = new QVBoxLayout(&d);
     auto * name = new QComboBox; name->setObjectName("workspaceName"); name->setEditable(true);
     name->addItems(workspaceNames()); name->setCurrentText(workspaceName());
     auto * l = new QLabel(T("&Save workspace as:")); l->setBuddy(name);
     auto * automatic = new QCheckBox(T("Enable &automatic saving of this workspace")); automatic->setObjectName("workspaceAuto");
-    automatic->setChecked(QSettings().value("workspace/auto", false).toBool());
+    automatic->setChecked(enableAutomatic || QSettings().value("workspace/auto", false).toBool());
     auto * hint = new QLabel(T("The passwords of sessions that are not saved sites are not stored: they are asked for."));
     hint->setWordWrap(true); hint->setStyleSheet("color: gray;");
     auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -2114,7 +2114,9 @@ int main(int argc, char ** argv)
     const int id = ix.isValid() ? queueModel->item(ix.row(), 0)->data(QIdRole).toInt() : queueModel->rowCount() > 0 ? queueModel->item(0, 0)->data(QIdRole).toInt() : 0;
     const std::vector<std::string> files = id > 0 ? engine::queueFiles(id) : std::vector<std::string>();
     const bool running = queueState.contains(id) && queueState.value(id).state < engine::QueueItem::Done;
+    return true;
     const std::string last = files.empty() ? std::string() : files.back();
+  auto doSaveWorkspace = [&] { saveWorkspaceAs(false); };
     if (id == shownId && files.size() == shownCount && running == shownRunning && last == shownLast) return;
     if (id != shownId || files.size() < shownCount) { queueFiles->clear(); shownCount = 0; }
     // the last one shown turned out to be a directory: the files in it take its place
@@ -2944,7 +2946,8 @@ int main(int argc, char ** argv)
     window.statusBar()->showMessage(T("Rename failed"));
     if (active->isRemote() && engine::userDeclined()) return;
     const QString why = err.empty() ? T("The operation failed.") : u8(err).trimmed();
-    appMessage(&window, T("Rename"), active->isRemote() ? why : T("Error renaming file '%1' to '%2'.", sel.first(), nn) + "\n\n" + why);
+    appMessage(&window, T("Rename"), panel->isRemote() ? why : T("Error renaming file '%1' to '%2'.", name, nn) + "\n\n" + why);
+    return true;
   };
   // `alternative` (Shift+Delete, WinSCP): past the remote recycle bin when the site uses it
   auto deleteFiles = [&, fileOperation, reportOperation, namesOf](bool alternative) {
@@ -4952,10 +4955,17 @@ int main(int argc, char ** argv)
       int open = 0; QString name;
       for (int i = 0; i < tabBar->count(); ++i) if (!engine::sessionDormant(i)) { ++open; name = tabName(i); }
       const bool saves = QSettings().value("workspace/auto", false).toBool();
-      const QString question = open == 1 ? (saves ? T("Terminate session '%1' and close application?", name) : T("Terminate session '%1' and close application without saving a workspace?", name))
+      QString question = open == 1 ? (saves ? T("Terminate session '%1' and close application?", name) : T("Terminate session '%1' and close application without saving a workspace?", name))
                                          : saves ? T("Terminate all sessions and close application?") : T("Terminate all sessions and close application without saving a workspace?");
-      if (open > 0 && appMessage(&window, T("Confirm"), question,
-                                 QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok) != QMessageBox::Ok) return false;
+      question += "\n\n" + (saves ? T("Workspace '%1' will be automatically saved.", workspaceName()) : T("Press 'No' to enable automatic saving of the workspace."));
+      if (open > 0)
+      {
+        bool never = false;
+        const auto answer = appMessage(&window, T("Confirm"), question, saves ? QMessageBox::Ok | QMessageBox::Cancel : QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel,
+                                       saves ? QMessageBox::Ok : QMessageBox::Yes, QMessageBox::NoButton, QMessageBox::Question, &never);
+        if (answer == QMessageBox::Cancel || (answer == QMessageBox::No && !saveWorkspaceAs(true))) return false;
+        if (never) { gUi.confirmClosing = false; QSettings().setValue("prefs/confirmClosing", false); }
+      }
     }
     // WinSCP: the automatic workspace, unless no tab is open
     QSettings st;

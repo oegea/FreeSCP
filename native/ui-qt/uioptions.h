@@ -31,7 +31,7 @@ struct UiOptions
   bool showInaccessible = true;                      // remote directories that cannot be entered
   QList<FileColor> fileColors;                       // the first mask that matches wins
   // Environment: what is asked and told besides gConfirm...
-  bool confirmClosing = false;                       // closing the application with sessions open
+  bool confirmClosing = true;                        // closing the application with sessions open
   bool deleteToTrash = true;                         // local files go to the recycle bin (WinSCP's DeleteToRecycleBin)
   bool confirmDrop = false;                          // files dropped on the other panel
   bool syncSummary = true;
