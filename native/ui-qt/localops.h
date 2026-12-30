@@ -16,9 +16,13 @@
 #include <filesystem>
 #include <grp.h>
 #include <pwd.h>
+#include <functional>
 #include <string>
+#include <vector>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include "uicommon.h"
 
 // A directory only this user can read, for the copies of remote files the app works on (edit, open,
 // compare, drag out): created once per run with mkdtemp (mode 0700, unpredictable name) - a fixed
@@ -104,6 +108,52 @@ inline bool localEditLink(const QString & path, const QString & target, QString 
   if (::rename(QFile::encodeName(fresh).constData(), QFile::encodeName(path).constData()) == 0) return true;
   if (error) *error = QString::fromLocal8Bit(std::strerror(errno));
   ::unlink(QFile::encodeName(fresh).constData());
+  return false;
+}
+
+// Deletes for good: a file, a link (not what it points to), a directory with everything in it. `step` is told each file, false stops.
+inline bool localDelete(const QString & path, const std::function<bool(const QString &)> & step, QString * error)
+{
+  if (!step(path)) return false;
+  const QByteArray name = QFile::encodeName(path);
+  auto fail = [&] { if (error) *error = path + ": " + QString::fromLocal8Bit(std::strerror(errno)); return false; };
+  struct stat st;
+  if (::lstat(name.constData(), &st) != 0) return errno == ENOENT || fail();
+  if (!S_ISDIR(st.st_mode)) return ::unlink(name.constData()) == 0 || fail();
+  bool all = true;
+  // (std::filesystem gives the names as they are; QDir leaves out those it cannot decode)
+  std::error_code ec; std::vector<std::string> inside;
+  for (std::filesystem::directory_iterator i(name.constData(), ec), end; !ec && i != end; i.increment(ec)) inside.push_back(i->path().string());
+  if (ec) { errno = ec.value(); return fail(); }
+  for (const std::string & p : inside)
+  {
+    bool stopped = false;
+    if (!localDelete(QFile::decodeName(p.c_str()), [&](const QString & at) { stopped = stopped || !step(at); return !stopped; }, error)) all = false;
+    if (stopped) return false;
+  }
+  if (!all) return false;                       // (the error is that of the file that could not be deleted)
+  return ::rmdir(name.constData()) == 0 || fail();
+}
+
+// To the system's Trash (WinSCP: the recycle bin). False: there is none for this file - it is where it was.
+// The tests must not fill the Trash of whoever runs them: FREESCP_TRASH=<directory> takes its place, "none" = a disk without one, "system" =
+// the real one all the same. Scripted runs have one in the temporary directory.
+inline bool localTrash(const QString & path, QString * error)
+{
+  const QString hook = qEnvironmentVariable("FREESCP_TRASH");
+  if (hook == "none") { if (error) *error = "There is no recycle bin on this disk."; return false; }
+  if ((hook.isEmpty() && uiScripted()) || (!hook.isEmpty() && hook != "system"))
+  {
+    const QString to = hook.isEmpty() ? privateTempDir("trash") : hook; QDir().mkpath(to);
+    fprintf(stdout, "[trash] %s\n", path.toUtf8().constData()); fflush(stdout);
+    QString as = to + "/" + QFileInfo(path).fileName(); for (int i = 2; QFileInfo(as).exists() || QFileInfo(as).isSymLink(); ++i) as = to + "/" + QFileInfo(path).fileName() + QString(" %1").arg(i);
+    if (::rename(QFile::encodeName(path).constData(), QFile::encodeName(as).constData()) == 0) return true;
+    if (error) *error = QString::fromLocal8Bit(std::strerror(errno));
+    return false;
+  }
+  QFile f(path);
+  if (f.moveToTrash()) return true;
+  if (error) *error = f.errorString();
   return false;
 }
 

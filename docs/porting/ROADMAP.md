@@ -151,6 +151,8 @@ Scripting CLI (.com) + .NET assembly · Finder/Nautilus shell extension ·
 portable INI mode.
 
 ## Known deltas vs WinSCP (intentional/simplifications)
+- The question before files are deleted has Yes and No, and No is the default (WinSCP: OK and Cancel, OK is the default). The progress window has no *Minimize*,
+  *Proceed in Background* and *Once Finished*; after *Cancel* it says how much has been done.
 - Local custom commands run with `/bin/sh`; what a pattern stands for is passed in an environment
   variable, not written into the command, so a file name is never run as code. The default "Print"
   command is `lpr`. Results of a remote command open in a plain window, not in a console.

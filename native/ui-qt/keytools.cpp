@@ -175,7 +175,7 @@ bool installPublicKey(QWidget * parent, const engine::ConnectOptions * site, QSt
   }
   if (!engine::sshIsOpenSsh()
       && appMessage(parent, title, "Install public key to non-OpenSSH server?\n\nInstalling public key is supported for OpenSSH server only (authorized_keys file).\n\nYour server is "
-                    + u8(engine::sshImplementation()) + ".", QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return false;
+                    + u8(engine::sshImplementation()) + ".", QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) != QMessageBox::Ok) return false;
   std::string message, error;
   QApplication::setOverrideCursor(Qt::WaitCursor);
   const bool ok = engine::installPublicKey(k.line, &message, &error);

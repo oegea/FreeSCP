@@ -106,6 +106,13 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   run after you have confirmed them.
 
 ### Changed
+- **Local files are deleted to the recycle bin** (the Trash), as in WinSCP; the question says so. Shift+Delete deletes them for good, and Preferences > Panels >
+  Local turns it off. On a disk without one you are asked - nothing is deleted for good without saying so.
+- **Deleting, moving, duplicating on the server and changing properties** show WinSCP's progress window with *Cancel*, and the window does not stop meanwhile.
+  What could not be done, or was not done because you cancelled, is said and stays marked. Many files are deleted several times as fast. Closing
+  FreeSCP meanwhile asks.
+- Questions about existing files when moving on the server have *Yes to All* and *No to All*.
+- In questions the button that Enter presses is the one of WinSCP (*Yes* or *OK*), except where something would be lost for good.
 - **Marking files is as in WinSCP's Commander**: the arrow keys, Home, End and Page keys only move the focus - a frame around the row - and leave the marks
   alone. Insert marks the file and goes on, Space marks it, Shift with these keys marks what they pass. A click still marks one file, Ctrl / Cmd and Shift
   as before. Commands work on what is marked, or on the focused file when nothing is. ".." is never marked. If you want the keyboard to mark as before:
@@ -127,6 +134,7 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
 
 ### Fixed
+- Escape did nothing in questions with *Yes* and *No*. It is *No* now, and so is the close button.
 - Directories with thousands of files: Select All, Invert Selection, selecting by mask and every finished transfer took seconds up to minutes, in which
   the window did not react.
 - FreeSCP could stop responding for ever when a menu was opened while the question about an existing file was waiting, on a connection with one-time

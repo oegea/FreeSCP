@@ -70,6 +70,7 @@ void loadInterface(QSettings & s)
   u.editorWordWrap = s.value("editor/wordWrap", u.editorWordWrap).toBool();
   u.editorEncoding = qBound(0, s.value("editor/encoding", u.editorEncoding).toInt(), 1);
   u.doubleClick = qBound(0, s.value("panels/doubleClick", u.doubleClick).toInt(), 2);
+  u.deleteToTrash = s.value("panels/deleteToTrash", u.deleteToTrash).toBool();
   u.explorerSelection = s.value("panels/explorerSelection", u.explorerSelection).toBool();
   u.confirmDoubleClickCopy = s.value("panels/confirmDoubleClickCopy", u.confirmDoubleClickCopy).toBool();
   u.showInaccessible = s.value("panels/showInaccessible", u.showInaccessible).toBool();
@@ -286,6 +287,18 @@ PrefPage fileColorsPage(QDialog * dialog)
     for (int i = 0; i < items->size(); ++i) { s.setArrayIndex(i); s.setValue("mask", items->at(i).mask); s.setValue("color", QString::number(items->at(i).color, 16).rightJustified(6, '0')); }
     s.endArray();
   };
+  return p;
+}
+
+PrefPage localPanelPage()
+{
+  auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
+  auto * box = new QGroupBox("Local panel"); auto * v = new QVBoxLayout(box);
+  auto * trash = new QCheckBox("&Delete files to recycle bin"); trash->setObjectName("deleteToTrash"); trash->setChecked(gUi.deleteToTrash);
+  trash->setToolTip("Shift+Delete does the opposite: with this option it deletes the files permanently.");
+  v->addWidget(trash); lay->addWidget(box); lay->addStretch(1);
+  PrefPage p; p.name = "Local"; p.widget = page;
+  p.apply = [=](QSettings & s) { gUi.deleteToTrash = trash->isChecked(); s.setValue("panels/deleteToTrash", gUi.deleteToTrash); };
   return p;
 }
 

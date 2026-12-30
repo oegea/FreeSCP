@@ -551,7 +551,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     if (from == to) return;
     const bool exists = savedSiteNames().contains(to);
     if (exists && appMessage(&dlg, "Sites", QString("Site with name '%1' already exists. Overwrite?").arg(to),
-                             QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
+                             QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) != QMessageBox::Ok) return;
     const QString left = siteFolder(from);
     const QStringList open = openFolders();
     if (!renameSite(from, to)) { refused("Sites", "The site was not renamed: its password could not be read or stored (master password / keychain)."); return; }
@@ -591,7 +591,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
       question += QString("\n\n") + (kind == NodeSite ? QString("The site has an encryption key, which is deleted, too.") : QString("%1 of them have an encryption key, which is deleted, too.").arg(keys))
                   + " Without the key you will not be able to read your encrypted files.";
     if (!(kind == NodeFolder && in.isEmpty())
-        && appMessage(&dlg, "Confirm", question, QMessageBox::Ok | QMessageBox::Cancel, uiScripted() ? QMessageBox::Ok : QMessageBox::Cancel) != QMessageBox::Ok) return;
+        && appMessage(&dlg, "Confirm", question, QMessageBox::Ok | QMessageBox::Cancel, keys > 0 ? QMessageBox::Cancel : QMessageBox::Ok, QMessageBox::Ok) != QMessageBox::Ok) return;
     secrets::askAgain();
     if (kind == NodeSite) deleteSite(path);
     else if (kind == NodeWorkspace) deleteWorkspace(path);

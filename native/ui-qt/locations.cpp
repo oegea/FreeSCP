@@ -219,7 +219,7 @@ struct ProfilePage : QWidget
     const int i = current();
     if (i >= 0) { list.removeAt(i); kept(-1); return; }
     const QString f = currentFolder();
-    if (i != -1 || appMessage(dialog, "Location profiles", "Delete selected Location Profile folder?", QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
+    if (i != -1 || appMessage(dialog, "Location profiles", "Delete selected Location Profile folder?", QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) != QMessageBox::Ok) return;
     list.erase(std::remove_if(list.begin(), list.end(), [&](const Profile & p) { return p.folder == f; }), list.end());
     kept(-1);
   }

@@ -98,7 +98,7 @@ bool showRemoteTransferDialog(QWidget * parent, RemoteTransfer & t)
     if (t.several && !engine::isNameMask(s8(mask)) &&
         appMessage(&d, "Confirm", QString("Are you sure you want to transfer multiple files to a single file '%1' in a directory '%2'?\n\nThe files will overwrite one another.\n\n"
                                           "If you actually want to transfer all files to a directory '%3', keeping their name, make sure you terminate the path with a slash.")
-                                  .arg(mask, dir, withSlash(dir) + mask), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
+                                  .arg(mask, dir, withSlash(dir) + mask), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) != QMessageBox::Ok) return;
     if (!temporary->isChecked() && (t.direct == RemoteTransfer::ConfirmShellFiles || t.direct == RemoteTransfer::ConfirmShellDirectories) &&
         !confirmShell(&d, t.direct == RemoteTransfer::ConfirmShellDirectories)) return;
     t.target = chosen().id; t.directory = dir; t.mask = mask; t.viaTemporaryCopy = temporary->isChecked();

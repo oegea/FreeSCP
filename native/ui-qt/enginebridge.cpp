@@ -286,6 +286,18 @@ std::string WithoutHotkey(const std::string & Label)
   }
   return Result;
 }
+// (see EngineLock)
+std::atomic<bool> g_lent(false);
+struct Lent { Lent() { g_lent = true; } ~Lent() { g_lent = false; } };
+// An operation on several files that runs on a thread of its own: see Many() below
+struct ManyFiles
+{
+  const engine::OperationStep & step; engine::ManyResult & result;
+  std::map<std::string, std::string> names;             // by full path
+  std::string first;                                    // the first error with the entry worked on: of a directory it says more than the last one ("not empty")
+  bool noToAll = false;                                 // (the engine does not tell which ones it leaves out after that)
+};
+ManyFiles * g_many = nullptr;
 // Asks the user a question of the engine: the buttons are the answers it offers, labelled with its
 // aliases (WinSCP's "Accept", "Connect Once", "Update", "Add", "Reconnect"). The engine's "Copy Key"
 // / "Paste Key" buttons of the identity questions (qaRetry / qaIgnore with a handler) are not
@@ -401,7 +413,7 @@ unsigned int AskServerQuery(const UnicodeString & Query, TStrings * MoreMessages
   Q.message = Text;
   struct TButton { unsigned int Answer; const char * Label; };
   static const TButton IdentityOrder[] = { { qaYes, "Yes" }, { qaNo, "No" }, { qaOK, "OK" }, { qaCancel, "Cancel" } };
-  static const TButton Order[] = { { qaRetry, "Retry" }, { qaYes, "Yes" }, { qaNo, "No" }, { qaOK, "OK" },
+  static const TButton Order[] = { { qaRetry, "Retry" }, { qaYes, "Yes" }, { qaYesToAll, "Yes to All" }, { qaNo, "No" }, { qaNoToAll, "No to All" }, { qaOK, "OK" },
                                    { qaSkip, "Skip" }, { qaAbort, "Abort" }, { qaCancel, "Cancel" } };
   std::vector<unsigned int> Map;
   for (const TButton & B : (Identity ? std::vector<TButton>(std::begin(IdentityOrder), std::end(IdentityOrder))
@@ -428,10 +440,9 @@ unsigned int AskServerQuery(const UnicodeString & Query, TStrings * MoreMessages
     }
   }
   int Chosen;
-  {
-    UiInside Inside;
-    Chosen = g_queryCb(Q);
-  }
+  // (from an operation on another thread: the callback shows it on the UI thread)
+  if (std::this_thread::get_id() == g_queryThread) { UiInside Inside; Chosen = g_queryCb(Q); }
+  else { const Lent lent; Chosen = g_queryCb(Q); }
   if (Chosen == -2 && Polled != 0)
   {
     LogLine("  query answered by itself");
@@ -538,8 +549,6 @@ struct ReentryCheck
 // thread wanted from the engine meanwhile waited for that transfer, and both for ever (macOS lets the menus be opened while a dialog
 // waits: "File Custom Commands" was enough). The thread that asks is at rest in its question, so it lends the engine to the UI thread -
 // which is "inside the engine" then, as with the questions of a login: it may look, and puts off what works with the session.
-std::atomic<bool> g_lent(false);
-struct Lent { Lent() { g_lent = true; } ~Lent() { g_lent = false; } };
 struct EngineLock
 {
   bool Locked = true;
@@ -770,7 +779,7 @@ std::string NamePath(const UnicodeString & path)
 struct TNames
 {
   TTerminal * term; std::vector<std::string> paths; bool changes;
-  TNames(TTerminal * t, std::initializer_list<UnicodeString> list, bool c) : term(t != nullptr && t->IsEncryptingFiles() ? t : nullptr), changes(c)
+  TNames(TTerminal * t, const std::vector<UnicodeString> & list, bool c) : term(t != nullptr && t->IsEncryptingFiles() ? t : nullptr), changes(c)
   {
     if (term == nullptr) return;
     for (const UnicodeString & p : list) paths.push_back(NamePath(p));
@@ -1610,7 +1619,7 @@ ConnectResult connect(const ConnectOptions & requested)
         else if ((Params != nullptr) && ((Params->Timeout > 0) || (Params->TimerEvent != nullptr)))
           // the connection lost ("Reconnect" countdown) or a host not communicating: the user on the
           // UI thread, else as nobody answering WinSCP's dialog
-          Answer = AskServerQuery(Query, MoreMessages, Answers, Params, Type, std::this_thread::get_id() == g_pumpThread);
+          Answer = AskServerQuery(Query, MoreMessages, Answers, Params, Type, std::this_thread::get_id() == g_pumpThread || (g_many != nullptr && Params->TimerEvent == nullptr));
         else if (Type == qtError)
         {
           // qaYes here is a recoverable action (e.g. "Delete & recreate" to overwrite a file the
@@ -1618,17 +1627,27 @@ ConnectResult connect(const ConnectOptions & requested)
           // disk full): record the message and skip so the transfer reports "failed" not "done".
           if (WantsToDelete(Params)) { g_lastTransferError = kProtected; Answer = (Answers & qaSkip) ? qaSkip : qaAbort; }
           else if ((Answers & qaYes) && RecoverWithYes(ToU8(Query))) Answer = qaYes;
-          else { g_lastTransferError = ToU8(Query); Answer = (Answers & qaSkip) ? qaSkip : ((Answers & qaAbort) ? qaAbort : Answers); }
+          else
+          {
+            g_lastTransferError = ToU8(Query);
+            if (g_many != nullptr && g_many->first.empty())
+            {
+              g_many->first = g_lastTransferError;
+              for (int i = 0; MoreMessages != nullptr && i < MoreMessages->Count; i++) g_many->first += "\n" + ToU8(MoreMessages->Strings[i]);
+            }
+            Answer = (Answers & qaSkip) ? qaSkip : ((Answers & qaAbort) ? qaAbort : Answers);
+          }
         }
         else if (IsIdentityQuery(Params) || (g_connecting && (Answers & qaYes) && (Answers & qaNo)))
           Answer = AskServerQuery(Query, MoreMessages, Answers, Params, Type, g_connecting);   // the user, while connecting (UI thread) - else refused
-        else if (g_queryCb && (std::this_thread::get_id() == g_queryThread))
+        else if (g_queryCb && (std::this_thread::get_id() == g_queryThread || g_many != nullptr))
         {
           // An operation the user started on this thread asks (rename / move / duplicate onto an
           // existing name: "Overwrite? All files in the target directory will be deleted!"). As in
           // WinSCP it is the user's decision; it used to be answered Yes here, which replaced the
           // target - a whole directory - without a word.
-          Answer = AskServerQuery(Query, MoreMessages, Answers, Params, Type, true);
+          Answer = (g_many != nullptr && g_many->noToAll && (Answers & qaNoToAll)) ? qaNo : AskServerQuery(Query, MoreMessages, Answers, Params, Type, true);
+          if (g_many != nullptr && Answer == qaNoToAll) { g_many->noToAll = true; Answer = qaNo; }
           if ((Answer == qaNo) || (Answer == qaNoToAll) || (Answer == qaCancel) || (Answer == qaAbort) || (Answer == qaSkip))
             g_userDeclined = true;
         }
@@ -1644,6 +1663,7 @@ ConnectResult connect(const ConnectOptions & requested)
       [](TFileOperationProgressType & P)
       {
         if (g_opCancel && g_opCancel()) P.SetCancel(csCancel);
+        if (g_many != nullptr && !g_many->step(ToU8(P.FileName), g_many->result.done + (int)g_many->result.failed.size())) { g_many->result.cancelled = true; P.SetCancel(csCancel); }
         if (g_progressCb)
         {
           TransferProgress tp;
@@ -2840,7 +2860,8 @@ bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, st
       props.Valid = valid - (TValidProperties() << vpRights);     // owner / group, if any, the usual way
       if (props.Valid.Empty()) { g_terminal->ReadDirectory(true); return true; }
     }
-    g_terminal->ChangeFileProperties(full, rf, &props);
+    std::unique_ptr<TStrings> files(new TStringList()); files->AddObject(full, rf);
+    g_terminal->ChangeFilesProperties(files.get(), &props);      // (as an operation: it says where it is, and can be cancelled)
     return FinishOp(error);
   }
   catch (Exception & E) { if (error) *error = OpError(E); return false; }
@@ -2972,6 +2993,122 @@ bool remoteDuplicate(const std::string & nameUtf8, const std::string & targetDir
 { return CopyOrMove(false, nameUtf8, targetDirUtf8, newNameUtf8, error); }
 bool remoteMoveTo(const std::string & nameUtf8, const std::string & targetDirUtf8, const std::string & newNameUtf8, std::string * error)
 { return CopyOrMove(true, nameUtf8, targetDirUtf8, newNameUtf8, error); }
+
+//--- the same with several files, on a thread of its own ---
+static std::map<std::string, std::unique_ptr<TRemoteFile>> * FilesHeld(int held, std::string & why);      // of the session shown
+namespace {
+// `find`: the entry of a name; `refuse`: why it cannot be done with this one ("" = it can)
+ManyResult Many(const std::vector<std::string> & names, const OperationStep & step, bool changesNames, const std::vector<UnicodeString> & otherPaths,
+                const std::function<TRemoteFile *(const std::string &)> & find, const std::function<std::string(TRemoteFile *)> & refuse, const std::function<bool(TStrings *)> & work)
+{
+  ManyResult r;
+  ManyFiles many{ step, r, {}, {} };
+  const auto failed = [&r](const std::string & name, const std::string & why) { r.failed.push_back(name); if (!why.empty()) r.error = why; };
+  if (!remoteConnected()) { for (const std::string & n : names) failed(n, "not connected"); return r; }
+  TTerminal * const term = g_terminal.get();
+  std::unique_ptr<TStrings> files(new TStringList());
+  std::vector<UnicodeString> paths = otherPaths;
+  for (const std::string & n : names)
+  {
+    TRemoteFile * rf = find(n);
+    const std::string why = rf == nullptr ? std::string("file not in current listing") : refuse(rf);
+    if (!why.empty()) { failed(n, why); continue; }
+    const UnicodeString full = UnixExcludeTrailingBackslash(rf->FullFileName);
+    files->AddObject(full, rf); paths.push_back(full); many.names[ToU8(full)] = n;
+  }
+  if (files->Count == 0) return r;
+  struct Hook
+  {
+    TTerminal * term; TFileOperationFinished was;
+    Hook(TTerminal * t, ManyFiles * m) : term(t), was(t->OnFinished) { g_many = m; }
+    ~Hook() { term->OnFinished = was; g_many = nullptr; }
+  } hook(term, &many);
+  std::set<std::string> over;
+  term->OnFinished = [&](TFileOperation, TOperationSide, bool, const UnicodeString & FileName, bool Success, bool NotCancelled, TOnceDoneOperation &)
+  {
+    const auto n = many.names.find(ToU8(FileName));
+    if (n == many.names.end() || !over.insert(n->first).second) return;
+    if (!NotCancelled) r.cancelled = true;
+    if (Success && g_lastTransferError.empty() && !g_userDeclined) ++r.done;
+    else if (!g_lastTransferError.empty()) failed(n->second, many.first.empty() ? g_lastTransferError : many.first);
+    else if (g_userDeclined && NotCancelled) failed(n->second, "\"" + n->second + "\" already exists there and was kept.");
+    // (else: cancelled in the middle of it)
+    g_lastTransferError.clear(); many.first.clear(); g_userDeclined = false;
+  };
+  g_lastTransferError.clear(); g_userDeclined = false;
+  const TNames known(term, paths, changesNames);
+  try { work(files.get()); }
+  catch (Exception & E) { if (!r.cancelled || !term->Active) { r.error = OpError(E); if (!term->Active) AS().lostReason = r.error; } }
+  catch (...) { if (!r.cancelled) r.error = g_lastTransferError.empty() ? "unknown error" : g_lastTransferError; }
+  // what the engine has not come to
+  if (!r.cancelled) for (const auto & n : many.names) if (over.count(n.first) == 0) failed(n.second, "");
+  LogLine("many: " + std::to_string(r.done) + " of " + std::to_string(names.size()) + (r.cancelled ? ", cancelled" : "") + (r.error.empty() ? "" : ": " + r.error));
+  return r;
+}
+}
+
+ManyResult remoteDeleteMany(const std::vector<std::string> & names, bool alternative, const OperationStep & step)
+{
+  ENGINE_LOCK;
+  LogLine("remoteDeleteMany: " + std::to_string(names.size()));
+  return Many(names, step, true, { remoteConnected() ? UnicodeString(g_terminal->SessionData->RecycleBinPath) : UnicodeString() }, [](const std::string & n) { return FindInListing(FromU8(n)); },
+              [](TRemoteFile *) { return std::string(); }, [&](TStrings * files) { return g_terminal->DeleteFiles(files, alternative ? dfAlternative : 0); });
+}
+
+ManyResult remoteCopyOrMoveMany(bool move, const std::vector<std::string> & names, const std::string & targetDir, const std::string & newName, const OperationStep & step, int held, const std::string * mask)
+{
+  ENGINE_LOCK;
+  ManyResult r;
+  auto none = [&](const std::string & why) { r.failed = names; r.error = why; return r; };
+  if (!remoteConnected()) return none("not connected");
+  if (targetDir.empty()) return none("The target directory cannot be empty.");
+  if (!g_terminal->IsCapable[move ? fcRemoteMove : fcRemoteCopy] && (move || !shellAvailable()))
+    return none(move ? "The server does not support moving files." : "The server does not support duplicating files.");
+  std::map<std::string, std::unique_ptr<TRemoteFile>> * kept = nullptr;
+  if (held != 0) { std::string why; kept = FilesHeld(held, why); if (kept == nullptr) return none(why); }
+  const UnicodeString target = UnixIncludeTrailingBackslash(FromU8(targetDir));
+  // (one file with a name of its own; else everything keeps its name)
+  const UnicodeString fileMask = mask != nullptr ? FromU8(*mask) : names.size() == 1 && !newName.empty() ? UnicodeString(DelimitFileNameMask(FromU8(newName))) : UnicodeString(L"*.*");
+  const Protocol proto = AS().params.o.protocol;
+  // what CopyOrMove() refuses, and why, is said there
+  auto refuse = [&](TRemoteFile * rf) -> std::string {
+    const UnicodeString full = UnixExcludeTrailingBackslash(rf->FullFileName), name = MaskFileName(UnixExtractFileName(full), fileMask);
+    if ((target + name) == full) return "The source and the target are the same file.";
+    if (rf->IsDirectory && (target + name + UnicodeString(L"/")).SubString(1, full.Length() + 1) == (full + UnicodeString(L"/"))) return "A directory cannot be copied or moved into itself.";
+    if (!move && rf->IsDirectory && ((proto == Protocol::Sftp && !shellAvailable()) || proto == Protocol::S3)) return "Duplicating a directory is not supported with this protocol. Duplicate the files in it instead.";
+    if (move && rf->IsDirectory && proto == Protocol::S3) return "Moving or renaming a folder is not supported on S3 (the files in it can be moved).";
+    return std::string();
+  };
+  auto find = [&](const std::string & n) -> TRemoteFile * {
+    if (kept == nullptr) return FindInListing(FromU8(n));
+    auto f = kept->find(n); if (f == kept->end()) return nullptr;
+    f->second->Terminal = g_terminal.get(); return f->second.get();
+  };
+  return Many(names, step, true, { target }, find, refuse,
+              [&](TStrings * files) { return move ? g_terminal->MoveFiles(files, target, fileMask, false) : g_terminal->CopyFiles(files, target, fileMask, false); });
+}
+
+ManyResult remoteSetPropertiesMany(const std::vector<std::string> & names, const RemoteProps & p, const OperationStep & step)
+{
+  ManyResult r;
+  // One after the other: an owner or group is looked up, and SCP needs commands of its own, for each
+  for (size_t i = 0; i < names.size(); ++i)
+  {
+    if (!step(names[i], (int)i)) { r.cancelled = true; break; }
+    std::string error; bool cancelled = false;
+    ENGINE_LOCK;
+    {
+      ManyResult inside; const OperationStep below = [&](const std::string & file, int) { if (step(file, (int)i)) return true; cancelled = true; return false; };
+      ManyFiles many{ below, inside, {}, {} };
+      struct Hook { explicit Hook(ManyFiles * m) { g_many = m; } ~Hook() { g_many = nullptr; } } hook(&many);
+      if (remoteSetProperties(names[i], p, &error)) { if (!cancelled) ++r.done; }
+      else if (!cancelled) { r.failed.push_back(names[i]); r.error = many.first.empty() ? error : many.first; }
+    }
+    if (cancelled) { r.cancelled = true; break; }
+    if (!remoteConnected()) { for (size_t k = i + 1; k < names.size(); ++k) r.failed.push_back(names[k]); break; }
+  }
+  return r;
+}
 
 bool remoteCapable(Capability capability)
 {
@@ -4168,6 +4305,13 @@ std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> &
 }
 
 //--- dragging out of the application ---
+static std::map<std::string, std::unique_ptr<TRemoteFile>> * FilesHeld(int held, std::string & why)
+{
+  auto h = g_drags.find(held);
+  if (h == g_drags.end()) { why = "The files are no longer known."; return nullptr; }
+  if (h->second.session != AS().id) { why = "The files belong to another session."; return nullptr; }
+  return &h->second.files;
+}
 int dragPrepare(const std::vector<std::string> & names)
 {
   ENGINE_LOCK;

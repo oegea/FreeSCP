@@ -130,7 +130,8 @@ void step()
   ++beat;
   if (lines.isEmpty()) { out("[keys] end"); fflush(nullptr); _exit(0); }
   const QString line = lines.first(), c = line.section(' ', 0, 0), a = line.section(' ', 1);
-  if (qApp->property("inputHeld").toBool()) { next(20); return; }       // the engine works: what a user types waits, too
+  // the engine works: what a user types waits, too (but not in a question that comes up meanwhile)
+  if (qApp->property("inputHeld").toBool() && QApplication::activeModalWidget() == nullptr) { next(20); return; }
   QWidget * w = top(), * f = QApplication::focusWidget();
   // The offscreen platform has no window manager: whoever is in front gets the focus, a moment later. (Nothing here may process events by
   // itself: a question that opened in there kept this script waiting for ever, which looked like a hang of the application.)

@@ -315,7 +315,7 @@ bool EditorWindow::changeEncoding(Encoding encoding)
 {
   if (editorlogic::sameChoice(FKind.encoding, encoding)) return true;
   if (isModified() && appMessage(this, "Confirm", "File was modified. Changes will be lost, if file is reloaded using different encoding. Continue?",
-                                 QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return false;
+                                 QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) != QMessageBox::Ok) return false;
   editorlogic::FileKind k;
   QString why;
   const int line = FEdit->textCursor().blockNumber() + 1;

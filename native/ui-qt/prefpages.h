@@ -23,6 +23,7 @@ struct PrefPage
 
 PrefPage panelsPage(QDialog * dialog);
 PrefPage interfacePage();
+PrefPage localPanelPage();
 PrefPage remotePanelPage();
 PrefPage fileColorsPage(QDialog * dialog);
 PrefPage backgroundPage();

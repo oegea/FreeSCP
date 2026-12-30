@@ -53,18 +53,22 @@ inline void ownMessageBox(QMessageBox & box)
 
 // App-branded message box: shows the FreeSCP icon (like a native macOS NSAlert) instead of a generic
 // severity icon, so alerts never look empty/unbranded. Returns the clicked button.
-// In scripted runs it does not block: the text goes to the diagnostics output and the default
+// `def`: what Enter presses. As in WinSCP's questions that is Yes or OK, unless something would be lost that cannot be got back.
+// Escape and the window's close button are Cancel, or No where there is no Cancel (WinSCP's CancelAnswer).
+// In scripted runs it does not block: the text goes to the diagnostics output and `scripted`, or the default
 // button (or the first "positive" one) is returned.
 inline QMessageBox::StandardButton appMessage(
     QWidget * parent, const QString & title, const QString & text,
     QMessageBox::StandardButtons buttons = QMessageBox::Ok,
-    QMessageBox::StandardButton def = QMessageBox::NoButton)
+    QMessageBox::StandardButton def = QMessageBox::NoButton,
+    QMessageBox::StandardButton scripted = QMessageBox::NoButton)
 {
   if (uiScripted())
   {
     fprintf(stderr, "[dialog] %s: %s\n", title.toUtf8().constData(), text.toUtf8().constData());
     if ((buttons & QMessageBox::Ok) && !qEnvironmentVariableIsEmpty("WINSCP_MESSAGE_OK")) return QMessageBox::Ok;
     if ((buttons & QMessageBox::Cancel) && !qEnvironmentVariableIsEmpty("WINSCP_MESSAGE_CANCEL")) return QMessageBox::Cancel;
+    if (scripted != QMessageBox::NoButton) return scripted;
     if (def != QMessageBox::NoButton) return def;
     for (QMessageBox::StandardButton b : { QMessageBox::Ok, QMessageBox::Yes, QMessageBox::Save, QMessageBox::Close, QMessageBox::Cancel })
       if (buttons & b) return b;
@@ -76,6 +80,8 @@ inline QMessageBox::StandardButton appMessage(
   box.setText(text);
   box.setStandardButtons(buttons);
   if (def != QMessageBox::NoButton) box.setDefaultButton(def);
+  // (Qt finds no answer for Escape among Yes and No, and does nothing)
+  for (QMessageBox::StandardButton b : { QMessageBox::Cancel, QMessageBox::No, QMessageBox::Abort, QMessageBox::Ok }) if (buttons & b) { box.setEscapeButton(b); break; }
   QPixmap p(":/winscp.png");
   if (!p.isNull()) box.setIconPixmap(p.scaled(64, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation));
   return static_cast<QMessageBox::StandardButton>(box.exec());

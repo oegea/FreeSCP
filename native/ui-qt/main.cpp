@@ -100,6 +100,7 @@
 #include <algorithm>
 #include <map>
 #include <QEventLoop>
+#include <QThread>
 #include <functional>
 #include <thread>
 #include <atomic>
@@ -124,6 +125,7 @@
 #include "icons.h"
 #include "propsdialog.h"
 #include "localops.h"
+#include "opwindow.h"
 #include "keepuptodate.h"
 #include "keytools.h"
 #include "connectwindow.h"
@@ -1650,7 +1652,10 @@ int main(int argc, char ** argv)
   // Questions of a login: above all the server's identity (an SSH host key that is not cached or
   // has changed, an untrusted TLS certificate), with WinSCP's buttons. Nothing is trusted unasked.
   engine::setQueryCallback([&](const engine::ServerQuery & q) -> int {
-    return askServerQuery(&window, q);
+    if (QThread::currentThread() == window.thread()) return askServerQuery(&window, q);
+    int answer = -1;                         // an operation with a progress window: its thread waits
+    QMetaObject::invokeMethod(&window, [&] { QWidget * front = QApplication::activeModalWidget(); answer = askServerQuery(front != nullptr ? front : &window, q); }, Qt::BlockingQueuedConnection);
+    return answer;
   });
 
   // Authentication prompts the stored credentials could not answer: a missing or rejected password,
@@ -1783,7 +1788,7 @@ int main(int argc, char ** argv)
       QMessageBox box(&window); ownMessageBox(box); box.setWindowTitle("Information"); box.setIcon(QMessageBox::Information); box.setTextFormat(Qt::PlainText);
       box.setText(text.section("\n\n", 0, 0)); setPlainInformativeText(box, text.section("\n\n", 1));
       auto * never = new QCheckBox("Never show this message a&gain"); box.setCheckBox(never);
-      box.addButton(QMessageBox::Ok); auto * conf = box.addButton("&Configure\xE2\x80\xA6", QMessageBox::ActionRole);
+      box.setEscapeButton(box.addButton(QMessageBox::Ok)); auto * conf = box.addButton("&Configure\xE2\x80\xA6", QMessageBox::ActionRole);
       box.exec();
       if (never->isChecked()) { presets::Store s = presets::store(); s.announce = false; presets::setStore(s); }
       if (box.clickedButton() == conf) presets::configure(&window);
@@ -1896,11 +1901,11 @@ int main(int argc, char ** argv)
     if (session == 0 && gTransferRunning.load())
     {
       if (appMessage(&window, "Confirm", "A transfer is running. Do you want to close FreeSCP anyway?\n\nWarning: Pressing 'OK' will terminate it immediately.",
-                     QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return false;
+                     QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) != QMessageBox::Ok) return false;
     }
     if (!engine::queueBusy(session)) return true;
     return appMessage(&window, "Confirm", "There are still some background transfers in queue. Do you want to disconnect anyway?\n\n"
-                      "Warning: Pressing 'OK' will terminate all transfers immediately.", QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Ok;
+                      "Warning: Pressing 'OK' will terminate all transfers immediately.", QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) == QMessageBox::Ok;
   };
   auto closeTab = [&](int i) {
     if (busy() || i < 0 || i >= tabBar->count()) return;
@@ -2331,6 +2336,28 @@ int main(int argc, char ** argv)
     window.statusBar()->showMessage("Opened terminal: " + shown);
   };
 
+  // Deleting, moving, properties: with WinSCP's progress window (opwindow.h). Closing FreeSCP meanwhile asks, and waits for the end.
+  static bool closeWhenStopped = false;
+  auto fileOperation = [&](const QString & title, const QString & icon, int total, const std::function<void(const opwindow::Step &)> & work) -> opwindow::Outcome {
+    gTransferRunning = true;
+    const opwindow::Outcome o = opwindow::run(&window, title, icon, total, work);
+    gTransferRunning = false;
+    if (closeWhenStopped) { closeWhenStopped = false; QTimer::singleShot(0, &window, [&] { window.close(); }); }
+    return o;
+  };
+  // What became of it, as far as there is something to say. `did`: "deleted", "moved"...
+  auto reportOperation = [&](const QString & title, const QString & did, const engine::ManyResult & r, int total) {
+    if (r.cancelled) appMessage(&window, title, QString("The operation was cancelled.\n\n%1 of %2 item(s) were %3. What was not is still marked.").arg(r.done).arg(total).arg(did)
+                                                + (r.error.empty() ? QString() : "\n\n" + u8(r.error).trimmed()));
+    else if (r.done < total && engine::sessionLost()) offerReconnect(QString());
+    else if (r.done < total)
+    {
+      QStringList names; for (const std::string & n : r.failed) if (names.size() < 10) names << u8(n);
+      appMessage(&window, title, QString("%1 of %2 item(s) could not be %3:\n\n%4%5\n\n%6").arg(total - r.done).arg(total).arg(did, names.join("\n"), r.failed.size() > 10 ? QString("\n\xE2\x80\xA6") : QString(), u8(r.error).trimmed()));
+    }
+  };
+  auto namesOf = [](const QStringList & l) { std::vector<std::string> v; for (const QString & n : l) v.push_back(s8(n)); return v; };
+
   // The Explorer without a session has no panel to work on (WinSCP: the commands are disabled)
   auto noPanel = [&]() -> bool {
     if (!right->isOff() || !explorer) return false;
@@ -2347,7 +2374,7 @@ int main(int argc, char ** argv)
   auto localTarget = [&](const QString & dir) -> bool {
     if (!QFileInfo(dir).isDir())
     {
-      if (appMessage(&window, "Confirm", QString("Directory '%1' doesn't exist. Create?").arg(dir), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return false;
+      if (appMessage(&window, "Confirm", QString("Directory '%1' doesn't exist. Create?").arg(dir), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) != QMessageBox::Ok) return false;
       if (!QDir().mkpath(dir)) { appMessage(&window, "Error", QString("Can't create folder '%1'.").arg(dir)); return false; }
     }
     rememberLocal(dir);
@@ -2413,7 +2440,7 @@ int main(int argc, char ** argv)
   //--- WinSCP's Duplicate: remote files copied within their server or to another session's (remotetransfer.h) ---
   // Where the temporary copies are made; removed with the application's other temporary files, and once more at the very end.
   static QString copiesDir;
-  auto copyRemoteFiles = [&, askExisting, showQueued, leftOutText, leftOutNote, rememberNever](const std::shared_ptr<int> & held, const QStringList & names, int source, const QString & sourceDir, int target, const QString & title) {
+  auto copyRemoteFiles = [&, fileOperation, reportOperation, namesOf, askExisting, showQueued, leftOutText, leftOutNote, rememberNever](const std::shared_ptr<int> & held, const QStringList & names, int source, const QString & sourceDir, int target, const QString & title) {
     if (busy() || !held || names.isEmpty()) return;
     RemoteTransfer t; t.source = source; t.target = target; t.several = names.size() > 1;
     for (int i = 0; i < tabBar->count(); ++i)
@@ -2449,11 +2476,12 @@ int main(int argc, char ** argv)
         if (!open) { appMessage(&window, title, "The shell session could not be opened.\n\n" + u8(err)); return; }
       }
       right->saveSelection();
-      int ok = 0; const std::string mask = s8(t.mask); std::string last;
-      for (const QString & n : names) if (engine::heldDuplicate(*held, s8(n), s8(t.directory), &err, &mask)) ++ok; else last = err;
+      const std::string mask = s8(t.mask), to = s8(t.directory); engine::ManyResult r;
+      fileOperation("Copying", "duplicate", (int)names.size(), [&](const opwindow::Step & step) {
+        r = engine::remoteCopyOrMoveMany(false, namesOf(names), to, std::string(), [&](const std::string & f, int n) { return step(u8(f), n); }, *held, &mask); });
       right->refresh();
-      window.statusBar()->showMessage(QString("Duplicated %1 of %2 item(s)").arg(ok).arg(names.size()));
-      if (ok < names.size()) appMessage(&window, title, QString("%1 of %2 item(s) could not be duplicated.\n\n%3").arg(names.size() - ok).arg(names.size()).arg(u8(last).trimmed()));
+      window.statusBar()->showMessage(QString("Duplicated %1 of %2 item(s)").arg(r.done).arg(names.size()));
+      reportOperation(title, "duplicated", r, (int)names.size());
       return;
     }
 
@@ -2843,35 +2871,57 @@ int main(int argc, char ** argv)
     window.statusBar()->showMessage(ok ? "Renamed to " + nn : "Rename failed — " + u8(err));
   };
   // `alternative` (Shift+Delete, WinSCP): past the remote recycle bin when the site uses it
-  auto deleteFiles = [&](bool alternative) {
+  auto deleteFiles = [&, fileOperation, reportOperation, namesOf](bool alternative) {
     if (busy()) return;
     QStringList sel = active->operandItems();
     if (sel.isEmpty()) { window.statusBar()->showMessage("No files selected"); return; }
-    alternative = alternative && active->isRemote();
-    const bool recycle = active->isRemote() && engine::deleteRecycles(alternative);
+    const bool remote = active->isRemote();
+    const bool recycle = remote ? engine::deleteRecycles(alternative) : gUi.deleteToTrash != alternative;
     const QString question = sel.size() == 1
       ? QString(recycle ? "Are you sure you want to move file '%1' to recycle bin?" : "Are you sure you want to delete file '%1'?").arg(sel.first())
       : QString(recycle ? "Are you sure you want to move %1 selected files to recycle bin?" : "Are you sure you want to delete %1 selected files?").arg(sel.size());
     if (gConfirmDelete && appMessage(&window, "Delete", question,
                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
-    active->saveSelection();
-    engine::logLine("[ui] doDelete: " + std::to_string(sel.size()) + " item(s) remote=" + (active->isRemote() ? "1" : "0") + " in '" + s8(active->path()) + "'");
-    int ok = 0; std::string err, lastErr;
-    QElapsedTimer clock; clock.start();
-    for (const QString & f : sel) {
-      bool r = active->isRemote() ? engine::remoteDelete(s8(f), &err, alternative) : engine::localDelete(s8(active->path()), s8(f), &err);
-      if (r) ++ok; else lastErr = err;
+    FilePanel * panel = active;
+    panel->saveSelection();
+    const QString dir = panel->path(); const int total = (int)sel.size();
+    engine::logLine("[ui] doDelete: " + std::to_string(sel.size()) + " item(s) remote=" + (remote ? "1" : "0") + " in '" + s8(dir) + "'");
+    engine::ManyResult r; QStringList noTrash;
+    auto local = [&](const QStringList & names, bool toTrash, const opwindow::Step & step) {
+      for (const QString & n : names)
+      {
+        const QString path = dir + (dir.endsWith('/') ? "" : "/") + n; const int finished = r.done + (int)r.failed.size();
+        if (!step(path, finished)) { r.cancelled = true; return; }
+        QString error; bool stopped = false;
+        if (toTrash ? localTrash(path, &error) : localDelete(path, [&](const QString & at) { stopped = stopped || !step(at, finished); return !stopped; }, &error)) ++r.done;
+        else if (stopped) { r.cancelled = true; return; }
+        else if (toTrash) noTrash << n;
+        else r.failed.push_back(s8(n));
+        if (!error.isEmpty()) r.error = s8(error);
+      }
+    };
+    opwindow::Outcome o = fileOperation("Deleting", "delete", total, [&](const opwindow::Step & step) {
+      if (remote) r = engine::remoteDeleteMany(namesOf(sel), alternative, [&](const std::string & f, int n) { return step(u8(f), n); });
+      else local(sel, recycle, step);
+    });
+    // Without a recycle bin (another disk, a network volume) nothing is deleted for good unasked
+    if (!noTrash.isEmpty() && !r.cancelled)
+    {
+      const std::string why = r.error; r.error.clear();
+      if (appMessage(&window, "Delete", QString("%1 item(s) could not be moved to the recycle bin:\n\n%2%3\n\n%4\n\nDo you want to delete them permanently?").arg(noTrash.size())
+                                        .arg(noTrash.mid(0, 10).join("\n"), noTrash.size() > 10 ? QString("\n\xE2\x80\xA6") : QString(), u8(why)), QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
+        o.ms += fileOperation("Deleting", "delete", total, [&](const opwindow::Step & step) { local(noTrash, false, step); }).ms;
+      else noTrash.clear(), r.cancelled = false, sel.clear();              // (it has been said)
     }
-    engine::logLine("[ui] doDelete done: " + std::to_string(ok) + "/" + std::to_string(sel.size()) + (lastErr.empty() ? "" : (" lastErr=" + lastErr)));
-    active->refresh();
-    window.statusBar()->showMessage(QString(recycle ? "Moved %1/%2 item(s) to recycle bin" : "Deleted %1/%2 item(s)").arg(ok).arg(sel.size()));
-    operationComplete(clock.elapsed());
-    if (ok < sel.size()) appMessage(&window, "Delete", (recycle ? "Some items could not be moved to the recycle bin, they were not deleted:\n"
-                                                                : "Some items could not be deleted:\n") + u8(lastErr));
+    engine::logLine("[ui] doDelete done: " + std::to_string(r.done) + "/" + std::to_string(total) + (r.error.empty() ? "" : (" lastErr=" + r.error)));
+    panel->refresh();
+    window.statusBar()->showMessage(QString(recycle ? "Moved %1/%2 item(s) to recycle bin" : "Deleted %1/%2 item(s)").arg(r.done).arg(total));
+    operationComplete(o.ms);
+    if (!sel.isEmpty()) reportOperation("Delete", recycle && noTrash.isEmpty() ? "moved to the recycle bin" : "deleted", r, total);
   };
   auto doDelete = [&] { deleteFiles(false); };
   // Properties (F9) of the selected entries: permissions, and on servers that allow it owner and group.
-  auto doProps = [&] {
+  auto doProps = [&, fileOperation, reportOperation, namesOf] {
     if (active->isRemote() && busy()) return;
     FilePanel * panel = active;
     const QStringList sel = panel->operandItems();
@@ -2920,27 +2970,28 @@ int main(int argc, char ** argv)
     const PropsResult r = showPropertiesDialog(&window, rq);
     if (!r.accepted || !r.anything()) return;
     panel->saveSelection();
-    int ok = 0; QString lastErr;
-    for (const QString & n : sel)
+    if (panel->isRemote())
     {
-      if (panel->isRemote())
-      {
         engine::RemoteProps p;
         p.setRights = r.rightsChanged; p.octal = s8(r.octal); p.addXToDirs = r.addXToDirs;
         p.setOwner = r.ownerChanged; p.owner = s8(r.owner);
         p.setGroup = r.groupChanged; p.group = s8(r.group);
         p.recursive = r.recursive;
-        std::string err;
-        if (engine::remoteSetProperties(s8(n), p, &err)) ++ok; else lastErr = u8(err);
-      }
-      else
-      {
-        QString err;
-        if (!r.rightsChanged || localChmod(panel->path() + "/" + n, r.octal.toInt(nullptr, 8), &err)) ++ok; else lastErr = err;
-      }
+        engine::ManyResult result;
+        fileOperation("Setting properties", "properties", (int)sel.size(), [&](const opwindow::Step & step) {
+          result = engine::remoteSetPropertiesMany(namesOf(sel), p, [&](const std::string & f, int n) { return step(u8(f), n); }); });
+        panel->refresh();
+        window.statusBar()->showMessage(QString("Properties changed for %1 of %2 item(s)").arg(result.done).arg(sel.size()));
+        reportOperation("Properties", "changed", result, (int)sel.size());
+        return;
+    }
+    int ok = 0; QString lastErr;
+    for (const QString & n : sel)
+    {
+      QString err;
+      if (!r.rightsChanged || localChmod(panel->path() + "/" + n, r.octal.toInt(nullptr, 8), &err)) ++ok; else lastErr = err;
     }
     panel->refresh();
-    panel->selectNames(sel);
     window.statusBar()->showMessage(QString("Properties changed for %1 of %2 item(s)").arg(ok).arg(sel.size()));
     if (ok < sel.size())
       appMessage(&window, "Properties", QString("The properties of %1 of %2 item(s) could not be changed.\n\n%3").arg(sel.size() - ok).arg(sel.size()).arg(lastErr.trimmed()));
@@ -2999,32 +3050,25 @@ int main(int argc, char ** argv)
 
   // Duplicate (Shift+F5) / Move To (Shift+F6): copy or move within the same side - on the server for
   // a remote panel (nothing is downloaded), on this machine for a local one.
-  auto copyOrMoveWithin = [&](FilePanel * panel, bool move, const QStringList & names, const QString & targetDir, const QString & newName) -> bool {
-    int ok = 0; QString lastErr;
+  auto copyOrMoveWithin = [&, fileOperation, reportOperation, namesOf](FilePanel * panel, bool move, const QStringList & names, const QString & targetDir, const QString & newName) -> bool {
     panel->saveSelection();
-    const QString tdir = resolveTarget(panel, targetDir);      // "archive" = a directory below this one, never "/"
-    for (const QString & n : names)
-    {
-      const QString nn = (names.size() == 1 && !newName.isEmpty()) ? newName : n;
+    const QString tdir = resolveTarget(panel, targetDir), from = panel->path();      // "archive" = a directory below this one, never "/"
+    engine::ManyResult r;
+    fileOperation(move ? "Moving" : "Copying", move ? "move" : "duplicate", (int)names.size(), [&](const opwindow::Step & step) {
       if (panel->isRemote())
+      { r = engine::remoteCopyOrMoveMany(move, namesOf(names), s8(tdir), names.size() == 1 ? s8(newName) : std::string(), [&](const std::string & f, int n) { return step(u8(f), n); }); return; }
+      for (const QString & n : names)
       {
-        std::string err;
-        const bool r = move ? engine::remoteMoveTo(s8(n), s8(tdir), s8(nn), &err) : engine::remoteDuplicate(s8(n), s8(tdir), s8(nn), &err);
-        if (r) ++ok; else lastErr = u8(err);
-      }
-      else
-      {
+        const QString nn = (names.size() == 1 && !newName.isEmpty()) ? newName : n;
+        if (!step(from + "/" + n, r.done + (int)r.failed.size())) { r.cancelled = true; return; }
         QString err;
-        if (localCopyOrMove(panel->path() + "/" + n, tdir + (tdir.endsWith('/') ? "" : "/") + nn, move, &err)) ++ok; else lastErr = err;
+        if (localCopyOrMove(from + "/" + n, tdir + (tdir.endsWith('/') ? "" : "/") + nn, move, &err)) ++r.done; else { r.failed.push_back(s8(n)); r.error = s8(err); }
       }
-    }
+    });
     left->refresh(); right->refresh();
-    const QString verb = move ? "Moved" : "Duplicated";
-    window.statusBar()->showMessage(QString("%1 %2 of %3 item(s)").arg(verb).arg(ok).arg(names.size()));
-    if (ok < names.size())
-      appMessage(&window, move ? "Move" : "Duplicate",
-                 QString("%1 of %2 item(s) could not be %3.\n\n%4").arg(names.size() - ok).arg(names.size()).arg(move ? "moved" : "duplicated", lastErr.trimmed()));
-    return ok == names.size();
+    window.statusBar()->showMessage(QString("%1 %2 of %3 item(s)").arg(move ? "Moved" : "Duplicated").arg(r.done).arg(names.size()));
+    reportOperation(move ? "Move" : "Duplicate", move ? "moved" : "duplicated", r, (int)names.size());
+    return r.done == names.size();
   };
   moveIntoFolder = [&](FilePanel * panel, const QStringList & names, const QString & dir) {
     if (panel->isRemote() && busy()) return;
@@ -3244,7 +3288,7 @@ int main(int argc, char ** argv)
   auto doQuit = [&] { window.close(); };
 
   // Synchronize directories (local panel <-> remote panel) via the engine's TSynchronizeChecklist.
-  auto doSync = [&] {
+  auto doSync = [&, fileOperation] {
     if (noPanel()) return;
     FilePanel * lp = left->isRemote() ? right : left;
     FilePanel * rp = left->isRemote() ? left : right;
@@ -3260,26 +3304,9 @@ int main(int argc, char ** argv)
     qint64 took = 0;                         // without the time the user takes to answer
     // On a worker thread, with a window that says where it is and can stop it (the engine asks nothing here).
     auto work = [&](const QString & title, const std::function<void(const std::function<bool(const QString &)> & step)> & job) -> bool {
-      auto stop = std::make_shared<std::atomic<bool>>(false);
-      QDialog w(&window); w.setWindowTitle(title); w.setMinimumWidth(420); w.setModal(true);
-      auto * v = new QVBoxLayout(&w); auto * text = new QLabel(title + "\xE2\x80\xA6"); text->setTextFormat(Qt::PlainText); text->setWordWrap(true);
-      auto * bar = new QProgressBar; bar->setRange(0, 0); auto * bb = new QDialogButtonBox(QDialogButtonBox::Cancel);
-      v->addWidget(text); v->addWidget(bar); v->addWidget(bb);
-      QObject::connect(bb, &QDialogButtonBox::rejected, &w, [&, stop] { stop->store(true); text->setText("Cancelling\xE2\x80\xA6"); bb->setEnabled(false); });
-      QObject::connect(&w, &QDialog::rejected, &w, [stop] { stop->store(true); });
-      gTransferRunning = true;
-      QElapsedTimer clock; clock.start();
-      QEventLoop loop;
-      std::thread t([&] {
-        job([&, stop](const QString & at) { QMetaObject::invokeMethod(text, [text, at, stop] { if (!stop->load()) text->setText(at); }, Qt::QueuedConnection); return !stop->load(); });
-        QMetaObject::invokeMethod(&loop, &QEventLoop::quit, Qt::QueuedConnection);
-      });
-      w.show();
-      loop.exec();
-      t.join();
-      took += clock.elapsed();
-      gTransferRunning = false;
-      return !stop->load();
+      const opwindow::Outcome o = fileOperation(title, "sync", 0, [&](const opwindow::Step & step) { job([&](const QString & at) { return step(at, 0); }); });
+      took += o.ms;
+      return !o.cancelled;
     };
     std::string err; std::vector<engine::SyncItem> items;
     const bool compared = work("Comparing", [&](const std::function<bool(const QString &)> & step) {
@@ -4793,6 +4820,12 @@ int main(int argc, char ** argv)
     for (const QPointer<EditorWindow> & e : open)
       if (e) { e->close(); QApplication::processEvents(); if (e && e->isVisible()) { e->raise(); return false; } }
     if (leaving) return true;
+    if (opwindow::running())
+    {
+      if (appMessage(&window, "Confirm", "An operation on files is still running. Do you want to stop it and close FreeSCP?", QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) == QMessageBox::Ok)
+      { closeWhenStopped = true; opwindow::stop(); }
+      return false;                            // (closed when it has stopped)
+    }
     const bool transfers = gTransferRunning.load() || engine::queueBusy(0);
     if (!mayEndTransfers(0)) return false;
     QStringList unsent; for (auto i = outside.constBegin(); i != outside.constEnd(); ++i) if (!i->problem.isEmpty()) unsent << i.key();

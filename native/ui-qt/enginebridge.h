@@ -601,6 +601,21 @@ bool remoteEditLink(const std::string & nameUtf8, const std::string & targetUtf8
 // under `newName` (empty = same name). No data passes through this machine.
 bool remoteDuplicate(const std::string & nameUtf8, const std::string & targetDirUtf8, const std::string & newNameUtf8, std::string * error = nullptr);
 bool remoteMoveTo(const std::string & nameUtf8, const std::string & targetDirUtf8, const std::string & newNameUtf8, std::string * error = nullptr);
+// Several entries at once, on a thread of its own (the questions of the engine come up on the UI thread meanwhile). `step` is told what is being
+// worked on and how many entries are finished; false stops the operation. The server's directory is read again once, at the end.
+typedef std::function<bool(const std::string & file, int finished)> OperationStep;
+struct ManyResult
+{
+  int done = 0;
+  std::vector<std::string> failed;      // these could not be done; `error` is why (the last one)
+  std::string error;
+  bool cancelled = false;               // neither done nor failed: not begun, or stopped in the middle
+};
+ManyResult remoteDeleteMany(const std::vector<std::string> & names, bool alternative, const OperationStep & step);
+ManyResult remoteSetPropertiesMany(const std::vector<std::string> & names, const RemoteProps & props, const OperationStep & step);
+// `newName`: for a single entry. `held`, `mask`: as heldDuplicate
+ManyResult remoteCopyOrMoveMany(bool move, const std::vector<std::string> & names, const std::string & targetDir, const std::string & newName, const OperationStep & step,
+                                int held = 0, const std::string * mask = nullptr);
 // The same as remoteDuplicate with an entry kept by dragPrepare, whatever directory is shown now. Active session only.
 // `mask`: the name it gets ("*.bak"), null = the same one. A directory over SFTP needs shellAvailable().
 bool heldDuplicate(int held, const std::string & nameUtf8, const std::string & targetDirUtf8, std::string * error = nullptr, const std::string * mask = nullptr);

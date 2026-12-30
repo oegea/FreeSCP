@@ -5303,7 +5303,7 @@ if want keys; then
     fi
     cat > "$X/script"
     # (the variable for the loader is set last: macOS takes it away from the programs of the system on the way)
-    ( unset XDG_CONFIG_HOME XDG_DATA_HOME; tmo "${TMO:-120}" env HOME="$KH" FREESCP_KEYCHAIN=off WINSCP_UPDATE_URL=http://127.0.0.1:9/ QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_SETTINGS_ORG="$org" \
+    ( unset XDG_CONFIG_HOME XDG_DATA_HOME; tmo "${TMO:-120}" env HOME="$KH" FREESCP_TRASH="$X/trash" FREESCP_KEYCHAIN=off WINSCP_UPDATE_URL=http://127.0.0.1:9/ QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_SETTINGS_ORG="$org" \
         FREESCP_KEYS="$X/script" "$@" perl -e 'my ($so, $run, $app) = @ARGV; if ($run) { exec(split(" ", $run), "-e", "DYLD_INSERT_LIBRARIES=$so", $app) } $ENV{DYLD_INSERT_LIBRARIES} = $ENV{LD_PRELOAD} = $so; exec($app)' \
         "$KSO" "${E2E_RUN:-}" "$APPBIN" ) 2>&1 | grep -v 'propagateSizeHints\|qt.qpa' > "$OUT"
   }
@@ -5530,6 +5530,183 @@ K
     "kend && [ \"\$(nth count 1)\" = '20000 of 20001 marked' ] && [ \"\$(nth count 2)\" = '10000 of 20001 marked' ] && [ \"\$(nth count 4)\" = '10000 of 20001 marked' ] && [ \"\$(sed -n 's/^.timed .*[]] \([0-9]*\) ms/\1/p' $OUT | sort -n | tail -1)\" -lt 700 ] && [ \"\$(nth lag 2 | cut -d' ' -f1)\" -lt 1000 ]"
   chk "1,000 files copied: each loses its mark, the window stays usable (longest $(nth lag 3))" "[ \"\$(nth count 5)\" = '0 of 20001 marked' ] && [ \$(ls $X/copies | wc -l) = 1000 ] && [ \"\$(nth lag 3 | cut -d' ' -f1)\" -lt 1000 ]"
   rm -rf "$X/many" "$X/copies"
+
+  echo "== keys: deleting, moving and properties with a progress window"
+  # many <dir> <n> : files 0001.txt...
+  many() { mkdir -p "$1"; (cd "$1" && seq -f '%04g.txt' "$2" | xargs touch); chmod -R 777 "$1"; }
+  far; many "$H/big" 1500; H0=$R; R=$R/big
+  { there | sed '$d'; cat; } <<K > "$X/del"
+untilrow 1500.txt
+key Ctrl+A
+key F8
+wait 200
+where
+click Yes
+until Deleting
+K
+  { cat "$X/del"; cat; } <<K | kb
+wait 300
+text
+lag
+click Cancel
+until cancelled
+text
+key Return
+gone cancelled
+count
+lag
+K
+  LEFT=$(ls "$H/big" | wc -l | tr -d ' ')
+  chk "Cancel while deleting: it stops, says how much was done, the rest ($LEFT) is there and still marked" \
+    "kend && [ $LEFT -gt 0 ] && [ $LEFT -lt 1500 ] && has \"The operation was cancelled..n.n\$((1500-LEFT)) of 1500 item(s) were deleted\" && has '^.count. $LEFT of $((LEFT+1)) marked'"
+  chk "the window lives on meanwhile (longest $(nth lag 2))" "[ \"\$(nth lag 2 | cut -d' ' -f1)\" -lt 1000 ]"
+  rm -rf "$H/big"; many "$H/big" 1500
+  { cat "$X/del"; cat; } <<K | kb
+closemain
+until close FreeSCP
+where
+key Esc
+until Deleting
+closemain
+until close FreeSCP
+key Return
+wait 15000
+mark still here
+K
+  LEFT=$(ls "$H/big" | wc -l | tr -d ' ')
+  chk "closing FreeSCP meanwhile asks; Escape goes on, OK stops and closes ($LEFT files left)" "has '^.where. window=<.*> focus=.*<OK> default=<OK>' && ! has 'still here\|TIMEOUT\|HANG' && [ $LEFT -gt 0 ] && [ $LEFT -lt 1500 ]"
+  R=$H0
+  far; mkdir "$H/ro" "$H/rw"; echo x > "$H/ro/inside.txt"; echo y > "$H/rw/other.txt"; chmod 777 "$H/rw"; chmod 555 "$H/ro"
+  { there; cat; } <<K | kb
+clickrow ro
+clickrow ^rw
+clickrow ^file1.txt
+key F8
+wait 200
+key Tab
+wait 0
+click Yes
+until could not be
+text
+key Return
+gone could not be
+list
+K
+  chk "what cannot be deleted is named, with the reason, and stays marked" "kend && has '1 of 3 item(s) could not be deleted:.n.nro.n' && has 'ermission denied' && [ -f $H/ro/inside.txt ] && [ ! -e $H/rw ] && [ ! -e $H/file1.txt ] && has '^.list. .., docs, [*]*>*ro, web, >*file2.txt' && has '[*]>*ro'"
+  chmod 777 "$H/ro"
+  far; many "$H/tree/a" 700; many "$H/tree/b" 700; chmod -R 755 "$H/tree"
+  { there; cat; } <<K > "$X/props"
+clickrow tree
+key F9
+until Properties
+click recursive
+click octal
+key Ctrl+A
+type 0751
+key Return
+until Setting
+K
+  { cat "$X/props"; cat; } <<K | kb
+click Cancel
+until cancelled
+text
+key Return
+K
+  N1=$(find "$H/tree" -perm 0751 | wc -l | tr -d ' ')
+  chk "properties of everything in a directory: Cancel ($N1 of 1403 were changed)" "kend && [ $N1 -gt 0 ] && [ $N1 -lt 1403 ]"
+  { cat "$X/props"; cat; } <<K | kb
+until e2e-keys
+status
+lag
+K
+  chk "...and to its end" "kend && has 'Properties changed for 1 of 1' && [ \$(find $H/tree -perm 0751 | wc -l) = 1403 ]"
+
+  far; for i in 1 2 3 4 5 6; do echo "there $i" > "$H/docs/file$i.txt"; done; rm "$H/docs/file6.txt"; chmod -R 777 "$H"
+  state() { (cd "$H" && cat file?.txt 2>/dev/null; echo -; cat docs/file?.txt) | tr '\n' ,; }
+  { there; cat; } <<K > "$X/mv"
+clickrow file1.txt
+clickrow +file6.txt
+key Shift+F6
+until Move
+type docs
+key Return
+until QMessageBox
+where
+text
+K
+  { cat "$X/mv"; cat; } <<K | kb
+click No
+until QMessageBox
+click No to All
+until could not be
+text
+key Return
+K
+  chk "moving onto files that exist asks for each: No, and No to All - both sides are as they were, the free one has moved" \
+    "kend && has 'No to All' && has '5 of 6 item(s) could not be moved' && [ \"\$(state)\" = 'file 1,file 2,file 3,file 4,file 5,-,there 1,there 2,there 3,there 4,there 5,file 6,' ]"
+  echo "file 6" > "$H/file6.txt"; rm "$H/docs/file6.txt"
+  { cat "$X/mv"; cat; } <<K | kb
+click Yes
+until QMessageBox
+key Esc
+until cancelled
+text
+key Return
+K
+  chk "Yes for one, then Cancel: that one has been replaced, nothing else touched" "kend && has '1 of 6 item(s) were moved' && [ \"\$(state)\" = 'file 2,file 3,file 4,file 5,file 6,-,file 1,there 2,there 3,there 4,there 5,' ]"
+
+  echo "== keys: local files go to the recycle bin"
+  TR="$X/trash"; rm -rf "$TR"
+  { goto left "$X/loc"; cat; } <<K > "$X/tr"
+clickrow a.txt
+clickrow ^dir
+key F8
+wait 200
+where
+text
+K
+  loc() { rm -rf "$X/loc" "$TR"; mkdir -p "$X/loc/dir/sub"; for i in a b c; do echo $i > "$X/loc/$i.txt"; done; echo deep > "$X/loc/dir/sub/deep.txt"; ln -s ../../loc "$X/loc/dir/lnk"; }
+  filesin() { (cd "$1" 2>/dev/null && find . -type f | sort | tr '\n' ' '); }
+  loc; { cat "$X/tr"; cat; } <<K | kb
+click Yes
+until e2e
+untilnorow a.txt
+status
+list
+K
+  sed -i.bak 's/^until e2e$//' "$X/tr"
+  chk "F8: the question says so; they are there with what is in them" "has 'move 2 selected files to recycle bin' && [ \"\$(filesin $X/loc)\" = './b.txt ./c.txt ' ] && [ \"\$(filesin $TR)\" = './a.txt ./dir/sub/deep.txt ' ]"
+  loc; { goto left "$X/loc"; cat; } <<K | kb
+clickrow a.txt
+clickrow ^dir
+key Shift+Delete
+wait 200
+text
+click Yes
+untilnorow a.txt
+status
+K
+  chk "Shift+Delete: for good, the question says that; a link in it is deleted, not what it points to" "kend && has 'delete 2 selected files?' && [ \"\$(filesin $X/loc)\" = './b.txt ./c.txt ' ] && [ ! -e $TR ]"
+  loc; { cat "$X/tr"; cat; } <<K > "$X/none"
+click Yes
+until recycle bin
+wait 200
+where
+text
+K
+  { cat "$X/none"; echo "key Esc"; echo "wait 500"; echo list; } | kb FREESCP_TRASH=none
+  chk "a disk without one: it is said and asked, No is the default, Escape deletes nothing" "kend && has 'could not be moved to the recycle bin' && has 'default=<No>' && has 'permanently' && [ \"\$(filesin $X/loc)\" = './a.txt ./b.txt ./c.txt ./dir/sub/deep.txt ' ]"
+  { cat "$X/none"; echo "click Yes"; echo "untilnorow a.txt"; } | kb FREESCP_TRASH=none
+  chk "...Yes deletes them" "kend && [ \"\$(filesin $X/loc)\" = './b.txt ./c.txt ' ]"
+  kset panels/deleteToTrash false; loc; { cat "$X/tr"; cat; } <<K | kb
+click Yes
+untilnorow a.txt
+K
+  chk "Preferences > Panels > Local turns it off" "kend && has 'delete 2 selected files?' && [ ! -e $TR ] && [ \"\$(filesin $X/loc)\" = './b.txt ./c.txt ' ]"; kclean
+  if [ "$(uname)" != Darwin ]; then
+    loc; { cat "$X/tr"; printf '%s\n' "click Yes" "untilnorow a.txt"; } | kb FREESCP_TRASH=system
+    chk "the desktop's own (in a home directory of ours)" "kend && [ -f $KH/.local/share/Trash/files/a.txt ] && [ -f $KH/.local/share/Trash/info/a.txt.trashinfo ] && [ \"\$(filesin $X/loc)\" = './b.txt ./c.txt ' ]"
+  fi
 
   rm -rf "${H:?}"
 fi
