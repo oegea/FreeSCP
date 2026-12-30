@@ -6094,6 +6094,32 @@ K
   { there; printf '%s\n' "key Alt+F7" "until Find" "where" "key Down" "where"; } | KEEP=1 kb
   chk "...also after a restart, in Find Files" "kend && nth where 2 | grep -q '[*]5.txt'"
 
+  echo "== keys: Properties > Checksum"
+  far; echo deep > "$H/docs/deep.txt"; { there; cat; } <<K | kb
+clickrow file1.txt
+key F9
+until Properties
+key Ctrl+Tab
+click calculate
+until separate shell session
+key Return
+until Properties
+wait 1500
+text
+key Esc
+clickrow file2.txt
+clickrow ^docs
+key F9
+until Properties
+text
+key Esc
+K
+  sum() { (sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | cut -d' ' -f1; }
+  chk "the checksum of a file is the right one" "kend && has \"{\$(sum $H/file1.txt)}\""
+  gui() { tmo 120 env QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 "$@" "$APP" > "$OUT" 2>&1; }
+  gui WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:scp WINSCP_DIALOG_SHOTS=$SH "WINSCP_DIALOG_SET=properties.algorithm=sha-256;properties.calculate=1" WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="nav|right|$R;selectall|right;props|right"
+  chk "of several and of what is in directories, over SCP" "has 'checksums=.*deep.txt $(sum $H/docs/deep.txt)' && has 'checksums=.*file6.txt $(sum $H/file6.txt)'"
+
   echo "== keys: Synchronize only the selected files"
   sy() { far; rm -rf "$X/sy"; mkdir -p "$X/sy/docs" "$X/sy/web"; for i in 1 2 7 8; do echo "local $i" > "$X/sy/file$i.txt"; done; echo l > "$X/sy/docs/l.txt"; echo l > "$X/sy/web/l.txt"; echo r > "$H/docs/r.txt"; echo r > "$H/web/r.txt"
          touch -t 202001010101 "$X/sy/file2.txt"; chmod -R 777 "$H"; find "$H" -name '*.txt' -exec touch -t 202101010101 {} +; touch "$X/sy/file1.txt"; }

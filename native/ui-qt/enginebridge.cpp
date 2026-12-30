@@ -3129,6 +3129,40 @@ ManyResult remoteCopyOrMoveMany(bool move, const std::vector<std::string> & name
               [&](TStrings * files) { return move ? g_terminal->MoveFiles(files, target, fileMask, false) : g_terminal->CopyFiles(files, target, fileMask, false); });
 }
 
+std::vector<std::string> checksumAlgorithms()
+{
+  ENGINE_LOCK;
+  std::vector<std::string> r;
+  if (!remoteConnected() || g_terminal->IsEncryptingFiles() || (!g_terminal->IsCapable[fcCalculatingChecksum] && !g_terminal->IsCapable[fcSecondaryShell])) return r;
+  try { std::unique_ptr<TStrings> algs(new TStringList()); g_terminal->GetSupportedChecksumAlgs(algs.get()); for (int i = 0; i < algs->Count; i++) r.push_back(ToU8(algs->Strings[i])); } catch (...) {}
+  return r;
+}
+bool remoteChecksums(const std::vector<std::string> & names, const std::string & algorithm, std::vector<std::pair<std::string, std::string>> & result, const OperationStep & step, std::string * error)
+{
+  ENGINE_LOCK;
+  auto fail = [&](const std::string & m) { if (error) *error = m; return false; };
+  if (!remoteConnected()) return fail("not connected");
+  std::unique_ptr<TStrings> files(new TStringList());
+  for (const std::string & n : names)
+  {
+    TRemoteFile * rf = FindInListing(FromU8(n));
+    if (rf == nullptr) return fail("file not in current listing");
+    files->AddObject(FromU8(n), rf);
+  }
+  ManyResult r; ManyFiles many{ step, r, {}, {} };
+  struct Hook { explicit Hook(ManyFiles * m) { g_many = m; } ~Hook() { g_many = nullptr; } } hook(&many);
+  g_lastTransferError.clear();
+  try
+  {
+    g_terminal->CalculateFilesChecksum(FromU8(algorithm), files.get(),
+      [&](const UnicodeString & FileName, const UnicodeString &, const UnicodeString & Hash) { result.push_back({ ToU8(FileName), ToU8(Hash) }); r.done = (int)result.size(); });
+  }
+  catch (Exception & E) { if (!r.cancelled) return fail(many.first.empty() ? OpError(E) : many.first); }
+  catch (...) { if (!r.cancelled) return fail(g_lastTransferError.empty() ? "unknown error" : g_lastTransferError); }
+  if (!r.cancelled && !g_lastTransferError.empty()) return fail(many.first.empty() ? g_lastTransferError : many.first);
+  return true;
+}
+
 ManyResult remoteSetPropertiesMany(const std::vector<std::string> & names, const RemoteProps & p, const OperationStep & step)
 {
   ManyResult r;

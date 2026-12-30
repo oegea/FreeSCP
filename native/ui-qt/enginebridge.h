@@ -620,6 +620,10 @@ struct ManyResult
 };
 ManyResult remoteDeleteMany(const std::vector<std::string> & names, bool alternative, const OperationStep & step);
 ManyResult remoteSetPropertiesMany(const std::vector<std::string> & names, const RemoteProps & props, const OperationStep & step);
+// Properties > Checksum: what the server can calculate (over SFTP mostly in a separate shell session, see shellAvailable), of files and of all
+// the files in directories. result: file (relative to the directory shown), checksum.
+std::vector<std::string> checksumAlgorithms();
+bool remoteChecksums(const std::vector<std::string> & names, const std::string & algorithm, std::vector<std::pair<std::string, std::string>> & result, const OperationStep & step, std::string * error);
 // `newName`: for a single entry. `held`, `mask`: as heldDuplicate
 ManyResult remoteCopyOrMoveMany(bool move, const std::vector<std::string> & names, const std::string & targetDir, const std::string & newName, const OperationStep & step,
                                 int held = 0, const std::string * mask = nullptr);

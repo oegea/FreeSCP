@@ -52,6 +52,7 @@ opwindow::Outcome opwindow::run(QWidget * parent, const QString & title, const Q
 {
   auto state = std::make_shared<State>();
   const std::shared_ptr<State> outer = current; current = state;
+  if (QWidget * front = QApplication::activeModalWidget()) parent = front;        // (from a dialog)
   Window w(parent); w.state = state; w.setWindowTitle(title); w.setMinimumWidth(440); w.setModal(true);
   auto * grid = new QGridLayout(&w); grid->setColumnStretch(2, 1); grid->setHorizontalSpacing(10); grid->setVerticalSpacing(10);
   auto * picture = new QLabel; picture->setPixmap(appIcon(icon).pixmap(32, 32)); grid->addWidget(picture, 0, 0, 2, 1, Qt::AlignTop);

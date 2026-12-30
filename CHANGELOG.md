@@ -6,6 +6,7 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 ## Unreleased
 
 ### Added
+- Properties of files on the server have a *Checksum* tab, as in WinSCP. Over SFTP that usually needs a separate shell session, for which you are asked.
 - **Synchronize only the selected files**: *Selected files only* in the Synchronize dialog, as in WinSCP, when files are marked in one of the panels. Nothing else is
   compared, transferred or deleted.
 - **WinSCP's Explorer interface**: the remote panel alone, with the directory tree beside it, an address bar, its own menus and toolbars, and

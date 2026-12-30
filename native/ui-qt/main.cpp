@@ -3006,6 +3006,25 @@ int main(int argc, char ** argv)
       if (localFileInfo(panel->path() + "/" + sel.first(), li)) { rq.rights = li.mode; rq.owner = li.owner; rq.group = li.group; }
       rq.canChangeRights = true;
     }
+    if (panel->isRemote())
+    {
+      for (const std::string & a : engine::checksumAlgorithms()) rq.algorithms << u8(a);
+      rq.checksum = [&, fileOperation, namesOf, sel](const QString & algorithm, QList<QPair<QString, QString>> & result) -> QString {
+        QWidget * front = QApplication::activeModalWidget();
+        if (!engine::remoteCapable(engine::Capability::Checksum) && !engine::shellAvailable())
+        {
+          if (QSettings().value("prefs/confirmCommandSession", true).toBool() &&
+              appMessage(front, "Confirm", "The checksum has to be calculated in a separate shell session. Do you want to open one?", QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok) != QMessageBox::Ok) return QString();
+          std::string why;
+          if (!engine::openShellSession(&why)) return "The shell session could not be opened.\n\n" + u8(why);
+        }
+        std::vector<std::pair<std::string, std::string>> found; std::string error; bool ok = false;
+        fileOperation("Calculating file checksum", "properties", 0, [&](const opwindow::Step & step) {
+          ok = engine::remoteChecksums(namesOf(sel), s8(algorithm), found, [&](const std::string & f, int n) { return step(u8(f), n); }, &error); });
+        for (const auto & f : found) result << qMakePair(u8(f.first), u8(f.second));
+        return ok ? QString() : u8(error).trimmed();
+      };
+    }
     const PropsResult r = showPropertiesDialog(&window, rq);
     if (!r.accepted || !r.anything()) return;
     panel->saveSelection();

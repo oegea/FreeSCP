@@ -27,6 +27,9 @@ struct PropsRequest
   QStringList owners, groups;   // remote: the users / groups the session knows, for the drop-down lists
   int rights = -1;              // of the first entry (octal value), -1 when unknown
   bool canChangeRights = true, canChangeOwner = false, canChangeGroup = false;
+  // The Checksum page, if the server can calculate them. `checksum` fills in file and checksum of each; "" or what went wrong
+  QStringList algorithms;
+  std::function<QString(const QString & algorithm, QList<QPair<QString, QString>> & result)> checksum;
 };
 struct PropsResult
 {

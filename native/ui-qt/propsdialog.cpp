@@ -189,6 +189,32 @@ PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & rq)
   lay->addWidget(cbRec);
   lay->addStretch(1);
 
+  // --- Checksum ---
+  if (rq.checksum && !rq.algorithms.isEmpty())
+  {
+    auto * sums = new QWidget; tabs->addTab(sums, "Checksum");
+    auto * v = new QGridLayout(sums); v->setColumnStretch(1, 1);
+    auto * alg = new QComboBox; alg->setObjectName("algorithm"); alg->addItems(rq.algorithms); alg->setCurrentText(QSettings().value("props/checksumAlgorithm", "sha-256").toString());
+    auto * label = new QLabel("&Algorithm:"); label->setBuddy(alg);
+    auto * run = new QPushButton("&Calculate checksum"); run->setObjectName("calculate"); run->setAutoDefault(false);
+    const bool one = single && !rq.anyDirectory;
+    auto * value = new QLineEdit; value->setObjectName("checksum"); value->setReadOnly(true); value->setPlaceholderText("Unknown"); value->setVisible(one);
+    auto * list = new QTreeWidget; list->setObjectName("checksums"); list->setHeaderLabels({ "File", "Checksum" }); list->setRootIsDecorated(false); list->setUniformRowHeights(true); list->setVisible(!one);
+    v->addWidget(label, 0, 0); v->addWidget(alg, 0, 1); v->addWidget(run, 0, 2); v->addWidget(value, 1, 0, 1, 3); v->addWidget(list, 2, 0, 1, 3); if (one) v->setRowStretch(3, 1);
+    auto clear = [=] { value->clear(); list->clear(); };
+    QObject::connect(alg, &QComboBox::currentIndexChanged, &d, clear);
+    QObject::connect(run, &QPushButton::clicked, &d, [=, &d, &rq] {
+      clear();
+      QList<QPair<QString, QString>> found;
+      const QString problem = rq.checksum(alg->currentText(), found);
+      QSettings().setValue("props/checksumAlgorithm", alg->currentText());
+      if (one) value->setText(found.isEmpty() ? QString() : found.first().second);
+      else for (const auto & f : found) new QTreeWidgetItem(list, { f.first, f.second });
+      list->resizeColumnToContents(0);
+      if (!problem.isEmpty()) appMessage(&d, "Properties", problem);
+    });
+  }
+
   auto * bb = okCancel(d);
   outer->addWidget(bb);
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {

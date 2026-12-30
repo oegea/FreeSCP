@@ -114,7 +114,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - 🟡 Owner / group: by name or id (SFTP-3 sends ids only: a name must be one the session has seen); no
   drop-down of the server's users and groups.
 - ⬜ Touch / set timestamps.
-- ⬜ The *Checksum* tab of Properties (the engine can do it: `TTerminal::CalculateFilesChecksum`).
+- ✅ The *Checksum* tab of Properties (remote files; calculated when asked for, WinSCP does it when the tab is opened).
 - ✅ Progress window for deleting, moving, duplicating and properties (`opwindow.h`); local files go to the recycle bin.
 - ✅ Duplicate: by the server, in a separate shell session (directories over SFTP) or via a local temporary copy; Move To has still our own
   dialog with two fields instead of WinSCP's path with a mask.
