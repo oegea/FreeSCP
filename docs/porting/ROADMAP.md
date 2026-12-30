@@ -92,6 +92,10 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ⬜ **Synchronize**: selected files only, move detection, commands and size calculation in the checklist.
 - ⬜ **Properties**: checksum tab, Calculate. Keyboard shortcuts of shared bookmarks.
 - ⬜ Help buttons, drop-down histories in the dialogs.
+- ✅ The target of F5 / F6 is a directory with a name or a mask, renaming in the list, WinSCP's message boxes, closing asks (2026-12-30). What differs: two files that would get the same name because of a mask
+  are refused instead of asked about, and a directory typed without the slash at its end is one if it exists (WinSCP's Duplicate does that, its Upload dialog does not). Not there: *Select whole name when renaming
+  file* (Preferences > Panels), renaming directories in the tree.
+- 🟡 A file whose name on the server has a "\\" cannot be downloaded: the engine refuses it (WinSCP writes %5C instead).
 
 ## Transfer
 - ✅ Transfer settings: presets, autoselected by host, user and directory, and settings for one transfer.

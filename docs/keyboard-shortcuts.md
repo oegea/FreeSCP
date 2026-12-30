@@ -18,7 +18,7 @@ section `keys` of the end-to-end tests checks that in both interfaces); a new ke
 | Edit link | Alt+F6 | Ctrl+Alt+L | |
 | Delete | F8, Delete | Delete | |
 | Delete the other way (without the recycle bin, or to it) | Shift+F8, Shift+Delete | Shift+Delete | |
-| Rename | F2 | F2 | |
+| Rename (in the list: Enter takes the name, Escape does not) | F2, a second click on the name | the same | |
 | Properties | F9 | Alt+Enter | |
 | Directory sizes | Shift+Alt+Enter | Shift+Alt+Enter | |
 | Refresh | Ctrl+R | F5 | Explorer: also Cmd+R |

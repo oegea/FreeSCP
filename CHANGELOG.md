@@ -111,6 +111,18 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   run after you have confirmed them.
 
 ### Changed
+- **Upload, Download, Copy and the same with "and Delete"** (F5, F6): the target is a directory *with a name or a mask*, as in WinSCP. `/dir/*.*` keeps the names,
+  `/dir/new.txt` renames the file, `/dir/*.bak` gives all of them another extension. A directory without the slash at its end is still taken for one, if it exists. One name for several
+  files is asked about; files that would become one because of a mask are refused. A directory that does not exist is said and the dialog stays open (a local one
+  can be made); the other panel stays where it is.
+- **Rename in the list** (F2, or a second click on the name), without a dialog: the extension is not selected, Escape cancels.
+- **Closing FreeSCP with a session open asks**, as in WinSCP, with *Never ask me again*. If you have saved the Preferences before, your choice stays.
+- Login: while a site is edited, Enter saves it, Escape gives up only the edit, and closing the window asks.
+- Messages have WinSCP's icon (question, warning, error, information), and only their first sentence is in bold.
+- Sizes and numbers have the separators of the system's settings.
+- The Commander's window can be made as narrow as 700 pixels: the toolbars leave out their texts, and stand closer together.
+- Hidden files are not shown when FreeSCP is started for the first time, as in WinSCP. Who has used it before sees what they saw.
+- Spanish: *directorio*, *eliminar*, *añadir* and *equipo* everywhere, and the keys as they are on a Spanish keyboard (Supr, Retroceso, Alt+Izquierda).
 - Completed transfers leave the queue after 15 seconds, as in WinSCP (Preferences > Transfer > Background); those that failed stay.
 - *Create folder* has WinSCP's *Set permissions* for a folder on the server, and *Use same settings next time*.
 - File masks and directories you have entered are remembered, in a drop-down list of the field (also with the arrow keys): Select, Filter, Find Files, Upload / Download,
@@ -155,6 +167,10 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
 
 ### Fixed
+- Copying a directory into itself, with both panels on this computer, went on until the path was too long. It is refused now. A link copied over itself was deleted.
+- The error of a failed login said "Using username "x".Access denied" without a line between, and its first sentence twice.
+- *New File* and *Create Folder* were narrow, and New File took an empty name. The first column of the queue cut "Download" off.
+- *No* to the question whether to overwrite a file when renaming left "Rename failed" in the status bar.
 - Found by a second review:
   - A file name or a link's target from the server that looks like HTML was read as such in Properties, Move To and Duplicate. `<img src="/dev/zero">` stopped
     FreeSCP for good. Names are always shown as they are now.
