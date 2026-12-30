@@ -791,3 +791,15 @@ through the application, too.
   pixels). `Toolbars::apply()` takes hidden ones out of the window.
 - `QAction::setVisible(false)` hides it in the menus, too. What a toolbar can hide needs an action of its own there.
 - Do not edit `e2e-features.sh` while it runs: the shell reads it piece by piece and goes on in the middle of a line. Run a copy.
+
+## 29. Languages (2026-12-30)
+
+- **A text on the screen is never data.** What had to change when the interface was translated: pages found by their title, the operation of a row of
+  the queue, the names of the hot keys and of toolbar buttons in the settings, `"Append"` on a button, the file's name taken from between the
+  quotes of a question (every language has its own quotes: `ArgumentOf` in enginebridge.cpp), "<none>" and "Ad Hoc". Names of keychain items
+  stay English: translated, the passwords would not be found any more. Keep an id beside the text.
+- `QString::arg()` after `arg()` replaces a `%2` that was in the first argument, a file's name for instance. `T("...", a, b)` fills in once.
+- The texts of a menu change with its state, and so do the clashes of mnemonics: they are resolved when it opens (mnemonics.h).
+- A dialog forgets how high its texts of several lines get when it is made narrower: `keepTextsVisible()`.
+- The settings domain on macOS is in small letters (`com.my-org.WinSCP` for `My-Org`): `defaults delete` with capitals deletes nothing.
+- In `e2e-features.sh`, answers and menu entries are named in English in every language (`sameLabel`, `isCalled` in uicommon.h).
