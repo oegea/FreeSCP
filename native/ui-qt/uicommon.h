@@ -212,7 +212,7 @@ inline int askQuery(QWidget * parent, const QueryView & q)
     box.exec();
     chosen = (result != -1) ? result : static_cast<int>(pushed.indexOf(static_cast<QPushButton *>(box.clickedButton())));
   }
-  if (uiScripted() && !qEnvironmentVariableIsEmpty("FREESCP_LANG")) fprintf(stderr, "[queryicon] %d\n", static_cast<int>(q.icon));
+  if (uiScripted() && !qEnvironmentVariableIsEmpty("FREESCP_LANG")) fprintf(stderr, "[icon] %d\n", static_cast<int>(q.icon));
   if (uiScripted())
     fprintf(stderr, "[query] %s [%s] -> %s\n", (q.mainInstruction.isEmpty() ? q.message.section('\n', 0, 0) : q.mainInstruction).toUtf8().constData(),
             q.buttons.join('|').toUtf8().constData(),
