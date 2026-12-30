@@ -64,7 +64,7 @@ scope ([ADR 6](docs/adr/0006-replicate-winscp.md)).
 
 | | Every push to a pull request | Before merging into `main` | Before publishing |
 |---|---|---|---|
-| Unit tests, `e2e-ssh.sh` | CI: Linux x86-64, ARM64 (macOS: unit tests) | + macOS arm64, Intel | |
+| Unit tests, `e2e-ssh.sh`, `e2e-rclone.py` | CI: Linux x86-64, ARM64 (macOS: unit tests, `e2e-rclone.py`) | + macOS arm64, Intel | |
 | `e2e-features.sh`, all sections | CI: Linux x86-64, ARM64 | + macOS arm64, macOS Intel (Rosetta) | |
 | `e2e-adversarial.sh`, all groups | CI: Linux x86-64, ARM64 | + macOS arm64 | |
 | New screens compared with WinSCP's | | yes, with screenshots | |

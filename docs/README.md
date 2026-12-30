@@ -3,6 +3,7 @@
 | | |
 |---|---|
 | [keyboard-shortcuts.md](keyboard-shortcuts.md) | every key, with what differs on macOS and from WinSCP |
+| [cloud-storage.md](cloud-storage.md) | Google Drive, OneDrive, Dropbox and others |
 | [architecture.md](architecture.md) | how the parts fit together |
 | [development.md](development.md) | build, run, debug |
 | [testing.md](testing.md) | the test suites, the test servers, CI |
