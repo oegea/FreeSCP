@@ -248,7 +248,7 @@ inline void applyDialogPresets(QDialog & d, const QString & name)
     {
       // a combo box that is typed into takes the value as text ("1000" is a group id, not the 1000th item)
       bool isNum = false; const int ix = value.toInt(&isNum);
-      if (isNum && !c->isEditable()) c->setCurrentIndex(ix); else c->setCurrentText(value);
+      if (isNum && !c->isEditable()) c->setCurrentIndex(ix); else c->setCurrentText(!c->isEditable() && c->findText(value) < 0 ? T(value) : value);          // (named in English)
       continue;
     }
     if (auto * t = d.findChild<QPlainTextEdit *>(obj)) { t->setPlainText(QString(value).replace("\\n", "\n")); continue; }
