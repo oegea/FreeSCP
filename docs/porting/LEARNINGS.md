@@ -832,3 +832,8 @@ through the application, too.
 - Upper and lower case is not A to Z, and a Mac's disk also takes both spellings of "é" for one name: `winscp_local_key`. The directories Docker shares with a
   Mac behave like the Mac's; to have both names on a server, use the container's own `/tmp`.
 - The panel's listing is old. Whoever overwrites asks the disk (or the server) again.
+- **A Delphi "open array" is passed with the index of its last element, not with its length** (`UTF8ArrayToString(Str, Length - 1)` in WinSCP's code means all of it). The shim took it for the
+  length and lost the last character, which was a line end.
+- A transfer's new name (`TransferSettings::newNames`) is part of its settings, so that the queue, the check for unfinished transfers and the question about an existing file all see the name
+  that is written. `ChangeFileName()` throws for a name the engine does not allow: `nameThere()` catches it.
+- Text that Qt shows for a while in a file list (the field to rename in) must not belong to a row: the rows are made anew with every refresh.
