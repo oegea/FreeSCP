@@ -475,6 +475,7 @@ struct TransferSettings
   bool removeBomEof = false;       // upload as text: leave out the byte-order mark and the final Ctrl+Z
   bool excludeEmptyDirs = false;
   bool encryptNewFiles = true;     // a session that encrypts files: also those that are new on the server
+  std::string newNames;            // of one transfer, never stored: the mask of the names there ("*.bak"; see nameAsMask), empty = unchanged
   bool operator==(const TransferSettings & o) const;
   bool operator!=(const TransferSettings & o) const { return !(*this == o); }
 };
@@ -830,7 +831,7 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
 // (held: names of entries kept by dragPrepare instead, of whichever session they are.)
 // Which of these transfers would write to (or read) what an unfinished one is still writing: two
 // connections writing one file would mix them - the second even "resumes" the first one's partial file.
-std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> & sources, const std::string & targetDir);
+std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, const TransferSettings * settings = nullptr);
 // Files dragged out of the application are downloaded when they are dropped, which may be after the panel
 // has moved on: dragPrepare keeps what the current listing knows about them (0 = it does not), dragDownload
 // adds the download of one of them to the queue of their session (its id, or 0), dragRelease forgets them.
@@ -854,6 +855,8 @@ bool sessionDirectoryExists(int session, const std::string & path);
 std::vector<DirEntry> sessionListDir(int session, const std::string & path, std::string * error);
 bool heldEntry(int held, const std::string & name, DirEntry & entry);
 std::string maskedName(const std::string & name, const std::string & mask);     // "a.txt", "*.bak" -> "a.bak"
+// The name a transfer gives it, with all of its settings; "" = not one that is allowed
+std::string nameThere(const std::string & name, const TransferSettings & settings, bool upload);
 std::string nameAsMask(const std::string & name);                               // the mask that stands for exactly this name
 bool isNameMask(const std::string & mask);                                      // for several names ("*.*"), not for one
 

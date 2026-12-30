@@ -22,11 +22,10 @@
 #include "panellogic.h"
 #include "uicommon.h"
 
-namespace
+namespace targetpath
 {
 QString withSlash(const QString & dir) { return dir.endsWith('/') ? dir : dir + "/"; }
 
-// As typed -> directory and mask. What does not begin with "/" is below the directory the session shows.
 void split(const QString & typed, const QString & shown, QString & dir, QString & mask)
 {
   const QString full = typed.startsWith('/') ? typed : withSlash(shown) + typed;
@@ -34,6 +33,18 @@ void split(const QString & typed, const QString & shown, QString & dir, QString 
   mask = full.mid(at + 1);
   dir = u8(panellogic::normalizePath(s8(at == 0 ? QString("/") : full.left(at))));
 }
+
+bool confirmOneName(QWidget * parent, const QString & dir, const QString & mask)
+{
+  return appMessage(parent, T("Confirm"), T("Are you sure you want to transfer multiple files to a single file '%1' in a directory '%2'?\n\nThe files will overwrite one another.\n\n"
+                                            "If you actually want to transfer all files to a directory '%3', keeping their name, make sure you terminate the path with a slash.", mask, dir, withSlash(dir) + mask),
+                    QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) == QMessageBox::Ok;
+}
+}
+using namespace targetpath;
+
+namespace
+{
 
 bool confirmShell(QWidget * parent, bool directories)
 {
@@ -98,9 +109,7 @@ bool showRemoteTransferDialog(QWidget * parent, RemoteTransfer & t)
       path->setText(withSlash(path->text()) + "*.*");
       split(path->text(), chosen().dir, dir, mask);
     }
-    if (t.several && !engine::isNameMask(s8(mask)) &&
-        appMessage(&d, T("Confirm"), T("Are you sure you want to transfer multiple files to a single file '%1' in a directory '%2'?\n\nThe files will overwrite one another.\n\n"
-                                          "If you actually want to transfer all files to a directory '%3', keeping their name, make sure you terminate the path with a slash.", mask, dir, withSlash(dir) + mask), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) != QMessageBox::Ok) return;
+    if (t.several && !engine::isNameMask(s8(mask)) && !confirmOneName(&d, dir, mask)) return;
     if (!temporary->isChecked() && (t.direct == RemoteTransfer::ConfirmShellFiles || t.direct == RemoteTransfer::ConfirmShellDirectories) &&
         !confirmShell(&d, t.direct == RemoteTransfer::ConfirmShellDirectories)) return;
     t.target = chosen().id; t.directory = dir; t.mask = mask; t.viaTemporaryCopy = temporary->isChecked();
