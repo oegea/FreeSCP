@@ -133,6 +133,7 @@
 #include "connectwindow.h"
 #include "localnetwork.h"
 #include "customcommands.h"
+#include "queuespeed.h"
 #include "launcherenv.h"
 #include <cstring>
 #include "externaleditor.h"
@@ -731,6 +732,7 @@ int main(int argc, char ** argv)
     { menu.addAction(T("&Show Query"), [id] { if (showQuery) showQuery(id); }); menu.addSeparator(); break; }
     add(T("&Execute Now"), btnExecute); add(T("&Suspend"), btnSuspend); add(T("&Resume"), btnResume);
     menu.addAction(T("&Cancel"), cancelTransfers)->setEnabled(anySelected({ Q::Waiting, Q::Connecting, Q::Active, Q::Suspended, Q::Question }));
+    queuespeed::fillMenu(menu, queueSelection());
     menu.addSeparator(); add(T("Move &Up"), btnUp); add(T("Move &Down"), btnDown); menu.addSeparator();
     auto * process = menu.addAction(T("&Process Queue")); process->setCheckable(true); process->setChecked(cbProcess->isChecked());
     QObject::connect(process, &QAction::toggled, cbProcess, &QToolButton::setChecked);
@@ -5702,6 +5704,8 @@ int main(int argc, char ** argv)
     for (int r = 0; r < queueModel->rowCount(); ++r)
       if (a.mid(1).contains(queueModel->item(r, 0)->data(QNameRole).toString())) queueView->selectionModel()->select(queueModel->index(r, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
     syncQueueButtons();
+    if (a.value(0) == "speed")                          // (after it: menu|Commands|Queue|Speed|<choice>)
+    { for (int id : queueSelection()) { int limit = 0; const bool known = engine::queueSpeed(id, limit); fprintf(stdout, "[queue] speed limit %d%s\n", limit, known ? "" : " (ended)"); } fflush(stdout); return; }
     const QHash<QString, QAbstractButton *> b { { "suspend", btnSuspend }, { "resume", btnResume }, { "execute", btnExecute }, { "cancel", btnCancel },
                                                 { "up", btnUp }, { "down", btnDown }, { "clear", btnClear }, { "process", cbProcess } };
     QAbstractButton * x = b.value(a.value(0));

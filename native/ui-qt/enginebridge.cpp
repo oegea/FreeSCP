@@ -4858,6 +4858,33 @@ void queueAnswer(int id, const TransferAnswer & answer)
 bool queueSuspend(int id) { TQueueItemProxy * p; return QueueOf(id, &p) != nullptr && p->Pause(); }
 bool queueResume(int id) { TQueueItemProxy * p; return QueueOf(id, &p) != nullptr && p->Resume(); }
 bool queueExecute(int id) { TQueueItemProxy * p; return QueueOf(id, &p) != nullptr && p->ExecuteNow(); }
+bool queueSpeed(int id, int & limitKB)
+{
+  limitKB = 0;
+  TQueueItemProxy * p;
+  QueueEntry * e = FindEntry(id);
+  if (e == nullptr || e->ended) return false;
+  unsigned long limit = 0;
+  if (e->relay && e->relay->downloaded && !e->relay->uploading) limit = e->relay->upload.CPSLimit;      // between its two steps
+  else if (QueueOf(id, &p) == nullptr || !p->GetCPSLimit(limit)) return false;
+  limitKB = static_cast<int>(limit / 1024);
+  return true;
+}
+bool queueSetSpeed(int id, int limitKB)
+{
+  TQueueItemProxy * p;
+  QueueEntry * e = FindEntry(id);
+  if (e == nullptr || e->ended) return false;
+  const unsigned long limit = static_cast<unsigned long>(std::max(0, std::min(limitKB, INT_MAX / 1024))) * 1024UL;
+  if (e->relay && !e->relay->uploading)
+  {
+    e->relay->upload.CPSLimit = limit;      // also of what comes after the download
+    if (e->relay->downloaded) return true;
+  }
+  if (QueueOf(id, &p) == nullptr || !p->SetCPSLimit(limit)) return false;
+  LogLine("queue: speed limit of " + e->item.source + ": " + (limit == 0 ? std::string("none") : std::to_string(limit / 1024) + " KB/s"));
+  return true;
+}
 bool queueCancel(int id)
 {
   TQueueItemProxy * p;

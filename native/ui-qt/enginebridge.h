@@ -865,6 +865,9 @@ void queueAnswer(int id, const TransferAnswer & answer);
 std::vector<std::string> queueFiles(int id);
 bool queueSuspend(int id);
 bool queueResume(int id);
+// The speed limit of an item that has not ended, in KB/s (0 = unlimited), also while it runs. False: it has ended, or is no transfer.
+bool queueSpeed(int id, int & limitKB);
+bool queueSetSpeed(int id, int limitKB);
 bool queueCancel(int id);                 // a waiting item, or a running one (which ends a little later)
 bool queueExecute(int id);                // "Execute Now": start it even if the limit is reached
 bool queueMove(int id, bool sooner);      // among the waiting items
