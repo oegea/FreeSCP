@@ -5185,7 +5185,7 @@ if want language; then
   es WINSCP_UITEST="menu|Commands;menu|Help;menu|Files|Properties"
   chk "menus: the entries, and what they do" "ghas 'Comparar directorios, Sincronizar, Mantener actualizado el directorio remoto' && ghas 'Comprobar actualizaciones, Acerca de FreeSCP'"
   es WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="login"; chk "a dialog's drop-downs" "ghas '[field] login.' && ghas 'items=<Sin cifrado'"
-  es WINSCP_UITEST="menu|Files|Directory"; chk "a command that is not possible says so in Spanish or is not offered" "[ $RC -eq 0 ]"
+  es WINSCP_DIALOG_SET="preferences.search=reconect" WINSCP_UITEST="prefs"; chk "the search box of Preferences finds the texts as they are read" "ghas '[search] <reconect> pages=<Transferencias,Reconexión>'"
   gui FREESCP_LANG=DE WINSCP_UITEST="menu|Files;menu|Options"
   chk "German, which has not everything: WinSCP's texts in German, the rest in English" "ghas 'Umbenennen' && ghas 'Open Diagnostics Log File'"
 
