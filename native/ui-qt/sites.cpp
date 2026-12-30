@@ -258,7 +258,7 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
   s.endGroup();
   s.sync();                                  // persist immediately (survives an abrupt close)
   if (dropped)
-    appMessage(top, T("Save session"), T("The site \"%1\" was saved without the password that was stored under this name: it belongs to another server or user. You are asked for the password when you connect.", name));
+    appWarning(top, T("Save session"), T("The site \"%1\" was saved without the password that was stored under this name: it belongs to another server or user. You are asked for the password when you connect.", name));
   return true;
 }
 

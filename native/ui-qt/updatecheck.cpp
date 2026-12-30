@@ -176,7 +176,8 @@ void check(QWidget * parent, bool manual)
     else if (manual)
       appMessage(dialogParent(guard), T("Check for Updates"),
                  known ? T("You have the latest version of FreeSCP (%1).", QStringLiteral(FREESCP_VERSION))
-                       : T("Could not check for a new version right now.\n\nYou can see every release at freescp.com/releases.html."));
+                       : T("Could not check for a new version right now.\n\nYou can see every release at freescp.com/releases.html."),
+                 QMessageBox::Ok, QMessageBox::Ok, QMessageBox::NoButton, known ? QMessageBox::Information : QMessageBox::Critical);
   });
 }
 

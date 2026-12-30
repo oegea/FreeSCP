@@ -23,7 +23,8 @@ class QWidget;
 class Toolbars
 {
 public:
-  explicit Toolbars(const QString & interfaceName) : FKey("toolbars/" + interfaceName + "/") {}
+  // fits: a row that is too narrow for the texts of its buttons shows them without (else what does not fit is behind the arrow at its end)
+  explicit Toolbars(const QString & interfaceName, bool fits) : FKey("toolbars/" + interfaceName + "/"), FFits(fits) {}
 
   // One of WinSCP's toolbars: `caption` is its entry in the menus. Before its buttons.
   void define(const QString & bar, const QString & caption, bool shownByDefault);
@@ -43,6 +44,8 @@ public:
   static int iconPixels();                       // of gUi.toolbarSize
   void apply();                                  // what is shown, the sizes and the texts, as they are set now
   std::function<void()> onChanged;               // ...after it: the sizes of the rows may have changed
+  // How narrow this row can be, or any toolbar (null), with everything in it that is shown. Property "short" of a button: its text then, instead of none.
+  int narrowest(const QWidget * row = nullptr) const;
 
   // The entries of these toolbars, "Show Selective Text Labels" and "Toolbar Icons Size"
   void fillMenu(QMenu * menu, const QStringList & bars, bool options = true);
@@ -63,8 +66,11 @@ private:
   void load();
   void addItem(Item item);
   void fit(const Row & row);                     // no texts where they would be cut off
+  static int widthOf(const Row & row, int comboBox);
+  static void setTexts(const Row & row, bool on);
+  static void setTight(const Row & row, bool on);
 
-  QString FKey;
+  QString FKey; bool FFits;
   QList<Bar> FBars; QList<Row> FRows; QStringList FHidden; QList<QPointer<QAbstractButton>> FSized; bool FLoaded = false; QList<QToolBar *> FLines; bool FPlaced = false;
 };
 

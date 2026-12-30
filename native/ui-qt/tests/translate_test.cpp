@@ -9,6 +9,7 @@
 #include <QRegularExpression>
 #include <cassert>
 #include <cstdio>
+#include "../messagetext.h"
 #include "../mnemonics.h"
 #include "../translate.h"
 
@@ -20,6 +21,11 @@ int main(int c, char ** v)
   QCoreApplication app(c, v);
   using namespace translate;
   assert(key("&Find Files...") == "Find Files" && key("Search && &replace:") == "Search & replace" && key("a: b") == "a: b" && key("") == "");
+  // the first sentence of a message, but not the end of a sentence in a file's name
+  auto parts = [](const char * t) { QString m, r; splitMessage(QString::fromUtf8(t), m, r); return m + "|" + r; };
+  assert(parts("Failed.") == "Failed.|" && parts("File 'a. B? C' exists. Overwrite?") == "File 'a. B? C' exists.|Overwrite?" && parts("It doesn't exist. Create?") == "It doesn't exist.|Create?");
+  assert(parts("Cannot read \"it's. No\":\nWhy.\nMore.") == "Cannot read \"it's. No\":|Why.\nMore." && parts("«A. B» no existe. ¿Crear?") == "«A. B» no existe.|¿Crear?" && parts("Version 1.2 is out, e.g. here.") == "Version 1.2 is out, e.g. here.|");
+  assert(parts("Failed.\nUsing x.\nDenied.\n\nFailed.") == "Failed.|Using x.\nDenied." && parts("a 'quote. Never ends\nNext") == "a 'quote. Never ends|Next");
   // English: everything as it is
   setup("EN"); assert(current() == "EN" && T("&Queue") == "&Queue" && winscp_translate_resstr == nullptr);
   setup("ES"); assert(current() == "ES");
@@ -53,8 +59,11 @@ int main(int c, char ** v)
     QString none; assert(mnemonics::distinct({ "&a", "&a" }, none) == QStringList({ "&a", "&a" }));       // no other letter: as it was
     QString more; assert(mnemonics::distinct({ "&ab", "&a" }, more) == QStringList({ "a&b", "&a" }));      // the first one can take another
   }
+  // the names of the keys: in a sentence only those in brackets
+  assert(keyNames("Ctrl+Shift+Del") == "Ctrl+Mayús+Supr" && keyNames("Ctrl++") == "Ctrl++" && keyNames("F5") == "F5");
+  assert(keyNamesIn("Atrás (Alt+Left)") == "Atrás (Alt+Izquierda)" && keyNamesIn("Up (Ctrl++) Left (x y)") == "Up (Ctrl++) Left (x y)" && keyNamesIn("a (Backspace), b (Shift+F2)") == "a (Retroceso), b (Mayús+F2)");
   assert(engine(104).startsWith("La conexi") && engine(499) == "&Reanudar" && engine(999999).isNull());
-  setup("XX"); setup("EN"); assert(T("Synchronize") == "Synchronize" && engine(104).isNull());
+  setup("XX"); setup("EN"); assert(keyNames("Shift+Del") == "Shift+Del"); assert(T("Synchronize") == "Synchronize" && engine(104).isNull());
   // the system's language
   assert(choose({ "es-ES", "en" }) == "ES" && choose({ "ca_ES" }) == "CA" && choose({ "pt-BR" }) == "PT" && choose({ "pt-PT" }) == "PTG" && choose({ "pt-AO" }) == "PTG");
   assert(choose({ "zh-Hans-CN" }) == "CHS" && choose({ "zh-TW" }) == "CH" && choose({ "nn-NO" }) == "NO" && choose({ "ja" }) == "JP" && choose({ "gl-ES", "es-ES" }) == "ES");

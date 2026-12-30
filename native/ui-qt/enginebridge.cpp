@@ -907,7 +907,7 @@ struct TNames
 UnicodeString UploadedAs(const UnicodeString & dir, const std::string & source, const TCopyParamType & cp)
 {
   const std::string s = source.substr(0, source.find_last_not_of('/') + 1);
-  return cp.FileNameCase != ncNoChange ? dir : UnixIncludeTrailingBackslash(dir) + FromU8(s.substr(s.find_last_of('/') + 1));
+  return cp.FileNameCase != ncNoChange ? dir : UnixIncludeTrailingBackslash(dir) + MaskFileName(FromU8(s.substr(s.find_last_of('/') + 1)), cp.FileMask);
 }
 
 const struct { TSshBug bug; int engine::SiteOptions::* option; } kSshBugs[] = {
@@ -1150,6 +1150,7 @@ void FillCopyParam(TCopyParamType & cp, const engine::TransferSettings & x)
   cp.NewerOnly = x.newerOnly;
   cp.ExcludeHiddenFiles = x.excludeHidden;
   cp.EncryptNewFiles = x.encryptNewFiles;
+  if (!x.newNames.empty()) cp.FileMask = FromU8(x.newNames);
 }
 void FillCopyParam(TCopyParamType & cp) { FillCopyParam(cp, SettingsInUse(nullptr)); }
 // For downloads. SCP: the engine looks for the dot of a hidden file at the start of its whole path (TSCPFileSystem::SCPSink),
@@ -1298,6 +1299,13 @@ std::string joinPath(const std::string & dir, const std::string & name)
   return ToU8(IncludeTrailingBackslash(FromU8(dir)) + FromU8(name));
 }
 
+namespace {
+std::string GroupedPlain(std::int64_t v) { std::string n = std::to_string(v); for (int i = (int)n.size() - 3; i > 0; i -= 3) n.insert((size_t)i, ","); return n; }
+std::string (*g_grouped)(std::int64_t) = GroupedPlain;       // set once, before the first window
+std::string g_decimalPoint = ".";
+}
+void setNumberFormat(std::string (*grouped)(std::int64_t), const std::string & decimalPoint) { g_grouped = grouped; g_decimalPoint = decimalPoint; }
+
 // WinSCP's FormatBytes: three significant digits ("28.0 KB", "3.91 KB", "162 KB")
 std::string formatSize(std::int64_t bytes)
 {
@@ -1306,7 +1314,9 @@ std::string formatSize(std::int64_t bytes)
   while (v >= 999.5 && u < 4) { v /= 1024.0; ++u; }
   char buf[48];
   std::snprintf(buf, sizeof(buf), (u == 0 || v >= 99.95) ? "%.0f %s" : (v >= 9.995) ? "%.1f %s" : "%.2f %s", v, unit[u]);
-  return buf;
+  std::string text = buf;
+  if (const size_t point = text.find('.'); point != std::string::npos) text.replace(point, 1, g_decimalPoint);
+  return text;
 }
 
 // ... and the sizes in the panels (FormatPanelBytes, its default "Kilobytes"): whole KB, rounded up
@@ -1315,9 +1325,8 @@ void setPanelSizeFormat(int format) { g_panelSizeFormat = format; }
 std::string formatPanelSize(std::int64_t bytes)
 {
   if (bytes < 0) bytes = 0;
-  auto grouped = [](std::int64_t v) { std::string n = std::to_string(v); for (int i = (int)n.size() - 3; i > 0; i -= 3) n.insert((size_t)i, ","); return n; };
-  if (g_panelSizeFormat == 0) return grouped(bytes);
-  if (g_panelSizeFormat == 1) return grouped((bytes + 1023) / 1024) + " KB";
+  if (g_panelSizeFormat == 0) return g_grouped(bytes);
+  if (g_panelSizeFormat == 1) return g_grouped((bytes + 1023) / 1024) + " KB";
   // BaseUtils.pas, FormatBytes, fbShort: three digits, cut off and not rounded
   if (bytes < 1024) return std::to_string(bytes) + " B";
   int shift = 10; const char * unit = "KB";
@@ -1325,9 +1334,9 @@ std::string formatPanelSize(std::int64_t bytes)
   else if (bytes >= (std::int64_t)1000 * 1024) { shift = 20; unit = "MB"; }
   const std::int64_t one = (std::int64_t)1 << shift, whole = bytes / one, hundredths = (bytes % one) * 100 / one;
   char fraction[8] = "";
-  if (whole < 10) std::snprintf(fraction, sizeof(fraction), ".%02d", (int)hundredths);
-  else if (whole < 100) std::snprintf(fraction, sizeof(fraction), ".%d", (int)(hundredths / 10));
-  return grouped(whole) + fraction + " " + unit;
+  if (whole < 10) std::snprintf(fraction, sizeof(fraction), "%02d", (int)hundredths);
+  else if (whole < 100) std::snprintf(fraction, sizeof(fraction), "%d", (int)(hundredths / 10));
+  return g_grouped(whole) + (fraction[0] != 0 ? g_decimalPoint + fraction : std::string()) + " " + unit;
 }
 
 bool sameLocalEntry(const std::string & a, const std::string & b)
@@ -1354,14 +1363,15 @@ int renameToNew(const std::string & from, const std::string & to)
   return ::rename(from.c_str(), to.c_str()) == 0 ? 0 : errno;
 }
 // Is `dir` the directory `file` is in, or `file` itself or something in it? By what they are, not by their names: links and upper case do not matter.
-bool ontoItself(const std::string & file, const std::string & dir)
+bool ontoItself(const std::string & file, const std::string & dir, const std::string & as)
 {
   namespace fs = std::filesystem; std::error_code ec;
   struct stat here, target, up;
   std::string bare = file; while (bare.size() > 1 && bare.back() == '/') bare.pop_back();
   if (::stat(dir.c_str(), &target) != 0 || ::lstat(bare.c_str(), &here) != 0) return false;
   const std::string parent = bare.substr(0, bare.find_last_of('/') + 1);
-  if (::stat(parent.empty() ? "." : parent.c_str(), &up) == 0 && up.st_dev == target.st_dev && up.st_ino == target.st_ino) return true;
+  if (::stat(parent.empty() ? "." : parent.c_str(), &up) == 0 && up.st_dev == target.st_dev && up.st_ino == target.st_ino)
+    return as.empty() || as == bare.substr(parent.size()) || sameLocalEntry(bare, parent + as);        // (in its own directory, by the same path)
   if (!S_ISDIR(here.st_mode)) return false;
   for (fs::path p = fs::canonical(dir, ec); !ec && !p.empty(); p = p.parent_path())
   {
@@ -1424,7 +1434,7 @@ bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8, bool mov
   std::error_code ec;
   auto fail = [&](const std::string & why) { if (error) *error = why; return false; };
   // Never over itself, nor into itself: a move deletes the source when it has been copied
-  if (ontoItself(srcUtf8, dstUtf8.substr(0, dstUtf8.find_last_of('/') + 1))) return fail(T("The source and the target are the same."));
+  if (ontoItself(srcUtf8, dstUtf8.substr(0, dstUtf8.find_last_of('/') + 1), dstUtf8.substr(dstUtf8.find_last_of('/') + 1))) return fail(T("The source and the target are the same."));
   const fs::file_status there = fs::symlink_status(dstUtf8, ec);
   // on one disk a move is a new name (not over a directory: its content is to be merged)
   if (move && !fs::is_directory(there))
@@ -4253,6 +4263,7 @@ struct QueueEntry
   bool questionOpen = false, answered = false, cancelled = false;             // questionOpen: `question` waits for the user
   engine::TransferQuestion question; Asks asks = Asks::No; unsigned int asksAnswers = 0;
   engine::TransferAnswer answer;
+  std::string as;               // the name it gets there
   std::string deleteTried;      // see g_deleteTried
   int prompts = 0;
   RecoverState recover;
@@ -4579,7 +4590,7 @@ bool CloseQueues(int timeoutMs)
 
 bool queueSupported() { ENGINE_LOCK; return remoteConnected() && g_lastParams.valid && !g_lastParams.interactive; }
 
-static std::vector<size_t> ConflictsOf(const Sess & session, const std::string & dir, bool upload, const std::vector<std::string> & sources, const std::string & targetDir);
+static std::vector<size_t> ConflictsOf(const Sess & session, const std::string & dir, bool upload, const std::vector<std::string> & sources, const std::string & targetDir, const TransferSettings * settings = nullptr);
 std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, bool move, std::string * error,
                           const TransferSettings * settings, int held, bool confirm, int ofSession, bool plain)
 {
@@ -4609,14 +4620,16 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
       if (listing.count(source) == 0) { if (error) *error = T("file not in current listing"); return ids; }
     if (held != 0 && !sources.empty())
       if (const std::string from = ToU8(UnixExcludeTrailingBackslash(UnixExtractFilePath(UnixExcludeTrailingBackslash(listing[sources[0]]->FullFileName))));
-          !ConflictsOf(*s, from, false, sources, targetDir).empty()) { if (error) *error = T("An unfinished transfer is using the same file or folder."); return ids; }
+          !ConflictsOf(*s, from, false, sources, targetDir, settings).empty()) { if (error) *error = T("An unfinished transfer is using the same file or folder."); return ids; }
     // Items run at the same time. Two that write the same file mix their contents in it, and both are "done".
     std::map<std::string, std::string> written;
+    std::vector<std::string> named;
     for (const std::string & source : sources)
     {
       std::string bare = source; while (bare.size() > 1 && bare.back() == '/') bare.pop_back();
       const UnicodeString name = upload ? FromU8(bare.substr(bare.find_last_of('/') + 1)) : UnixExtractFileName(UnixExcludeTrailingBackslash(listing[source]->FullFileName));
       std::string to = ToU8(cp.ChangeFileName(name, upload ? osLocal : osRemote, true));
+      named.push_back(to);
 #ifdef __APPLE__
       if (!upload) to = winscp_local_key(to, true);         // (one file on most disks of a Mac)
 #endif
@@ -4630,6 +4643,7 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
       std::unique_ptr<TStrings> files(new TStringList());
       std::unique_ptr<QueueEntry> e(new QueueEntry());
       e->group = group;
+      e->as = named[entries.size()];
       e->item.id = g_nextQueueId++; e->item.session = session; e->item.upload = upload; e->item.move = move; e->item.target = targetDir;
       if (upload)
       {
@@ -4697,13 +4711,13 @@ std::vector<std::string> BusyPlaces()
     {
       if (e->relay) { busy.push_back(e->relay->writes); continue; }
       std::string source = e->item.source; while (source.size() > 1 && source.back() == '/') source.pop_back();
-      const std::string to = JoinRemote(e->item.target, source.substr(source.find_last_of('/') + 1));
+      const std::string to = JoinRemote(e->item.target, !e->as.empty() ? e->as : source.substr(source.find_last_of('/') + 1));
       busy.push_back(e->item.upload ? servers[e->item.session] + ":" + to : LocalPlace(to));
     }
   return busy;
 }
 }
-static std::vector<size_t> ConflictsOf(const Sess & session, const std::string & dir, bool upload, const std::vector<std::string> & sources, const std::string & targetDir)
+static std::vector<size_t> ConflictsOf(const Sess & session, const std::string & dir, bool upload, const std::vector<std::string> & sources, const std::string & targetDir, const TransferSettings * settings)
 {
   auto join = [](std::string dir, const std::string & path) {
     std::string p = path;
@@ -4715,19 +4729,24 @@ static std::vector<size_t> ConflictsOf(const Sess & session, const std::string &
   std::vector<size_t> r;
   if (busy.empty()) return r;
   const std::string here = ServerOf(session.params.o) + ":";
+  TCopyParamType cp; FillCopyParam(cp, SettingsInUse(settings));
+  auto as = [&](std::string p) {        // what is written, by the name it gets
+    while (p.size() > 1 && p.back() == '/') p.pop_back();
+    p = p.substr(p.find_last_of('/') + 1);
+    try { return "/" + ToU8(cp.ChangeFileName(FromU8(p), upload ? osLocal : osRemote, true)); } catch (...) { return "/" + p; } };      // (not allowed here: queueAdd says so)
   for (size_t i = 0; i < sources.size(); i++)
   {
-    const std::string to = upload ? here + join(targetDir, sources[i]) : LocalPlace(join(targetDir, sources[i]));
+    const std::string to = upload ? here + join(targetDir, as(sources[i])) : LocalPlace(join(targetDir, as(sources[i])));
     const std::string from = upload ? LocalPlace(sources[i]) : here + join(dir, sources[i]);
     for (const std::string & b : busy) if (Overlap(to, b) || Overlap(from, b)) { r.push_back(i); break; }
   }
   return r;
 }
 
-std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> & sources, const std::string & targetDir)
+std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, const TransferSettings * settings)
 {
   std::string dir; if (!upload && g_terminal) dir = ToU8(UnixExcludeTrailingBackslash(g_terminal->CurrentDirectory));
-  return ConflictsOf(AS(), dir, upload, sources, targetDir);
+  return ConflictsOf(AS(), dir, upload, sources, targetDir, settings);
 }
 
 //--- dragging out of the application ---
@@ -4861,7 +4880,7 @@ const char * const kSameFile = TN("The source and the target are the same file."
 void RelayParams(const TransferSettings & x, const std::string & mask, TCopyParamType & down, TCopyParamType & up)
 {
   TransferSettings t = x;
-  t.fileNameCase = 0; t.setRights = t.preserveReadOnly = t.newerOnly = t.excludeHidden = t.excludeEmptyDirs = t.removeBomEof = false; t.fileMask.clear();
+  t.newNames.clear(); t.fileNameCase = 0; t.setRights = t.preserveReadOnly = t.newerOnly = t.excludeHidden = t.excludeEmptyDirs = t.removeBomEof = false; t.fileMask.clear();
   t.preserveTime = true;                    // "newer files only" compares the temporary copy
   FillCopyParam(down, t);
   FillCopyParam(up, x); up.FileMask = FromU8(mask);
@@ -4971,6 +4990,8 @@ bool heldEntry(int held, const std::string & name, DirEntry & entry)
 { ENGINE_LOCK; Sess * from = nullptr; TRemoteFile * f = HeldFile(held, name, from, nullptr); if (f == nullptr) return false; entry = EntryOf(f); return true; }
 std::string maskedName(const std::string & name, const std::string & mask) { return ToU8(MaskFileName(FromU8(name), FromU8(mask))); }
 std::string nameAsMask(const std::string & name) { return ToU8(DelimitFileNameMask(FromU8(name))); }
+std::string nameThere(const std::string & name, const TransferSettings & settings, bool upload)
+{ TCopyParamType cp; FillCopyParam(cp, settings); try { return ToU8(cp.ChangeFileName(FromU8(name), upload ? osLocal : osRemote, true)); } catch (...) { return std::string(); } }
 bool isNameMask(const std::string & mask) { return IsFileNameMask(FromU8(mask)); }
 
 namespace {

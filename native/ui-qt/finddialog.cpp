@@ -152,7 +152,7 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
     poll.stop();
     const bool stopped = state->cancel.load();
     finishWorker();
-    QString msg = stopped ? T("%1 file(s) found (search stopped)", total) : T("%1 file(s) found", total);
+    QString msg = stopped ? T("%1 file(s) found (search stopped)", translate::number(total)) : T("%1 file(s) found", translate::number(total));
     if ((int)shown.size() < total) msg += " \xE2\x80\x94 " + T("showing the first %1", shown.size());
     if (!err.empty()) msg += " \xE2\x80\x94 " + u8(err).section('\n', 0, 0);
     status->setText(msg);

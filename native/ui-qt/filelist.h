@@ -13,14 +13,19 @@
 #ifndef WINSCP_UIQT_FILELIST_H
 #define WINSCP_UIQT_FILELIST_H
 
+#include <QElapsedTimer>
+#include <QFocusEvent>
+#include <QGuiApplication>
 #include <QItemSelectionModel>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScrollBar>
+#include <QStyleHints>
 #include <QStyledItemDelegate>
 #include <QTableView>
 #include <QTimer>
+#include <QWheelEvent>
 #include <algorithm>
 #include <functional>
 #include <vector>
@@ -29,6 +34,8 @@ class FileList : public QTableView
 {
 public:
   std::function<void()> onMarks;             // the marks have changed
+  std::function<bool(const QPoint &)> onName;         // is this the name of a file (in the viewport)?
+  std::function<void(int row)> onNameClicked;         // a second click, not a double one, on the name of the only marked file (Windows: rename it)
 
   explicit FileList(QWidget * parent = nullptr) : QTableView(parent)
   {
@@ -37,6 +44,9 @@ public:
     setItemDelegate(new Cell(this));
     FScroller.setInterval(50);
     QObject::connect(&FScroller, &QTimer::timeout, this, [this] { band(viewport()->mapFromGlobal(QCursor::pos())); });
+    FNameTimer.setSingleShot(true);
+    QObject::connect(&FNameTimer, &QTimer::timeout, this, [this] { if (hasFocus() && FNameRow == currentIndex().row() && marked(FNameRow) && markedCount() == 1 && onNameClicked) onNameClicked(FNameRow); });
+    FFocusedFor.start();
   }
   void setModel(QAbstractItemModel * m) override
   {
@@ -90,14 +100,19 @@ public:
   void startAt(int row) { FImplicit = false; FAnchor = row; selectionModel()->setCurrentIndex(model()->index(row, 0), QItemSelectionModel::NoUpdate); }
   // Can what the mouse has pressed on be dragged? (Else the mouse marks what it passes.)
   bool pressedFile() const { return FPressed >= FFirst && !FBanding; }
-  void dragStarted() { FPending = Nothing; }          // no click anymore
+  void dragStarted() { FPending = Nothing; forgetName(); }          // no click anymore
+  void forgetName() { FNameRow = -1; FNameTimer.stop(); }
 
 protected:
   void currentChanged(const QModelIndex & now, const QModelIndex & before) override
-  { QTableView::currentChanged(now, before); updateRow(before.row()); updateRow(now.row()); }
+  { QTableView::currentChanged(now, before); updateRow(before.row()); updateRow(now.row()); forgetName(); }
+  void focusInEvent(QFocusEvent * ev) override { FFocusedFor.start(); QTableView::focusInEvent(ev); }
+  void focusOutEvent(QFocusEvent * ev) override { forgetName(); QTableView::focusOutEvent(ev); }
+  void wheelEvent(QWheelEvent * ev) override { forgetName(); QTableView::wheelEvent(ev); }
 
   void keyPressEvent(QKeyEvent * ev) override
   {
+    forgetName();
     const int n = model()->rowCount(), row = qBound(0, currentIndex().row(), qMax(0, n - 1));
     const Qt::KeyboardModifiers mods = ev->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier);
     if (n == 0 || (ev->modifiers() & (Qt::AltModifier | Qt::MetaModifier))) { ev->ignore(); return; }
@@ -137,6 +152,10 @@ protected:
     if (ev->button() != Qt::LeftButton && ev->button() != Qt::RightButton) { ev->ignore(); return; }
     const bool left = ev->button() == Qt::LeftButton, ctrl = left && (ev->modifiers() & Qt::ControlModifier), shift = left && (ev->modifiers() & Qt::ShiftModifier);
     const int row = rowAt(ev->position().toPoint().y());
+    // (not the click that brings the keyboard to the list: WinSCP waits 750 ms, too)
+    const bool again = left && !ctrl && !shift && !(ev->modifiers() & (Qt::AltModifier | Qt::MetaModifier)) && row >= FFirst && row == currentIndex().row() && marked(row) && markedCount() == 1 && FFocusedFor.elapsed() > 750
+                       && onName && onName(ev->position().toPoint());
+    forgetName(); if (again) FNameRow = row;
     FPressed = row; FPending = Nothing; FBanding = false;
     if (row >= 0) selectionModel()->setCurrentIndex(model()->index(row, 0), QItemSelectionModel::NoUpdate);
     if (shift && row >= 0)
@@ -161,11 +180,13 @@ protected:
   {
     if (ev->button() != Qt::LeftButton) return;
     FScroller.stop(); FBanding = false;
+    if (FNameRow >= 0 && FNameRow == rowAt(ev->position().toPoint().y())) FNameTimer.start(QGuiApplication::styleHints()->mouseDoubleClickInterval()); else forgetName();
     const Pending what = FPending; FPending = Nothing;
     if (what == OnlyThis) setMarks(rows(FPressed, FPressed), true); else if (what == Unmark) toggle(FPressed);
   }
   void mouseDoubleClickEvent(QMouseEvent * ev) override
   {
+    forgetName();
     const QModelIndex at = indexAt(ev->position().toPoint());
     if (ev->button() != Qt::LeftButton || !at.isValid() || at.row() != FPressed || (ev->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier))) { mousePressEvent(ev); return; }
     emit doubleClicked(at);
@@ -260,7 +281,9 @@ private:
   enum Pending { Nothing, OnlyThis, Unmark } FPending = Nothing;
   int FPressed = -1, FBandFrom = 0; bool FBanding = false;
   std::vector<char> FBandKept;
-  QTimer FScroller;
+  QTimer FScroller, FNameTimer;
+  QElapsedTimer FFocusedFor;
+  int FNameRow = -1;
 };
 
 #endif

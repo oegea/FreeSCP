@@ -60,6 +60,7 @@
 #include "icons.h"
 #include "panellogic.h"
 #include "filelist.h"
+#include "nameedit.h"
 #include "localops.h"
 
 // Flat toolbar buttons (WinSCP's toolbars are flat; the platform styles frame every button).
@@ -349,7 +350,8 @@ public:
     FDirCombo->setFocusPolicy(Qt::NoFocus);
     FDirCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     FDirCombo->setMinimumContentsLength(14);
-    FDirCombo->setMaximumWidth(230);
+    FDirCombo->setProperty("mayBeCut", true);        // (a directory can have any length; the whole path is above the list)
+    FDirCombo->setMinimumWidth(60); FDirCombo->setMaximumWidth(230);
     FDirCombo->setToolTip(T("Current directory: its parent directories and the directories visited recently"));
     auto * openBtn = toolBtn("opendir", T("Open directory / bookmark (Ctrl+O)"));
     FFilterBtn = toolBtn("filter", T("Filter: show only the files matching a mask (Ctrl+Alt+F)")); FFilterBtn->setCheckable(true);
@@ -483,6 +485,15 @@ public:
       if (!p.isEmpty() && p != FPath) navigate(p); else fillDirCombo();
     });
     FView->onMarks = [this] { updateStatus(); if (onStatusChanged) onStatusChanged(); };
+    FView->onName = [this](const QPoint & at) {
+      const QModelIndex ix = FView->indexAt(at); const int column = columnIndex(ColName);
+      if (!ix.isValid() || column < 0 || ix.column() != column) return false;
+      const int left = FView->visualRect(ix).left() + FView->iconSize().width() + 5;
+      return at.x() >= left && at.x() <= left + FView->fontMetrics().horizontalAdvance(ix.data().toString()) + 4; };
+    FView->onNameClicked = [this](int) { if (onRenameWanted) onRenameWanted(); };
+    for (QScrollBar * b : { FView->verticalScrollBar(), FView->horizontalScrollBar() }) QObject::connect(b, &QScrollBar::valueChanged, this, [this] { placeRename(); });
+    QObject::connect(FView->horizontalHeader(), &QHeaderView::geometriesChanged, this, [this] { placeRename(); });
+    QObject::connect(FView->horizontalHeader(), &QHeaderView::sectionResized, this, [this] { placeRename(); });
     // (what a command works on without marks is the focused file)
     QObject::connect(FView->selectionModel(), &QItemSelectionModel::currentChanged, [this] { if (FSearchMoves == 0) endSearch(); if (onStatusChanged && FView->markedCount() == 0) onStatusChanged(); });
 
@@ -887,6 +898,7 @@ public:
     }
     FView->setParentRow(!FEntries.empty() && FEntries[0].isParent);
     if (FModel->rowCount() > 0) FView->startAt(0);
+    if (FNameEdit != nullptr) QTimer::singleShot(0, this, [this] { placeRename(); });      // (first the place in the list is taken up again)
   }
 
   //--- sorting ---
@@ -959,13 +971,13 @@ public:
     int marked = 0;
     for (const QItemSelectionRange & r : FView->selectionModel()->selection())
       for (int i = r.top(); i <= r.bottom() && i < (int)FEntries.size(); ++i) if (!FEntries[(size_t)i].isParent) { ++marked; selBytes += bytesOf(FEntries[(size_t)i]); }
-    return T("%1 of %2 in %3 of %4", u8(engine::formatSize(selBytes)), u8(engine::formatSize(total)), marked, count);
+    return T("%1 of %2 in %3 of %4", u8(engine::formatSize(selBytes)), u8(engine::formatSize(total)), translate::number(marked), translate::number(count));
   }
   QString statusRightText() const
   {
     QStringList parts;
-    if (!FFilter.isEmpty()) parts << T("%1 filtered (%2)", FFilteredCount, FFilter);
-    if (FHiddenCount > 0) parts << T("%1 hidden", FHiddenCount);
+    if (!FFilter.isEmpty()) parts << T("%1 filtered (%2)", translate::number(FFilteredCount), FFilter);
+    if (FHiddenCount > 0) parts << T("%1 hidden", translate::number(FHiddenCount));
     return parts.join("   ");
   }
   void updateStatus() { FStatus->setText(FSearching ? searchText() : statusText()); FStatusRight->setText(statusRightText()); if (onStatusLine) onStatusLine(); }
@@ -1005,6 +1017,50 @@ public:
     search(FSearch + text, false, false);
     return true;
   }
+
+  //--- renaming in the list (nameedit.h) ---
+  // The name was entered: `valid` tells, whenever it is asked, whether the panel still shows that file. byKey: with Enter.
+  struct Renamed { QString name, newName; bool byKey = false; std::function<bool()> valid; };
+  std::function<void(const Renamed &)> onRename;
+  std::function<void()> onRenameWanted;                    // a second click on the name
+  bool renaming() const { return FNameEdit != nullptr; }
+  // False: not possible here (the names are not shown). `text`: what is in the field, if not the name.
+  bool startRename(const QString & name, const QString & text = QString())
+  {
+    const int row = rowOf(name), column = columnIndex(ColName);
+    if (FStandIn || FOff || !FView->isVisible() || row < 0 || column < 0 || FEntries[(size_t)row].isParent) return false;
+    endRename(false);
+    endSearch();
+    FView->focusRow(row);
+    FView->scrollTo(FModel->index(row, column));
+    FView->setFocus();
+    FNameOf = name; FNameDir = FPath; FNameLabel = FLabel; FNameRemote = FRemote; FNameSession = FRemote ? engine::shownSessionId() : 0;
+    auto * edit = FNameEdit = new NameEdit(FView->viewport());
+    edit->setObjectName("rename"); edit->setFont(FView->font()); edit->setFrame(false); edit->setPalette(FView->palette());
+    edit->setStyleSheet("QLineEdit { border: 1px solid palette(highlight); padding: 0px; }");
+    edit->setText(text.isEmpty() ? name : text);
+    QObject::connect(edit, &QLineEdit::textChanged, this, [this] { placeRename(); });
+    edit->onEnd = [this, edit, name](bool take, bool byKey) {
+      const QString typed = edit->text();
+      if (FNameEdit == edit) FNameEdit = nullptr;
+      const bool had = edit->hasFocus();
+      edit->hide(); edit->deleteLater();
+      if (had) FView->setFocus();
+      if (!take || typed.isEmpty() || typed == name || !onRename) return;
+      Renamed r; r.name = name; r.newName = typed; r.byKey = byKey;
+      r.valid = [this, name, dir = FNameDir, label = FNameLabel, remote = FNameRemote, session = FNameSession] { return sameListing(dir, label, remote, session) && rowOf(name) >= 0; };
+      // (not from inside the event: a question may come up, and the panel be read again)
+      QTimer::singleShot(0, this, [this, r] { if (onRename) onRename(r); });
+    };
+    placeRename();
+    if (FNameEdit == nullptr) return true;
+    edit->show(); edit->setFocus();
+    QTimer::singleShot(0, edit, [edit] { if (!edit->hasFocus()) edit->setFocus(); });      // (a menu gives the focus back when it has closed)
+    const int dot = edit->text().lastIndexOf('.');
+    if (FEntries[(size_t)row].isDir || dot <= 0) edit->selectAll(); else edit->setSelection(0, dot);      // (WinSCP: without the extension)
+    return true;
+  }
+  void endRename(bool take) { if (FNameEdit != nullptr) FNameEdit->end(take, false); }
 
   // Selected real files only (excludes dirs + "..").
   QStringList selectedFiles() const { return selected(false); }
@@ -1223,7 +1279,7 @@ protected:
     {
       static const char * kFmt = "application/x-winscp-files";
       if (ev->type() == QEvent::MouseButtonPress)
-      { auto * me = static_cast<QMouseEvent *>(ev); if (me->button() == Qt::LeftButton) { FDragStart = me->pos(); s_dragSource = nullptr; } }
+      { endRename(true); auto * me = static_cast<QMouseEvent *>(ev); if (me->button() == Qt::LeftButton) { FDragStart = me->pos(); s_dragSource = nullptr; } }
       else if (ev->type() == QEvent::MouseMove)
       {
         auto * me = static_cast<QMouseEvent *>(ev);
@@ -1285,6 +1341,23 @@ protected:
   }
 
 private:
+  bool sameListing(const QString & dir, const QString & label, bool remote, int session) const
+  { return FPath == dir && FLabel == label && FRemote == remote && (!remote || engine::shownSessionId() == session); }
+  // Over the name, wherever that is now: the list may have been read or sorted again, or scrolled. Another directory, or the file gone: given up.
+  void placeRename()
+  {
+    if (FNameEdit == nullptr) return;
+    const int row = rowOf(FNameOf), column = columnIndex(ColName);
+    if (!sameListing(FNameDir, FNameLabel, FNameRemote, FNameSession) || row < 0 || column < 0 || row >= FModel->rowCount()) { endRename(false); return; }
+    QRect r = FView->visualRect(FModel->index(row, column));
+    const int left = r.left() + FView->iconSize().width() + 5, wanted = FNameEdit->fontMetrics().horizontalAdvance(FNameEdit->text()) + 24;
+    // as wide as the name, but within what is seen
+    const int right = qMin(FView->viewport()->width(), qMax(r.right(), left + wanted));
+    FNameEdit->setGeometry(left, r.top(), qMax(60, right - left), r.height());
+  }
+  NameEdit * FNameEdit = nullptr;
+  QString FNameOf, FNameDir, FNameLabel; bool FNameRemote = false; int FNameSession = 0;
+
   // Files dropped on a directory of the tree: they are moved (from this panel) or transferred (from elsewhere) into it.
   QString treeDropTarget(const QModelIndex & ix) const
   {

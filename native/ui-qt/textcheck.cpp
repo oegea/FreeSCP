@@ -31,7 +31,7 @@ void check(QWidget * w, QStringList & out, const QString & where)
   else if (auto * b = qobject_cast<QAbstractButton *>(w)) { if (!b->text().isEmpty() && b->objectName() != "qt_toolbar_ext_button") say(b->text(), b->minimumSizeHint().width(), b->width() + 1); }
   else if (auto * g = qobject_cast<QGroupBox *>(w)) say(g->title(), words(g->title()) + 8, g->width());
   else if (auto * c = qobject_cast<QComboBox *>(w))
-  { if (!c->isEditable() && c->currentIndex() >= 0) say(c->currentText(), words(c->currentText()) + 24, c->width()); }
+  { if (!c->isEditable() && c->currentIndex() >= 0 && !c->property("mayBeCut").toBool()) say(c->currentText(), words(c->currentText()) + 24, c->width()); }
   else if (auto * t = qobject_cast<QTabBar *>(w)) say("tabs", t->sizeHint().width(), t->width() + 1);
   else if (auto * h = qobject_cast<QHeaderView *>(w))
   {

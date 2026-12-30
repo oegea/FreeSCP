@@ -64,6 +64,8 @@ std::vector<DirEntry> listLocalDir(const std::string & utf8Path);
 std::string homeDir();
 std::string parentDir(const std::string & utf8Path);
 std::string joinPath(const std::string & dir, const std::string & name);
+// Numbers for people are written as the system's settings say ("1.206 KB"). Unset (the command-line tool): "1,206 KB", "3.91 KB".
+void setNumberFormat(std::string (*grouped)(std::int64_t), const std::string & decimalPoint);
 std::string formatSize(std::int64_t bytes);        // "28.0 KB"
 std::string formatPanelSize(std::int64_t bytes);   // "29 KB": the Size column of a panel
 void setPanelSizeFormat(int format);               // ... or 0 = bytes "28,672", 2 = short "28.0 KB" (1 = kilobytes, the default)
@@ -72,7 +74,7 @@ void setPanelSizeFormat(int format);               // ... or 0 = bytes "28,672",
 // With times, permissions, links as links. `over`: a file that is there is replaced (whoever says so has asked); else that is an error.
 bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8, bool move = false, bool over = false, std::string * error = nullptr);
 // Would `file` go to the directory it is in already, or a directory into itself?
-bool ontoItself(const std::string & file, const std::string & dir);
+bool ontoItself(const std::string & file, const std::string & dir, const std::string & as = std::string());        // as: the name it gets there, if that is another one
 // Two ways to write one entry of a directory ("File" and "file" on a disk that does not distinguish them)
 bool sameLocalEntry(const std::string & a, const std::string & b);
 std::int64_t localSeconds(std::int64_t unixTime);           // as DirEntry::mtimeSecs
@@ -517,6 +519,7 @@ struct TransferSettings
   bool removeBomEof = false;       // upload as text: leave out the byte-order mark and the final Ctrl+Z
   bool excludeEmptyDirs = false;
   bool encryptNewFiles = true;     // a session that encrypts files: also those that are new on the server
+  std::string newNames;            // of one transfer, never stored: the mask of the names there ("*.bak"; see nameAsMask), empty = unchanged
   bool operator==(const TransferSettings & o) const;
   bool operator!=(const TransferSettings & o) const { return !(*this == o); }
 };
@@ -893,7 +896,7 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
 // (held: names of entries kept by dragPrepare instead, of whichever session they are.)
 // Which of these transfers would write to (or read) what an unfinished one is still writing: two
 // connections writing one file would mix them - the second even "resumes" the first one's partial file.
-std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> & sources, const std::string & targetDir);
+std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, const TransferSettings * settings = nullptr);
 // Files dragged out of the application are downloaded when they are dropped, which may be after the panel
 // has moved on: dragPrepare keeps what the current listing knows about them (0 = it does not), dragDownload
 // adds the download of one of them to the queue of their session (its id, or 0), dragRelease forgets them.
@@ -917,6 +920,8 @@ bool sessionDirectoryExists(int session, const std::string & path);
 std::vector<DirEntry> sessionListDir(int session, const std::string & path, std::string * error);
 bool heldEntry(int held, const std::string & name, DirEntry & entry);
 std::string maskedName(const std::string & name, const std::string & mask);     // "a.txt", "*.bak" -> "a.bak"
+// The name a transfer gives it, with all of its settings; "" = not one that is allowed
+std::string nameThere(const std::string & name, const TransferSettings & settings, bool upload);
 std::string nameAsMask(const std::string & name);                               // the mask that stands for exactly this name
 bool isNameMask(const std::string & mask);                                      // for several names ("*.*"), not for one
 

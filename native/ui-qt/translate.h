@@ -34,9 +34,15 @@ QList<QPair<QString, QString>> languages();   // code, its own name
 // The language for a list of locale names ("es-ES", "ca"), best first. "EN" when none is there.
 QString choose(const QStringList & locales);
 QString automatic();                          // ... for the system's
+// Which separators numbers get: those of the system's settings. In tests English ones, or of the first of FREESCP_TEST_LOCALES. Once, before the first window.
+void setupNumbers(bool test);
+QString number(long long n);                  // "1.206"
 QString name(const QString & code);           // "Español"
 QString text(const QString & english);
 QString key(const QString & english);         // what is looked up (as key() in gentranslations.py)
+// The names of the keys in "Ctrl+Shift+Del" as they are on this language's keyboards ("Ctrl+Mayús+Supr"); in a sentence only what is in brackets: "Back (Alt+Left)".
+QString keyNames(const QString & keys);
+QString keyNamesIn(const QString & sentence);
 // Qt's own texts: standard buttons, menus of edit boxes, macOS's application menu. After setup(), once.
 void installForQt();
 

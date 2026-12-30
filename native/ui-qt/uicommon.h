@@ -13,7 +13,6 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QSpacerItem>
-#include <QPixmap>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QListWidget>
@@ -32,6 +31,7 @@
 #include <QLayout>
 #include <QTabBar>
 
+#include "messagetext.h"
 #include "mnemonics.h"
 #include "textcheck.h"
 #include "translate.h"
@@ -58,8 +58,11 @@ inline void ownMessageBox(QMessageBox & box)
 #endif
 }
 
-// App-branded message box: shows the FreeSCP icon (like a native macOS NSAlert) instead of a generic
-// severity icon, so alerts never look empty/unbranded. Returns the clicked button.
+inline void setPlainInformativeText(QMessageBox & box, const QString & text);
+
+// WinSCP's message box. Returns the clicked button.
+// `icon`: how serious it is. Not given, a choice is a question and what can only be confirmed an error (as WinSCP's qtConfirmation and
+// SimpleErrorDialog); see appWarning and appInformation. `never`: with "Never ask me again", set if that was ticked and the answer was Yes or OK.
 // `def`: what Enter presses. As in WinSCP's questions that is Yes or OK, unless something would be lost that cannot be got back.
 // Escape and the window's close button are Cancel, or No where there is no Cancel (WinSCP's CancelAnswer).
 // In scripted runs it does not block: the text goes to the diagnostics output and `scripted`, or the default
@@ -68,7 +71,8 @@ inline QMessageBox::StandardButton appMessage(
     QWidget * parent, const QString & title, const QString & text,
     QMessageBox::StandardButtons buttons = QMessageBox::Ok,
     QMessageBox::StandardButton def = QMessageBox::NoButton,
-    QMessageBox::StandardButton scripted = QMessageBox::NoButton)
+    QMessageBox::StandardButton scripted = QMessageBox::NoButton,
+    QMessageBox::Icon icon = QMessageBox::NoIcon, bool * never = nullptr)
 {
   if (uiScripted())
   {
@@ -83,16 +87,26 @@ inline QMessageBox::StandardButton appMessage(
   }
   QMessageBox box(parent); ownMessageBox(box);
   box.setWindowTitle(title);
+  if (icon == QMessageBox::NoIcon) icon = (buttons & ~(QMessageBox::Ok | QMessageBox::Close)) != 0 ? QMessageBox::Question : QMessageBox::Critical;
+  box.setIcon(icon);
   box.setTextFormat(Qt::PlainText);      // file names and server messages are never markup
-  box.setText(text);
+  QString main, more; splitMessage(text, main, more);
+  box.setText(main);
+  if (!more.isEmpty()) setPlainInformativeText(box, more);
   box.setStandardButtons(buttons);
+  auto * ask = never != nullptr ? new QCheckBox(T("&Never ask me again")) : nullptr; if (ask != nullptr) box.setCheckBox(ask);
   if (def != QMessageBox::NoButton) box.setDefaultButton(def);
   // (Qt finds no answer for Escape among Yes and No, and does nothing)
   for (QMessageBox::StandardButton b : { QMessageBox::Cancel, QMessageBox::No, QMessageBox::Abort, QMessageBox::Ok }) if (buttons & b) { box.setEscapeButton(b); break; }
-  QPixmap p(":/winscp.png");
-  if (!p.isNull()) box.setIconPixmap(p.scaled(64, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-  return static_cast<QMessageBox::StandardButton>(box.exec());
+  const auto answer = static_cast<QMessageBox::StandardButton>(box.exec());
+  if (ask != nullptr) *never = ask->isChecked() && (answer == QMessageBox::Ok || answer == QMessageBox::Yes);
+  return answer;
 }
+inline QMessageBox::StandardButton appWarning(QWidget * parent, const QString & title, const QString & text, QMessageBox::StandardButtons buttons = QMessageBox::Ok,
+                                              QMessageBox::StandardButton def = QMessageBox::NoButton, QMessageBox::StandardButton scripted = QMessageBox::NoButton)
+{ return appMessage(parent, title, text, buttons, def, scripted, QMessageBox::Warning); }
+inline void appInformation(QWidget * parent, const QString & title, const QString & text)
+{ appMessage(parent, title, text, QMessageBox::Ok, QMessageBox::Ok, QMessageBox::NoButton, QMessageBox::Information); }
 
 // Scripted runs: is `label` the button called `wanted`? Tests name it in English, whatever the language is.
 inline bool sameLabel(const QString & label, const QString & wanted)

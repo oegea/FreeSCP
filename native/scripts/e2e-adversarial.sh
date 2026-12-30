@@ -248,8 +248,8 @@ gui WINSCP_DIALOG_SHOTS=$W WINSCP_LOGIN_SELECT_SITE=old-ftp WINSCP_UITEST="login
 
 echo "== Copy dialog with a target directory that does not exist: nothing is transferred elsewhere"
 rm -f $D/sshhome/adv4/local.txt; sleep 2
-gui $AC WINSCP_DIALOG_ACCEPT=copy WINSCP_COPY_TARGET=/config/adv4/no-such-dir WINSCP_UITEST="nav|left|$W/l;nav|right|/config/adv4;select|left|local.txt;copy|left;waitidle;print|right"
-chk "upload to a missing directory is cancelled with an error (not dropped into the previous directory)" "ghas 'Error changing directory' && [ ! -f $D/sshhome/adv4/local.txt ]"
+gui $AC WINSCP_DIALOG_ACCEPT=copy WINSCP_COPY_TARGET=/config/adv4/no-such-dir/ WINSCP_UITEST="nav|left|$W/l;nav|right|/config/adv4;select|left|local.txt;copy|left;waitidle;print|right"
+chk "upload to a missing directory is cancelled with an error (not dropped into the previous directory)" "ghas \"Directory '/config/adv4/no-such-dir' does not exist\" && [ ! -f $D/sshhome/adv4/local.txt ] && [ ! -e $D/sshhome/adv4/no-such-dir ]"
 gui $AC WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="nav|left|$W/l;nav|right|/config/adv4;select|left|local.txt;copy|left;waitidle;print|right"
 chk "the same dialog accepted with its default target uploads the file" "[ -f $D/sshhome/adv4/local.txt ]"
 

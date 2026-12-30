@@ -63,6 +63,7 @@ EXCEPTIONS = [
     ('editor.cpp', r'^\(mixed\)$', 'for scripted runs'),
     ('updateinstall.cpp', r'anchor apple|field\.1\.2|CFBundleShortVersionString', "codesign's requirement"),
     ('updatesign.h', r'^FreeSCP update 1', 'what is signed'),
+    ('toolbars.cpp', r'QToolButton \{', 'a style'),
     ('translate.cpp', r'.', 'the languages in their own language'),
     ('editorlogic.h', r'^UTF-8 with BOM$', 'TN is not needed: the same everywhere'),
 ]

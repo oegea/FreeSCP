@@ -21,6 +21,7 @@
 //   place                        the focused entry and the first one that can be seen in the list with the focus
 //   lines                        the first lines of that text field
 //   where, list, text, status, menu, tip <button>, queue, count, title   print what there is
+//   box                          the message box in front: icon <main instruction> <the rest>
 //   timed <key>, lag             how long a key takes / the longest time the interface did not answer since the last "lag"
 //   mark <text>                  prints it
 //   shot <file>, mainshot <file> a picture of the window in front / of the main window
@@ -125,7 +126,7 @@ bool arrived(const QString & c, const QString & a, QWidget * w, QAbstractItemVie
   if (c == "until" || c == "gone")
   {
     auto * box = qobject_cast<QMessageBox *>(w);                    // (has no title on macOS)
-    return (w != nullptr && (w->windowTitle() + " " + w->metaObject()->className() + (box != nullptr ? " " + box->text() : QString())).contains(a)) == (c == "until");
+    return (w != nullptr && (w->windowTitle() + " " + w->metaObject()->className() + (box != nullptr ? " " + box->text() + " " + box->informativeText() : QString())).contains(a)) == (c == "until");
   }
   if (c == "untilrow") return rowOf(list, a) >= 0;
   if (c == "untilnorow") return list != nullptr && rowOf(list, a) < 0;
@@ -153,6 +154,8 @@ void step()
     next(20); return;
   }
   auto * list = qobject_cast<QAbstractItemView *>(f);
+  // (while a file is renamed in the list, the field with its name has the focus)
+  if (list == nullptr && f != nullptr && f->objectName() == "rename" && f->parentWidget() != nullptr) list = qobject_cast<QAbstractItemView *>(f->parentWidget()->parentWidget());
   if (c.startsWith("until") || c == "gone")
   {
     // (as long as something goes on - "35% Deleting" - it is slow, not stuck: a busy machine deletes 18 files a second)
@@ -234,12 +237,20 @@ void step()
     QStringList s;
     if (w != nullptr)
     {
-      for (auto * x : w->findChildren<QLabel *>()) if (x->isVisible() && !x->text().isEmpty()) s << x->text();
+      auto * box = qobject_cast<QMessageBox *>(w);              // (its two texts belong together)
+      if (box != nullptr) s << (box->text() + " " + box->informativeText()).trimmed();
+      for (auto * x : w->findChildren<QLabel *>()) if (box == nullptr && x->isVisible() && !x->text().isEmpty()) s << x->text();
       for (auto * x : w->findChildren<QLineEdit *>()) if (x->isVisible()) s << "{" + x->text() + "}";
       for (auto * x : w->findChildren<QPlainTextEdit *>()) if (x->isVisible()) s << "{" + x->toPlainText() + "}";
       for (auto * b : w->findChildren<QAbstractButton *>()) if (b->isVisible() && !b->text().isEmpty()) s << "[" + plain(b->text()) + (b->isEnabled() ? "" : " -") + (b->isChecked() ? " *" : "") + "]";
     }
     out("[text] " + s.join(" | ").replace('\n', "\\n")); return;
+  }
+  if (c == "box")
+  {
+    auto * b = qobject_cast<QMessageBox *>(w); if (b == nullptr) { out("[box] none"); return; }
+    static const char * const icons[] = { "none", "information", "warning", "error", "question" };
+    out(QString("[box] %1 <%2> <%3>").arg(icons[b->icon()], b->text(), b->informativeText()).replace('\n', "\\n")); return;
   }
   if (c == "status") { out("[status] " + statusBar()); return; }
   if (c == "list" || c == "count")

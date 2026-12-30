@@ -6,6 +6,8 @@
 #ifndef WINSCP_UIQT_KEYS_H
 #define WINSCP_UIQT_KEYS_H
 
+#include "translate.h"
+
 #include <QKeySequence>
 #include <QRegularExpression>
 #include <QString>
@@ -30,7 +32,7 @@ inline const char * preferences() { return mac ? "Ctrl+," : "Ctrl+Alt+P"; }
 // "Refresh (Ctrl+R)" as it is written on this system's keyboards. The texts keep the keys as they are above, in every language.
 inline QString shown(const QString & text)
 {
-  if (!mac || !text.contains('+')) return text;
+  if (!mac || !text.contains('+')) return translate::keyNamesIn(text);
   static const QRegularExpression key("\\b(?:Ctrl|Shift|Alt|Meta)\\+(?:(?:Ctrl|Shift|Alt|Meta)\\+)*(?:F\\d+|Left|Right|Up|Down|Enter|Return|Del|Ins|Tab|[^\\s\\w]|\\w)(?!\\w)");
   QString out; qsizetype at = 0;
   for (auto i = key.globalMatch(text); i.hasNext(); )
@@ -39,8 +41,10 @@ inline QString shown(const QString & text)
     out += text.mid(at, m.capturedStart() - at) + QKeySequence::fromString(m.captured(), QKeySequence::PortableText).toString(QKeySequence::NativeText);
     at = m.capturedEnd();
   }
-  return out + text.mid(at);
+  return translate::keyNamesIn(out + text.mid(at));
 }
+// ... behind the text of a menu entry (macOS reads it there)
+inline QString inMenu(const QString & keys) { return "\t" + (mac ? keys : translate::keyNames(keys)); }
 }
 
 #endif

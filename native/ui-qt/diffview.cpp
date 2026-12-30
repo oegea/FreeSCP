@@ -178,7 +178,7 @@ QString showFileComparison(QWidget * parent, const DiffSide & left, const DiffSi
     appMessage(parent, T("Compare Files"), m);
     return m;
   }
-  const QString sizes = T("%1: %2 bytes\n%3: %4 bytes", left.title, li.size(), right.title, ri.size());
+  const QString sizes = T("%1: %2 bytes\n%3: %4 bytes", left.title, translate::number(li.size()), right.title, translate::number(ri.size()));
 
   QByteArray la, ra;
   if (li.size() > kMaxTextBytes || ri.size() > kMaxTextBytes)
@@ -188,21 +188,21 @@ QString showFileComparison(QWidget * parent, const DiffSide & left, const DiffSi
     bool same = (li.size() == ri.size()) && fa.open(QIODevice::ReadOnly) && fb.open(QIODevice::ReadOnly);
     while (same && !fa.atEnd()) same = (fa.read(1 << 20) == fb.read(1 << 20));
     QString m = same ? T("The files are identical. (Too large to show side by side.)") : T("The files are different. (Too large to show side by side.)");
-    appMessage(parent, T("Compare Files"), m + "\n\n" + sizes);
+    appInformation(parent, T("Compare Files"), m + "\n\n" + sizes);
     return m;
   }
   if (!readAll(left.path, la, &err) || !readAll(right.path, ra, &err)) { appMessage(parent, T("Compare Files"), err); return err; }
   if (la == ra)
   {
     QString m = T("The files are identical.");
-    appMessage(parent, T("Compare Files"), m + "\n\n" + sizes);
+    appInformation(parent, T("Compare Files"), m + "\n\n" + sizes);
     return m;
   }
   const std::string ls(la.constData(), (size_t)la.size()), rs(ra.constData(), (size_t)ra.size());
   if (textdiff::looksBinary(ls) || textdiff::looksBinary(rs))
   {
     QString m = T("The files are different (binary files, not shown as text).");
-    appMessage(parent, T("Compare Files"), m + "\n\n" + sizes);
+    appInformation(parent, T("Compare Files"), m + "\n\n" + sizes);
     return m;
   }
 

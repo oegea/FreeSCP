@@ -11,6 +11,16 @@
 
 class QWidget;
 
+// The target of a transfer as it is typed: a directory and the name or mask the files get there, "/dir/*.*" (WinSCP).
+namespace targetpath
+{
+QString withSlash(const QString & dir);
+// What does not begin with "/" is below `shown`, the directory of the panel.
+void split(const QString & typed, const QString & shown, QString & dir, QString & mask);
+// Several files and one name, not a mask: is that meant?
+bool confirmOneName(QWidget * parent, const QString & dir, const QString & mask);
+}
+
 struct RemoteTransfer
 {
   struct Session { int id = 0; QString name, dir; };
