@@ -58,6 +58,9 @@ section `keys` of the end-to-end tests checks that in both interfaces); a new ke
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab | the same | with the Control key |
 | Reconnect | Ctrl+Shift+R | the same | |
 | Open Terminal | Ctrl+Shift+T | the same | |
+| Command line / insert the selected names into it | Ctrl+Shift+M / Ctrl+Enter | | |
+| In the command line: run / clear and back to the panel / back to the panel | Enter / Escape / Tab | | |
+| Console: cancel the command, close / size of the window as its output | Escape / Ctrl+J | the same | |
 | Synchronize / Keep up to Date / Synchronize Browsing | Ctrl+S / Ctrl+U / Ctrl+Alt+B | Ctrl+S / Ctrl+U / - | |
 | Compare Directories / Compare Files | Shift+F2 / Ctrl+Shift+F | | |
 | Server information | Ctrl+I | the same | |
@@ -72,5 +75,6 @@ section `keys` of the end-to-end tests checks that in both interfaces); a new ke
 - Compare Files, Session log and Server information have keys here; WinSCP has no command or no key for them. Compare Files had Ctrl+Shift+D before 0.9.
 - Find Files had Ctrl+Alt+F and Open Terminal Ctrl+T before 0.9. None of the keys that have changed does anything that cannot be undone: they open a dialog,
   or close a tab (which asks while transfers run).
-- WinSCP has Ctrl+Num + for the width of the columns, Ctrl+P for PuTTY, Ctrl+Shift+M and Ctrl+Enter for the command line, and Ctrl+Shift+N for a tab with two
-  local panels. These commands are not here, or have no key.
+- WinSCP's *Open Terminal* (Ctrl+Shift+T) is its console, and *Open in PuTTY* (Ctrl+P) a real terminal. Here Ctrl+Shift+T opens a terminal, and the console is
+  Commands > *Open Console*, without a key.
+- WinSCP has Ctrl+Num + for the width of the columns and Ctrl+Shift+N for a tab with two local panels. These commands are not here, or have no key.

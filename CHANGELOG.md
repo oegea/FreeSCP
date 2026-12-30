@@ -6,6 +6,18 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 ## Unreleased
 
 ### Added
+- **Console** (Commands > Open Console), as in WinSCP: commands in the shell of the server, or commands of the protocol with FTP, and what they print. After a `cd` the
+  panel follows. Over SFTP the shell is a separate session, for which you are asked. A command that waits for input or never ends can be cancelled: it runs on a
+  connection of its own over SFTP, with SCP and FTP the session has to be opened again. What you type is written to no log.
+- **Command line** below the panels of the Commander (Options > Command Line, Ctrl+Shift+M): Enter runs the command on the server and shows it in the console, or starts
+  a program in the directory of the local panel. Ctrl+Enter inserts the names of the selected files. It has a history; what looks like a password, or begins with a blank,
+  is not in it.
+- **Speed limit of a transfer in the queue**, also while it runs: *Speed* in the queue's menu.
+- **Client certificates** for FTP and WebDAV over TLS (Advanced > Connection > TLS/SSL): PEM and PKCS #12. The passphrase is kept as the passwords are, or asked for.
+  Also there: the minimum and maximum TLS version (1.2 and 1.3, as before), and *Reuse TLS session ID for data connections* for FTP.
+- Advanced > SSH: *Bypass authentication entirely*, keyboard-interactive authentication and whether the password answers its first question, *Certificate to use with
+  the private key*, legacy single-DES, the page *Bugs*; *Local tunnel port* of the SSH tunnel; and for WebDAV *Tolerate non-encoded special characters in filenames*
+  and *Allow redirects to other hosts* (which get your password; an imported site with it is asked about). Import Sites takes them over.
 - Properties of files on the server have a *Checksum* tab, as in WinSCP. Over SFTP that usually needs a separate shell session, for which you are asked.
 - **Synchronize only the selected files**: *Selected files only* in the Synchronize dialog, as in WinSCP, when files are marked in one of the panels. Nothing else is
   compared, transferred or deleted.
@@ -155,6 +167,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - With a session, *Add Path to Bookmarks* asks whether the bookmark is for this site or for all.
 
 ### Fixed
+- A session through an SSH tunnel could hang for ever when it was closed while data was still arriving.
+- Custom commands over SFTP with accents or other non-English letters in them found no file when the server's shell has no language set, and their output was garbled.
 - Found by a second review:
   - A file name or a link's target from the server that looks like HTML was read as such in Properties, Move To and Duplicate. `<img src="/dev/zero">` stopped
     FreeSCP for good. Names are always shown as they are now.
