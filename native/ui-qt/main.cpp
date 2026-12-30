@@ -250,7 +250,7 @@ int main(int argc, char ** argv)
   // WinSCP's other interface: the remote panel alone, with its tree. What says `explorer` below follows ScpExplorer.cpp; `right` is
   // that one panel, and `left` is never shown, never read and never active: it stands for the last local target directory.
   const bool explorer = gUi.explorer;
-  Toolbars bars(explorer ? "explorer" : "commander");
+  Toolbars bars(explorer ? "explorer" : "commander", !explorer);
   const QString winKey = explorer ? "win/explorer/" : "win/";
 
   QMainWindow window;
@@ -306,10 +306,8 @@ int main(int argc, char ** argv)
   QObject::connect(xferMenu, &QMenu::aboutToShow, xferMenu, [xferMenu] { presets::fillToolbarMenu(xferMenu); });
   auto * tbLog    = new QAction(appIcon("log"), T("Log"), &window); tbLog->setCheckable(true);
   auto * actTree = new QAction(appIcon("tree"), T("Directory &tree"), &window); actTree->setCheckable(true);
-  // Keep every command reachable: size the window so the toolbar never collapses into Qt's
-  // hard-to-hover overflow popup at normal sizes (WinSCP keeps its toolbar fully visible).
-  if (!explorer) window.setMinimumWidth(qMax(960, tb->sizeHint().width() + 16));
-  else window.setMinimumWidth(640);
+  // (the Commander: at least what its toolbars need without texts, see bars.onChanged)
+  window.setMinimumWidth(explorer ? 640 : 700);
 
   // Panels.
   auto * splitter = new QSplitter(Qt::Horizontal);
@@ -524,9 +522,10 @@ int main(int argc, char ** argv)
   queueView->setShowGrid(false); queueView->setTextElideMode(Qt::ElideMiddle); queueView->setWordWrap(false);    // the file name stays visible
   queueView->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
   queueView->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  // (the first column is as wide as its longest word, with the icon)
   queueView->horizontalHeader()->setStretchLastSection(true);
   auto resetQueueColumns = [queueView] { const int w[] = { 80, 250, 250, 90, 80, 80 }; for (int i = 0; i < 6; ++i) queueView->setColumnWidth(i, columnFor(queueView, queueView->model()->headerData(i, Qt::Horizontal).toString(), w[i]));
-    if (translate::current() != "EN") for (const char * op : { TN("Upload"), TN("Download"), TN("Move"), TN("Copy") }) queueView->setColumnWidth(0, qMax(queueView->columnWidth(0), columnFor(queueView, T(op), 0) + 22)); };
+    for (const char * op : { TN("Upload"), TN("Download"), TN("Move"), TN("Copy"), TN("Edit-upload") }) queueView->setColumnWidth(0, qMax(queueView->columnWidth(0), queueView->fontMetrics().horizontalAdvance(T(op)) + 44)); };
   resetQueueColumns();
   // WinSCP's File List: the files of the item in focus
   auto * queueFiles = new QTreeWidget; queueFiles->setHeaderHidden(true); queueFiles->setRootIsDecorated(false); queueFiles->setUniformRowHeights(true); queueFiles->setFont(denseFont(queueFiles->font()));
@@ -4542,7 +4541,7 @@ int main(int argc, char ** argv)
   //--- function-key bar buttons ------------------------------------------
   auto addFKey = [&](const QString & icon, const QString & key, const char * text, const std::function<void()> & fn) {
     auto * b = new QToolButton;                      // flat, like WinSCP's bottom toolbar
-    b->setText(key + " " + T(text)); b->setIcon(appIcon(icon)); b->setIconSize(QSize(16, 16));
+    b->setText(key + " " + T(text)); b->setProperty("short", key); b->setToolTip(T(text)); b->setIcon(appIcon(icon)); b->setIconSize(QSize(16, 16));
     b->setObjectName(QString(text).remove(' '));   // what the toolbars' settings call it
     b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon); b->setAutoRaise(true);
     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -4731,12 +4730,9 @@ int main(int argc, char ** argv)
   };
   bars.onChanged = [&] {
     if (explorer) return;                       // (what does not fit is behind the arrow at the end of a toolbar)
-    int panels = 0;
-    // with larger icons the buttons above the panels need more room than they had, or their texts are cut off
-    if (gUi.toolbarSize > 0)
-      for (FilePanel * pn : { left, right })
-        panels += qMax(pn->fileRow()->isHidden() ? 0 : pn->fileRow()->sizeHint().width(), pn->navigationRow()->isHidden() ? 0 : pn->navigationRow()->sizeHint().width() - pn->addressBox()->sizeHint().width() + 90) + 4;
-    window.setMinimumWidth(qMax(960, qMax(panels, tb->isHidden() ? 0 : tb->sizeHint().width() + 16)));
+    // every button stays reachable: not in Qt's popup at the end of a toolbar, which is hard to hover
+    int panels = 0; for (FilePanel * pn : { left, right }) panels = qMax(panels, qMax(bars.narrowest(pn->fileRow()), bars.narrowest(pn->navigationRow())));
+    window.setMinimumWidth(qMax(700, qMax(2 * panels + splitter->handleWidth(), qMax(bars.narrowest(), bars.narrowest(fkeys)))));
   };
   bars.apply();
   auto refreshButtons = [&] {

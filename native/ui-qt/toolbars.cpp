@@ -5,11 +5,13 @@
 
 #include <QAbstractButton>
 #include <QAction>
+#include <QComboBox>
 #include <QEvent>
 #include <QLabel>
 #include <QMainWindow>
 #include <QMenu>
 #include <QSettings>
+#include <QSizePolicy>
 #include <QStringList>
 #include <QToolBar>
 #include <QToolButton>
@@ -56,8 +58,8 @@ struct OnResize : QObject
 void Toolbars::addRow(QWidget * row)
 {
   FRows << Row { row, {} };
-  // (the English texts have room at every size of the window)
-  if (qobject_cast<QToolBar *>(row) == nullptr && translate::current() != "EN")
+  if (qobject_cast<QToolBar *>(row) == nullptr) row->setSizePolicy(QSizePolicy::Ignored, row->sizePolicy().verticalPolicy());      // (the window decides how wide: narrowest())
+  if (qobject_cast<QToolBar *>(row) == nullptr || FFits)
     new OnResize(row, [this, row] { for (const Row & r : FRows) if (r.widget == row) fit(r); });
   row->setContextMenuPolicy(Qt::CustomContextMenu);
   QObject::connect(row, &QWidget::customContextMenuRequested, row, [this, row](const QPoint & at) { QMenu m; fillContextMenu(&m, row); m.exec(row->mapToGlobal(at)); });
@@ -94,19 +96,67 @@ void Toolbars::setButtonShown(const QString & bar, const QString & name, bool on
 
 bool Toolbars::visible(const Item & i) const { return shown(i.bar) && buttonShown(i.bar, i.name); }
 
-void Toolbars::fit(const Row & row)
+void Toolbars::setTexts(const Row & row, bool on)
 {
-  if (!gUi.toolbarText || row.widget.isNull()) return;
+  for (const Item & i : row.items)
+    if (auto * b = qobject_cast<QToolButton *>(i.widget.data()); b != nullptr && i.text)
+    {
+      const QString brief = b->property("short").toString();
+      if (brief.isEmpty()) { b->setToolButtonStyle(on ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly); continue; }
+      if (b->property("long").isNull()) b->setProperty("long", b->text());
+      b->setText(on ? b->property("long").toString() : brief);
+    }
+}
+
+// (comboBox: how narrow a drop-down list may get)
+int Toolbars::widthOf(const Row & row, int comboBox)
+{
   int needs = 0;
   for (const Item & i : row.items)
   {
     QWidget * w = i.widget.data();
-    if (w == nullptr || w->isHidden()) continue;
-    if (auto * b = qobject_cast<QToolButton *>(w); b != nullptr && i.text) b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    needs += (qobject_cast<QToolButton *>(w) != nullptr ? w->sizeHint().width() : qMin(110, w->sizeHint().width())) + 1;
+    // (what a toolbar has no room for is hidden, too: it counts)
+    if (w == nullptr || (i.action ? !i.action->isVisible() : w->isHidden())) continue;
+    const int hint = qBound(w->minimumWidth(), w->sizeHint().width(), w->maximumWidth());
+    needs += (qobject_cast<QComboBox *>(w) != nullptr && w->minimumWidth() <= comboBox ? qMin(comboBox, hint) : hint) + 1;
   }
-  if (needs <= row.widget->width()) return;
-  for (const Item & i : row.items) if (auto * b = qobject_cast<QToolButton *>(i.widget.data()); b != nullptr && i.text) b->setToolButtonStyle(Qt::ToolButtonIconOnly);
+  return needs + 4;
+}
+
+// The last resort in a narrow window: the buttons of a row above a panel stand closer together
+namespace {
+const char * const kTight = "\nQToolButton { padding: 2px 1px; }";
+bool tight(const QWidget * row) { return row->styleSheet().endsWith(kTight); }
+}
+void Toolbars::setTight(const Row & row, bool on)
+{
+  if (row.widget->styleSheet().isEmpty() || tight(row.widget) == on) return;
+  row.widget->setStyleSheet(on ? row.widget->styleSheet() + kTight : row.widget->styleSheet().chopped(qstrlen(kTight)));
+}
+
+int Toolbars::narrowest(const QWidget * wanted) const
+{
+  int width = 0;
+  for (const Row & row : FRows)
+  {
+    const bool bar = qobject_cast<QToolBar *>(row.widget.data()) != nullptr;
+    if (row.widget.isNull() || (wanted != nullptr ? row.widget != wanted : !bar)) continue;
+    if (row.widget->isHidden() && !(bar && FLines.contains(qobject_cast<QToolBar *>(row.widget.data())))) continue;
+    setTexts(row, false); setTight(row, true);
+    width = qMax(width, widthOf(row, 60) + (bar ? 12 : 0));
+    const_cast<Toolbars *>(this)->fit(row);
+  }
+  return width;
+}
+
+void Toolbars::fit(const Row & row)
+{
+  if (row.widget.isNull()) return;
+  const int width = row.widget->width() - (qobject_cast<QToolBar *>(row.widget.data()) != nullptr ? 12 : 0);
+  setTight(row, false);
+  if (gUi.toolbarText) { setTexts(row, true); if (widthOf(row, 110) <= width) return; }
+  setTexts(row, false);
+  if (widthOf(row, 60) > width) setTight(row, true);
 }
 
 void Toolbars::apply()
@@ -131,13 +181,13 @@ void Toolbars::apply()
       if (auto * b = qobject_cast<QToolButton *>(i.widget.data()))
       {
         if (bar == nullptr) b->setIconSize(size);
-        if (i.text) b->setToolButtonStyle(gUi.toolbarText ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
+        if (i.text && b->property("short").isNull()) b->setToolButtonStyle(gUi.toolbarText ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly);
       }
       if (!on) continue;
       if (pending != nullptr) { show(*pending, true); pending = nullptr; }
       before = any = true;
     }
-    if (bar == nullptr && translate::current() != "EN") fit(row);
+    if (bar == nullptr || FFits) fit(row);
     if (bar == nullptr) row.widget->setVisible(any); else if (any) lines << bar;
   }
   // The rows of the main window, one below the other. Only those shown are in it: a hidden one still counts as a line for the style.
