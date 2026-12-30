@@ -73,6 +73,10 @@
 #            clock, no library, a KDC that does not answer), delegation, key exchange and the host key, tunnel, queue
 #   explorer WinSCP's Explorer interface: the one panel, its tree and address bar, without a session, downloads into the directory of the
 #            dialog, what the local panel is not there for, switching
+#   console  the console and the command line: the shell of the server, or FTP commands; cd, cancel, output without end; what is typed is
+#            in no log; at the keyboard, with the history
+#   tls      Advanced Site Settings: TLS versions and session reuse, client certificates (with a server that demands one), WebDAV options, SSH bugs,
+#            authentication options, certificates, single-DES, the tunnel's local port; where the passphrase is kept, import, URL and script
 #   leaks    who is given a stored secret: not a proxy that asks for one, not a server that asks for something else than it is for;
 #            imported sites and host keys, and that a question shows what it asks about
 #   losses   files that were lost, mixed or written to the wrong place, as an independent review found them: names with ":" and line
@@ -98,7 +102,7 @@
 set -uo pipefail
 
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses language keys daily}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses language keys daily console tls}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -177,6 +181,37 @@ PROTOS=( "sftp|$SSH|/config|$DATA/sshhome"
          "ftp|$FTP|/home/winscp|$DATA/ftphome"
          "dav|$DAV||$DATA/davdata/data"
          "s3|$S3|/testbucket|$DATA/s3data/testbucket" )
+
+# atkeys <dir> : somebody at the keyboard (e2e/keys.cpp) for a section, with files in <dir>
+atkeys() {
+  X="$1"
+  KH="$X/home"
+  KSO="${E2E_KEYS:-$BUILD/ui-qt/freescp-e2e-keys.so}"; [ -f "$KSO" ] || bad "the driver was not built (Qt's Test module is missing): $KSO"
+  # many <dir> <n> : files 0001.txt...
+  many() { mkdir -p "$1"; (cd "$1" && seq -f '%04g.txt' "$2" | xargs touch); chmod -R 777 "$1"; }
+  # A home directory and settings of its own for each run. kset <setting> <value>, before kb: from then on (kclean forgets it)
+  KPRE=""; kset() { KPRE="$KPRE;setting|$1|$2"; }; kclean() { KPRE=""; }
+  # kb [VAR=value ...] < script : the application, with somebody at the keyboard (KEEP=1: with the home directory and the settings of the run before)
+  kb() {
+    local org="fse-k-$(echo "$ORG" | tr -cd 'A-Za-z0-9')"
+    if [ -z "${KEEP:-}" ]; then
+      rm -rf "$KH"; mkdir -p "$KH/Documents"; for i in 1 2 3; do echo "note $i" > "$KH/note$i.txt"; done
+      [ "$(uname)" = Darwin ] && defaults delete "com.$org.WinSCP" >/dev/null 2>&1
+      env -u XDG_CONFIG_HOME HOME="$KH" QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_SETTINGS_ORG="$org" WINSCP_UITEST="setting|prefs/notifications|false;setting|ui/welcomeShown|true$KPRE" "$APP" >/dev/null 2>&1
+    fi
+    cat > "$X/script"
+    # (the variable for the loader is set last: macOS takes it away from the programs of the system on the way)
+    ( unset XDG_CONFIG_HOME XDG_DATA_HOME; tmo "${TMO:-120}" env HOME="$KH" FREESCP_TRASH="$X/trash" FREESCP_KEYCHAIN=off WINSCP_UPDATE_URL=http://127.0.0.1:9/ QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_SETTINGS_ORG="$org" \
+        FREESCP_KEYS="$X/script" "$@" perl -e 'my ($so, $run, $app) = @ARGV; if ($run) { exec(split(" ", $run), "-e", "DYLD_INSERT_LIBRARIES=$so", $app) } $ENV{DYLD_INSERT_LIBRARIES} = $ENV{LD_PRELOAD} = $so; exec($app)' \
+        "$KSO" "${E2E_RUN:-}" "$APPBIN" ) 2>&1 | grep -v 'propagateSizeHints\|qt.qpa\|This plugin does not' > "$OUT"
+  }
+  # The script has come to its end, and nothing in it waited in vain
+  kend() { has '^.keys. end' && ! has 'TIMEOUT\|HANG\|^.click. no\|^.clickrow. no\|^.keys. unknown'; }
+  n() { grep -ac -- "$1" "$OUT"; }
+  nth() { grep -a "^.$1. " "$OUT" | sed -n "$2p" | sed "s/^.$1. //"; }      # nth list 2 : what the second "list" has printed
+  login() { printf '%s\n' "key Ctrl+N" "until Login" "click host" "key Ctrl+A" "type 127.0.0.1" "key Tab" "key Ctrl+A" "type ${1:-2223}" "key Tab" "type ${2:-winscp}" "key Tab" "type ${3:-winscp123}" "key Return"; }
+  goto() { printf '%s\n' "panel $1" "key Ctrl+O" "until Open" "key Ctrl+A" "type $2" "key Return" "untilrow .."; }
+}
 
 #==============================================================================================
 if want conn; then
@@ -2406,6 +2441,19 @@ if want queue; then
   done
   chmod 600 "$QS/unreadable"
 
+  echo "== queue: the speed limit of an item while it runs, waits or is suspended"
+  pc() { grep -a "^Q $1 " "$OUT" | sed -n "$2p" | sed 's/^Q [0-9]* [a-z]* [a-z]* \([0-9]*\)%.*/\1/'; }       # pc 1 2 : how far item 1 was at the second qlist
+  for e in "${PROTOS[@]}"; do
+    IFS='|' read -r name opts base hd <<< "$e"; R="$base/e2e-qu"; QL="$W/ql"; rm -rf "$QL"; mkdir -p "$QL"
+    TMO=100 run $opts -- "set|speed=1500" "qput|$QS/big|$R" "qsleep|1200" "qspeed|1" "qspeed|1|200" "qsleep|1500" qlist "qsleep|3000" qlist "qspeed|1|0" "qwait|20" "ls|$R" "set|speed=0" \
+      "qlimit|1" "qget|big|$QL" "qspeed|2|1500" "qsleep|1500" "qspeed|2|200" "qsleep|1500" qlist "qsleep|3000" qlist "qspeed|2|0" "qwait|20" "qspeed|2"
+    U=$(( $(pc 1 2) - $(pc 1 1) )); D=$(( $(pc 2 2) - $(pc 2 1) ))       # 3 s at 200 KB/s are 10% of the 6 MB, at 1500 KB/s 75%
+    chk "$name: limited to 200 KB/s half way: up $U% (at $(pc 1 1)%), down $D% (at $(pc 2 1)%) in 3 s (10 expected); then without a limit to the end, identical" \
+        "has '^QSPEED 1 1500' && [ $U -ge 6 ] && [ $U -le 16 ] && [ $D -ge 6 ] && [ $D -le 16 ] && ! has ' failed ' && cmp -s $QS/big $QL/big && has 'FAIL qspeed|2\$'"
+  done
+  run $SSH -- "set|speed=1500" "qlimit|1" "qput|$QS/big|/config/e2e-qu" "qput|$QS/a|/config/e2e-qu" "qspeed|2|77" "qspeed|2" "qsuspend|1" "qspeed|1|9000" "qresume|1" "qwait|3" qlist "qspeed|2" "qspeed|2|0" "qwait|20" "qspeed|99|5"
+  chk "an item that waits keeps the limit it is given, one that is suspended too; there is no item 99" "[ \$(grep -ac '^QSPEED 2 77' $OUT) = 3 ] && has '^Q 1 done' && has '^Q 2 active' && has 'FAIL qspeed|99'"
+
   echo "== queue: how the session was opened"
   H="$DATA/sshhome/e2e-qu"
   for KY in "key=$K/k_plain" "key=$K/k_enc pass=keypass"; do
@@ -2472,6 +2520,9 @@ if want queue; then
   chk "Process Queue on: the rest goes; Clear finished empties the list" "cmp -s $QS/c $H/c && [ ! -e $H/b ] && [ \"\$(grep -a '^\\[queuelist\\]' $GO | tail -1)\" = '[queuelist] ' ]"
   qfresh; gui $AC WINSCP_UITEST="setxfer|speed=1500;$N;select|left|big;xfer|left;wait|1200;queue|suspend|big;wait|600;queueprint;queue|suspend|big;queue|resume|big;waitidle;queueprint;setxfer|defaults=1"
   chk "Suspend and Resume" "ghas '^\\[queuelist\\] big=suspended' && ghas '^\\[queue\\] suspend disabled' && ghas '^\\[queuelist\\] big=done' && cmp -s $QS/big $H/big"
+  SP="menu|Commands|Queue|Speed"
+  qfresh; gui $AC WINSCP_UITEST="setxfer|speed=300;$N;select|left|big;xfer|left;wait|1500;queue|speed|big;$SP|16 KB/s;wait|600;queue|speed|big;$SP|Unlimited;wait|2500;queueprint;queue|speed|big;setxfer|defaults=1"
+  chk "the menu of the queue: Speed shows the limit, and changes it (6 MB at 300 KB/s would take 20 s)" "ghas 'speed limit 300\$' && ghas 'speed limit 16\$' && ghas 'speed limit 0 (ended)' && ghas '^\[queuelist\] big=done' && cmp -s $QS/big $H/big"
   qfresh; gui $AC WINSCP_UITEST="setxfer|speed=300;$N;select|left|big;xfer|left;wait|900;closetab|0;queueprint;closewindow;mainstatus"
   chk "closing the tab or the window with transfers left asks first (Cancel keeps both)" "[ \$(grep -ac 'still some background transfers' $GO) = 2 ] && ghas 'big=active' && ghas '^\\[closewindow\\] stays' && ghas \"protocol='SFTP-\""
   qfresh; gui $AC WINSCP_UITEST="setxfer|speed=1500;$N;select|left|big;xfer|left;wait|500;connect|127.0.0.1:21:winscp:winscp123:ftp;nav|left|$QS;select|left|c;nav|right|/home/winscp;xfer|left;waitidle;queueprint;setxfer|defaults=1"
@@ -3873,10 +3924,10 @@ if want toolbars; then
 
   echo "== toolbars: tabs, status bar, the queue's"
   gui $AC WINSCP_UITEST="wait|50;menu|Options|Tabs;menu|Options|Status Bar;connect|127.0.0.1:2223:winscp:winscp123:sftp;tabs;menu|Options;shot|$PX/bare.png;menu|Options|Right Panel|Status Bar;menu|Options|Queue|Toolbar;queuecolumns|1|99;queuecolumns|3|33;menu|Options|Queue|Reset Columns Layout;queuecolumns"
-  chk "hidden; another session does not bring the tabs back" "ghas 'tabs. count=2' && ghas 'menu Options. .*Right Panel(.*), Tabs, Status Bar, '"
+  chk "hidden; another session does not bring the tabs back" "ghas 'tabs. count=2' && ghas 'menu Options. .*Right Panel(.*), Tabs, Command Line, Status Bar, '"
   chk "the queue's columns: reset" "ghas 'queuecolumns. [0-9]*,99,250,90,80,80 toolbar=0' && grep -a '^.queuecolumns' $GO | tail -1 | grep -q ' [0-9]*,250,250,90,80,80 toolbar=0'"
   gui WINSCP_UITEST="wait|50;menu|Options;queuecolumns;menu|Options|Tabs;menu|Options"
-  chk "remembered, each for itself" "ghas 'Left Panel(.*\\*Status Bar), Right Panel(.*, Status Bar), Tabs, Status Bar, ' && ghas '), \\*Tabs, Status Bar, ' && ghas 'toolbar=0'"
+  chk "remembered, each for itself" "ghas 'Left Panel(.*\\*Status Bar), Right Panel(.*, Status Bar), Tabs, Command Line, Status Bar, ' && ghas '), \\*Tabs, Command Line, Status Bar, ' && ghas 'toolbar=0'"
   sclean
 
   echo "== toolbars: each interface its own"
@@ -4807,6 +4858,10 @@ if want between; then
   PAIR sftp jump
   gui $E $EC WINSCP_UITEST="$SLOW;$OPEN;select|right|slow.bin;droptab|0;wait|1500;queue|suspend|slow.bin;wait|1000;queueprint;queue|resume|slow.bin;waitidle;queueprint"
   chk "Suspend and Resume" "ghas '^.queuelist. slow.bin=suspended' && ghas '^.queuelist. slow.bin=done' && side jump && cmp -s $X/f/slow.bin \$HD/dst/slow.bin && clean"
+  # (2.5 MB at 500 KB/s take 5 s, twice)
+  PAIR sftp jump
+  gui $E $EC WINSCP_UITEST="$SLOW;$OPEN;select|right|slow.bin;droptab|0;wait|1200;queue|speed|slow.bin;menu|Commands|Queue|Speed|Unlimited;wait|4000;queueprint;waitidle"
+  chk "Speed: the limit taken away while it is read is gone for both steps" "ghas 'speed limit 500\$' && ghas '^.queuelist. slow.bin=done' && side jump && cmp -s $X/f/slow.bin \$HD/dst/slow.bin && clean"
   for what in "1 2500 source" "0 2500 target" "0 7500 target"; do
     set -- $what; PAIR sftp jump
     gui $E $EC WINSCP_UITEST="$SLOW;$OPEN;select|right|slow.bin;droptab|0;wait|$2;closetab|$1;tabs;waitidle;queueprint"
@@ -5255,6 +5310,232 @@ if want language; then
 fi
 
 #==============================================================================================
+if want console; then
+  X="${W:?}/console"; SH="$X/shots"; rm -rf "$X"; mkdir -p "$X" "$SH"; H="$DATA/sshhome/e2e-console"; HF="$DATA/ftphome/e2e-console"; R=/config/e2e-console
+  rm -rf "${H:?}" "${HF:?}"; mkdir -p "$H/sub/deep" "$H/with space" "$HF/sub"; chmod -R 777 "$H" "$HF"; sleep 1
+  LOGF="$X/session.log"; XMLF="$X/session.xml"
+  con() { sed -n 's/^CON //p' "$OUT" | sed -n "$1p"; }          # con 2 : how the second command ended
+
+  echo "== console: commands on the server (engine)"
+  for p in sftp scp; do
+    run $SSH proto=$p -- "ls|$R" "con|0|pwd; printf '<b>x</b>\\n'; echo wrong >&2" "con|0|cd sub/deep" "con|0|pwd" "con|0|sh -c 'exit 7'" "con|0|seq 1 30000" "con|0|echo ñandú 日本 > ñ.txt; cat ñ.txt; ls" ls
+    chk "$p: output and errors come as they are, in the directory of the session" "has '^OUT $R\$' && has '^OUT <b>x</b>\$' && has '^ERR wrong\$'"
+    chk "$p: the session goes where cd went" "con 2 | grep -q 'ok=1 .*dir=$R/sub/deep' && has '^OUT $R/sub/deep\$' && has '^LS $R/sub/deep '"
+    chk "$p: a command that fails says so, and nothing is lost" "con 4 | grep -q '^ok=0 cancelled=0 lost=0' && has 'return code 7'"
+    [ $p = scp ] || chk "$p: names and output in UTF-8, as in the panel" "[ \$(grep -ac '^OUT ñandú 日本\$' $OUT) = 1 ] && has '^OUT ñ.txt\$' && has ' ñ.txt  \['"
+    chk "$p: 30000 lines are 30000 lines" "con 5 | grep -q 'ok=1 .*lines=30000 '"
+  done
+  run $SSH -- "ls|$R" "con|0|true"; chk "SFTP opens a shell session of its own for it" "has '^SHELL 1'"
+  # what waits for input, is silent for longer than the server response timeout, or never ends
+  run $SSH timeout=5 -- "ls|$R" "con|0|sleep 8; echo woke" "con|1500|cat" "con|0|pwd" "con|2000|yes" "con|0|pwd" "con|1500|cat /dev/zero" "con|0|pwd" lost ls
+  chk "SFTP: silent for longer than the timeout is no error" "has '^OUT woke' && con 1 | grep -q '^ok=1'"
+  chk "SFTP: waiting for input, and output without end, is cancelled within a second; the session stays, in its directory" \
+      "[ \$(grep -ac 'cancelled=1 lost=0 dir=$R ' $OUT) = 3 ] && [ \$(grep -ac '^OUT $R\$' $OUT) = 3 ] && has '^LOST 0' && [ \$(sed -n 's/^CON .*cancelled=1.*ms=//p' $OUT | sort -n | tail -1) -lt 3500 ]"
+  run $SSH proto=scp -- "ls|$R" "con|1500|yes" lost reconnect "ls|$R" "con|0|pwd"
+  chk "SCP: the session itself is that shell: cancelled, it is closed, and can be opened again" "con 1 | grep -q 'cancelled=1 lost=1' && has '^LOST 1' && has '^RECONNECT ok=1' && has '^OUT $R\$'"
+  run $SSH -- "ls|$R" "con|0|exit" "con|0|pwd"; chk "SFTP: exit ends the shell session only; the next command gets a new one" "con 1 | grep -q '^ok=0 cancelled=0 lost=0' && [ \$(grep -ac '^SHELL 1' $OUT) = 2 ] && has '^OUT $R\$'"
+  run $FTP -- "ls|/home/winscp/e2e-console" "con|0|SITE HELP" "con|0|CWD sub" "con|0|PWD" "con|0|NO-SUCH" "con|0|SITE CHMOD 700 ." ls "ls|/home/winscp/e2e-console" "con|0|CDUP" ls
+  chk "FTP: commands of the protocol, with their answers; CWD moves the session, an unknown one is an error" \
+      "has '^OUT 214' && has 'dir=/home/winscp/e2e-console/sub ' && con 4 | grep -q '^ok=0 .*lost=0' && has '^LS /home/winscp/e2e-console/sub : 1 ' && has '^LS /home/winscp/e2e-console : 2 ' && has '^LS /home/winscp : '"
+  if [ -n "$IP" ]; then
+    # (the tunnel's thread went round in a circle for ever when the forwarded connection was closed while data came)
+    G=0; for i in 1 2 3 4; do TMO=40 run host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 "tunnel=$IP:2224:jumper:jump456" -- "con|1500|yes" "con|0|pwd" ls; [ $RC -eq 2 ] && con 1 | grep -q 'cancelled=1 lost=0' && con 2 | grep -q '^ok=1' && G=$((G+1)); done
+    chk "through an SSH tunnel: output without end is cancelled, too ($G of 4)" "[ $G = 4 ]"
+  else skip "through a tunnel (no LAN address)"; fi
+  for o in "$DAV" "$S3"; do run $o -- "con|0|pwd"; chk "$(echo "$o" | sed 's/.*proto=//'): there is no console" "[ $RC -eq 2 ] && ! has '^OUT'"; done
+  run $SSH encryptkey=0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF -- "con|0|pwd"; chk "nor for a session that encrypts files" "[ $RC -eq 2 ] && ! has '^OUT'"
+
+  echo "== console: what is typed and printed is not logged"
+  for e in "$SSH proto=sftp" "$SSH proto=scp" "$FTP"; do
+    rm -f "$LOGF" "$XMLF" "$FREESCP_LOG_DIR/freescp.log"; run $e "log=$LOGF" loglevel=2 "logxml=$XMLF" -- "con|0|echo Geh31m; false-Geh31m" "ls|/" ls
+    chk "${e##*proto=}: not in the session log, the XML log and the diagnostics; the log goes on afterwards" \
+        "[ -s $LOGF ] && ! grep -aq Geh31m $LOGF $XMLF $FREESCP_LOG_DIR/freescp.log && grep -q 'A command of the console' $LOGF && [ \$(sed '1,/A command of the console/d' $LOGF | grep -aci 'directory') -gt 0 ]"
+  done
+  rm -f "$LOGF"; run $SSH "log=$LOGF" logsensitive=1 -- "con|0|echo Geh31m"; chk "...unless passwords are to be logged" "grep -aq Geh31m $LOGF"
+
+  echo "== console: the window and the command line (at the keyboard)"
+  atkeys "$X/k"; mkdir -p "$X/k"; there() { login; printf '%s\n' "until @127.0.0.1 –"; }
+  run $SSH -- ls
+  hist() { if [ "$(uname)" = Darwin ]; then defaults read "com.fse-k-$(echo "$ORG" | tr -cd 'A-Za-z0-9').WinSCP" 2>/dev/null; else cat "$KH"/.config/*/WinSCP.conf 2>/dev/null; fi; }
+  { there; goto right "$R"; printf '%s\n' "until e2e-console " "openmenu Commands" "menu" "key Escape" "key Escape" "key Ctrl+Shift+M" "where" "type cd sub" "key Return" "until separate shell" "key Return" "until Console" \
+      "untiltext \$ cd sub" "wait 700" "key Ctrl+A" "type printf 'esc\\033[31m rtl\\342\\200\\256 <img src=x>\\n'" "key Return" "untiltext img src" "lines" "shot $SH/console.png" \
+      "key Ctrl+A" "type cat" "key Return" "wait 1200" "text" "shot $SH/running.png" "key Escape" "untiltext Cancelled." "wait 300" "key Ctrl+A" "type pwd" "key Return" "untiltext \$ pwd" "wait 900" "lines" \
+      "key Ctrl+A" "type false-cmd-e2e" "key Return" "until Command" "text" "key Return" "wait 300" \
+      "key Ctrl+A" "type curl -u me:Geh31m http://x" "key Return" "until Command" "key Return" "wait 200" "key Ctrl+A" "type  echo blank-first" "key Return" "wait 800" "key Escape" "wait 800" "title" "where" "key Ctrl+Shift+M" "where" "key Escape" "where"; } | kb
+  chk "the script ran to its end" "kend"
+  chk "Ctrl+Shift+M shows the command line and goes there; Enter opens the console with the command" "nth where 1 | grep -q 'commandLineEdit' && has '^.lines. $R\\$ cd sub'"
+  chk "control characters and what turns the text around are shown, not obeyed; markup is text" "has '^.lines. esc␛.31m rtl� <img src=x>'"
+  chk "Escape cancels a command that waits for input, and the console goes on in the same directory" "has '^.lines. Cancelled' && has '^.lines. $R/sub\$' && has 'Cancel'"
+  chk "afterwards the panel shows the directory that cd went to, and has the focus again" "nth title 1 | grep -q 'sub ' && nth where 2 | grep -q 'panel'"
+  chk "Escape leaves the command line for the panel" "nth where 4 | grep -q 'panel'"
+  chk "the history has the commands, but none with a password or a blank before it" "hist > $X/hist; grep -q 'false-cmd-e2e' $X/hist && ! grep -q 'Geh31m\\|blank-first' $X/hist"
+  { there 2223; goto right "$R"; printf '%s\n' "until e2e-console " "clickrow with space" "key Ctrl+Return" "key Ctrl+Shift+M" "where" "key Home" "type touch " "key End" "key Backspace" "type /made.txt" "key Return" "until separate" "key Return" "untiltext made.txt" "wait 900" "key Escape" "wait 600" "where"; } | kb
+  chk "Insert to Command Line: a name with a blank arrives as one word" "kend && nth where 1 | grep -q \"'with space'\" && [ -f '$H/with space/made.txt' ]"
+  mkdir -p "$KH"; { printf '%s\n' "panel left" "key Ctrl+Shift+M" "type touch made-here.txt" "key Return" "wait 900" "where" "key Ctrl+Shift+M" "type no-such-program-e2e x" "key Return" "until could not be run" "text" "key Return" "wait 300" "where"; } | kb
+  chk "the local panel's command line starts programs in its directory, and says when there is none" "kend && [ -f '$KH/made-here.txt' ] && nth where 1 | grep -q panel && nth where 2 | grep -q 'no-such-program-e2e x'"
+  { there; goto right "$R"; printf '%s\n' "until e2e-console " "key Ctrl+Shift+M" "type yes" "key Return" "until separate shell" "key Return" "untiltext y" "wait 1500" "lag" "wait 2500" "lag" "closemain" "until still running" "key Escape" "until Console" "wait 500" "key Escape" "untiltext Cancelled." "wait 200" "lag"; } | kb
+  chk "output without end: the window answers all the time ($(nth lag 2), $(nth lag 3)), and Cancel ends it" "kend && [ \$(nth lag 2 | tr -dc 0-9) -lt 700 ]"
+  KPRE=";savesite|scpsite|127.0.0.1:2223:winscp:winscp123||||||scp"
+  { printf '%s\n' "key Ctrl+N" "until Login" "type scpsite" "key Return" "until scpsite –"; goto right "$R"; printf '%s\n' "until e2e-console " "key Ctrl+Shift+M" "type cd sub" "key Return" "untiltext \$ cd sub" "wait 500" "key Ctrl+A" "type cat" "key Return" "untiltext \$ cat" "wait 500" "key Escape" "untiltext Close this window" \
+      "key Escape" "until was lost" "key Return" "wait 300" "untilstatus Reconnected" "wait 500" "title"; } | kb; KPRE=""
+  chk "SCP: cancelling closes the session; closing the window offers to reconnect, in the directory that cd went to" "kend && nth title 1 | grep -q '^sub '"
+  rm -f "$FREESCP_LOG_DIR/freescp.log"
+  { there; goto right "$R"; printf '%s\n' "until e2e-console " "key Ctrl+Shift+M" "type cat" "key Return" "until separate shell" "key Return" "untiltext \$ cat" "wait 500" "closemain" "until still running" "key Return" "wait 9000" "mark too late"; } | kb
+  chk "closing FreeSCP while a command runs asks, stops it and leaves" "! has 'too late\|TIMEOUT\|HANG\|no such' && grep -q 'console: cancelled' $FREESCP_LOG_DIR/freescp.log"
+  for l in EN ES; do for th in 1 2; do
+    env HOME="$KH" QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 FREESCP_KEYCHAIN=off FREESCP_LANG=$l WINSCP_SETTINGS_ORG="$ORG" WINSCP_DIALOG_SHOTS="$SH" WINSCP_DIALOG_SIZE=min WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp \
+      WINSCP_UITEST="$([ $th = 2 ] && echo "dark;")console|ls -la /" "$APP" > "$X/$l$th.out" 2>&1; mv "$SH/console.png" "$SH/console-$l-$th.png"
+    chk "the window, $l, theme $th: nothing cut off, no mnemonic twice" "grep -q '^.mnemonics. console twice=<>' $X/$l$th.out && grep -q '^.cutoff. console <>' $X/$l$th.out && grep -q '^.console. ' $X/$l$th.out"
+  done; done
+  chk "no engine call from inside a dialog the engine is waiting on" "! grep -q REENTRANT $FREESCP_LOG_DIR/freescp.log 2>/dev/null"
+  [ "$(uname)" = Darwin ] && { defaults delete "com.fse-k-$(echo "$ORG" | tr -cd 'A-Za-z0-9').WinSCP"; defaults delete "$DOM"; } >/dev/null 2>&1
+  rm -rf "$H" "$HF"
+fi
+
+#==============================================================================================
+if want tls; then
+  X="${W:?}/tls"; SH="$X/shots"; GO="$W/gui.out"; rm -rf "$X"; mkdir -p "$X/ftp" "$X/dav" "$X/ssh" "$SH" "$X/dl"; E2E="$(cd "$(dirname "$0")/e2e" && pwd)"; TL="$DATA/tls"; PASS='Zauber+wort 7'
+  export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  sdump() { if [ "$(uname)" = Darwin ]; then defaults read "$DOM" 2>/dev/null; else cat "$HOME/.config/$ORG/WinSCP.conf" 2>/dev/null; fi; }
+  sclean() { if [ "$(uname)" = Darwin ]; then defaults delete "${DOM:?}" >/dev/null 2>&1; else rm -rf "${HOME:?}/.config/${ORG:?}"; fi; true; }
+  advset() { gui WINSCP_LOGIN_SELECT_SITE="$2" WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_DIALOG_SET="$3" WINSCP_DIALOG_ACCEPT=advanced WINSCP_LOGIN_SAVE_AS="$1" WINSCP_UITEST="login;siteopts|$1"; }
+  sclean; echo "file on the server" > "$X/ftp/f.txt"; cp "$X/ftp/f.txt" "$X/dav/"; head -c 700000 /dev/urandom > "$X/up.bin"
+  # an authority, and a certificate of it: as one file, as key and certificate, with a passphrase, as PKCS #12
+  ( cd "$X" && openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 30 -subj "/CN=client authority" && openssl req -newkey rsa:2048 -nodes -keyout c.key -out c.csr -subj "/CN=anna" &&
+    openssl x509 -req -in c.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 30 -out c.crt && cat c.key c.crt > both.pem && openssl rsa -aes256 -passout "pass:$PASS" -in c.key -out enc.key && cp c.crt enc.crt &&
+    openssl pkcs12 -export -inkey c.key -in c.crt -out c.p12 -passout "pass:$PASS" ) > "$X/openssl.log" 2>&1 || bad "certificates (openssl)"
+  # srv <kind> <name> [option ...] : a server, its port in P_<name>, its log $X/<name>.log
+  SRV=""; srv() { local k="$1" n="$2" p; shift 2; p="$(freeport)"; eval "P_$n=$p"; python3 "$E2E/tlsserver.py" "$k" "$p" "$X/$n.log" "$X/$k" "$TL/cert.pem" "$TL/key.pem" "$@" > "$X/$n.err" 2>&1 & SRV="$SRV $!"
+    for i in $(seq 50); do grep -q ready "$X/$n.log" 2>/dev/null && break; sleep 0.1; done; }
+  told() { grep -aq -- "$2" "$X/$1.log"; }
+  F="user=u pass=p proto=ftp tls=1"; D="user=u pass=p proto=dav tls=1"
+  srv ftp plain; srv ftp old max=1.1; srv ftp reuse reuse; srv ftp cert ca="$X/ca.pem"; srv dav dcert ca="$X/ca.pem"; srv dav dplain; srv dav dredir redirect="https://localhost:$P_dplain/"; srv dav draw raw; srv ftp fnew min=1.3
+
+  echo "== tls: versions, and the session of the data connections"
+  run port=$P_old $F -- ls; chk "a server with TLS 1.1 only: refused, with the reason" "[ $RC -eq 1 ] && has 'TLSv1.2 through TLSv1.3' && ! told old 'USER'"
+  run port=$P_old $F x.tlsMin=1 -- ls "get|/f.txt|$X/dl"; chk "...unless the site allows it" "[ $RC -eq 0 ] && has ' f.txt ' && told old 'control: TLSv1.1' && told old 'data: TLSv1.1' && cmp -s $X/ftp/f.txt $X/dl/f.txt"
+  run port=$P_plain $F -- ls; run port=$P_plain $F x.tlsMax=2 -- ls; chk "Maximum version: TLS 1.2 instead of 1.3" "[ $RC -eq 0 ] && told plain 'control: TLSv1.3' && told plain 'control: TLSv1.2' && told plain 'data: TLSv1.2'"
+  run port=$P_fnew $F x.tlsMax=2 -- ls; chk "...and no connection with a server that wants more" "[ $RC -eq 1 ] && ! told fnew USER"
+  for v in 2 3; do
+    run port=$P_reuse $F x.tlsMax=$v -- ls "put|$X/up.bin|/" "get|/up.bin|$X/dl"; chk "TLS 1.$v: a server that insists on the same TLS session for data" "[ $RC -eq 0 ] && has ' f.txt ' && cmp -s $X/up.bin $X/dl/up.bin"; rm -f "$X/ftp/up.bin" "$X/dl/up.bin"
+    : > "$X/plain.log"; run port=$P_plain $F x.tlsMax=$v x.tlsReuse=0 -- ls; chk "TLS 1.$v: the option off: each data connection has a session of its own" "[ $RC -eq 0 ] && told plain 'data: .* new' && ! told plain reused"
+  done
+  : > "$X/dplain.log"; run port=$P_dplain $D x.tlsMax=2 -- ls; chk "WebDAV: the versions, too" "[ $RC -eq 0 ] && told dplain 'control: TLSv1.2'"
+
+  echo "== tls: client certificate"
+  for e in "cert|$F" "dcert|$D"; do
+    n="${e%%|*}"; o="${e#*|}"; eval "PORT=\$P_$n"; r="$X/${n/dcert/dav}"; r="${r/cert/ftp}"; pn="${o#*proto=}"; pn="${pn%% *}"
+    run port=$PORT $o -- ls;                                                      chk "$pn: a server that demands one: not let in without" "[ $RC -eq 1 ] && ! told $n 'anna' && ! told $n ':p\\|PASS'"
+    run port=$PORT $o "x.tlsCert=$X/both.pem" -- ls;                              chk "$pn: key and certificate in one file" "[ $RC -eq 0 ] && has ' f.txt ' && told $n 'certificate=anna'"
+    run port=$PORT $o "x.tlsCert=$X/enc.key" "certpass=$PASS" -- ls "put|$X/up.bin|/" "qput|$X/c.csr|/" "qget|f.txt|$X/dl" "qwait|20" qlist drop reconnect ls "qput|$X/ca.pem|/" "qwait|20" qlist
+    chk "$pn: a key with a passphrase, the certificate beside it: transfers, the queue, and after reconnecting" \
+        "[ $RC -eq 0 ] && [ \$(grep -ac '^Q 3 done' $OUT) = 1 ] && ! has ' failed ' && has '^RECONNECT ok=1' && cmp -s $X/up.bin $r/up.bin && cmp -s $X/c.csr $r/c.csr && cmp -s $X/ca.pem $r/ca.pem"
+    rm -f "$r/up.bin" "$r/c.csr" "$r/ca.pem"
+    run port=$PORT $o "x.tlsCert=$X/c.p12" "certpass=$PASS" -- ls;                chk "$pn: PKCS #12" "[ $RC -eq 0 ] && has ' f.txt '"
+    for c in enc.key c.p12; do
+      run port=$PORT $o "x.tlsCert=$X/$c" "answers=falsch|$PASS|x" -- ls "qput|$X/c.csr|/" "qwait|20" drop reconnect ls
+      chk "$pn, $c: the passphrase is asked for, again when it was wrong, and not a third time by the queue or a reconnect" \
+          "[ $RC -eq 0 ] && [ \$(grep -ac '^PROMPT .*Client certificate passphrase' $OUT) = 2 ] && has 'Wrong passphrase' && has '^RECONNECT ok=1' && cmp -s $X/c.csr $r/c.csr"; rm -f "$r/c.csr"
+    done
+    : > "$X/$n.log"; run port=$PORT $o "x.tlsCert=$X/enc.key" certpass=wrong -- ls; chk "$pn: wrong, and nobody to ask: an error, and the server is not even connected to" "[ $RC -eq 1 ] && has 'passphrase of the client certificate is wrong' && [ ! -s $X/$n.log ]"
+    run port=$PORT $o "x.tlsCert=$X/enc.key" answers= -- ls;                      chk "$pn: cancelled" "[ $RC -eq 1 ] && has 'cancelled' && [ ! -s $X/$n.log ]"
+    run port=$PORT $o "x.tlsCert=$X/none.pem" -- ls;                              chk "$pn: a file that is not there" "[ $RC -eq 1 ] && has 'none.pem' && [ ! -s $X/$n.log ]"
+    run port=$PORT $o "x.tlsCert=$X/ca.key" -- ls;                                chk "$pn: a key without a certificate" "[ $RC -eq 1 ] && has 'ca.key' && [ ! -s $X/$n.log ]"
+  done
+  run $DAV "x.tlsCert=$X/none.pem" -- ls; chk "without TLS the certificate is not looked at" "[ $RC -eq 0 ]"
+  # A login that is refused asks for the password: the passphrase is no answer to that
+  run port=$P_cert user=u pass=nein proto=ftp tls=1 "x.tlsCert=$X/enc.key" "certpass=$PASS" -- ls; run port=$P_dcert user=u pass=nein proto=dav tls=1 "x.tlsCert=$X/enc.key" "certpass=$PASS" -- ls
+  rm -f "$X/s.log"; run port=$P_cert $F "x.tlsCert=$X/enc.key" "certpass=$PASS" "log=$X/s.log" loglevel=2 -- ls
+  chk "the passphrase has not been sent to any server, nor written into a log" "[ -s $X/s.log ] && ! grep -aq 'Zauber\\|falsch' $X/*.log $FREESCP_LOG_DIR/*.log"
+
+  echo "== tls: WebDAV options"
+  : > "$X/dplain.log"; run port=$P_dredir $D -- ls; chk "sent on to another host: refused, and that host hears nothing" "[ $RC -eq 1 ] && has 'Redirect to other host' && [ ! -s $X/dplain.log ]"
+  run port=$P_dredir $D x.davRedirects=1 -- ls; chk "...allowed: the other host is the server, and gets the password" "[ $RC -eq 0 ] && has ' f.txt ' && told dplain 'u:p'"
+  noq="port=$P_dredir $D x.davRedirects=1 x.commandsUnseen=1"; run $noq noquery=1 -- ls; chk "in an imported site it has to be confirmed" "[ $RC -eq 1 ] && has 'not been confirmed'"
+  run $noq -- ls; chk "...with what it means" "has 'COMMANDS .*' && has 'which get your user name and password'"
+  echo z > "$X/dav/x y%zz.txt"; run port=$P_draw $D -- ls; ! has 'y%zz' && run port=$P_draw $D x.davLiberalEscaping=1 -- ls "ls|/"; chk "names that the server does not encode are there only with the option" "[ $RC -eq 0 ] && has ' x y%zz.txt '"; rm -f "$X/dav/x y%zz.txt"
+
+  echo "== tls: SSH - detection of bugs, authentication, single-DES, the tunnel's port"
+  for b in "bugHmac|HMAC bug" "bugDeriveKey|key-derivation bug" "bugRsaPad|RSA padding bug" "bugPkSessId|public-key-session-ID bug" "bugRekey|rekey bug" "bugMaxPkt|maximum packet size" "bugIgnore|ignore bug" "bugWinAdj|winadj bug"; do
+    for v in 1 2; do rm -f "$X/bug$v.log"; run $SSH "x.${b%%|*}=$v" "log=$X/bug$v.log" -- ls; done
+    chk "${b%%|*}: on, the engine takes the server for one with it; off, not" "grep -aq 'believe remote version.*${b#*|}' $X/bug1.log && [ -s $X/bug2.log ] && ! grep -aq 'believe remote version.*${b#*|}' $X/bug2.log"
+  done
+  PK="$(freeport)"; python3 "$E2E/sshoptions.py" kexinit "$PK" "$X/kex.txt" > /dev/null 2>&1 & SRV="$SRV $!"; sleep 1
+  run port=$PK user=a pass=b x.cipherList=des,aes -- ls; run port=$PK user=a pass=b x.cipherList=des,aes x.sshLegacyDes=1 -- ls
+  chk "single-DES is offered only when it is allowed" "sed -n 1p $X/kex.txt | grep -q '^aes' && ! sed -n 1p $X/kex.txt | grep -q 'des-cbc@ssh\\|^des-cbc\\|,des-cbc' && sed -n 2p $X/kex.txt | grep -q '^des-cbc'"
+  if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
+    PP="$(freeport)"; "$DATA/venv/bin/python" "$E2E/passwd_sshd.py" "$PP" "$X/ssh" > /dev/null 2>&1 & SRV="$SRV $!"; sleep 2; printf 'pam old-secret\nnormal old-secret\n' > "$X/ssh/passwords"
+    O="port=$PP pass=old-secret"
+    run $O user=pam answers=x -- ls;                                    chk "keyboard-interactive: the stored password answers the first question" "[ $RC -eq 0 ] && ! has PROMPT"
+    run $O user=pam x.authKiPassword=0 answers=old-secret -- ls;        chk "...with the option off it is asked" "[ $RC -eq 0 ] && has '^PROMPT'"
+    : > "$X/ssh/log"; run $O user=pam x.authKi=0 answers=x -- ls;       chk "keyboard-interactive off: not tried" "[ $RC -eq 1 ] && [ ! -s $X/ssh/log ] && ! has PROMPT"
+    : > "$X/ssh/log"; run $O user=normal x.noUserAuth=1 answers=x -- ls; chk "Bypass authentication: the server is not given the password, nor is anything asked" "[ $RC -eq 1 ] && [ ! -s $X/ssh/log ] && ! has PROMPT"
+    ( cd "$X/ssh" && ssh-keygen -q -t ed25519 -N "" -f ca && for k in id enc; do ssh-keygen -q -t ed25519 -N "$([ $k = enc ] && echo keyphrase)" -f $k && ssh-keygen -q -s ca -I e2e -n anna $k.pub && mkdir -p apart && mv $k-cert.pub apart/$k.pub; done ) > /dev/null 2>&1
+    mkdir -p "$X/ssh/files"; echo c > "$X/ssh/files/in.txt"
+    PC="$(freeport)"; "$DATA/venv/bin/python" "$E2E/sshoptions.py" cert "$PC" "$X/ssh/files" "$X/ssh/ca.pub" > /dev/null 2>&1 & SRV="$SRV $!"; sleep 2
+    run port=$PC user=anna "key=$X/ssh/id" -- ls;                       chk "a server that wants a certificate: the key alone is refused" "[ $RC -eq 1 ]"
+    for k in id enc; do run port=$PC user=anna "key=$X/ssh/$k" pass=keyphrase "x.sshCert=$X/ssh/apart/$k.pub" -- ls "qput|$X/c.csr|/" "qwait|20" drop reconnect ls
+      chk "Certificate to use with the private key ($k): also in the queue and after reconnecting" "[ $RC -eq 0 ] && has ' in.txt ' && has '^RECONNECT ok=1' && cmp -s $X/c.csr $X/ssh/files/c.csr"; rm -f "$X/ssh/files/c.csr"; done
+  else skip "keyboard-interactive and certificates (asyncssh)"; fi
+  if [ -n "$IP" ]; then
+    PT="$(freeport)"; TU="host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 tunnel=$IP:2224:jumper:jump456"
+    run $TU x.tunnelLocalPort=$PT -- "listening|$PT" "qput|$X/c.csr|/config" "qwait|20" qlist "con|0|pwd" drop reconnect "listening|$PT" ls "rm|c.csr"
+    chk "Local tunnel port: the session has it, the queue and the shell find others, and it has it again after reconnecting" "[ $RC -eq 0 ] && [ \$(grep -ac '^LISTENING 1' $OUT) = 2 ] && has '^Q 1 done' && has '^OUT /config' && has '^RECONNECT ok=1'"
+    python3 -c 'import socket,sys,time; s=socket.create_server(("127.0.0.1",int(sys.argv[1]))); time.sleep(20)' "$PT" & SRV="$SRV $!"; sleep 1
+    run $TU x.tunnelLocalPort=$PT -- ls; chk "...taken by somebody else: an error that names it" "[ $RC -eq 1 ] && has '$PT'"
+  else skip "the tunnel's port (no LAN address)"; fi
+
+  echo "== tls: the dialog, and where the passphrase is kept"
+  gui WINSCP_UITEST="savesite|s0|127.0.0.1:2223:winscp:winscp123;savesite|f0|127.0.0.1:$P_cert:u:p||||||ftp;setting|sites/f0/tls|true;savesite|d0|127.0.0.1:$P_dcert:u:p||||||dav;setting|sites/d0/tls|true"
+  advset f1 f0 "advanced.tlsMin=3;advanced.tlsReuse=0;advanced.tlsCert=$X/enc.key;advanced.certPass=$PASS"
+  chk "FTP: stored (the maximum version follows the minimum)" "ghas \"^.siteopts. f1 ok=1 certPass=$PASS tlsCert=$X/enc.key tlsMin=3 tlsReuse=false\\$\""
+  advset f2 f0 "advanced.tlsMin=2;advanced.tlsMax=1"; chk "...and the minimum follows the maximum" "ghas '^.siteopts. f2 ok=1 tlsMax=1 tlsMin=1\$'"
+  advset d1 d0 "advanced.tlsCert=$X/c.p12;advanced.davLiberalEscaping=1;advanced.davRedirects=1"; chk "WebDAV: stored" "ghas '^.siteopts. d1 ok=1 davLiberalEscaping=true davRedirects=true tlsCert=$X/c.p12\$'"
+  advset s1 s0 "advanced.bugHmac=1;advanced.bugDeriveKey=2;advanced.bugRsaPad=1;advanced.bugPkSessId=2;advanced.bugRekey=1;advanced.bugMaxPkt=2;advanced.bugIgnore=1;advanced.bugWinAdj=2;advanced.noUserAuth=1;advanced.authKiPassword=0;advanced.authKi=0;advanced.sshLegacyDes=1;advanced.keyFile=$K/k_plain;advanced.sshCert=$X/c.crt;advanced.tunnel=1;advanced.tunnelLocalPort=4711"
+  # (without the name of a tunnel's host the dialog is refused)
+  chk "SSH: refused without the tunnel's host" "ghas 'host name of the SSH server to tunnel through'"
+  advset s1 s0 "advanced.bugHmac=1;advanced.bugDeriveKey=2;advanced.bugRsaPad=1;advanced.bugPkSessId=2;advanced.bugRekey=1;advanced.bugMaxPkt=2;advanced.bugIgnore=1;advanced.bugWinAdj=2;advanced.noUserAuth=1;advanced.authKiPassword=0;advanced.authKi=0;advanced.sshLegacyDes=1;advanced.keyFile=$K/k_plain;advanced.sshCert=$X/c.crt;advanced.tunnelLocalPort=4711"
+  chk "SSH: stored" "ghas '^.siteopts. s1 ok=1 authKi=false authKiPassword=false bugDeriveKey=2 bugHmac=1 bugIgnore=1 bugMaxPkt=2 bugPkSessId=2 bugRekey=1 bugRsaPad=1 bugWinAdj=2 noUserAuth=true sshCert=$X/c.crt sshLegacyDes=true tunnelLocalPort=4711\$'"
+  gui WINSCP_UITEST="connectsite|f1;mainstatus;print|right"; chk "the site connects with the stored passphrase" "ghas ' f.txt' && ! ghas '^.prompt'"
+  gui WINSCP_UITEST="siteopts|f1|certPass=" ; gui "WINSCP_PROMPT_ANSWERS=$PASS" WINSCP_UITEST="connectsite|f1;print|right;siteopts|f1"
+  chk "without one it is asked for, and used" "ghas '^.prompt. Client certificate passphrase' && ghas ' f.txt' && ! sdump | grep -aq Zauber"
+  gui WINSCP_UITEST="siteopts|f1|certPass=$PASS;master|set|M-1;siteopts|f1"; chk "with a master password it is stored encrypted" "[ \$(grep -ac '^.siteopts. f1 ok=1 certPass=$PASS' $GO) = 2 ] && ! sdump | grep -aq Zauber"
+  gui WINSCP_MASTER_PASSWORD=M-1 WINSCP_UITEST="renamesite|f1|f9;siteopts|f9"; chk "...and goes with the site when that is renamed" "ghas 'f9 ok=1 certPass=$PASS '"
+  gui WINSCP_UITEST="siteopts|f9|tlsMin=2"; gui WINSCP_MASTER_PASSWORD=M-1 WINSCP_UITEST="siteopts|f9"; chk "a site that is changed without the master password keeps it" "ghas 'f9 ok=1 certPass=$PASS '"
+  gui WINSCP_UITEST="siteopts|f9|tlsCert=$X/other.pem"; gui WINSCP_MASTER_PASSWORD=M-1 WINSCP_UITEST="siteopts|f9;master|remove|M-1"; chk "...but not for another certificate" "ghas 'f9 ok=1 tlsCert=$X/other.pem' && ! ghas 'certPass='"
+
+  echo "== tls: import, URL and script"
+  { printf '[Sessions\\w1]\r\nHostName=h\r\nUserName=u\r\nFSProtocol=5\r\nFtps=3\r\nMinTlsVersion=11\r\nMaxTlsVersion=12\r\nSslSessionReuse=0\r\nTlsCertificateFile=%s\r\n' "$X/both.pem"
+    printf '[Sessions\\w2]\r\nHostName=h\r\nUserName=u\r\nFSProtocol=2\r\nSshNoUserAuth=1\r\nAuthKI=0\r\nAuthKIPassword=0\r\nSsh2DES=1\r\nBugHMAC2=2\r\nBugRekey2=1\r\nBugWinAdj=2\r\nDetachedCertificate=C:%%5Cid-cert.pub\r\nTunnel=1\r\nTunnelHostName=j\r\nTunnelLocalPortNumber=4712\r\n'
+    printf '[Sessions\\w3]\r\nHostName=h\r\nUserName=u\r\nFSProtocol=6\r\nFtps=1\r\nTlsCertificateFile=C:%%5Cc.pfx\r\nWebDavLiberalEscaping=1\r\nWebDavCrossDomainRedirects=1\r\n'; } > "$X/WinSCP.ini"
+  gui WINSCP_DIALOG_ACCEPT=importsites WINSCP_DIALOG_SET="importsites.importSource=WinSCP INI file;importsites.importFile=$X/WinSCP.ini" WINSCP_LOGIN_ACTIONS="import" WINSCP_UITEST="login;siteopts|w1;siteopts|w2;siteopts|w3"
+  chk "from WinSCP.ini: TLS" "ghas '^.siteopts. w1 ok=1 .*tlsCert=$X/both.pem tlsMax=2 tlsMin=1 tlsReuse=false'"
+  chk "...SSH, with a word about the file that is not there" "grep -a '^.siteopts. w2 ok=1 ' $GO | grep 'authKi=false authKiPassword=false' | grep 'bugHmac=1' | grep 'bugRekey=2' | grep 'bugWinAdj=1' | grep 'noUserAuth=true' | grep 'sshLegacyDes=true' | grep -q 'tunnelLocalPort=4712' && ghas 'id-cert.pub\" does not exist'"
+  chk "...WebDAV; redirects have to be confirmed" "grep -a '^.siteopts. w3 ok=1 ' $GO | grep 'commandsUnseen=true' | grep 'davLiberalEscaping=true davRedirects=true' | grep -q 'c.pfx' && ghas 'c.pfx\" does not exist'"
+  gui WINSCP_UITEST="siteopts|f0|tlsCert=$X/enc.key|certPass=$PASS"; SU="menu|Tabs|Generate Session URL/Code"; url() { sed -n 's/^.field. generateurl.result=<\(.*\)>$/\1/p' "$GO"; }
+  for t in url script; do
+    gui FREESCP_URL_TAB=$t WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_DUMP=1 "WINSCP_DIALOG_SET=generateurl.rawSettings=1" WINSCP_UITEST="connectsite|f0;$SU"
+    chk "$t: names the certificate, not its passphrase" "url | grep -q 'enc.key' && ! ghas Zauber"
+  done
+  gui FREESCP_URL_TAB=script WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_DUMP=1 "WINSCP_DIALOG_SET=generateurl.scriptPassword=1" WINSCP_UITEST="connectsite|f0;$SU"
+  chk "script with the password asked for: with -passphrase, as WinSCP" "url | grep -q -- '-clientcert=.*enc.key.* -passphrase=.*Zauber'"
+
+  echo "== tls: the pages, in English and Spanish, light and dark, as small as they get"
+  for l in EN ES; do for th in 1 2; do for s in "s0 Bugs bugHmac" "f0 TLS tlsMin" "d0 WebDAV davRedirects" "s0 Authentication noUserAuth" "s0 Tunnel tunnelLocalPort" "s0 SSH sshLegacyDes"; do
+    set -- $s; rm -f "$SH/advanced.png"
+    gui FREESCP_LANG=$l WINSCP_LOGIN_SELECT_SITE=$1 WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_ADVANCED_PAGE=$3 WINSCP_DIALOG_SIZE=min WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="$([ $th = 2 ] && echo "dark;")login"
+    mv "$SH/advanced.png" "$SH/$2-$l-$th.png" 2>/dev/null
+    # (in English some of WinSCP's own mnemonics are there twice)
+    chk "$2, $l, theme $th: nothing cut off, no mnemonic twice" "[ -s $SH/$2-$l-$th.png ] && { [ $l = EN ] || ghas '^.mnemonics. advanced twice=<>'; } && ghas '^.cutoff. advanced <>'"
+  done; done; done
+  chk "no engine call from inside a dialog the engine is waiting on" "! grep -q REENTRANT $FREESCP_LOG_DIR/freescp.log 2>/dev/null"
+  { kill $SRV; wait $SRV; } 2>/dev/null; sclean
+  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
 if want leaks; then
   echo "== leaks: connections that open by themselves give a secret only to whom it is for"
   export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1; X="${W:?}/leaks"; rm -rf "$X"; mkdir -p "$X/root" "$X/in"; echo leak > "$X/f.txt"
@@ -5477,36 +5758,11 @@ if want losses; then
 fi
 
 #==============================================================================================
-# For the sections with somebody at the keyboard (e2e/keys.cpp): their directories, and what they are written with. $1: the section
+# For the sections with somebody at the keyboard: their directories, the same in each. $1: the section
 keyboard() {
   X="${W:?}/$1"; SH="$X/shots"; rm -rf "$X"; mkdir -p "$X" "$SH"; H="$DATA/sshhome/e2e-$1"; R=/config/e2e-$1
-  KH="$X/home"
-  KSO="${E2E_KEYS:-$BUILD/ui-qt/freescp-e2e-keys.so}"; [ -f "$KSO" ] || bad "the driver was not built (Qt's Test module is missing): $KSO"
+  atkeys "$X"
   far() { rm -rf "${H:?}"; mkdir -p "$H/docs" "$H/web"; for i in 1 2 3 4 5 6; do echo "file $i" > "$H/file$i.txt"; done; chmod -R 777 "$H"; }
-  # many <dir> <n> : files 0001.txt...
-  many() { mkdir -p "$1"; (cd "$1" && seq -f '%04g.txt' "$2" | xargs touch); chmod -R 777 "$1"; }
-  # A home directory and settings of its own for each run. kset <setting> <value>, before kb: from then on (kclean forgets it)
-  KPRE=""; kset() { KPRE="$KPRE;setting|$1|$2"; }; kclean() { KPRE=""; }
-  # kb [VAR=value ...] < script : the application, with somebody at the keyboard (KEEP=1: with the home directory and the settings of the run before)
-  kb() {
-    local org="fse-k-$(echo "$ORG" | tr -cd 'A-Za-z0-9')"
-    if [ -z "${KEEP:-}" ]; then
-      rm -rf "$KH"; mkdir -p "$KH/Documents"; for i in 1 2 3; do echo "note $i" > "$KH/note$i.txt"; done
-      [ "$(uname)" = Darwin ] && defaults delete "com.$org.WinSCP" >/dev/null 2>&1
-      env -u XDG_CONFIG_HOME HOME="$KH" QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_SETTINGS_ORG="$org" WINSCP_UITEST="setting|prefs/notifications|false;setting|ui/welcomeShown|true$KPRE" "$APP" >/dev/null 2>&1
-    fi
-    cat > "$X/script"
-    # (the variable for the loader is set last: macOS takes it away from the programs of the system on the way)
-    ( unset XDG_CONFIG_HOME XDG_DATA_HOME; tmo "${TMO:-120}" env HOME="$KH" FREESCP_TRASH="$X/trash" FREESCP_KEYCHAIN=off WINSCP_UPDATE_URL=http://127.0.0.1:9/ QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_SETTINGS_ORG="$org" \
-        FREESCP_KEYS="$X/script" "$@" perl -e 'my ($so, $run, $app) = @ARGV; if ($run) { exec(split(" ", $run), "-e", "DYLD_INSERT_LIBRARIES=$so", $app) } $ENV{DYLD_INSERT_LIBRARIES} = $ENV{LD_PRELOAD} = $so; exec($app)' \
-        "$KSO" "${E2E_RUN:-}" "$APPBIN" ) 2>&1 | grep -v 'propagateSizeHints\|qt.qpa\|This plugin does not' > "$OUT"
-  }
-  # The script has come to its end, and nothing in it waited in vain
-  kend() { has '^.keys. end' && ! has 'TIMEOUT\|HANG\|^.click. no\|^.clickrow. no\|^.keys. unknown'; }
-  n() { grep -ac -- "$1" "$OUT"; }
-  nth() { grep -a "^.$1. " "$OUT" | sed -n "$2p" | sed "s/^.$1. //"; }      # nth list 2 : what the second "list" has printed
-  login() { printf '%s\n' "key Ctrl+N" "until Login" "click host" "key Ctrl+A" "type 127.0.0.1" "key Tab" "key Ctrl+A" "type ${1:-2223}" "key Tab" "type ${2:-winscp}" "key Tab" "type ${3:-winscp123}" "key Return"; }
-  goto() { printf '%s\n' "panel $1" "key Ctrl+O" "until Open" "key Ctrl+A" "type $2" "key Return" "untilrow .."; }
   there() { login; printf '%s\n' "until @127.0.0.1 –"; goto right "$R"; printf '%s\n' "until ${R##*/} "; }
 }
 if want keys; then

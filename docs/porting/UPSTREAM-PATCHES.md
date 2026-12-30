@@ -33,6 +33,9 @@ Windows/C++Builder build is byte-identical.
   `#ifdef _WIN32`; on the native build they `throw` "not supported yet" instead of instantiating
   `T{FTP,WebDAV,S3}FileSystem` (those backends are Phase 4). Keeps the engine SFTP/SCP-only so it
   links without pulling the unported filesystem classes.
+- **source/core/SecureShell.cpp** — `EventSelectLoop`: under `#ifndef _WIN32` the forwarded sockets are served from a copy of their set. Serving one can close
+  it, which takes it out of the set and left the iterator invalid: with libc++ the tunnel's thread then never came out of the loop, and closing the session
+  waited for that thread for ever.
 - **source/core/SessionInfo.cpp** — `TSessionLog::GetCmdLineLog` guards the `TManagementScript`
   (scripting, unported) password-masking under `#ifdef _WIN32`; the headless engine logs no
   command line so there is nothing to mask.

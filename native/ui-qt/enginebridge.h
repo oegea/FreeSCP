@@ -153,6 +153,19 @@ struct SiteOptions
   std::string listingCommand = "ls -la";
   bool clearAliases = true, clearNationalVars = true, ignoreLsWarnings = true, lsFullTime = true, scp1 = false;
   int lookupGroups = 0;           // automatic switch
+  // SSH > Authentication. noUserAuth: "Bypass authentication entirely" - nothing is given to the server
+  bool noUserAuth = false, authKi = true, authKiPassword = true;
+  std::string sshCert;            // "Certificate to use with the private key": an OpenSSH certificate (.pub) beside the key file
+  bool sshLegacyDes = false;      // "Enable legacy use of single-DES"
+  // SSH > Bugs (automatic switches, also of the tunnel's connection)
+  int bugHmac = 0, bugDeriveKey = 0, bugRsaPad = 0, bugPkSessId = 0, bugRekey = 0, bugMaxPkt = 0, bugIgnore = 0, bugWinAdj = 0;
+  int tunnelLocalPort = 0;        // Connection > Tunnel: 0 = one that is free
+  // Connection > TLS/SSL: 0 = TLS 1.0 ... 3 = TLS 1.3. The certificate is for FTP and WebDAV; its passphrase is a secret of ConnectOptions.
+  int tlsMin = 2, tlsMax = 3;
+  bool tlsReuse = true;           // FTP: the data connections continue the TLS session of the control connection
+  std::string tlsCert;            // client certificate with its key: .pfx, .p12, .pem, .key (and the certificate beside it, .cer or .crt)
+  // Environment > WebDAV
+  bool davLiberalEscaping = false, davRedirects = false;
   // S3
   std::string s3Region;           // empty = us-east-1
   bool s3VirtualHost = false;     // the bucket in the host name (WinSCP: on) instead of in the path
@@ -215,6 +228,26 @@ template <class O, class F> void eachSiteOption(O & o, F f)
   f("lsFullTime", o.lsFullTime);
   f("scp1", o.scp1);
   f("lookupGroups", o.lookupGroups, 0, 2);
+  f("noUserAuth", o.noUserAuth);
+  f("authKi", o.authKi);
+  f("authKiPassword", o.authKiPassword);
+  f("sshCert", o.sshCert);
+  f("sshLegacyDes", o.sshLegacyDes);
+  f("bugHmac", o.bugHmac, 0, 2);
+  f("bugDeriveKey", o.bugDeriveKey, 0, 2);
+  f("bugRsaPad", o.bugRsaPad, 0, 2);
+  f("bugPkSessId", o.bugPkSessId, 0, 2);
+  f("bugRekey", o.bugRekey, 0, 2);
+  f("bugMaxPkt", o.bugMaxPkt, 0, 2);
+  f("bugIgnore", o.bugIgnore, 0, 2);
+  f("bugWinAdj", o.bugWinAdj, 0, 2);
+  f("tunnelLocalPort", o.tunnelLocalPort, 0, 65535);
+  f("tlsMin", o.tlsMin, 0, 3);
+  f("tlsMax", o.tlsMax, 0, 3);
+  f("tlsReuse", o.tlsReuse);
+  f("tlsCert", o.tlsCert);
+  f("davLiberalEscaping", o.davLiberalEscaping);
+  f("davRedirects", o.davRedirects);
   f("s3Region", o.s3Region);
   f("s3VirtualHost", o.s3VirtualHost);
   f("s3RequesterPays", o.s3RequesterPays);
@@ -240,6 +273,7 @@ struct ConnectOptions : SiteOptions
   std::string user, password;
   std::string s3Token;            // S3: session token of temporary credentials (a secret, kept as the passwords are)
   std::string encryptKey;         // encryptFiles: the AES-256 key, 64 hexadecimal digits (a secret, too)
+  std::string certPass;           // tlsCert: the passphrase of its private key (a secret, too; never sent to anybody)
   Protocol protocol = Protocol::Sftp;
   bool tls = false;               // WebDAV/S3: HTTPS. FTP: TLS (see ftpExplicitTls)
   bool ftpExplicitTls = true;     // FTP + tls: explicit (AUTH TLS, port 21) vs implicit (port 990)
@@ -690,6 +724,27 @@ struct CommandScope { bool directories = false, recursive = false; };
 bool runRemoteCommand(const std::string & command, const std::vector<std::string> & names, const CommandScope & scope,
                       std::vector<std::string> & output, std::string * error);
 
+//--- the console (WinSCP's TConsoleDialog) ---
+// Any command, in the current remote directory: of the shell, with FTP one of the protocol. consoleReady: it can run now; else
+// openShellSession first.
+bool consolePossible();
+bool consoleReady();
+struct ConsoleResult
+{
+  bool ok = false;
+  bool cancelled = false;     // stopped by closing the connection it ran on: there is no other way. The server may go on with it.
+  bool lost = false;          // ...which was that of the session itself (SCP, FTP), or the command has ended it
+  std::string error;          // what WinSCP shows in a message ("Command 'x' failed with return code 1...")
+  std::string directory;      // the current one afterwards ("cd"), if the session is still there
+};
+// Waits for its end, on any thread; `cancelled` is asked about ten times a second. Neither the command nor what it prints goes into a log
+// (they may hold passwords), unless passwords are logged, too (LogSettings::sensitive).
+ConsoleResult consoleCommand(const std::string & command, const std::function<void(const std::string & line, bool error)> & output,
+                             const std::function<bool()> & cancelled);
+
+// Can this client certificate be used (a wrong or missing passphrase is no error here: `encrypted`)?
+bool checkClientCertificate(const std::string & file, bool * encrypted, std::string * error);
+
 // Disk space of the file system holding `path` (SFTP statvfs / space-available extensions, WebDAV quota).
 struct SpaceInfo { std::int64_t total = 0, unused = 0, totalForUser = 0, unusedForUser = 0; };
 bool remoteSpaceAvailable(const std::string & pathUtf8, SpaceInfo & info, std::string * error = nullptr);
@@ -880,6 +935,9 @@ void queueAnswer(int id, const TransferAnswer & answer);
 std::vector<std::string> queueFiles(int id);
 bool queueSuspend(int id);
 bool queueResume(int id);
+// The speed limit of an item that has not ended, in KB/s (0 = unlimited), also while it runs. False: it has ended, or is no transfer.
+bool queueSpeed(int id, int & limitKB);
+bool queueSetSpeed(int id, int limitKB);
 bool queueCancel(int id);                 // a waiting item, or a running one (which ends a little later)
 bool queueExecute(int id);                // "Execute Now": start it even if the limit is reached
 bool queueMove(int id, bool sooner);      // among the waiting items

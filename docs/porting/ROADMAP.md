@@ -51,11 +51,12 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   keys), Change Password (SSH servers other than OpenSSH; not FTP, as in WinSCP).
 - ✅ **Finding and marking**: same extension, Restore Selection, file mask editor and the search by typing are done. File colors by mask, too.
 - 🟡 **Everyday**: Edit With, Edit Link, Generate URL / Code, files on the clipboard, Path from Other Panel, Explore Directory, Clear Caches are done.
-  Not there: the command line below the panels; remote files pasted in other applications on Linux (drag them); *Generate Code...* of a transfer, and code for batch files, PowerShell and .NET (they need Windows). *Transfer Files in Clipboard* is an
+  Console and command line (2026-12-30). Not there: "Help" of the console; a program started from the local command line shows no output. Remote files pasted in other applications on Linux (drag them); *Generate Code...* of a transfer, and code for batch files, PowerShell and .NET (they need Windows). *Transfer Files in Clipboard* is an
   empty command in WinSCP, too. *Clear Caches* is gray as long as directories are always read again.
 - ✅ **Queue**: Once Empty, Show / Hide when Empty / Hide, file list of an item.
 - 🟡 **Panels**: sort menu and columns are done. Not there: a tab with two local panels.
-- ⬜ **Synchronize**: moved files found and moved on the server instead of uploaded again.
+- ⬜ **Synchronize**: moved files. WinSCP's engine does not look for them: its checklist has two commands, *Find Move Candidate* (goes to the next entry with the same name or
+  size and the opposite action) and *Move* (F6, of the two entries that are selected: `TTerminal::MoveFiles` or a local move, at once).
 - 🟡 Location profiles are done (without keyboard shortcuts of their own). Not there: extensions (`.WinSCPextension`).
 
 ## High value, next
@@ -82,8 +83,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   keyring on a Linux desktop that has none; tested with GNOME Keyring and KeePassXC, not with KWallet.
 
 ## Compared with WinSCP's screenshots (2026-12-29): settings and buttons still missing
-- 🟡 **Advanced Site Settings**: still missing are the pages TLS/SSL, WebDAV and Bugs (SSH); keyboard-interactive options,
-  certificate, "Bypass authentication"; single-DES; local tunnel port; VMS options; FTP proxy types. Left out on purpose:
+- 🟡 **Advanced Site Settings**: TLS/SSL, WebDAV, Bugs, all of Authentication, single-DES and the local tunnel port are done (2026-12-30). Still missing:
+  VMS options; FTP proxy types. Left out on purpose:
   PuTTY terminal settings.
 - 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Not there: window, drag & drop, network,
   storage. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
@@ -100,9 +101,9 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 ## Transfer
 - ✅ Transfer settings: presets, autoselected by host, user and directory, and settings for one transfer.
 - ✅ Resume: automatic via `.filepart` (SFTP); *Append* and *Resume* in the overwrite question (SFTP; FTP: Resume), as WinSCP.
-- 🟡 Speed limit: per preset; no per-queue-item change while running.
+- ✅ Speed limit: per preset, and of an item in the queue while it runs (not of a transfer on the session itself, after a login with a one-time code).
 - ✅ Queue (2026-12-28): WinSCP's own, in the background; suspend / resume, order, cancel, execute now per file.
-  Progress on the Dock icon / launcher and a notification when it is empty (2026-12-29). Not there: speed limit per item (nor kept across a restart, as in WinSCP).
+  Progress on the Dock icon / launcher and a notification when it is empty (2026-12-29), speed limit per item (2026-12-30). It is not kept across a restart, as in WinSCP.
 - ✅ From one server to another (2026-12-29): Duplicate with a target session, drop on a tab, paste; via a temporary copy in the queue, as in
   WinSCP (which does not move files between servers either). Not there: local files dropped on a tab, the drop-down history of the target path.
 
