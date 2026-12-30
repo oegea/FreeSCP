@@ -209,8 +209,9 @@ bool saveSite(const QString & name, const engine::ConnectOptions & o, const QStr
   // Whose the stored secret is: another server saved over a site must not inherit its password, which the next login would send there.
   auto was = [&](const char * k) { return s.value("sites/" + from + "/" + k); };
   const bool sameServer = was("host").toString().compare(u8(o.host), Qt::CaseInsensitive) == 0 && was("port").toInt() == o.port && was("user").toString() == u8(o.user) && was("protocol").toInt() == protocolIndex(o.protocol),
-    sameProxy = was("proxyHost").toString().compare(u8(o.proxyHost), Qt::CaseInsensitive) == 0 && was("proxyPort").toInt() == o.proxyPort && was("proxyUser").toString() == u8(o.proxyUser),
-    sameTunnel = was("tunnelHost").toString().compare(u8(o.tunnelHost), Qt::CaseInsensitive) == 0 && was("tunnelPort").toInt() == o.tunnelPort && was("tunnelUser").toString() == u8(o.tunnelUser);
+    // (a proxy or tunnel that was taken out: there is nobody it could be sent to)
+    sameProxy = o.proxyHost.empty() || (was("proxyHost").toString().compare(u8(o.proxyHost), Qt::CaseInsensitive) == 0 && was("proxyPort").toInt() == o.proxyPort && was("proxyUser").toString() == u8(o.proxyUser)),
+    sameTunnel = o.tunnelHost.empty() || (was("tunnelHost").toString().compare(u8(o.tunnelHost), Qt::CaseInsensitive) == 0 && was("tunnelPort").toInt() == o.tunnelPort && was("tunnelUser").toString() == u8(o.tunnelUser));
   bool dropped = false;
   auto store = [&](const char * key, const std::string & plain, const QString & whoText, QString & value, bool same) {
     // Not unlocked (master password not given / keychain refused): the form was filled without the

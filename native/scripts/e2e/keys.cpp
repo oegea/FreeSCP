@@ -29,6 +29,7 @@
 // A line that waits gives up after 20 s in which the title and the status bar did not change, and prints TIMEOUT; then, and when there is no such file or button, the run ends: nothing more is pressed. "[keys] end" is the last line of a run that has reached its end; a run in which
 // the interface does not react for 20 s prints HANG.
 //---------------------------------------------------------------------------
+#include <QCloseEvent>
 #include <QtTest/QtTest>
 #include <QtWidgets>
 
@@ -186,7 +187,11 @@ void step()
   if (c == "type") { if (f != nullptr) QTest::keyClicks(f, a); else giveUp("[type] no focus"); return; }
   if (c == "panel") { const QList<QTableView *> p = panels(); if (!p.isEmpty()) (a == "left" ? p.first() : p.last())->setFocus(); return; }
   if (c == "close") { if (w != nullptr) w->close(); return; }
-  if (c == "closemain") { if (QMainWindow * m = mainWindow()) m->close(); return; }
+  if (c == "closemain") { 
+    // (with a window in front, Qt 6.2 does not let close() through to the main window at all; newer ones do, and so does Quit of macOS's menu)
+    if (QMainWindow * m = mainWindow()) { if (QApplication::activeModalWidget() == nullptr) m->close(); else { QCloseEvent e; QApplication::sendEvent(m, &e); } }
+    return;
+  }
   if (c == "click")
   {
     QWidget * b = find(a);

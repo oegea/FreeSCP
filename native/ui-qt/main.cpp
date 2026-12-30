@@ -5626,7 +5626,8 @@ int main(int argc, char ** argv)
     {
       QMap<QString, QString> set; for (const QString & kv : a.mid(1)) set[kv.section('=', 0, 0)] = kv.section('=', 1);
       std::string bad; for (auto i = set.constBegin(); i != set.constEnd(); ++i)
-        if (i.key() == "encryptKey") { o.encryptFiles = !i.value().isEmpty(); o.encryptKey = s8(i.value()); }
+        if (i.key() == "tunnelHost") { o.tunnel = !i.value().isEmpty(); o.tunnelHost = s8(i.value()); }
+        else if (i.key() == "encryptKey") { o.encryptFiles = !i.value().isEmpty(); o.encryptKey = s8(i.value()); }
         else if (!engine::setSiteOption(o, s8(i.key()), s8(i.value()))) bad += s8(i.key()) + " ";
       if (!bad.empty()) fprintf(stdout, "[siteopts] unknown: %s\n", bad.c_str());
       ok = saveSite(a.value(0), o) && loadSite(a.value(0), o);
