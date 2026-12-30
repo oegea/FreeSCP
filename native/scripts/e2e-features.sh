@@ -4405,9 +4405,8 @@ if want encrypt; then
   done
 
   echo "== encrypt: the wrong key, a missing one, other protocols"
-  run $SSH encryptkey=$EK2 -- "ls|$ER/o"
-  # (of some 24. What a wrong key makes of a name of one byte is a name in 36 % of all cases, of three bytes in 7 %: 20 were too many once in a hundred runs)
-  chk "a wrong key: the names stay as they are on the server and are marked" "[ $RC -eq 0 ] && [ \$(grep -ac ' undecryptable\$' $OUT) -ge 14 ] && ! has 's32768' "
+  EK2="$(EX wrongkey $EK "$EH/o")"; run $SSH encryptkey=$EK2 -- "ls|$ER/o"
+  chk "a wrong key: the names stay as they are on the server and are marked" "[ $RC -eq 0 ] && [ \$(grep -ac ' undecryptable\$' $OUT) -ge 20 ] && ! has 's32768' "
   mkdir -p "$L/wrong"; big="$(basename "$(raw o/s4000001)")"
   run $SSH encryptkey=$EK2 -- "get|$ER/o/$big|$L/wrong"
   chk "...and such a file is downloaded as it is there, still encrypted" "[ $RC -eq 0 ] && cmp -s $L/wrong/$big $EH/o/$big && [ \"\$(head -c 16 $L/wrong/$big)\" = 'aesctr..........' ]"
@@ -4499,9 +4498,8 @@ if want encrypt; then
   chk "Synchronize up and down: all there, and nothing left to do afterwards" "[ $RC -eq 0 ] && [ \$(grep -ac 'SYNC 0 change' $OUT) = 3 ] && cmp -s $L/local $L/server && diff -r $L/src $L/sback"
   rm -f "$L/sback/s17"; echo changed > "$L/sback/s1"; touch -t 203001010101 "$L/sback/s1"
   run $E -- "sync|$L/sback|$ER/s|up|delete" "sync|$L/sback|$ER/s|up|delete|dry"; chk "a change and a deletion follow" "[ $RC -eq 0 ] && has 'SYNC 2 change' && has 'SYNC 0 change' && same $L/sback/s1 s/s1 && ! raw s/s17 >/dev/null"
-  # (what comes out of a wrong key is chance: now and then it is a name, but with a "\" in it, which the engine refuses first)
-  run $SSH encryptkey=$EK2 -- "sync|$L/sback|$ER/s|up|delete" "sync|$L/sback|$ER/s|down|delete" "sync|$L/sback|$ER/s|up"; esettle; etree "$EH/s" > "$L/server2"; hashes "$L/sback" > "$L/local"
-  chk "Synchronize with the wrong key would delete everything on one side: refused, nothing is touched" "[ \$(grep -ac 'FAIL sync.*\(cannot be decrypted\|is not valid filename\)' $OUT) = 3 ] && cmp -s $L/local $L/server2"
+  EK2="$(EX wrongkey $EK "$EH/s")"; run $SSH encryptkey=$EK2 -- "sync|$L/sback|$ER/s|up|delete" "sync|$L/sback|$ER/s|down|delete" "sync|$L/sback|$ER/s|up"; esettle; etree "$EH/s" > "$L/server2"; hashes "$L/sback" > "$L/local"
+  chk "Synchronize with the wrong key would delete everything on one side: refused, nothing is touched" "[ \$(grep -ac 'FAIL sync.*cannot be decrypted' $OUT) = 3 ] && cmp -s $L/local $L/server2"
 
   echo "== encrypt: the app"
   # (sites of its own names, which the app itself deletes at the end: the settings of this run are not wiped here)
@@ -4568,7 +4566,7 @@ if want encrypt; then
   ( sleep 6; echo kept > "$L/drop/later.txt"; echo again >> "$L/drop/ed.txt" ) & KPID=$!
   gui $ES WINSCP_KEEP_MS=16000 WINSCP_DIALOG_SET="keepuptodate.delete=1;keepuptodate.initial=1" WINSCP_UITEST="nav|left|$L/drop;nav|right|$ER/g;keepuptodate"; wait $KPID; esettle
   chk "Keep remote directory up to date: what changes is uploaded once, encrypted" "same $L/drop/later.txt g/later.txt && same $L/drop/ed.txt g/ed.txt && [ \$(ls $EH/g | wc -l) = 5 ] && [ \$(grep -ac '^\[keep\].*later.txt' $GO) = 1 ] && ! ghas '^\[keep\] .*Error'"
-  gui WINSCP_UITEST="siteopts|e1|encryptKey=$EK2;connectsite|e1;$N;wait|300;nav|right|$ER;nav|right|$ER/g;print|right"
+  EK2="$(EX wrongkey $EK "$EH")"; gui WINSCP_UITEST="siteopts|e1|encryptKey=$EK2;connectsite|e1;$N;wait|300;nav|right|$ER;nav|right|$ER/g;print|right"
   chk "a wrong key: said once, and what is there is shown under its own name" "[ \$(grep -ac 'dialog. Encryption: The names of' $GO) = 1 ] && ghas 'aesctr.enc' && ! ghas ' ed.txt'"
   gui WINSCP_KEEP_MS=4000 WINSCP_DIALOG_SET="keepuptodate.delete=1;keepuptodate.initial=1" WINSCP_UITEST="connectsite|e1;nav|left|$L/drop;nav|right|$ER/g;keepuptodate"; esettle
   chk "...and Keep up to Date does not start" "ghas 'cannot be decrypted' && [ \$(ls $EH/g | wc -l) = 5 ] && same $L/drop/ed.txt g/ed.txt"
@@ -4921,10 +4919,10 @@ if want between; then
   gui $EC "FREESCP_ASK=Yes" "WINSCP_UITEST=connect|$CF|encrypt=$K1;go|right|$B/dst;connect|$CJ;go|right|$B/src;select|right|b.txt;droptab|0;waitidle;queueprint"
   chk "a file that exists there under its encrypted name: asked, replaced, not there twice" "[ \$(grep -ac '^.ask. O' $GO) = 1 ] && ghas 'b.txt=done' && encrypted $K1 $HF/dst"
   fill jump dst "$X/none"; two "$CJ|encrypt=$K2" $B/dst "$CF|encrypt=$K1" $B/src "*"; chk "both encrypt, with different keys: each has its own" "encrypted $K2 $HJ/dst && asbefore $K1 && clean"
-  fill jump dst "$X/none"; two "$CJ" $B/dst "$CF|encrypt=$K2" $B/src "*"
+  KW="$(EX wrongkey $K1 "$HF/src")"; fill jump dst "$X/none"; two "$CJ" $B/dst "$CF|encrypt=$KW" $B/src "*"
   chk "the wrong key: names that cannot be decrypted are not copied, and it is said" "ghas 'cannot be decrypted' && same jump dst $X/none && asbefore $K1 && clean"
-  two "$CJ" $B/dst "$CF|encrypt=$K2" $B "src"; chk "...nor a directory that has such names in it" "ghas 'src=failed: .*cannot be decrypted' && same jump dst $X/none && clean"
-  EX put $K2 "$X/f/b.txt" "$HF/src" > /dev/null; settle; two "$CJ" $B/dst "$CF|encrypt=$K1" $B "src"; chk "...with one foreign file among good ones, too" "ghas 'src=failed: .*cannot be decrypted' && same jump dst $X/none && clean"
+  two "$CJ" $B/dst "$CF|encrypt=$KW" $B "src"; chk "...nor a directory that has such names in it" "ghas 'src=failed: .*cannot be decrypted' && same jump dst $X/none && clean"
+  EX put $K2 "$X/f/b.txt" "$HF/src" "a long name, which cannot look right by chance.txt" > /dev/null; settle; two "$CJ" $B/dst "$CF|encrypt=$K1" $B "src"; chk "...with one foreign file among good ones, too" "ghas 'src=failed: .*cannot be decrypted' && same jump dst $X/none && clean"
   two "$CJ|encrypt=$K2" $B/dst "$CF|encrypt=$K1" $B "src"; chk "...also when the target encrypts: the garbage would look right there" "ghas 'src=failed: .*cannot be decrypted' && same jump dst $X/none && clean"
   efill $K1; gui $EC "WINSCP_DIALOG_SET=duplicate.target=$B/dst/" "WINSCP_UITEST=connect|$CF|encrypt=$K1;go|right|$B/src;select|right|*;duplicate|right;waitidle;queueprint"
   chk "Duplicate on a server with encrypted files, a directory included: no shell, all of it encrypted" "encrypted $K1 $HF/dst && asbefore $K1 && ! ghas 'shell session' && clean"
@@ -4938,7 +4936,7 @@ if want between; then
     PA="WINSCP_PROMPT_ANSWERS=pw-secret|246810"
     gui $EC "$PA" "WINSCP_UITEST=connect|$CF|encrypt=$K1;go|right|$B/dst;connect|$OTP;go|right|/e2e-between/src;select|right|*;droptab|0;waitidle;queueprint"
     chk "on the sessions themselves (one-time codes): to an encrypting target" "ghas 'dir=done' && encrypted $K1 $HF/dst && untouched otp && clean"
-    gui $EC "$PA" "WINSCP_UITEST=connect|$OTP;go|right|/e2e-between/dst;connect|$CF|encrypt=$K2;go|right|$B;select|right|src;droptab|0;waitidle;queueprint"
+    KW="$(EX wrongkey $K1 "$HF/src")"; gui $EC "$PA" "WINSCP_UITEST=connect|$OTP;go|right|/e2e-between/dst;connect|$CF|encrypt=$KW;go|right|$B;select|right|src;droptab|0;waitidle;queueprint"
     chk "...and names that cannot be decrypted are refused" "ghas 'src=failed: .*cannot be decrypted' && same otp dst $X/none && clean"
   fi
 

@@ -8,6 +8,8 @@ FreeSCP's or WinSCP's code: what FreeSCP writes has to be readable without it, a
   aesctr.py cat  <key> <file>                the decrypted contents, to standard output
   aesctr.py put  <key> <file> <dir> [name]   an encrypted copy of a file in dir; prints its name
   aesctr.py mkdir <key> <dir> <name>         a directory with an encrypted name; prints it
+  aesctr.py wrongkey <key> <dir>             another key, with which no name below dir can be decrypted. A key taken at random makes a
+                                             name that looks right of one byte in 36 % of all cases, of five in 1.6 %
 
 A name: Base64 of salt (16 bytes) and AES-256-CTR(name in UTF-8), "/" written as "_", without "=", and ".aesctr.enc".
 A file: "aesctr..........", the salt (16 bytes), AES-256-CTR(contents). An empty file stays empty.
@@ -79,6 +81,15 @@ def main():
         with open(os.path.join(a[1], n), "wb") as f:
             f.write(MAGIC + salt + ctr(key, salt, data) if data else b"")
         print(n)
+    elif cmd == "wrongkey":
+        names = [n for _, dirs, files in os.walk(a[0]) for n in dirs + files if n.endswith(EXT)]
+        assert names, "no encrypted names in " + a[0]
+        for _ in range(100000):
+            other = os.urandom(32)
+            if other != key and all(name_of(other, n) is None for n in names):
+                print(other.hex())
+                return 0
+        return 1
     elif cmd == "mkdir":
         n = stored_name(key, a[1])
         os.mkdir(os.path.join(a[0], n))
