@@ -465,10 +465,12 @@ void __fastcall FindClose(TSearchRec & F)
 }
 
 //=== misc string ===
-UnicodeString __fastcall UTF8ArrayToString(const char * Str, int Length)
+// A Delphi "open array": what is passed with it is the index of its last element, not how many there are. (Taken for the length, the last
+// character was lost: the line end of PuTTY's messages, so that two of them ran together in the error of a failed login.)
+UnicodeString __fastcall UTF8ArrayToString(const char * Str, int High)
 {
-  if (Str == nullptr || Length <= 0) return UnicodeString();
-  return UTF8ToString(RawByteString(Str, Length));
+  if (Str == nullptr || High < 0) return UnicodeString();
+  return UTF8ToString(RawByteString(Str, High + 1));
 }
 UnicodeString __fastcall UTF8ToString(const RawByteString & S)
 {

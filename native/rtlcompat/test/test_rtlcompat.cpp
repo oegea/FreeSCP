@@ -96,6 +96,8 @@ int main()
     assert(w[11] == L'\xD83D' && w[12] == L'\xDD12');
     assert(std::string(UTF8String(w).c_str()) == std::string(u8.c_str()));   // lossless round trip
     // not UTF-8 (latin1 "ñ" = F1 followed by ASCII): bytes survive instead of eating what follows
+    // (the second argument is the index of the last character, as in Delphi)
+    assert(UTF8ArrayToString("ma\xC3\xB1" "ana\n", 7) == UnicodeString(L"ma\x00F1" L"ana\n") && UTF8ArrayToString("x", 0) == UnicodeString(L"x") && UTF8ArrayToString("", -1).IsEmpty());
     UnicodeString legacy(UTF8String("a\xF1" "bc"));
     assert(legacy.Length() == 4 && legacy[2] == L'\x00F1' && legacy[3] == L'b');
     // from a wide literal: encoded, not narrowed (FTP sends UTF8String(cmd.c_str()))
