@@ -4601,9 +4601,9 @@ PY
   run $SSH -- "ls|/config/e2e-adv/sv"; T1="$(sed -n 's/.* old.txt  .\(.*\)\] .*/\1/p' "$OUT")"; run $SSH x.sftpBugSignedTs=2 -- "ls|/config/e2e-adv/sv"; T2="$(sed -n 's/.* old.txt  .\(.*\)\] .*/\1/p' "$OUT")"
   chk "timestamps before 1970: $T1, taken as the protocol says it: $T2" "echo '$T1' | grep -q 1960 && ! echo '$T2' | grep -q 1960"
   if [ "${E2E_HAVE_KBDINT:-0}" = 1 ]; then
-    : > "$L/ns.log"; "$DATA/venv/bin/python" "$E2E/nosftp_sshd.py" $((AP+9)) "$L" freescp-e2e-sshd > "$L/ns.log" 2>&1 & ADVPIDS="$ADVPIDS $!"; ready "$L/ns.log"
-    NS="port=$((AP+9)) user=shell pass=only-shell timeout=8"
-    run $NS -- ls;                                             chk "a server without SFTP: no session" "[ $RC -eq 1 ]"
+    : > "$L/ns.log"; "$DATA/venv/bin/python" "$E2E/nosftp_sshd.py" $((AP+11)) "$L" freescp-e2e-sshd > "$L/ns.log" 2>&1 & ADVPIDS="$ADVPIDS $!"; ready "$L/ns.log"
+    NS="port=$((AP+11)) user=shell pass=only-shell timeout=8"
+    run $NS -- ls;                                             chk "a server without SFTP: no session" "[ $RC -eq 1 ] && grep -q ready $L/ns.log && ! has 'Timeout waiting'"
     run $NS x.scpFallback=1 -- "ls|/config/e2e-adv/sv" info;   chk "with \"Allow SCP fallback\": SCP" "[ $RC -eq 0 ] && has ' r3.txt ' && has \"protocol='SCP\""
   else skip "SCP fallback: asyncssh not available"; fi
   fi
