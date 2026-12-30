@@ -2443,11 +2443,12 @@ if want queue; then
   pc() { grep -a "^Q $1 " "$OUT" | sed -n "$2p" | sed 's/^Q [0-9]* [a-z]* [a-z]* \([0-9]*\)%.*/\1/'; }       # pc 1 2 : how far item 1 was at the second qlist
   for e in "${PROTOS[@]}"; do
     IFS='|' read -r name opts base hd <<< "$e"; R="$base/e2e-qu"; QL="$W/ql"; rm -rf "$QL"; mkdir -p "$QL"
-    TMO=100 run $opts -- "set|speed=1500" "qput|$QS/big|$R" "qsleep|1200" "qspeed|1" "qspeed|1|200" "qsleep|1500" qlist "qsleep|3000" qlist "qspeed|1|0" "qwait|20" "ls|$R" "set|speed=0" \
-      "qlimit|1" "qget|big|$QL" "qspeed|2|1500" "qsleep|1500" "qspeed|2|200" "qsleep|1500" qlist "qsleep|3000" qlist "qspeed|2|0" "qwait|20" "qspeed|2"
-    U=$(( $(pc 1 2) - $(pc 1 1) )); D=$(( $(pc 2 2) - $(pc 2 1) ))       # 3 s at 200 KB/s are 10% of the 6 MB, at 1500 KB/s 75%
+    TMO=100 run $opts -- "set|speed=800" "qput|$QS/big|$R" "qsleep|1200" "qspeed|1" "qspeed|1|200" "qsleep|3000" qlist "qsleep|3000" qlist "qspeed|1|0" "qwait|20" "ls|$R" "set|speed=0" \
+      "qlimit|1" "qget|big|$QL" "qspeed|2|800" "qsleep|1500" "qspeed|2|200" "qsleep|3000" qlist "qsleep|3000" qlist "qspeed|2|0" "qwait|20" "qspeed|2"
+    U=$(( $(pc 1 2) - $(pc 1 1) )); D=$(( $(pc 2 2) - $(pc 2 1) ))       # 3 s at 200 KB/s are 10% of the 6 MB, at 800 KB/s 40%
+    # (3 s before it is measured: FTP takes the new limit from the next report of its progress, and its allowance is dealt out by the second)
     chk "$name: limited to 200 KB/s half way: up $U% (at $(pc 1 1)%), down $D% (at $(pc 2 1)%) in 3 s (10 expected); then without a limit to the end, identical" \
-        "has '^QSPEED 1 1500' && [ $U -ge 6 ] && [ $U -le 16 ] && [ $D -ge 6 ] && [ $D -le 16 ] && ! has ' failed ' && cmp -s $QS/big $QL/big && has 'FAIL qspeed|2\$'"
+        "has '^QSPEED 1 800' && [ $U -ge 6 ] && [ $U -le 16 ] && [ $D -ge 6 ] && [ $D -le 16 ] && ! has ' failed ' && cmp -s $QS/big $QL/big && has 'FAIL qspeed|2\$'"
   done
   run $SSH -- "set|speed=1500" "qlimit|1" "qput|$QS/big|/config/e2e-qu" "qput|$QS/a|/config/e2e-qu" "qspeed|2|77" "qspeed|2" "qsuspend|1" "qspeed|1|9000" "qresume|1" "qwait|3" qlist "qspeed|2" "qspeed|2|0" "qwait|20" "qspeed|99|5"
   chk "an item that waits keeps the limit it is given, one that is suspended too; there is no item 99" "[ \$(grep -ac '^QSPEED 2 77' $OUT) = 3 ] && has '^Q 1 done' && has '^Q 2 active' && has 'FAIL qspeed|99'"
