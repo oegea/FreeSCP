@@ -1142,6 +1142,14 @@
 "An FTP proxy cannot be reached through an SSH tunnel.": "A un servidor intermediari FTP no s'hi pot arribar a través d'un túnel SSH.",
 "Takes over the HTTP proxy of the system's settings": "Pren el servidor intermediari HTTP de la configuració del sistema",
 "No HTTP proxy was found in the settings of the system.": "No s'ha trobat cap servidor intermediari HTTP a la configuració del sistema.",
-"The session continues with the temporary credentials of this role (AWS Security Token Service). For Amazon S3 only.": "La sessió continua amb les credencials temporals d'aquest rol (AWS Security Token Service). Només per a Amazon S3."
+"The session continues with the temporary credentials of this role (AWS Security Token Service). For Amazon S3 only.": "La sessió continua amb les credencials temporals d'aquest rol (AWS Security Token Service). Només per a Amazon S3.",
+"The permissions could not be read.": "No s'han pogut llegir els permisos.",
+"The permissions of a folder cannot be changed on S3.": "A S3 no es poden canviar els permisos d'una carpeta.",
+"The permissions of %1 of %2 item(s) could not be read. They cannot be changed.": "No s'han pogut llegir els permisos de %1 de %2 element(s). No es poden canviar.",
+"Reading permissions": "S'estan llegint els permisos",
+"R ACL": "R ACL",
+"W ACL": "W ACL",
+"Read ACL": "Lectura de l'ACL",
+"Write ACL": "Escriptura de l'ACL"
 }
 }

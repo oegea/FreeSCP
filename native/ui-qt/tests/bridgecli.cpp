@@ -360,10 +360,20 @@ int main(int argc, char ** argv)
         if (k == "rights") { p.setRights = true; p.octal = v; }
         else if (k == "owner") { p.setOwner = true; p.owner = v; }
         else if (k == "group") { p.setGroup = true; p.group = v; }
+        else if (k == "aclset") { p.setAcl = true; p.aclSet = (int)std::strtol(v.c_str(), nullptr, 8); }
+        else if (k == "aclunset") { p.setAcl = true; p.aclUnset = (int)std::strtol(v.c_str(), nullptr, 8); }
         else if (k == "recursive") p.recursive = true;
         else if (k == "addx") p.addXToDirs = true;
       }
       ok = engine::remoteSetProperties(arg(a, 1), p, &err);
+    }
+    else if (cmd == "acl")     // acl|<name>[|<name>...] : the permissions of S3 files
+    {
+      engine::listRemoteDir(std::string());
+      std::vector<engine::FileAcl> acls;
+      const engine::ManyResult r = engine::remoteAclMany(std::vector<std::string>(a.begin() + 1, a.end()), acls, [](const std::string &, int) { return true; });
+      for (const auto & x : acls) std::printf("ACL %s known=%d %04o %s\n", x.name.c_str(), x.known ? 1 : 0, (unsigned)x.bits, x.text.c_str());
+      ok = r.failed.empty(); err = r.error;
     }
     else if (cmd == "ln" || cmd == "hardln")   // ln|<name>|<target>
       ok = engine::remoteCreateLink(arg(a, 1), arg(a, 2), cmd == "ln", &err);

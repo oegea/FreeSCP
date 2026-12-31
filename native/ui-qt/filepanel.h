@@ -610,6 +610,14 @@ public:
     updateStatus();
     if (onStatusChanged) onStatusChanged();
   }
+  // Permissions that the listing did not have (S3, asked for file by file): shown until the directory is read again.
+  void setRights(const QString & forPath, const QString & name, const QString & text) {
+    if (forPath != FPath) return;
+    const int r = rowOf(name), c = columnIndex(ColRights);
+    if (r < 0 || FEntries[(size_t)r].isParent) return;
+    FEntries[(size_t)r].rights = s8(text);
+    if (c >= 0 && FModel->item(r, c)) FModel->item(r, c)->setText(text);
+  }
   bool hasDirSize(const QString & name) const { return FDirSizes.contains(name); }
   // Mark exactly these entries; the first one gets the focus.
   void selectNames(const QStringList & names) {

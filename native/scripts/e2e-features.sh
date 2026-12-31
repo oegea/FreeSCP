@@ -4322,7 +4322,7 @@ if want toolbars; then
 fi
 
 if want advanced; then
-  # parts: recycle recycle-bin daylight dialog directories directories-symbolic directories-interface connection ftp proxies commands dialog-connection ssh sftp scp dialog-ssh s3 s3-role ftp-proxy
+  # parts: recycle recycle-bin daylight dialog directories directories-symbolic directories-interface connection ftp proxies commands dialog-connection ssh sftp scp dialog-ssh s3 s3-acl s3-role ftp-proxy
   # Every option is checked by what it does, not only by being stored: a line of the bridge can override it unseen.
   # Files are never removed from this side and made again under the same name: Docker's shared directory is
   # a second behind, and the server then sees the former one.
@@ -4766,6 +4766,38 @@ PY
   : > "$L/s3.log"; gui $FS WINSCP_LOGIN_SELECT_SITE=z0 WINSCP_LOGIN_ACTIONS="edit" WINSCP_DIALOG_SET="login.s3Env=1;login.s3Profile=work" WINSCP_LOGIN_SAVE_AS=z2 WINSCP_UITEST="login;siteinfo|z2;siteopts|z2;connectsite|z2;nav|right|/bucket1;tabnames"
   chk "Login: \"Credentials from AWS environment\" and a profile; the key is not stored" "ghas 'z2 ok=1 user= pass=<>' && ghas 'z2 ok=1 s3Env=true s3Profile=work\$' && s3told 'Credential=WORKKEY/'"
   fi
+  if part s3-acl; then
+  echo "== advanced: S3 permissions (ACLs) in Properties"
+  export AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_METADATA_SERVICE_TIMEOUT=1
+  aws() { P=$(freeport); helper "$1" "$E2E/miniaws.py" $P "$@"; ready "$1"; }
+  aws "$L/aws.log"; SA="host=127.0.0.1 port=$P user=AKIDUSER pass=SECRETUSER proto=s3"; GA="WINSCP_AUTOCONNECT=127.0.0.1:$P:AKIDUSER:SECRETUSER:s3"
+  B="nav|right|/bucket1"; set_() { grep -c '^ACL' "$L/aws.log"; }; PA="WINSCP_DIALOG_ACCEPT=properties"
+  field() { ghas "^\[field\] properties.$1=<$2>"; }
+  run $SA -- "ls|/bucket1" "acl|a.txt|b.txt|c.txt"
+  chk "read as WinSCP does: owner, AWS users, everyone; \"+\" for others" "[ $RC -eq 0 ] && has 'a.txt known=1 4500 O:F\$' && has 'b.txt known=1 4504 O:F,E:R,+\$' && has 'c.txt known=1 4550 O:F,U:R+\$'"
+  chk "  ... without asking for the tags, which this server does not have" "! grep -q tagging $L/aws.log"
+  gui $GA WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="$B;select|right|b.txt;props|right;columns|right"; mv "$SH/properties.png" "$SH/properties-acl.png" 2>/dev/null
+  chk "the dialog shows them, and no octal permissions; the column, too" "field aclOwnerRead 1 && field aclOwnerReadAcl 1 && field aclOwnerWriteAcl 1 && field aclUsersRead 0 && field aclEveryoneRead 1 && field aclEveryoneReadAcl 0 && field aclEveryoneWriteAcl 0 && ghas 'O:F,E:R,+' && [ \$(set_) = 0 ]"
+  gui $GA $PA WINSCP_UITEST="$B;select|right|b.txt;props|right"; chk "accepted without a change: nothing is sent" "[ \$(set_) = 0 ] && ! ghas 'could not be'"
+  gui $GA $PA WINSCP_DIALOG_SET="properties.aclEveryoneRead=0;properties.aclUsersRead=1" WINSCP_UITEST="$B;select|right|b.txt;props|right;columns|right"
+  chk "ticked and unticked: exactly that is set, the other account keeps what it has" "grep -q '^ACL b.txt AuthenticatedUsers:READ,other:READ,owner:FULL_CONTROL\$' $L/aws.log && [ \$(set_) = 1 ] && ghas 'O:F,U:R,+' && ! ghas 'could not be'"
+  : > "$L/aws.log"; gui $GA $PA WINSCP_DIALOG_SET="properties.aclEveryoneRead=1" WINSCP_UITEST="$B;select|right|a.txt, c.txt;props|right"
+  chk "two files with different ones: what was not touched stays different" "grep -q '^ACL a.txt AllUsers:READ,owner:FULL_CONTROL\$' $L/aws.log && grep -q '^ACL c.txt AllUsers:READ,AuthenticatedUsers:READ,AuthenticatedUsers:READ_ACP,owner:FULL_CONTROL\$' $L/aws.log && [ \$(set_) = 2 ]"
+  : > "$L/aws.log"; gui $GA $PA WINSCP_DIALOG_SET="properties.aclUsersRead=1" WINSCP_UITEST="$B;select|right|a.txt, locked.txt, b.txt, c.txt;props|right"
+  chk "denied for one of four: it is named with the reason, the others are done" "ghas 'properties of 1 of 4' && ghas locked.txt && ghas 'Access denied' && grep -q '^ACL a.txt AllUsers:READ,Auth' $L/aws.log && run $SA -- 'ls|/bucket1' 'acl|a.txt|b.txt|c.txt|locked.txt' && has 'a.txt known=1 4544' && has 'c.txt known=1 4554' && has 'locked.txt known=1 4500 O:F\$'"
+  : > "$L/aws.log"; gui $GA $PA WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SET="properties.aclUsersRead=1" WINSCP_UITEST="$B;select|right|a.txt, hidden.txt;props|right"
+  chk "cannot be read: said, and there is nothing to change (nor invented permissions)" "ghas 'permissions of 1 of 2' && ! ghas 'properties.aclUsersRead' && [ \$(set_) = 0 ]"
+  run $SA -- "ls|/bucket1" "props|hidden.txt|aclset=4"; chk "  ... nor by a change that comes without the dialog" "[ $RC -eq 2 ] && has 'Access denied' && [ \$(set_) = 0 ]"
+  : > "$L/aws.log"; run $SA -- "ls|/bucket1" "props|a.txt|aclunset=7777" "acl|a.txt"; chk "everything taken away" "[ $RC -eq 0 ] && grep -q '^ACL a.txt (none)\$' $L/aws.log && has 'a.txt known=1 0000'"
+  run $SA -- ls "props|bucket1|aclset=4"; chk "a bucket or folder: refused" "[ $RC -eq 2 ] && has 'permissions of a folder'"
+  run $SSH -- ls "props|nothing-here|aclset=4"; chk "not S3: refused" "[ $RC -eq 2 ] && has 'does not support changing permissions'"
+  aws "$L/aws2.log" disabled; run ${SA/port=* user/port=$P user} -- "ls|/bucket1" "acl|a.txt" "props|a.txt|aclset=4" "acl|a.txt"
+  chk "ACLs disabled for the bucket (Amazon's default): read, and the server's reason when changed" "[ $RC -eq 2 ] && has 'does not allow ACLs' && [ \$(grep -c 'a.txt known=1 4500 O:F\$' $OUT) = 2 ]"
+  for lang in ES CA; do gui FREESCP_LANG=$lang WINSCP_AUTOCONNECT=127.0.0.1:$P:AKIDUSER:SECRETUSER:s3 WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="$B;select|right|a.txt, b.txt;props|right"; mv "$SH/properties.png" "$SH/properties-acl-$lang.png" 2>/dev/null
+    chk "the dialog in $lang: nothing cut off" "[ -s $SH/properties-acl-$lang.png ] && ghas '^\[cutoff\] properties <>\$'"; done
+  unset AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_METADATA_SERVICE_TIMEOUT
+  fi
+
   if part s3-role; then
   echo "== advanced: S3, assuming a role (AWS STS)"
   # never this user's AWS configuration, nor Amazon: everything goes to a proxy that answers in its place

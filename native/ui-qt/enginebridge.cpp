@@ -3094,6 +3094,23 @@ OwnershipInfo remoteOwnership(const std::vector<std::string> & names)
   return r;
 }
 
+namespace {
+// Reads the permissions (ACL) of an S3 file into it. Throws if they cannot be read, and never leaves some there that were known before.
+void LoadAcl(TRemoteFile * rf)
+{
+  *rf->Rights = TRights();
+  // With one file in the list the engine asks for its tags, too, which not every server has (nor every user may see): the root beside it,
+  // for which there is nothing to ask.
+  std::unique_ptr<TRemoteFile> Root(new TRemoteDirectoryFile());
+  Root->FileName = UnicodeString(L"/");
+  std::unique_ptr<TStrings> files(new TStringList());
+  files->AddObject(UnicodeString(L"/"), Root.get());
+  files->AddObject(UnixExcludeTrailingBackslash(rf->FullFileName), rf);
+  g_terminal->LoadFilesProperties(files.get());
+  if (rf->Rights->Unknown) throw Exception(FromU8(g_lastTransferError.empty() ? T("The permissions could not be read.") : g_lastTransferError));
+}
+} // namespace
+
 bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, std::string * error)
 {
   ENGINE_LOCK;
@@ -3107,6 +3124,7 @@ bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, st
   if ((p.setOwner && p.owner.empty()) || (p.setGroup && p.group.empty())) { if (error) *error = T("Owner and group cannot be empty."); return false; }
   if (p.setRights && !g_terminal->IsCapable[fcModeChanging]) { if (error) *error = T("The server does not support changing permissions."); return false; }
   if (p.setOwner && !g_terminal->IsCapable[fcOwnerChanging]) { if (error) *error = T("The server does not support changing the owner."); return false; }
+  if (p.setAcl && !g_terminal->IsCapable[fcAclChangingFiles]) { if (error) *error = T("The server does not support changing permissions."); return false; }
   if (p.setGroup && !g_terminal->IsCapable[fcGroupChanging]) { if (error) *error = T("The server does not support changing the group."); return false; }
   try
   {
@@ -3115,6 +3133,23 @@ bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, st
     TRemoteProperties props;
     TValidProperties valid;
     if (p.setRights) { valid << vpRights; props.Rights.Octal = FromU8(p.octal); props.AddXToDirectories = p.addXToDirs; }
+    if (p.setAcl)
+    {
+      if (rf->IsDirectory) { if (error) *error = T("The permissions of a folder cannot be changed on S3."); return false; }
+      g_lastTransferError.clear();
+      // What is not to be changed is taken from the file: it has to be known, and as it is now (the engine would take away what is not)
+      TNames names(g_terminal.get(), { rf->FullFileName }, false);
+      LoadAcl(rf);
+      if (((rf->Rights->NumberSet | p.aclSet) & ~p.aclUnset) == rf->Rights->NumberSet) return true;
+      valid << vpRights;
+      props.Rights.AllowUndef = true; props.Rights.AllUndef();
+      for (int r = TRights::rrFirst; r <= TRights::rrLast; r++)
+      {
+        const TRights::TRight Right = static_cast<TRights::TRight>(r);
+        if (p.aclSet & TRights::RightToFlag(Right)) props.Rights.RightUndef[Right] = TRights::rsYes;
+        else if (p.aclUnset & TRights::RightToFlag(Right)) props.Rights.RightUndef[Right] = TRights::rsNo;
+      }
+    }
     if (p.setOwner) { valid << vpOwner; props.Owner = TokenOf(p.owner, false, rf); }
     if (p.setGroup) { valid << vpGroup; props.Group = TokenOf(p.group, true, rf); }
     // blanks only: nothing to send (an unset token would go out as id 0 or as an empty name)
@@ -3424,6 +3459,31 @@ ManyResult remoteSetPropertiesMany(const std::vector<std::string> & names, const
   return r;
 }
 
+ManyResult remoteAclMany(const std::vector<std::string> & names, std::vector<FileAcl> & acls, const OperationStep & step)
+{
+  ManyResult r;
+  for (size_t i = 0; i < names.size(); ++i)
+  {
+    if (!step(names[i], (int)i)) { r.cancelled = true; break; }
+    ENGINE_LOCK;
+    FileAcl a; a.name = names[i];
+    std::string error;
+    if (!remoteConnected()) error = T("not connected");
+    else try
+    {
+      g_lastTransferError.clear();
+      TRemoteFile * rf = FindInListing(FromU8(names[i]));
+      if (rf == nullptr) error = T("file not in current listing");
+      else { LoadAcl(rf); a.bits = rf->Rights->NumberSet; a.text = ToU8(rf->Rights->Text); a.known = true; }
+    }
+    catch (Exception & E) { error = OpError(E); }
+    catch (...) { error = T("unknown error"); }
+    if (a.known) ++r.done; else { r.failed.push_back(names[i]); r.error = error; }
+    acls.push_back(a);
+  }
+  return r;
+}
+
 bool remoteCapable(Capability capability)
 {
   ENGINE_LOCK;
@@ -3444,6 +3504,7 @@ bool remoteCapable(Capability capability)
     case Capability::TimestampChanging: c = fcTimestampChanging; break;
     case Capability::Checksum: c = fcCalculatingChecksum; break;
     case Capability::ChangePassword: c = fcChangePassword; break;
+    case Capability::ChangeAcl: c = fcAclChangingFiles; break;
   }
   // a second name that is not encrypted, for contents that are
   if (c == fcHardLink && g_terminal->IsEncryptingFiles()) return false;

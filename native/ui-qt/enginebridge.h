@@ -645,7 +645,12 @@ struct RemoteProps
   bool setOwner = false;   std::string owner;      // as typed: a name, a numeric id, or "name [id]"
   bool setGroup = false;   std::string group;
   bool recursive = false;                          // apply to a directory's contents too
+  // S3, files only: the permissions (see FileAcl) to give and to take away. What is in neither stays, as do those of other accounts.
+  bool setAcl = false;     int aclSet = 0, aclUnset = 0;
 };
+// The permissions of a file on S3 (ACL) as WinSCP keeps them, in the bits of Unix permissions: owner, group = users of AWS, others =
+// everyone; r = read, x = read the ACL, and set UID, set GID, sticky = write the ACL of the owner, the users, everyone.
+struct FileAcl { std::string name, text; bool known = false; int bits = 0; };
 // Owner and group of entries of the CURRENT remote directory, as WinSCP's Properties dialog shows
 // them, and the users / groups the session knows (for the drop-down lists).
 struct OwnershipInfo
@@ -684,6 +689,8 @@ struct ManyResult
 };
 ManyResult remoteDeleteMany(const std::vector<std::string> & names, bool alternative, const OperationStep & step);
 ManyResult remoteSetPropertiesMany(const std::vector<std::string> & names, const RemoteProps & props, const OperationStep & step);
+// The permissions of these files of the current directory, asked for one by one (a listing does not have them). result.failed: not known.
+ManyResult remoteAclMany(const std::vector<std::string> & names, std::vector<FileAcl> & acls, const OperationStep & step);
 // Properties > Checksum: what the server can calculate (over SFTP mostly in a separate shell session, see shellAvailable), of files and of all
 // the files in directories. result: file (relative to the directory shown), checksum.
 std::vector<std::string> checksumAlgorithms();
@@ -697,7 +704,7 @@ bool heldDuplicate(int held, const std::string & nameUtf8, const std::string & t
 
 // What the active session's protocol/server can do (WinSCP disables what is not available).
 enum class Capability { ChangeMode, ChangeOwner, ChangeGroup, SymbolicLink, HardLink, RemoteCopy, RemoteMove,
-                        SpaceAvailable, Rename, AnyCommand, TimestampChanging, Checksum, ChangePassword };
+                        SpaceAvailable, Rename, AnyCommand, TimestampChanging, Checksum, ChangePassword, ChangeAcl };
 bool remoteCapable(Capability capability);
 bool encryptingFiles();     // the active session encrypts files
 
