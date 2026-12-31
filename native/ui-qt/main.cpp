@@ -2445,8 +2445,9 @@ int main(int argc, char ** argv)
   };
   // WinSCP's NeedSession: the Login dialog; and without a session after it, the end (Preferences > Window)
   auto needSession = [&, doConnect, remoteTabs](bool startup) {
-    if (gUi.loginWhenNoSession && remoteTabs()) doConnect();         // (who has chosen local tabs is not asked for a server)
-    if ((gUi.loginWhenNoSession || !startup) && !gUi.keepOpen && tabBar->count() == 0) window.close();
+    const bool login = gUi.loginWhenNoSession && remoteTabs();       // (who has chosen local tabs is not asked for a server)
+    if (login) doConnect();
+    if ((login || !startup) && !gUi.keepOpen && tabBar->count() == 0) window.close();
     if (uiScripted()) { fprintf(stderr, "[needsession] %s\n", window.isVisible() ? "stays" : "closed"); fflush(stderr); }
   };
   // (scripted runs: only those that are about it)
@@ -3637,10 +3638,10 @@ int main(int argc, char ** argv)
     if (!err.empty()) { shown(); if (engine::sessionLost()) offerReconnect(u8(err)); else appMessage(&window, T("Synchronize"), u8(err)); return; }
     // (they are not what the user thinks if it is not said)
     QString links;
-    if (const std::vector<std::string> l = engine::synchronizeLinksLeftOut(); two && !l.empty())
+    if (const std::vector<std::string> l = engine::synchronizeLeftOut(); two && !l.empty())
     {
-      QStringList names; for (const std::string & n : l) { names << u8(n); log("Synchronize: linked directory left out: " + u8(n)); }
-      links = "\n\n" + T("Linked directories were not looked into:") + "\n" + names.mid(0, 5).join("\n") + (names.size() > 5 ? "\n\xE2\x80\xA6" : "");
+      QStringList names; for (const std::string & n : l) { names << u8(n); log("Synchronize: left out: " + u8(n)); }
+      links = "\n\n" + T("These were left out, because it is not clear which files belong together (links, names that differ only in upper and lower case):") + "\n" + names.mid(0, 5).join("\n") + (names.size() > 5 ? "\n\xE2\x80\xA6" : "");
     }
     if (items.empty() || (!rq.preview && std::none_of(items.begin(), items.end(), [](const engine::SyncItem & i) { return i.checked; })))
     { shown(); appInformation(&window, T("Synchronize"), T("The directories are already synchronized. No differences were found.") + links); return; }

@@ -367,6 +367,8 @@ All `#ifndef _WIN32`. Section `losses` of `e2e-features.sh`.
 
 - **source/core/Terminal.cpp**, under `#ifndef _WIN32`: `GetSupportedChecksumAlgs()` gives none when the terminal was never opened. Two local directories are
   compared by such a terminal, and *Checksum* called a file system that is not there.
+- **source/core/Terminal.cpp**, under `#ifndef _WIN32`: `DoAllowLocalFileTransfer()` asks `WinscpLeaveOutLocalFile`, which is set only while two local directories are
+  compared: links, pipes, macOS' `._` files, and names that are one for the other disk (class `LeaveOut` in enginebridge.cpp).
 
 ## FTP proxies and roles on S3
 

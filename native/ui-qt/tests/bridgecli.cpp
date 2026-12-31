@@ -81,7 +81,7 @@ static bool localSync(const std::vector<std::string> & a, std::string & err)
   bool ok = err.empty(); int n = 0;
   for (const auto & it : items) if (it.checked) { ++n; std::printf("  %s: %s%s\n", it.action.c_str(), it.name.c_str(), it.isDir ? "/" : ""); }
   std::printf("LSYNC %d change(s)\n", n);
-  for (const std::string & l : engine::synchronizeLinksLeftOut()) std::printf("  link left out: %s\n", l.c_str());
+  for (const std::string & l : engine::synchronizeLeftOut()) std::printf("  left out: %s\n", l.c_str());
   std::fflush(stdout);
   if (!change.empty() && std::system(change.c_str()) != 0) std::printf("  (the command failed)\n");
   if (ok && !dry)

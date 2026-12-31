@@ -857,7 +857,7 @@ fi
 
 #==============================================================================================
 if want twolocal; then
-  # parts: engine window
+  # parts: engine disks window
   L="$W/tl/left"; R="$W/tl/right"
   LS() { tmo 40 "$C" offline=1 -- "$@" > "$OUT" 2>&1; RC=$?; }
   did() { grep -aE '^  (Copy|Delete) ' "$OUT" | sed 's/^  //' | sort | tr '\n' ';'; }
@@ -890,7 +890,11 @@ if want twolocal; then
   LS "lsync|$L|$R|right|stop=2"; chk "stopped in the middle of a file: the old one is whole" "[ \"\$(cat $R/big)\" = good ] && [ ! -e $R/sub/l ] && [ \$(leftovers) = 0 ]"
   two; mkdir "$W/tl/out" "$L/o"; echo precious > "$W/tl/out/f"; ln -s ../out "$R/o"; ln -s .. "$L/loop"; ln -s .. "$R/loop"
   LS "lsync|$L|$R|right|mirror|delete"
-  chk "linked directories are not looked into (for ever, or to delete what is elsewhere), and it is said" "[ $RC -eq 0 ] && [ \"\$(cat $W/tl/out/f)\" = precious ] && [ \$(grep -c 'link left out' $OUT) = 2 ] && grep -q newer $R/up"
+  chk "a link on one side only is left out, and said; what it leads to stays; the same link on both sides is no difference (nor followed for ever)" "[ $RC -eq 0 ] && [ \"\$(cat $W/tl/out/f)\" = precious ] && [ \$(grep -c 'left out' $OUT) = 1 ] && has 'left out: .*right/o\$' && grep -q newer $R/up"
+  two; echo changed-and-longer > "$L/same"; ln -s same "$L/ln"; ln -s same "$R/ln"; LS "lsync|$L|$R|right"; chk "a changed file with a link beside it is copied once" "[ $RC -eq 0 ] && cmp -s $L/same $R/same && [ -L $R/ln ] && ! has 'right: ln'"
+  two; mkfifo "$L/pipe" "$R/pipe" "$L/sub/pipe"; LS "lsync|$L|$R|right|checksum"; chk "pipes are left out: nobody waits for what comes out of them" "[ $RC -eq 0 ] && has 'left out: .*/pipe' && cmp -s $L/same $R/same && [ ! -e $R/sub/pipe ]"
+  two; mkdir "$L/n"; mkfifo "$L/n/b"; echo a > "$L/n/a"; echo c > "$L/n/c"; echo z > "$L/n/z"; LS "lsync|$L|$R|right"
+  chk "one thing in a new directory that cannot be copied: named, and the rest of it is copied" "[ $RC -eq 2 ] && has 'n/b. could not be copied' && [ -f $R/n/a ] && [ -f $R/n/c ] && [ -f $R/n/z ] && has 'DONE right=5'"
   two; ln -s "$W/tl/out" "$R/away"; mkdir "$W/tl/out"; echo precious > "$W/tl/out/f"; LS "lsync|$L|$R|right|mirror|delete"
   chk "an obsolete link is deleted, not what it points to" "[ $RC -eq 0 ] && [ ! -L $R/away ] && [ -f $W/tl/out/f ]"
   two; LS "lsync|$L|$R|right|delete|change=echo mine-and-longer > $R/up; echo mine-and-longer > $R/sub/r; echo mine > $R/sub/l"
@@ -904,6 +908,43 @@ if want twolocal; then
   # one name in two ways: composed or not, upper or lower case. One file for a Mac's disk, two on Linux
   tfresh; printf 'first' > "$L/$(printf 'caf\303\251')"; printf 'second!' > "$R/$(printf 'CAFe\314\201')"; touch -t 202601010101.01 "$R/"CAF*; LS "lsync|$L|$R|right|delete" "lsync|$L|$R|right|delete|dry"
   chk "a name written in another way: one file with the new content" "[ $RC -eq 0 ] && has 'LSYNC 0 change' && [ \"\$(find $R -type f -exec cat {} +)\" = first ]"
+  fi
+
+  if part disks; then
+  echo "== twolocal: disks that are different"
+  if [ "$(uname)" = Darwin ]; then
+    # locked in Finder, or not to be deleted: both would keep the copy from getting its name
+    unlock() { chflags -R nouchg "$W/tl" 2>/dev/null; chmod -RN "$W/tl" 2>/dev/null; }
+    unlock; two; echo l > "$L/locked"; echo a > "$L/acl"; touch -t 202401010101.01 "$L/locked"; chflags uchg "$L/locked"; chmod +a "everyone deny delete" "$L/acl"
+    LS "lsync|$L|$R|right" "lsync|$L|$R|both|dry"
+    chk "locked files, and those with an access list, are copied with that" "[ $RC -eq 0 ] && cmp -s $L/locked $R/locked && ls -lO $R/locked | grep -q uchg && ls -le $R/acl | grep -q 'deny delete' && [ \$(leftovers) = 0 ] && ! has 'locked.*locked' && [ \$(stat -f %m $R/locked) = \$(stat -f %m $L/locked) ]"
+    unlock
+    M="$W/m"; mkdir -p "$M"
+    disk() { mkdir -p "$M/$1"; hdiutil create -quiet -size "$3" -fs "$2" -volname "FSE$1" "$W/$1-$$.dmg" && hdiutil attach -quiet -nobrowse -mountpoint "$M/$1" "$W/$1-$$.dmg"; }
+    nodisks() { for d in fat ex cs; do hdiutil detach -quiet -force "$M/$d" 2>/dev/null; done; rm -f "$W"/*-$$.dmg; }
+    trap nodisks EXIT; nodisks
+    disk fat "MS-DOS FAT16" 20m; disk ex ExFAT 20m; disk cs "Case-sensitive APFS" 20m
+    chk "the disks are there" "mount | grep -q '$M/fat ' && mount | grep -q '$M/ex ' && mount | grep -q '$M/cs '"
+    for d in fat ex; do
+      tfresh; R="$M/$d/t"; rm -rf "$R"; mkdir "$R"; echo one > "$L/one"; echo tagged > "$L/tag"; xattr -w user.note hello "$L/tag"; chmod 644 "$L/one"; touch -t 202401010101.02 "$L/one" "$L/tag"
+      LS "lsync|$L|$R|right|delete" "lsync|$L|$R|right|delete" "lsync|$L|$R|both"
+      chk "$d: dates stay, and with them there is nothing left to do; the attributes' own files are none of the user's" "[ $RC -eq 0 ] && [ \$(grep -c 'LSYNC 0 change' $OUT) = 2 ] && [ \$(stat -f %m $R/one) = \$(stat -f %m $L/one) ] && [ \"\$(xattr -p user.note $R/tag)\" = hello ] && [ -z \"\$(find $L -name '._*')\" ]"
+      echo longer-from-the-stick > "$R/one"; LS "lsync|$L|$R|left"
+      chk "$d: a file that comes back keeps the permissions it had here" "[ $RC -eq 0 ] && grep -q longer $L/one && [ \$(stat -f %Lp $L/one) = 644 ]"
+    done
+    # names that are two files on one disk and one on the other: the wrong one was overwritten, or deleted
+    tfresh; R="$M/cs/t"; mkdir -p "$R/d" "$R/D"; echo UPPER > "$R/Makefile"; echo lower > "$R/makefile"; touch -t 202001010101.01 "$R/Makefile"; echo x > "$R/d/x"; echo y > "$R/D/y"; echo plain > "$R/plain"
+    echo lower-newer > "$L/makefile"; mkdir "$L/d"; echo x > "$L/d/x"; echo y > "$L/d/y"
+    LS "lsync|$L|$R|both" "lsync|$L|$R|right|delete" "lsync|$L|$R|left|delete" "lsync|$R|$L|both"
+    chk "names that differ only in upper and lower case, if one disk does not tell them apart: nothing happens to them, and it is said" \
+      "[ $RC -eq 0 ] && [ \$(cat $R/Makefile) = UPPER ] && [ \$(cat $R/makefile) = lower ] && [ \$(cat $L/makefile) = lower-newer ] && [ -f $R/d/x ] && [ -f $R/D/y ] && [ -f $L/d/x ] && [ -f $L/d/y ] && [ -f $L/plain ] && has 'left out: .*akefile'"
+    tfresh; rm -rf "$R"; mkdir -p "$R/new/D" "$R/new/d"; echo 1 > "$R/new/D/f"; echo 2 > "$R/new/d/f"; echo 3 > "$R/new/other"; LS "lsync|$R|$L|right"
+    chk "  ... in a new directory: one is copied, the other is named" "[ $RC -eq 2 ] && has 'already exists' && [ -f $L/new/other ] && [ \$(ls $L/new | wc -l) = 2 ]"
+    R="$W/tl/right"; nodisks; trap - EXIT
+  else
+    two; mkdir "$L/D" "$L/d" "$R/d"; echo up > "$L/A"; echo low > "$L/a"; echo x > "$L/D/x"; echo y > "$L/d/y"; LS "lsync|$L|$R|right|delete" "lsync|$L|$R|both|dry"
+    chk "upper and lower case are two files here, and stay two" "[ $RC -eq 0 ] && has 'LSYNC 0 change' && [ \$(cat $R/A) = up ] && [ \$(cat $R/a) = low ] && [ -f $R/D/x ] && [ -f $R/d/y ]"
+  fi
   fi
 
   if part window; then
@@ -927,7 +968,8 @@ if want twolocal; then
   two; mv "$R/sub/r" "$R/r"; mv "$L/sub/l" "$L/l"; cp -p "$L/l" "$R/sub/moved"; rm "$R/r"; I1="$(ls -di "$R/sub/moved" | awk '{print $1}')"
   sg "synchronize.delete=1" WINSCP_CHECKLIST="select|l|sub/moved;move" WINSCP_UITEST="nav|left|$L;nav|right|$R;sync|left"
   chk "  ... a file that was only moved is moved" "ghas '^.checklist. move=1' && [ \"\$(ls -di $R/l | awk '{print \$1}')\" = $I1 ] && [ ! -e $R/sub/moved ]"
-  two; ln -s .. "$L/loop"; ln -s .. "$R/loop"; sg "" WINSCP_UITEST="nav|left|$L;nav|right|$R;sync|left"; chk "  ... linked directories that were left out are named" "ghas 'Linked directories were not looked into' && ghas 'left/loop'"
+  two; ln -s .. "$L/loop"; mkdir "$R/loop"; sg "" WINSCP_UITEST="nav|left|$L;nav|right|$R;sync|left"; chk "  ... what was left out is named" "ghas 'These were left out' && ghas 'left/loop'"
+  gui FREESCP_NEED_SESSION=1 WINSCP_NO_AUTOLOGIN= WINSCP_UITEST="localtab;closetab|0;print|left"; chk "New Tab makes local ones, and the last is closed: the window stays" "[ $RC -eq 0 ] && ! ghas 'needsession. closed'"
   gui WINSCP_DIALOG_ACCEPT=workspace WINSCP_UITEST="nav|left|$L;nav|right|$R;localtab;workspace|save"
   gui WINSCP_UITEST="workspace|open|My Workspace;tabnames;print|left;print|right"
   chk "a workspace brings it back" "[ $RC -eq 0 ] && ghas 'left . right' && [ \$(grep -ac ' down ' $GO) -ge 2 ]"
@@ -4052,6 +4094,10 @@ if want prefs; then
   setprefs "loginWhenNoSession=0" ""; last; chk "... or no dialog" "[ ! -e $PD/shots/login.png ] && ghas '^.needsession. stays'"
   setprefs "keepOpen=0" ""; last; chk "... or the end of the application" "[ $RC -eq 0 ] && [ ! -e $PD/shots/login.png ] && ghas '^.needsession. closed'"
   setprefs "loginWhenNoSession=1" ""; last; chk "... after the dialog has been closed without a login" "[ $RC -eq 0 ] && [ -s $PD/shots/login.png ] && ghas '^.needsession. closed'"
+  # New Tab makes local ones: no dialog at the start, and the application must not take that for "no session", and end - nobody could change it back
+  sclean; setprefs "keepOpen=0" ""; gui WINSCP_UITEST="menu|Tabs|New Local or Remote Tab|Default to Remote Tab"
+  env -u WINSCP_NO_AUTOLOGIN WINSCP_SHOT= FREESCP_NEED_SESSION=1 "$APP" > "$GO" 2>&1 & P=$!; until_true 20 "ghas 'needsession'"; kill $P 2>/dev/null; wait $P 2>/dev/null; cp "$GO" "$OUT"
+  chk "with New Tab for local tabs the application stays open at the start" "ghas '^.needsession. stays'"
   sclean; LO="until|9000|The connection to the server was lost"
   gui $AC WINSCP_IDLE_MS=100 WINSCP_QUERY_ANSWER=OK WINSCP_UITEST="dropsession;until|9000|[query];tabs"; chk "an idle session is lost: the message, as before" "ghas '^.query. The connection to the server was lost'"
   setprefs "silentDisconnect=1" ""; gui $AC WINSCP_IDLE_MS=100 WINSCP_UITEST="nav|right|/config/logs;dropsession;$LO;tabs;tabdo|reconnect;until|9000|Reconnected;tabs;tabnames"

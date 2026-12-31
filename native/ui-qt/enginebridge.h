@@ -1018,11 +1018,11 @@ struct SyncOptions
   bool selectedOnly = false;                // only `selected`: names in the two directories themselves. What is not among them is not looked at, nor deleted
   std::vector<std::string> selected;
   // Two directories of this computer ("local" is the left one, "remote" the right one); no session is needed. Names are compared as the disks do, so
-  // `caseSensitive` is not used; mode 2 and the transfer settings are not either (WinSCP). Linked directories are not looked into.
+  // `caseSensitive` is not used; mode 2 and the transfer settings are not either (WinSCP). Links are compared as links.
   bool localBoth = false;
 };
-// The linked directories the last comparison of two local directories left out
-std::vector<std::string> synchronizeLinksLeftOut();
+// What the last comparison of two local directories left out: a link on one side only, or another one; names that are the same for one of the disks; pipes
+std::vector<std::string> synchronizeLeftOut();
 // Compares the directories and keeps the checklist; every item WinSCP's checklist shows, also those that are not
 // checked. `progress` is called with the directory being read; it returns false to stop (the result is then empty
 // and `error` too). `settings`: of this synchronization, for the comparison (masks) and synchronizeApply (null = the ones in use).

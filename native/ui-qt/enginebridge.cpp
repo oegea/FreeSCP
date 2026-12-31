@@ -5,6 +5,8 @@
 #include "enginebridge.h"
 #ifdef __APPLE__
 #include <copyfile.h>
+#include <sys/attr.h>
+#include <sys/mount.h>
 #else
 #include <sys/vfs.h>
 #include <sys/xattr.h>
@@ -88,6 +90,7 @@ void __fastcall PuttyInitialize();   // one-time PuTTY init (sk_init + appname)
 void __fastcall NeonInitialize();    // ne_sock_init (WebDAV/HTTP)
 extern void (*FreeSCPGuiPump)();     // native/harness/interface_stub.cpp: called by ::ProcessGUI()
 
+extern thread_local std::function<bool(const UnicodeString & FileName)> WinscpLeaveOutLocalFile;       // source/core/Terminal.cpp
 namespace {
 
 //--- texts in the user's language (translate.h has the same for the interface) ---
@@ -1415,13 +1418,23 @@ bool CopyData(int in, int out, const std::filesystem::path & file, std::int64_t 
     done += n;
   }
 }
-// What belongs to a file besides its content; `time`: as it was before it was read
-void CopyAttributes(const std::filesystem::path & from, const std::filesystem::path & to, std::filesystem::perms mode, std::filesystem::file_time_type time)
+// A disk that has no permissions of its own: those it shows are made up (FAT, exFAT)
+bool NoPermissions(const std::filesystem::path & file)
 {
-  namespace fs = std::filesystem;
+  struct statfs st;
+  if (::statfs(file.c_str(), &st) != 0) return false;
 #ifdef __APPLE__
-  (void)mode;
-  ::copyfile(from.c_str(), to.c_str(), nullptr, COPYFILE_METADATA | COPYFILE_NOFOLLOW);      // (what the target's disk cannot keep is no failure)
+  return std::strcmp(st.f_fstypename, "msdos") == 0 || std::strcmp(st.f_fstypename, "exfat") == 0;
+#else
+  const unsigned long type = (unsigned long)st.f_type & 0xFFFFFFFFul;
+  return type == 0x4D44ul || type == 0x2011BAB0ul;
+#endif
+}
+// What belongs to a file besides its content. Extended attributes first, while it still has its temporary name ...
+void CopyExtended(const std::filesystem::path & from, const std::filesystem::path & to)
+{
+#ifdef __APPLE__
+  ::copyfile(from.c_str(), to.c_str(), nullptr, COPYFILE_XATTR | COPYFILE_NOFOLLOW);      // (what the target's disk cannot keep is no failure)
 #else
   std::vector<char> names(65536), value;
   const ssize_t n = ::llistxattr(from.c_str(), names.data(), names.size());
@@ -1432,9 +1445,23 @@ void CopyAttributes(const std::filesystem::path & from, const std::filesystem::p
     value.resize((size_t)size + 1);
     if (::lgetxattr(from.c_str(), names.data() + i, value.data(), value.size()) == size) (void)::lsetxattr(to.c_str(), names.data() + i, value.data(), (size_t)size, 0);
   }
-  std::error_code ignored; fs::permissions(to, mode, ignored);
 #endif
-  std::error_code none; fs::last_write_time(to, time, none);
+}
+// ... and then what can forbid to rename it ("Locked", an access list), and the time (`time`: as it was before it was read), which FAT sets anew with the name.
+void CopyProtection(const std::filesystem::path & from, const std::filesystem::path & to, std::filesystem::perms mode, std::filesystem::file_time_type time)
+{
+  namespace fs = std::filesystem;
+  std::error_code ignored;
+#ifdef __APPLE__
+  struct stat st; const bool locked = ::lstat(from.c_str(), &st) == 0 && (st.st_flags & (UF_IMMUTABLE | UF_APPEND)) != 0;
+  ::copyfile(from.c_str(), to.c_str(), nullptr, COPYFILE_ACL | COPYFILE_STAT | COPYFILE_NOFOLLOW);
+  struct stat made; if (locked && ::lstat(to.c_str(), &made) == 0) ::chflags(to.c_str(), made.st_flags & ~(unsigned)(UF_IMMUTABLE | UF_APPEND));
+#endif
+  fs::permissions(to, mode, ignored);
+  fs::last_write_time(to, time, ignored);
+#ifdef __APPLE__
+  if (locked && ::lstat(to.c_str(), &made) == 0) ::chflags(to.c_str(), made.st_flags | (st.st_flags & (UF_IMMUTABLE | UF_APPEND)));
+#endif
 }
 // A file: written under a name of its own, which it changes for the real one when it is complete. Half a file - the disk full, a stick pulled out -
 // had the name of the whole one, and a new date: the next synchronization would have copied it back over the good one.
@@ -1443,12 +1470,14 @@ bool CopyOneFile(const std::filesystem::path & from, std::filesystem::path to, b
   namespace fs = std::filesystem;
   auto failed = [&] { ec = std::error_code(errno, std::generic_category()); return false; };
   ec.clear();
+  bool replaced = false; struct stat old;
   if (const fs::file_status there = fs::symlink_status(to, ec); fs::exists(there))
   {
     if (!over) { ec = std::make_error_code(std::errc::file_exists); return false; }
     if (fs::is_symlink(there)) { to = fs::canonical(to, ec); if (ec) return false; }      // (what it points to is replaced, not the link)
     if (fs::is_directory(to, ec)) { ec = std::make_error_code(std::errc::is_a_directory); return false; }
     if (::access(to.c_str(), W_OK) != 0) return failed();                                  // (a write-protected file is none to replace)
+    replaced = ::stat(to.c_str(), &old) == 0;
   }
   ec.clear();
   Descriptor in(::open(from.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));                 // (a pipe without a writer would never open)
@@ -1464,36 +1493,52 @@ bool CopyOneFile(const std::filesystem::path & from, std::filesystem::path to, b
   if (!out.close() && ok) ok = failed();
   if (ok)
   {
-    CopyAttributes(from, temporary, (fs::perms)(st.st_mode & 07777), time);
+    // (a stick would make every file executable that comes back from it)
+    const fs::perms mode = (fs::perms)((replaced && NoPermissions(from) ? old.st_mode : st.st_mode) & 07777);
+    CopyExtended(from, temporary);
     if (over) { if (::rename(temporary.c_str(), to.c_str()) != 0) ok = failed(); }
     else if (const int e = renameToNew(temporary, to.string()); e != 0) { ec = std::error_code(e, std::generic_category()); ok = false; }
+    if (ok) CopyProtection(from, to, mode, time);
   }
   if (!ok) ::unlink(temporary.c_str());
   return ok;
 }
+struct CopyFailure { std::string file, why; };
 // As "cp -Rp": times, permissions, extended attributes, and links as links. A directory of that name gets the content, too. `over`: what is there is replaced;
-// else it is an error.
-bool CopyLocal(const std::filesystem::path & from, const std::filesystem::path & to, bool over, std::error_code & ec, const CopyStep & step = nullptr)
+// else it is an error. What fails is in `failures`, and the rest is copied all the same; false: something failed, or it was stopped.
+// `made`: the directory it goes to has just been made - what is there already is another file of the source, whose name is the same for this disk.
+bool CopyLocal(const std::filesystem::path & from, const std::filesystem::path & to, bool over, std::vector<CopyFailure> & failures, bool & stopped, const CopyStep & step = nullptr, bool made = false)
 {
   namespace fs = std::filesystem;
+  std::error_code ec;
+  auto fail = [&] {
+    if (ec == std::errc::operation_canceled) { stopped = true; return false; }
+    const std::string dir = to.parent_path().string();
+    failures.push_back({ from.string(), ec == std::errc::file_exists ? T("\"%1\" already exists.", to.string())
+                                        : ec == std::errc::permission_denied && ::access(dir.c_str(), W_OK) != 0 ? T("Nothing can be written into the directory '%1'.", dir) : ec.message() });
+    return false; };
   const fs::file_status what = fs::symlink_status(from, ec);
-  if (ec) return false;
+  if (ec) return fail();
   if (fs::is_symlink(what))
   {
     if (over && fs::is_symlink(fs::symlink_status(to, ec))) fs::remove(to, ec);
     ec.clear(); fs::copy_symlink(from, to, ec);
-    return !ec;
+    return !ec || fail();
   }
-  if (!fs::is_directory(what)) return CopyOneFile(from, to, over, step, ec);
+  if (!fs::is_directory(what)) return CopyOneFile(from, to, over, step, ec) || fail();
   const fs::file_time_type time = fs::last_write_time(from, ec);
-  ec.clear(); fs::create_directory(to, ec);
-  if (ec || !fs::is_directory(to, ec)) { if (!ec) ec = std::make_error_code(std::errc::not_a_directory); return false; }
+  ec.clear(); const bool fresh = fs::create_directory(to, ec);
+  if (!ec && !fresh && made) ec = std::make_error_code(std::errc::file_exists);
+  if (!ec && !fs::is_directory(to, ec) && !ec) ec = std::make_error_code(std::errc::not_a_directory);
+  if (ec) return fail();
   std::vector<fs::path> names;
   for (fs::directory_iterator i(from, ec), end; !ec && i != end; i.increment(ec)) names.push_back(i->path().filename());
-  if (ec) return false;
-  for (const fs::path & n : names) if (!CopyLocal(from / n, to / n, over, ec, step)) return false;
-  CopyAttributes(from, to, what.permissions(), time);
-  return true;
+  if (ec) return fail();
+  bool ok = true;
+  for (const fs::path & n : names) { ok = CopyLocal(from / n, to / n, over, failures, stopped, step, fresh) && ok; if (stopped) return false; }
+  CopyExtended(from, to);
+  CopyProtection(from, to, what.permissions(), time);
+  return ok;
 }
 }
 bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8, bool move, bool over, std::string * error)
@@ -1512,7 +1557,13 @@ bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8, bool mov
     else if (e == EEXIST) return fail(T("\"%1\" already exists.", dstUtf8));
   }
   ec.clear();
-  if (!CopyLocal(srcUtf8, dstUtf8, over, ec)) return fail(ec == std::errc::file_exists ? T("\"%1\" already exists.", dstUtf8) : ec.message());
+  std::vector<CopyFailure> failures; bool stopped = false;
+  if (!CopyLocal(srcUtf8, dstUtf8, over, failures, stopped))
+  {
+    if (failures.empty()) return fail(T("unknown error"));
+    // (in a directory: which one)
+    return fail((failures[0].file == srcUtf8 ? std::string() : failures[0].file + ": ") + failures[0].why);
+  }
   if (move) { ec.clear(); fs::remove_all(srcUtf8, ec); }
   return !ec || fail(ec.message());
 }
@@ -4054,7 +4105,7 @@ int g_syncParams = 0;                       // what it was collected with: apply
 std::string g_syncLocal, g_syncRemote;
 TransferSettings g_syncSettings;            // and these
 bool g_syncLocalBoth = false;               // two directories of this computer (SyncOptions::localBoth): "remote" is the right one
-std::vector<std::string> g_syncLinks;       // see synchronizeLinksLeftOut
+std::vector<std::string> g_syncLeftOut;       // see synchronizeLeftOut
 
 SyncItem SyncItemOf(int index)
 {
@@ -4103,10 +4154,20 @@ bool TellsCase(const std::string & dir)
 #ifdef __APPLE__
   return ::pathconf(dir.c_str(), _PC_CASE_SENSITIVE) == 1;
 #else
+  // asked by an example, if there is one: the kind of the disk does not say it of every one
+  std::error_code ec;
+  for (std::filesystem::directory_iterator i(dir, ec), end; !ec && i != end; i.increment(ec))
+  {
+    const std::string name = i->path().filename().string(); std::string other = name;
+    for (char & c : other) c = (c >= 'a' && c <= 'z') ? (char)(c - 32) : (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+    struct stat a, b;
+    if (other == name || ::lstat(i->path().c_str(), &a) != 0) continue;
+    return ::lstat((i->path().parent_path() / other).c_str(), &b) != 0 || a.st_dev != b.st_dev || a.st_ino != b.st_ino;
+  }
   struct statfs st;
   if (::statfs(dir.c_str(), &st) != 0) return true;
-  switch ((unsigned long)st.f_type & 0xFFFFFFFFul)      // FAT, exFAT, CIFS, SMB2, SMB
-  { case 0x4D44ul: case 0x2011BAB0ul: case 0xFF534D42ul: case 0xFE534D42ul: case 0x517Bul: return false; default: return true; }
+  switch ((unsigned long)st.f_type & 0xFFFFFFFFul)      // FAT, exFAT, CIFS, SMB2, SMB, HFS+
+  { case 0x4D44ul: case 0x2011BAB0ul: case 0xFF534D42ul: case 0xFE534D42ul: case 0x517Bul: case 0x482Bul: return false; default: return true; }
 #endif
 }
 // The engine's comparison needs a terminal, but no connection (WinSCP's local tab has one, too)
@@ -4130,6 +4191,68 @@ TTerminal * LocalTerminal()
   { if (E != nullptr && !IsLoggingFailure(*E) && g_lastTransferError.empty()) g_lastTransferError = ExceptionToU8(*E); };
   return g_localTerminal.get();
 }
+// Does the disk keep extended attributes itself? Else macOS has them in a file "._name" beside each file, which is not one of the user's
+bool OwnAttributes(const std::string & dir)
+{
+#ifdef __APPLE__
+  struct attrlist want = {}; want.bitmapcount = ATTR_BIT_MAP_COUNT; want.volattr = ATTR_VOL_INFO | ATTR_VOL_CAPABILITIES;
+  struct __attribute__((packed)) { u_int32_t length; vol_capabilities_attr_t can; } has;
+  struct statfs st;
+  if (::statfs(dir.c_str(), &st) != 0 || ::getattrlist(st.f_mntonname, &want, &has, sizeof(has), 0) != 0) return true;
+  return (has.can.valid[VOL_CAPABILITIES_INTERFACES] & has.can.capabilities[VOL_CAPABILITIES_INTERFACES] & VOL_CAP_INT_EXTENDED_ATTR) != 0;
+#else
+  (void)dir; return true;
+#endif
+}
+// What the comparison of two local directories leaves out, on both sides: what cannot be compared, or would be mistaken for something else
+class LeaveOut
+{
+public:
+  LeaveOut(const std::string & left, const std::string & right, bool tellCase) : FTellCase(tellCase), FOwn { OwnAttributes(left), OwnAttributes(right) } {}
+  void pair(const std::string & left, const std::string & right) { FOther[bare(left)] = { bare(right), 0 }; FOther[bare(right)] = { bare(left), 1 }; }
+  bool operator()(const std::string & file)
+  {
+    const size_t slash = file.find_last_of('/');
+    const std::string dir = bare(file.substr(0, slash + 1)), name = file.substr(slash + 1);
+    const auto there = FOther.find(dir);
+    if (there == FOther.end()) return false;
+    const int side = there->second.second; const std::string & otherDir = there->second.first;
+    // the name of a file that is being copied, or was when the program was killed (CopyOneFile)
+    if (name.size() == 15 && name.compare(0, 9, ".freescp-") == 0) return true;
+    struct stat st, other;
+    if (!FOwn[side] && name.size() > 2 && name.compare(0, 2, "._") == 0 && ::lstat((dir + "/" + name.substr(2)).c_str(), &st) == 0) return true;
+    if (::lstat(file.c_str(), &st) != 0) return false;
+    // Links are compared as links. One that leads into another file, or another directory, would have that one changed
+    const std::string counterpart = otherDir + "/" + name;
+    const bool exists = ::lstat(counterpart.c_str(), &other) == 0;
+    if (exists && (S_ISLNK(st.st_mode) || S_ISLNK(other.st_mode)))
+    {
+      std::error_code a, b;
+      const bool same = S_ISLNK(st.st_mode) && S_ISLNK(other.st_mode) && std::filesystem::read_symlink(file, a) == std::filesystem::read_symlink(counterpart, b) && !a && !b;
+      if (!same) say(S_ISLNK(st.st_mode) ? file : counterpart);
+      return true;
+    }
+    if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode)) { say(file); return true; }         // (reading a pipe would wait for ever)
+    // Two files here whose names are one for the other disk: which of them is the one over there? The wrong one was overwritten, or deleted.
+    if (!FTellCase && (twice(dir).count(winscp_local_key(name, true)) != 0 || twice(otherDir).count(winscp_local_key(name, true)) != 0)) { say(file); return true; }
+    return false;
+  }
+private:
+  static std::string bare(std::string d) { while (d.size() > 1 && d.back() == '/') d.pop_back(); return d; }
+  void say(const std::string & what) { if (std::find(g_syncLeftOut.begin(), g_syncLeftOut.end(), what) == g_syncLeftOut.end()) g_syncLeftOut.push_back(what); }
+  const std::set<std::string> & twice(const std::string & dir)
+  {
+    const auto known = FTwice.find(dir);
+    if (known != FTwice.end()) return known->second;
+    std::set<std::string> & r = FTwice[dir], once; std::error_code ec;
+    for (std::filesystem::directory_iterator i(dir, ec), end; !ec && i != end; i.increment(ec))
+      if (const std::string key = winscp_local_key(i->path().filename().string(), true); !once.insert(key).second) r.insert(key);
+    return r;
+  }
+  bool FTellCase, FOwn[2];
+  std::map<std::string, std::pair<std::string, int>> FOther;       // directory -> the one it is compared with, and its own side
+  std::map<std::string, std::set<std::string>> FTwice;
+};
 // "" = the two can be synchronized
 std::string CannotSynchronize(const std::string & left, const std::string & right)
 {
@@ -4152,7 +4275,7 @@ std::string CannotSynchronize(const std::string & left, const std::string & righ
 }
 } // namespace
 
-std::vector<std::string> synchronizeLinksLeftOut() { ENGINE_LOCK; return g_syncLinks; }
+std::vector<std::string> synchronizeLeftOut() { ENGINE_LOCK; return g_syncLeftOut; }
 
 std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std::string & remoteDir, const SyncOptions & o,
                                          const std::function<bool(const std::string & dir)> & progress, std::string * error,
@@ -4163,7 +4286,7 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
   if (error) error->clear();
   if (!o.localBoth && !remoteConnected()) { if (error) *error = T("not connected"); return out; }
   synchronizeRelease();
-  g_syncLinks.clear();
+  g_syncLeftOut.clear();
   if (o.localBoth)
   { if (const std::string why = CannotSynchronize(localDir, remoteDir); !why.empty()) { if (error) *error = why; return out; } }
   else
@@ -4197,21 +4320,17 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
     TCopyParamType cp; FillCopyParam(cp, g_syncSettings);
     g_syncParams = params; g_syncLocal = localDir; g_syncRemote = remoteDir; g_syncLocalBoth = o.localBoth;
     TSynchronizeDirectory step;
+    std::unique_ptr<LeaveOut> leaveOut; struct Hook { ~Hook() { WinscpLeaveOutLocalFile = nullptr; } } hook;
+    if (o.localBoth)
+    {
+      leaveOut.reset(new LeaveOut(localDir, remoteDir, (params & TTerminal::spCaseSensitive) != 0));
+      WinscpLeaveOutLocalFile = [&leaveOut](const UnicodeString & file) { return (*leaveOut)(ToU8(file)); };
+    }
     if (o.localBoth)
       step = [&](const UnicodeString & Left, const UnicodeString & Right, bool & Continue, bool, const TSynchronizeOptions *)
       {
         if (stopped || (progress && !progress(ToU8(Left)))) { stopped = true; Continue = false; return; }
-        // A linked directory (not one of the two themselves) can lead anywhere: back up, for ever, or out of the tree, where "Delete files" would delete
-        std::string at[2] = { ToU8(Left), ToU8(Right) }; const std::string top[2] = { g_syncLocal, g_syncRemote };
-        for (int i = 0; i < 2; i++)
-        {
-          while (at[i].size() > 1 && at[i].back() == '/') at[i].pop_back();
-          std::string root = top[i]; while (root.size() > 1 && root.back() == '/') root.pop_back();
-          struct stat st;
-          if (at[i] == root || ::lstat(at[i].c_str(), &st) != 0 || !S_ISLNK(st.st_mode)) continue;
-          g_syncLinks.push_back(at[i]);
-          throw ESkipFile();
-        }
+        leaveOut->pair(ToU8(Left), ToU8(Right));
       };
     else if (progress)
       step = [&](const UnicodeString & Local, const UnicodeString &, bool & Continue, bool, const TSynchronizeOptions *)
@@ -4384,10 +4503,12 @@ bool ApplyLocal(std::string * error, SyncStatistics & st)
       else
       {
         auto counting = [&](const std::filesystem::path & file, std::int64_t done, std::int64_t total) { if (done == 0) { ++files; bytes += total; } return step(file, done, total); };
-        // (a changed file behind a link: its content is what was compared. A new link stays a link)
-        const bool ok = update ? CopyOneFile(from, to, true, counting, ec) : CopyLocal(from, to, false, ec, counting);
-        if (!ok && !stopped) why = ec == std::errc::file_exists ? T("\"%1\" already exists.", to) : ec.message();
-        if (ok) { (toRight ? st.uploaded : st.downloaded) += files; (toRight ? st.uploadedBytes : st.downloadedBytes) += bytes; }
+        // (a new link stays a link)
+        std::vector<CopyFailure> failures; bool ended = false;
+        CopyLocal(update ? std::filesystem::canonical(from, ec) : std::filesystem::path(from), to, update, failures, ended, counting);
+        for (const CopyFailure & f : failures) { problems.push_back(T("\"%1\" could not be copied.\n%2", f.file, f.why)); struct stat bad; if (files > 0 && ::stat(f.file.c_str(), &bad) == 0 && S_ISREG(bad.st_mode)) { --files; bytes -= bad.st_size; } }
+        if (ended && files > 0) --files;                 // (the one in the middle of which it was stopped)
+        (toRight ? st.uploaded : st.downloaded) += files; (toRight ? st.uploadedBytes : st.downloadedBytes) += std::max<std::int64_t>(0, bytes);
       }
       if (!why.empty()) problems.push_back(T("\"%1\" could not be copied.\n%2", from, why));
     }

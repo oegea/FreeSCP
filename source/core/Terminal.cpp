@@ -5863,9 +5863,19 @@ void __fastcall TTerminal::OpenLocalFile(
   Handle.Directory = FLAGSET(Handle.Attrs, faDirectory);
 }
 //---------------------------------------------------------------------------
+#ifndef _WIN32
+// WINSCP-NATIVE-PORT: what the comparison of two local directories leaves out, on both sides (enginebridge.cpp)
+thread_local std::function<bool(const UnicodeString & FileName)> WinscpLeaveOutLocalFile;
+#endif
 bool __fastcall TTerminal::DoAllowLocalFileTransfer(
   const UnicodeString & FileName, const TSearchRecSmart & SearchRec, const TCopyParamType * CopyParam, bool DisallowTemporaryTransferFiles)
 {
+#ifndef _WIN32
+  if (WinscpLeaveOutLocalFile && WinscpLeaveOutLocalFile(FileName))
+  {
+    return false;
+  }
+#endif
   TFileMasks::TParams Params;
   Params.Size = SearchRec.Size;
   Params.Modification = SearchRec.GetLastWriteTime();

@@ -854,3 +854,10 @@ through the application, too.
 - bash reads a script while it runs: do not change `e2e-features.sh` while a section is running; copy the directory first.
 - rclone deletes what it finds under the new name before it moves a file. Where "one" and "One" are the same (or an accent is written in another way) that is the
   file itself. Not every storage says that it is so (`CaseInsensitive`), so look whether the name is in the listing (`Relocate` in `rclonefs.cpp`).
+
+## Copying a file on a Mac: what comes before the new name, and what after it
+
+A copy is written under a temporary name, so that half a file never has the name of the whole one. What the review of 2026-12-31 found about the rest: a file that is *Locked* (`uchg`) or
+has an access list with "deny delete" cannot be renamed any more, nor deleted: those come after the rename. FAT sets the date anew when a file is renamed: the date comes last. FAT and
+exFAT keep extended attributes in a second file `._name`, which must not be taken for one of the user's, and say that every file is executable. And if one disk tells "a" from "A" and
+the other does not, one name stands for two files: nothing may be done with them. `twolocal.disks` in e2e-features.sh tries it on real (small) disks.

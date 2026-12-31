@@ -1146,7 +1146,7 @@
 "It was changed after the comparison, and was kept.": "S'ha modificat després de la comparació i s'ha conservat.",
 "\"%1\" could not be copied.\n%2": "No s'ha pogut copiar «%1».\n%2",
 "... and %1 more.": "... i %1 més.",
-"Linked directories were not looked into": "No s'ha mirat dins dels directoris enllaçats",
+"These were left out, because it is not clear which files belong together (links, names that differ only in upper and lower case)": "S'han deixat fora, perquè no és clar quins fitxers es corresponen (enllaços, noms que només es diferencien en majúscules i minúscules)",
 "Files copied to the right: %L1 (%2)\nFiles copied to the left: %L3 (%4)\nDeleted on the left: %L5\nDeleted on the right: %L6": "Fitxers copiats a la dreta: %L1 (%2)\nFitxers copiats a l'esquerra: %L3 (%4)\nSuprimits a l'esquerra: %L5\nSuprimits a la dreta: %L6",
 "New Local or Remote Tab": "Pestanya nova local o remota",
 "Names are compared as the disks of the two directories do it.": "Els noms es comparen com ho fan els discs dels dos directoris.",

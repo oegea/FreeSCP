@@ -62,8 +62,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - 🟡 **Drag OUT** — files and folders. macOS: file promises, downloaded by the queue after the drop. Linux: local copies made when the
   drag begins; what is not ready within a second has to be dragged again. Not there: a drop that tells its directory on Linux (XDS on X11,
   Ark's D-Bus interface in KDE), moving instead of copying, the overwrite question (a new name is used).
-- ✅ **Synchronize two local directories** (new in WinSCP 6.6). What differs: names are compared as the disks do it; linked directories are not looked into, and
-  are named; a directory and one inside it are refused; what was changed after the comparison is kept; a file gets its name when it is complete.
+- ✅ **Synchronize two local directories** (new in WinSCP 6.6). What differs: names are compared as the disks do it; links are compared as links,
+  and what is not clear (names that differ only in case, if one disk does not tell them apart) is left out and named; a directory and one inside it are refused; what was changed after the comparison is kept; a file gets its name when it is complete.
 - 🟡 **Keep remote directory up to date**: done (delete files, subdirectories, synchronize on start).
   Not there: "existing files only", minimising to the tray, beep on change.
 

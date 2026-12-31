@@ -1277,7 +1277,7 @@
 "It was changed after the comparison, and was kept.": "Se modificó después de la comparación y se ha conservado.",
 "\"%1\" could not be copied.\n%2": "No se pudo copiar «%1».\n%2",
 "... and %1 more.": "... y %1 más.",
-"Linked directories were not looked into": "No se ha mirado dentro de los directorios enlazados",
+"These were left out, because it is not clear which files belong together (links, names that differ only in upper and lower case)": "Se han dejado fuera, porque no está claro qué archivos se corresponden (enlaces, nombres que solo se diferencian en mayúsculas y minúsculas)",
 "Files copied to the right: %L1 (%2)\nFiles copied to the left: %L3 (%4)\nDeleted on the left: %L5\nDeleted on the right: %L6": "Archivos copiados a la derecha: %L1 (%2)\nArchivos copiados a la izquierda: %L3 (%4)\nEliminados a la izquierda: %L5\nEliminados a la derecha: %L6",
 "New Local or Remote Tab": "Nueva pestaña local o remota",
 "Names are compared as the disks of the two directories do it.": "Los nombres se comparan como lo hacen los discos de los dos directorios.",
