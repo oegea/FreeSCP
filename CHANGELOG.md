@@ -12,6 +12,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - **Catalan**: the whole interface, also what WinSCP's translation does not have.
 - **Numbers in names are sorted by their value**: "photo 2" before "photo 10", in the panels and the trees, as in WinSCP. Letters with accents stand with those without.
   Preferences > Panels turns it off, and has WinSCP's *Always sort directories by name*.
+- **Synchronize recognizes files that were only moved**: *Find Move Candidate* and *Move* in the checklist, as in WinSCP. The file moves on its side, at once, instead of being
+  deleted and transferred again. Nothing that is already there is overwritten.
 
 ### Fixed
 - An open FTP session used a whole processor core while nothing was happening.

@@ -774,6 +774,29 @@ if want sync; then
   chk "by size, without preview: the file of another size is transferred at once" "[ \"\$(cat $H/same.txt)\" = same ] && ! ghas '^\[checklist\]'"
   tree2; cp "$L/up.txt" "$H/up.txt"; touch -t 202512121212.12 "$H/up.txt"; sleep 1; sg "synchronize.timestamps=1"
   chk "timestamps only: the time is corrected, no contents are sent, nothing is created" "[ \$(mtime $H/up.txt) = \$(mtime $L/up.txt) ] && grep -q newer $H/down.txt && [ ! -e $H/sub/only-l.txt ]"
+  # files that were only moved (WinSCP: Find Move Candidate, Move). They stay the same file: the inode says that nothing was transferred
+  ino() { ls -di "$1" 2>/dev/null | awk '{print $1}'; }
+  fresh() { until_true 15 "docker exec freescp-e2e-sshd cat /config/e2e-sg/$1 2>/dev/null | cmp -s - $H/$1 && docker exec freescp-e2e-sshd test -f /config/e2e-sg/$2"; }      # the server sees them
+  moved() {   # sub/a.bin -> a.bin, old.txt -> new.txt, and two of three files into a new directory; on the other side all is as before
+    rm -rf "$L" "$H"; mkdir -p "$L/sub" "$H/sub"; chmod 777 "$H" "$H/sub"; head -c 5000 /dev/urandom > "$L/a.bin"; echo renamed > "$L/new.txt"; mkdir "$L/dir"; echo 11 > "$L/dir/p1"; echo 222 > "$L/dir/p2"; echo 3333 > "$L/dir/p3"
+    cp "$L/a.bin" "$H/sub/a.bin"; cp "$L/new.txt" "$H/old.txt"; cp "$L/dir/p1" "$L/dir/p2" "$H/"; chmod -R a+rwX "$H"; fresh sub/a.bin p2; }
+  D="synchronize.delete=1"
+  moved; I1=$(ino "$H/sub/a.bin"); I2=$(ino "$H/old.txt")
+  sg "$D" WINSCP_CHECKLIST="select|a.bin;select|a.bin|new.txt;find;find;select|a.bin|sub/a.bin;move;select|new.txt|old.txt;move"
+  chk "found: the same file in another directory, and one with another name; only pairs can be moved" "ghas 'candidates <a.bin , sub/a.bin> move=1' && ghas 'candidates <new.txt , old.txt> move=1' && [ \$(grep -c '^.checklist. move=0' $GO) = 2 ] && [ \$(grep -c '^.checklist. move=1' $GO) = 2 ]"
+  chk "moved on the server, not deleted and sent again; what is left is done as usual" "[ \$(ino $H/a.bin) = $I1 ] && [ \$(ino $H/new.txt) = $I2 ] && [ ! -e $H/sub/a.bin ] && [ ! -e $H/old.txt ] && cmp -s $L/a.bin $H/a.bin && ! ghas '^.checklist. . .*: a.bin' && [ -f $H/dir/p3 ]"
+  moved; I1=$(ino "$H/p1"); sg "$D" WINSCP_CHECKLIST="select|dir|p1|p2;move"
+  chk "several files into a new directory, which is then completed" "ghas '^.checklist. move=1' && diff -r $L $H && [ ! -e $H/p1 ] && ghas 'x Upload new local file: dir\$' && ! ghas 'Delete obsolete remote file: p1'"
+  moved; I1=$(ino "$H/sub/a.bin"); sg "$D" WINSCP_DIALOG_ACCEPT=synchronize WINSCP_CHECKLIST="select|a.bin|sub/a.bin;move"; chk "it happens at once, also if the list is then cancelled" "[ \$(ino $H/a.bin) = $I1 ] && [ -f $H/old.txt ] && [ ! -e $H/dir ]"
+  # the other direction: the files of this computer move
+  other() { moved; mv "$L" "$L.x"; mkdir "$L"; cp -R "$H/." "$L/"; rm -rf "$H"; mkdir "$H"; cp -R "$L.x/." "$H/"; chmod -R a+rwX "$H"; rm -rf "$L.x"; fresh a.bin dir/p3; }
+  other; I1=$(ino "$L/sub/a.bin"); sg "$D;synchronize.local=1" WINSCP_CHECKLIST="find;move;select|dir|p1|p2;move"
+  chk "on this computer, too" "ghas 'candidates <a.bin , sub/a.bin> move=1' && [ \$(ino $L/a.bin) = $I1 ] && diff -r $L $H"
+  # something is there now that was not when the directories were compared: it stays, and so does the file
+  moved; sg "$D" WINSCP_DIALOG_ACCEPT=synchronize WINSCP_CHECKLIST="select|a.bin|sub/a.bin;run|echo mine > '$H/a.bin';move;move"
+  chk "nothing is overwritten on the server" "ghas 'already exists' && [ \"\$(cat $H/a.bin)\" = mine ] && cmp -s $L/a.bin $H/sub/a.bin"
+  other; sg "$D;synchronize.local=1" WINSCP_DIALOG_ACCEPT=synchronize WINSCP_CHECKLIST="select|a.bin|sub/a.bin;run|echo mine > '$L/a.bin';move"
+  chk "nor on this computer; it is still in the list" "ghas 'already exists' && [ \"\$(cat $L/a.bin)\" = mine ] && cmp -s $H/a.bin $L/sub/a.bin && ghas '^.checklist. x .*: sub/a.bin'"
   tree2; rm -rf "$H"; mkdir "$H"; chmod 777 "$H"; cp -Rp "$L/." "$H/"; sleep 1; sg ""; chk "no differences: said so" "ghas 'already synchronized'"
   rm -rf "$L" "$H"; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi

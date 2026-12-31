@@ -3537,7 +3537,13 @@ int main(int argc, char ** argv)
     if (!err.empty()) { shown(); if (engine::sessionLost()) offerReconnect(u8(err)); else appMessage(&window, T("Synchronize"), u8(err)); return; }
     if (items.empty() || (!rq.preview && std::none_of(items.begin(), items.end(), [](const engine::SyncItem & i) { return i.checked; })))
     { shown(); appInformation(&window, T("Synchronize"), T("The directories are already synchronized. No differences were found.")); return; }
-    if (rq.preview && !showSynchronizeChecklist(&window, items)) { shown(); window.statusBar()->showMessage(T("Synchronize cancelled")); return; }
+    auto move = [&](const std::vector<int> & from, int to, std::vector<int> & moved) {
+      std::string why; bool ok = false;
+      work(T("Move"), [&](const std::function<bool(const QString &)> &) { ok = engine::synchronizeMove(from, to, moved, &why); });
+      for (int m : moved) log("Synchronize: moved " + u8(items[(size_t)m].name) + " to " + u8(items[(size_t)to].name));
+      if (!ok) appMessage(QApplication::activeModalWidget(), T("Synchronize"), u8(why));
+      return ok; };
+    if (rq.preview && !showSynchronizeChecklist(&window, items, move)) { shown(); window.statusBar()->showMessage(T("Synchronize cancelled")); return; }
     engine::SyncStatistics st; bool ok = false; err.clear();
     const bool finished = work(T("Synchronizing"), [&](const std::function<bool(const QString &)> & step) {
       engine::setProgressSink([&](const engine::TransferProgress & tp) { return !step(u8(tp.file) + (tp.total > 0 ? QString("   %1%").arg(tp.transferred * 100 / tp.total) : QString())); });

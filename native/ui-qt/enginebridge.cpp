@@ -4035,6 +4035,69 @@ SyncItem synchronizeSet(int index, bool checked, bool reverse)
   return SyncItemOf(index);
 }
 
+bool synchronizeMove(const std::vector<int> & from, int to, std::vector<int> & moved, std::string * error)
+{
+  ENGINE_LOCK;
+  typedef TSynchronizeChecklist C;
+  moved.clear();
+  auto fail = [error](const std::string & why) { if (error) *error = why.empty() ? T("unknown error") : why; return false; };
+  auto valid = [](int i) { return g_checklist != nullptr && i >= 0 && i < g_checklist->Count; };
+  if (!valid(to) || from.empty()) return fail(T("nothing to synchronize"));
+  const C::TItem * target = g_checklist->Item[to];
+  const bool remote = target->Action == C::saUploadNew;
+  if (!remote && target->Action != C::saDownloadNew) return fail("");
+  bool allDirs = true;
+  for (int i : from)
+  {
+    if (!valid(i) || g_checklist->Item[i]->Action != (remote ? C::saDeleteRemote : C::saDeleteLocal)) return fail("");
+    allDirs = allDirs && g_checklist->Item[i]->IsDirectory;
+  }
+  const bool into = from.size() > 1 || allDirs != target->IsDirectory;       // (else it is this one that got another name or place)
+  if (into && !target->IsDirectory) return fail("");
+  if (remote && !remoteConnected()) return fail(T("not connected"));
+  if (remote && !g_terminal->IsCapable[fcRemoteMove]) return fail(T("The server does not support moving files."));
+  try
+  {
+    // where the new one would be made
+    const UnicodeString place = remote ? UnixCombinePaths(target->Info2.Directory, target->Info1.FileName)
+                                       : FromU8(ToU8(target->Info1.Directory) + (ToU8(target->Info1.Directory).back() == '/' ? "" : "/") + ToU8(target->Info2.FileName));
+    TCopyParamType cp; FillCopyParam(cp, g_syncSettings);
+    g_lastTransferError.clear(); g_userDeclined = false;
+    if (into && remote) g_terminal->CreateTargetDirectory(place, faDirectory, &cp);
+    if (into && !remote) { std::error_code ec; std::filesystem::create_directories(ToU8(place), ec); if (ec) return fail(T("Error creating directory '%1'.", ToU8(place)) + "\n\n" + ec.message()); }
+    for (int i : from)
+    {
+      const C::TItem * it = g_checklist->Item[i];
+      if (remote)
+      {
+        const UnicodeString full = UnixExcludeTrailingBackslash(it->GetRemotePath()), now = into ? UnixCombinePaths(place, it->Info2.FileName) : place;
+        if (it->IsDirectory && AS().params.o.protocol == Protocol::S3) return fail(T("Moving or renaming a folder is not supported on S3 (the files in it can be moved)."));
+        TNames names(g_terminal.get(), { full, now }, true);
+        if (g_terminal->FileExists(now)) return fail(T("\"%1\" already exists and was kept.", ToU8(now)));
+        std::unique_ptr<TStrings> files(new TStringList());
+        files->AddObject(full, it->RemoteFile);
+        const bool ok = g_terminal->MoveFiles(files.get(), UnixExtractFileDir(now), DelimitFileNameMask(UnixExtractFileName(now)), false);
+        if (!g_lastTransferError.empty()) return fail(g_lastTransferError);
+        if (g_userDeclined) return fail(T("\"%1\" already exists and was kept.", ToU8(now)));
+        if (!ok) return fail(T("The file could not be moved."));
+      }
+      else
+      {
+        const std::string full = ToU8(it->GetLocalPath()), now = into ? ToU8(place) + "/" + ToU8(it->Info1.FileName) : ToU8(place);
+        const int e = renameToNew(full, now);
+        if (e == EEXIST) return fail(T("\"%1\" already exists and was kept.", now));
+        if (e != 0) return fail(T("The file could not be moved.") + "\n\n" + full + "\n\n" + std::strerror(e));
+      }
+      g_checklist->Update(it, false, it->Action);
+      moved.push_back(i);
+    }
+    if (!into) g_checklist->Update(target, false, target->Action);
+    return true;
+  }
+  catch (Exception & E) { return fail(OpError(E)); }
+  catch (...) { return fail(g_lastTransferError); }
+}
+
 bool synchronizeApply(std::string * error, SyncStatistics * statistics)
 {
   ENGINE_LOCK;

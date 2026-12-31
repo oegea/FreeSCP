@@ -1135,6 +1135,9 @@
 "(start typing)": "(comenceu a escriure)",
 "Add transfer settings preset": "Afegeix un tipus predefinit de paràmetres de transferència",
 "Do you want to open a separate shell session?": "Voleu obrir una sessió d'intèrpret d'ordres separada?",
-"Try to get full timestamp": "Prova d'aconseguir la marca horària &completa"
+"Try to get full timestamp": "Prova d'aconseguir la marca horària &completa",
+"Error creating directory '%1'.": "Error en crear el directori '%1'.",
+"Go to the next file that seems to have been only moved: new in one place, and to be deleted in another": "Ves al següent fitxer que sembla que només s'ha mogut: nou en un lloc i per suprimir en un altre",
+"Move it on that side now, instead of deleting it and transferring it again": "Mou-lo ara en aquest costat, en lloc de suprimir-lo i transferir-lo una altra vegada"
 }
 }

@@ -150,10 +150,23 @@ typedef engine::SyncItem I;
 const char * const kKindIcon[] = { "", "syncupnew", "syncdownnew", "syncup", "syncdown", "syncdelremote", "syncdellocal" };
 const char * const kKindText[] = { "", TN("Upload new local file"), TN("Download new remote file"), TN("Upload updated local file"),
                                    TN("Download updated remote file"), TN("Delete obsolete remote file"), TN("Delete obsolete local file") };
+// What a file that was only moved looks like: new in one place, and to be deleted, on the same side, in another
+I::Kind oppositeMove(I::Kind k)
+{ return k == I::UploadNew ? I::DeleteRemote : k == I::DeleteRemote ? I::UploadNew : k == I::DownloadNew ? I::DeleteLocal : k == I::DeleteLocal ? I::DownloadNew : I::None; }
+bool isNew(I::Kind k) { return k == I::UploadNew || k == I::DownloadNew; }
+// WinSCP's rule: directories with the same name; files of the same size with the same name, or in the same directory
+bool moveCandidates(const I & a, const I & b)
+{
+  if (b.kind == I::None || b.kind != oppositeMove(a.kind) || a.isDir != b.isDir) return false;
+  auto split = [](const I & i) { const QString n = u8(i.name); const int at = n.lastIndexOf('/'); return std::pair<QString, QString>(at < 0 ? QString() : n.left(at), n.mid(at + 1)); };
+  auto size = [](const I & i) { return (i.kind == I::UploadNew || i.kind == I::DeleteLocal ? i.local : i.remote).size; };
+  const auto x = split(a), y = split(b); const bool sameName = x.second.compare(y.second, Qt::CaseInsensitive) == 0;
+  return a.isDir ? sameName : size(a) == size(b) && (sameName || x.first == y.first);
+}
 QString when(const I::Side & s) { return formatPanelTime(s.mtimeSecs, s.secondsKnown); }
 } // namespace
 
-bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items)
+bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items, const SyncMove & move)
 {
   QDialog d(parent);
   d.setWindowTitle(T("Synchronization checklist"));
@@ -194,7 +207,11 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items)
   auto * cancel = button(T("Cancel")); side->addSpacing(24);
   auto * bCheck = button(T("Chec&k")); auto * bUncheck = button(T("&Uncheck"));
   auto * bAll = button(T("Check &All")); auto * bNone = button(T("U&ncheck All")); side->addSpacing(24);
-  auto * bReverse = button(T("&Reverse")); side->addStretch(1);
+  auto * bReverse = button(T("&Reverse")); side->addSpacing(24);
+  auto * bFind = button(T("&Find Move Candidate")); bFind->setShortcut(QKeySequence("Ctrl+Alt+F6"));
+  auto * bMove = button(T("&Move")); bMove->setShortcut(QKeySequence("F6")); side->addStretch(1);
+  bFind->setToolTip(T("Go to the next file that seems to have been only moved: new in one place, and to be deleted in another"));
+  bMove->setToolTip(T("Move it on that side now, instead of deleting it and transferring it again"));
 
   // The status bar: all, then each kind of change - what is checked of what there is
   auto * status = new QHBoxLayout; QList<QLabel *> icons, texts;
@@ -205,10 +222,20 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items)
     status->addWidget(ic); status->addWidget(tx, 1); icons << ic; texts << tx;
   }
   outer->addLayout(status);
+  // What "Move" would do with the selected ones: one new item, and those it can take the place of (WinSCP)
+  auto movable = [&](std::vector<int> & from, int & to) {
+    from.clear(); to = -1; const auto sel = list->selectedItems();
+    for (QTreeWidgetItem * it : sel) if (const I & i = itemOf(it); isNew(i.kind)) { if (to >= 0) return false; to = i.index; } else from.push_back(i.index);
+    if (to < 0 || from.empty()) return false;
+    const I & target = items[(size_t)to]; bool sameType = true;
+    for (int f : from) { const I & i = items[(size_t)f]; if (i.kind != oppositeMove(target.kind)) return false; sameType = sameType && i.isDir == target.isDir; }
+    return target.isDir || (from.size() == 1 && sameType);
+  };
   auto update = [&] {
     int n[7] = {}, c[7] = {}; qint64 bytes[7] = {};
     for (const I & i : items)
     {
+      if (i.kind == I::None) continue;                 // (moved)
       const bool del = i.kind == I::DeleteLocal || i.kind == I::DeleteRemote;
       const qint64 size = del ? 0 : (i.kind == I::UploadNew || i.kind == I::UploadUpdate) ? i.local.size : i.remote.size;
       for (int k : { 0, (int)i.kind }) { ++n[k]; if (i.checked) { ++c[k]; bytes[k] += size; } }
@@ -220,6 +247,8 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items)
     bool anyOn = false, anyOff = false; const auto sel = list->selectedItems();
     for (QTreeWidgetItem * it : sel) (itemOf(it).checked ? anyOn : anyOff) = true;
     bCheck->setEnabled(anyOff); bUncheck->setEnabled(anyOn); bReverse->setEnabled(!sel.isEmpty());
+    std::vector<int> from; int to = -1;
+    bMove->setEnabled(movable(from, to)); bFind->setEnabled(n[0] > 0);
   };
   auto set = [&](const QList<QTreeWidgetItem *> & which, bool on) {
     for (QTreeWidgetItem * it : which) { I & i = itemOf(it); i = engine::synchronizeSet(i.index, on); show(it, i); }
@@ -242,14 +271,46 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items)
   QObject::connect(bReverse, &QPushButton::clicked, &d, [&] { reverse(list->selectedItems()); });
   QObject::connect(ok, &QPushButton::clicked, &d, &QDialog::accept);
   QObject::connect(cancel, &QPushButton::clicked, &d, &QDialog::reject);
+  // From the focused item on, round the list; the one that is shown already is followed by its next candidate
+  auto find = [&]() -> bool {
+    const int n = list->topLevelItemCount(); if (n == 0) return false;
+    QTreeWidgetItem * focused = list->currentItem() != nullptr ? list->currentItem() : list->topLevelItem(0);
+    const auto sel = list->selectedItems(); const int start = list->indexOfTopLevelItem(focused);
+    for (int k = 0; k <= n; ++k)
+    {
+      QTreeWidgetItem * it = list->topLevelItem((start + k) % n); const I & a = itemOf(it);
+      if (a.kind == I::None || (it != focused && !isNew(a.kind))) continue;
+      QList<QTreeWidgetItem *> found; for (int r = 0; r < n; ++r) if (moveCandidates(a, itemOf(list->topLevelItem(r)))) found << list->topLevelItem(r);
+      int next = 0;
+      if (k == 0 && sel.size() == 2 && it->isSelected()) next = found.indexOf(sel[0] == it ? sel[1] : sel[0]) + 1;
+      if (next >= found.size()) continue;
+      list->setCurrentItem(it, 0, QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows); found[next]->setSelected(true);
+      list->scrollToItem(found[next]); list->scrollToItem(it);
+      return true;
+    }
+    return false;
+  };
+  auto moveNow = [&] {
+    std::vector<int> from, moved; int to = -1;
+    if (!movable(from, to)) return;
+    const bool into = items[(size_t)to].isDir && (from.size() > 1 || !items[(size_t)from[0]].isDir);
+    const bool ok = move(from, to, moved);
+    if (ok && !into) moved.push_back(to);              // (a directory they went into still has the rest to be transferred)
+    for (int m : moved) for (int r = list->topLevelItemCount() - 1; r >= 0; --r) if (QTreeWidgetItem * it = list->topLevelItem(r); itemOf(it).index == m) delete it;
+    for (int m : moved) { items[(size_t)m].kind = I::None; items[(size_t)m].checked = false; }
+    update();
+  };
+  QObject::connect(bFind, &QPushButton::clicked, &d, [&] { if (!find()) QApplication::beep(); });
+  QObject::connect(bMove, &QPushButton::clicked, &d, moveNow);
   list->setContextMenuPolicy(Qt::CustomContextMenu);
   QObject::connect(list, &QWidget::customContextMenuRequested, &d, [&](const QPoint & at) {
     QMenu m;
-    for (QPushButton * b : { bCheck, bUncheck, bReverse }) m.addAction(b->text(), b, [b] { b->click(); })->setEnabled(b->isEnabled());
+    for (QPushButton * b : { bCheck, bUncheck, bReverse, bMove, bFind })
+    { if (b == bMove) m.addSeparator(); QAction * a = m.addAction(b->text(), b, [b] { b->click(); }); a->setEnabled(b->isEnabled()); a->setShortcut(b->shortcut()); }
     m.exec(list->viewport()->mapToGlobal(at)); });
   update();
 
-  // Scripted runs: WINSCP_CHECKLIST="uncheck|<name>;reverse|<name>;none;all", then what the list shows
+  // Scripted runs: WINSCP_CHECKLIST="uncheck|<name>;reverse|<name>;none;all;find;select|<name>|<name>...;move;run|<command>", then what the list shows
   if (uiScripted())
   {
     for (const QString & step : qEnvironmentVariable("WINSCP_CHECKLIST").split(';', Qt::SkipEmptyParts))
@@ -258,8 +319,16 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items)
       for (QTreeWidgetItem * it : everything()) if (u8(itemOf(it).name) == name) which << it;
       if (what == "all") set(everything(), true); else if (what == "none") set(everything(), false);
       else if (what == "check") set(which, true); else if (what == "uncheck") set(which, false); else if (what == "reverse") reverse(which);
+      else if (what == "find")
+      {
+        const bool there = find(); QStringList names; for (QTreeWidgetItem * it : everything()) if (there && it->isSelected()) names << u8(itemOf(it).name);
+        fprintf(stdout, "[checklist] candidates <%s> move=%d\n", names.join(" , ").toUtf8().constData(), there && bMove->isEnabled()); }
+      else if (what == "select") { list->clearSelection(); const QStringList names = step.split('|').mid(1); for (QTreeWidgetItem * it : everything()) if (names.contains(u8(itemOf(it).name))) it->setSelected(true);
+                                   fprintf(stdout, "[checklist] move=%d\n", bMove->isEnabled()); }
+      else if (what == "move") bMove->click();
+      else if (what == "run") std::system(step.section('|', 1).toUtf8().constData());      // (what somebody else does meanwhile)
     }
-    for (const I & i : items) fprintf(stdout, "[checklist] %s %s: %s\n", i.checked ? "x" : "-", kKindText[i.kind], i.name.c_str());
+    for (const I & i : items) if (i.kind != I::None) fprintf(stdout, "[checklist] %s %s: %s\n", i.checked ? "x" : "-", kKindText[i.kind], i.name.c_str());
     fprintf(stdout, "[checklist] total %s\n", texts[0]->text().toUtf8().constData()); fflush(stdout);
   }
   return execDialog(d, "checklist") == QDialog::Accepted;
