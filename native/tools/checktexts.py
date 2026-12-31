@@ -43,6 +43,7 @@ EXCEPTIONS = [
     ('rclonefs.cpp', r'^(Inplace|Features|Precision|About|Name|Size|rclone \(|rclone: %s|Trying to open directory "%s"\.|not found)$', "members of rclone's answers, the session log"),
     ('enginebridge.cpp', r'^REENTRANT|native port \(engine|^A command of the console\.', 'diagnostics log'),
     ('enginebridge.cpp', r'^find $| -type d|&& find |^Protocol$|OPENSSH PRIVATE KEY|^Default Settings$|^Too many authentication failures$|^PRIVATE KEY$|^master password$', 'commands, file formats, what the server says, an exception that is caught here'),
+    ('enginebridge.cpp', r'^(SITE|USER|OPEN) %', 'what FTP proxies are told, as WinSCP shows it'),
     ('enginebridge.cpp', r'# Your command', 'part of a script for WinSCP'),
     ('enginebridge.h', r'^connect %host|^ls -la$', 'commands'),
     ('main.cpp', r'^Network error: No route to host', "a test's error"),

@@ -3196,7 +3196,7 @@ int main(int argc, char ** argv)
         for (const std::string & x : own.owners) rq.owners << u8(x);
         for (const std::string & x : own.groups) rq.groups << u8(x);
         rq.rights = panellogic::octalFromRights(e->rights);
-        if (rq.rights < 0) { const std::string oct = engine::remoteFileOctal(e->name); if (!oct.empty()) rq.rights = QString(u8(oct)).toInt(nullptr, 8); }
+        if (rq.rights < 0 && rq.canChangeRights) { const std::string oct = engine::remoteFileOctal(e->name); if (!oct.empty()) rq.rights = QString(u8(oct)).toInt(nullptr, 8); }
       }
     }
     else
@@ -3224,13 +3224,38 @@ int main(int argc, char ** argv)
         return ok ? QString() : u8(error).trimmed();
       };
     }
+    // S3: the listing does not have the permissions (ACL); of files only, as in WinSCP
+    auto loadAcl = [&, fileOperation, namesOf](std::vector<engine::FileAcl> & acls) {
+      engine::ManyResult got;
+      fileOperation(T("Reading permissions"), "properties", (int)sel.size(), [&](const opwindow::Step & step) {
+        got = engine::remoteAclMany(namesOf(sel), acls, [&](const std::string & f, int n) { return step(u8(f), n); }); });
+      for (const auto & a : acls) if (a.known) panel->setRights(rq.location, u8(a.name), u8(a.text));
+      return got;
+    };
+    if (panel->isRemote() && !rq.anyDirectory && engine::remoteCapable(engine::Capability::ChangeAcl))
+    {
+      std::vector<engine::FileAcl> acls;
+      const engine::ManyResult got = loadAcl(acls);
+      if (got.cancelled) return;
+      if (!got.failed.empty())
+      {
+        if (engine::sessionLost()) { offerReconnect(QString()); return; }
+        appMessage(&window, T("Properties"), T("The permissions of %1 of %2 item(s) could not be read. They cannot be changed.", (int)got.failed.size(), (int)sel.size()) + "\n\n" + u8(got.error).trimmed());
+      }
+      else
+      {
+        int all = 07777, any = 0; for (const auto & a : acls) { all &= a.bits; any |= a.bits; }
+        rq.acl = rq.canChangeRights = true; rq.rights = all; rq.aclMixed = any & ~all;
+      }
+    }
     const PropsResult r = showPropertiesDialog(&window, rq);
     if (!r.accepted || !r.anything()) return;
     panel->saveSelection();
     if (panel->isRemote())
     {
         engine::RemoteProps p;
-        p.setRights = r.rightsChanged; p.octal = s8(r.octal); p.addXToDirs = r.addXToDirs;
+        p.setRights = r.rightsChanged && !rq.acl; p.octal = s8(r.octal); p.addXToDirs = r.addXToDirs;
+        p.setAcl = r.rightsChanged && rq.acl; p.aclSet = r.aclSet; p.aclUnset = r.aclUnset;
         p.setOwner = r.ownerChanged; p.owner = s8(r.owner);
         p.setGroup = r.groupChanged; p.group = s8(r.group);
         p.recursive = r.recursive;
@@ -3238,6 +3263,7 @@ int main(int argc, char ** argv)
         fileOperation(T("Setting properties"), "properties", (int)sel.size(), [&](const opwindow::Step & step) {
           result = engine::remoteSetPropertiesMany(namesOf(sel), p, [&](const std::string & f, int n) { return step(u8(f), n); }); });
         refreshAfter(panel);
+        if (p.setAcl && result.done > 0 && !engine::sessionLost()) { std::vector<engine::FileAcl> now; loadAcl(now); }      // (for the column)
         window.statusBar()->showMessage(T("Properties changed for %1 of %2 item(s)", result.done, sel.size()));
         reportOperation(T("Properties"), TN("The properties of %1 of %2 item(s) were changed."), TN("The properties of %1 of %2 item(s) could not be changed:"), result, (int)sel.size());
         return;
@@ -5280,7 +5306,7 @@ int main(int argc, char ** argv)
     if (t.size() >= 3) { o.tunnel = true; o.tunnelHost = s8(t[0]); o.tunnelPort = t[1].toInt(); o.tunnelUser = s8(t[2]);
                          o.tunnelPassword = s8(t.value(3)); o.tunnelKeyFile = s8(t.value(4)); }
     QStringList x = qEnvironmentVariable("WINSCP_AC_PROXY").split(':', Qt::SkipEmptyParts);
-    if (x.size() >= 3) { o.proxyMethod = x[0]=="socks4" ? 1 : x[0]=="socks5" ? 2 : x[0]=="telnet" ? 4 : 3; o.proxyHost = s8(x[1]); o.proxyPort = x[2].toInt();
+    if (x.size() >= 3) { o.proxyMethod = x[0].startsWith("ftp") ? engine::kFtpProxy + x[0].mid(3).toInt() : x[0]=="socks4" ? 1 : x[0]=="socks5" ? 2 : x[0]=="telnet" ? 4 : 3; o.proxyHost = s8(x[1]); o.proxyPort = x[2].toInt();
                          o.proxyUser = s8(x.value(3)); o.proxyPassword = s8(x.value(4)); }
     if (!qEnvironmentVariableIsEmpty("WINSCP_AC_TLS")) { o.tls = true; o.ftpExplicitTls = qEnvironmentVariable("WINSCP_AC_TLS") != "implicit"; }
     if (qEnvironmentVariable("WINSCP_AC_PASSIVE") == "0") o.ftpPassive = false;

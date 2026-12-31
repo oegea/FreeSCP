@@ -74,7 +74,8 @@ void readFields(QSettings & s, engine::ConnectOptions & o)
   o.ftpPassive = s.value("ftpPassive", true).toBool();
   o.serverCrLf = s.value("serverCrLf", false).toBool();
   o.utf8Names = qBound(0, s.value("utf8Names", 0).toInt(), 2);
-  o.proxyMethod = qBound(0, s.value("proxyMethod", 0).toInt(), 5);
+  o.proxyMethod = s.value("proxyMethod", 0).toInt();
+  if (!engine::isFtpProxy(o.proxyMethod)) o.proxyMethod = qBound(0, o.proxyMethod, 5);
   o.proxyHost = s8(s.value("proxyHost").toString());
   o.proxyPort = s.value("proxyPort", 0).toInt();
   o.proxyUser = s8(s.value("proxyUser").toString());

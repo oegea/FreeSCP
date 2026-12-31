@@ -940,6 +940,11 @@ void TS3FileSystem::AssumeRole(const UnicodeString & RoleArn)
       FTimeout
     };
 
+#ifndef _WIN32
+    // The response has the secret key and the session token in it, it must not get to the log
+    TValueRestorer<bool> ResponseIgnoreRestorer(FResponseIgnore, FResponseIgnore || !Configuration->LogSensitive);
+    TValueRestorer<bool> HideBodyRestorer(NeonHideBody, !Configuration->LogSensitive);
+#endif
     request_perform(&AssumeRoleRequestParams, FRequestContext);
 
     CheckLibS3Error(Data);
@@ -965,6 +970,9 @@ void TS3FileSystem::AssumeRole(const UnicodeString & RoleArn)
     TDateTime Expiration = ParseExpiration(ExpirationStr);
     FTerminal->LogEvent(FORMAT(L"Credentials expiration: %s", (StandardTimestamp(Expiration))));
 
+#ifndef _WIN32
+    FRoleUserName = UnicodeString(FAccessKeyId);
+#endif
     SetCredentials(AccessKeyId, SecretAccessKey, SessionToken);
   }
   catch (Exception & E)
@@ -1193,6 +1201,13 @@ bool __fastcall TS3FileSystem::GetStoredCredentialsTried()
 //---------------------------------------------------------------------------
 UnicodeString __fastcall TS3FileSystem::GetUserName()
 {
+#ifndef _WIN32
+  // Background transfers log in with this name (TSecondaryTerminal) and the password of the session, and then assume the role themselves
+  if (!FRoleUserName.IsEmpty())
+  {
+    return FRoleUserName;
+  }
+#endif
   return UnicodeString(FAccessKeyId);
 }
 //---------------------------------------------------------------------------

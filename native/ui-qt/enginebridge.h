@@ -172,6 +172,8 @@ struct SiteOptions
   bool s3RequesterPays = false;
   bool s3Env = false;             // credentials from the AWS environment: the variables, or
   std::string s3Profile;          // this profile of ~/.aws/credentials and ~/.aws/config; empty = "General"
+  std::string s3RoleArn;          // Amazon only: the role taken on (AWS STS) with these credentials; empty = the one of the AWS environment, if any
+  std::string s3RoleSession;      // ...under this name (empty: WinSCP's). As in WinSCP not in the dialog; it comes with imported sites
   // The site was imported (or is part of something imported) and has commands - siteCommands() - that the user has
   // not confirmed: connect() asks before anything of it runs.
   bool commandsUnseen = false;
@@ -253,6 +255,8 @@ template <class O, class F> void eachSiteOption(O & o, F f)
   f("s3RequesterPays", o.s3RequesterPays);
   f("s3Env", o.s3Env);
   f("s3Profile", o.s3Profile);
+  f("s3RoleArn", o.s3RoleArn);
+  f("s3RoleSession", o.s3RoleSession);
   f("commandsUnseen", o.commandsUnseen);
 }
 // Sets the member `key` from a text (test tools). False: there is no such member.
@@ -265,6 +269,12 @@ extern const char * const kDefaultRecyclePath;   // "/tmp"
 // File encryption: a new random key, and whether a typed one can be used (`error`: WinSCP's explanation).
 std::string generateEncryptKey();
 bool validateEncryptKey(const std::string & key, std::string * error);
+
+// The types of FTP proxies, WinSCP's list: what they are told when the session logs in (LogOnToServer in FtpControlSocket.cpp).
+// ConnectOptions::proxyMethod is kFtpProxy + 1 for the first one (WinSCP's FtpProxyLogonType + kFtpProxy).
+constexpr int kFtpProxy = 10, kFtpProxyCount = 8;
+extern const char * const kFtpProxyTypes[kFtpProxyCount];
+inline bool isFtpProxy(int proxyMethod) { return proxyMethod > kFtpProxy && proxyMethod <= kFtpProxy + kFtpProxyCount; }
 
 // Everything the Login dialog can configure for one connection.
 struct ConnectOptions : SiteOptions
@@ -292,7 +302,7 @@ struct ConnectOptions : SiteOptions
   std::string tunnelHost; int tunnelPort = 22;
   std::string tunnelUser, tunnelPassword, tunnelKeyFile;   // tunnelPassword = key passphrase if a key is set
   // Proxy. method: 0 = none, 1 = SOCKS4, 2 = SOCKS5, 3 = HTTP (CONNECT); for SSH connections (SFTP, SCP and
-  // the tunnel) also 4 = Telnet, 5 = a local command.
+  // the tunnel) also 4 = Telnet, 5 = a local command; for FTP also kFtpProxy + 1...8, an FTP proxy: kFtpProxyTypes.
   int proxyMethod = 0;
   std::string proxyHost; int proxyPort = 0;
   std::string proxyUser, proxyPassword;
@@ -322,6 +332,8 @@ bool gssapiTicket();
 // credentials from the AWS environment uses, if it is known without asking anybody.
 std::vector<std::string> s3Profiles();
 std::string s3EnvAccessKey(const std::string & profile);
+std::string s3EnvRoleArn(const std::string & profile);      // ... and the role it takes on
+bool isAmazonS3(const std::string & host);                  // only there a role can be taken on
 
 // What a site has run without further ado, one line each: a local proxy command (on this computer!), the Telnet
 // proxy's command, post login commands, the SFTP server, the shell, the listing command.
@@ -633,7 +645,12 @@ struct RemoteProps
   bool setOwner = false;   std::string owner;      // as typed: a name, a numeric id, or "name [id]"
   bool setGroup = false;   std::string group;
   bool recursive = false;                          // apply to a directory's contents too
+  // S3, files only: the permissions (see FileAcl) to give and to take away. What is in neither stays, as do those of other accounts.
+  bool setAcl = false;     int aclSet = 0, aclUnset = 0;
 };
+// The permissions of a file on S3 (ACL) as WinSCP keeps them, in the bits of Unix permissions: owner, group = users of AWS, others =
+// everyone; r = read, x = read the ACL, and set UID, set GID, sticky = write the ACL of the owner, the users, everyone.
+struct FileAcl { std::string name, text; bool known = false; int bits = 0; };
 // Owner and group of entries of the CURRENT remote directory, as WinSCP's Properties dialog shows
 // them, and the users / groups the session knows (for the drop-down lists).
 struct OwnershipInfo
@@ -672,6 +689,8 @@ struct ManyResult
 };
 ManyResult remoteDeleteMany(const std::vector<std::string> & names, bool alternative, const OperationStep & step);
 ManyResult remoteSetPropertiesMany(const std::vector<std::string> & names, const RemoteProps & props, const OperationStep & step);
+// The permissions of these files of the current directory, asked for one by one (a listing does not have them). result.failed: not known.
+ManyResult remoteAclMany(const std::vector<std::string> & names, std::vector<FileAcl> & acls, const OperationStep & step);
 // Properties > Checksum: what the server can calculate (over SFTP mostly in a separate shell session, see shellAvailable), of files and of all
 // the files in directories. result: file (relative to the directory shown), checksum.
 std::vector<std::string> checksumAlgorithms();
@@ -685,7 +704,7 @@ bool heldDuplicate(int held, const std::string & nameUtf8, const std::string & t
 
 // What the active session's protocol/server can do (WinSCP disables what is not available).
 enum class Capability { ChangeMode, ChangeOwner, ChangeGroup, SymbolicLink, HardLink, RemoteCopy, RemoteMove,
-                        SpaceAvailable, Rename, AnyCommand, TimestampChanging, Checksum, ChangePassword };
+                        SpaceAvailable, Rename, AnyCommand, TimestampChanging, Checksum, ChangePassword, ChangeAcl };
 bool remoteCapable(Capability capability);
 bool encryptingFiles();     // the active session encrypts files
 

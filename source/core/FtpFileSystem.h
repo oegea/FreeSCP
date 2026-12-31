@@ -236,6 +236,9 @@ private:
   TCommand FLastCommand;
   bool FAnyPassword;
   bool FPasswordFailed;
+#ifndef _WIN32
+  bool FProxyLogin = false; // the last USER was the one of the FTP proxy, so the next PASS is, too
+#endif
   bool FStoredPasswordTried;
   bool FMultiLineResponse;
   int FLastCode;

@@ -1037,6 +1037,8 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
                            d->S3DefaultRegion = o.s3Region.empty() ? UnicodeString(L"us-east-1") : FromU8(o.s3Region);
                            d->S3RequesterPays = o.s3RequesterPays;
                            d->S3CredentialsEnv = o.s3Env;
+                           d->S3RoleArn = FromU8(o.s3RoleArn);
+                           d->S3RoleSessionName = FromU8(o.s3RoleSession);
                            if (o.s3Env) { d->S3Profile = FromU8(o.s3Profile); d->UserName = UnicodeString(); }
                            else d->S3SessionToken = FromU8(o.s3Token);
                            break;
@@ -1083,7 +1085,8 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
   }
   if (o.proxyMethod != 0 && (!o.proxyHost.empty() || o.proxyMethod == 5))
   {
-    d->ProxyMethod = (o.proxyMethod == 1) ? pmSocks4 : (o.proxyMethod == 2) ? pmSocks5 : (o.proxyMethod == 4) ? pmTelnet : (o.proxyMethod == 5) ? pmCmd : pmHTTP;
+    if (engine::isFtpProxy(o.proxyMethod)) d->FtpProxyLogonType = o.proxyMethod - engine::kFtpProxy;       // (connect() has seen to it that it is FTP)
+    else d->ProxyMethod = (o.proxyMethod == 1) ? pmSocks4 : (o.proxyMethod == 2) ? pmSocks5 : (o.proxyMethod == 4) ? pmTelnet : (o.proxyMethod == 5) ? pmCmd : pmHTTP;
     d->ProxyHost = FromU8(o.proxyHost);
     d->ProxyPort = o.proxyPort;
     d->ProxyUsername = FromU8(o.proxyUser);
@@ -1797,7 +1800,9 @@ ConnectResult connect(const ConnectOptions & requested)
   if (o.proxyMethod != 0 && o.proxyMethod != 5 && o.proxyHost.empty()) { r.error = T("Proxy host name is empty."); return r; }
   if (o.proxyMethod == 5 && o.proxyLocalCommand.empty()) { r.error = T("The local proxy command is empty."); return r; }
   // (never past the proxy because it cannot be used)
-  if (o.proxyMethod > 3 && !o.tunnel && o.protocol != Protocol::Sftp && o.protocol != Protocol::Scp)
+  if (isFtpProxy(o.proxyMethod) && o.protocol != Protocol::Ftp) { r.error = T("FTP proxies are supported for FTP only."); return r; }
+  if (isFtpProxy(o.proxyMethod) && o.tunnel) { r.error = T("An FTP proxy cannot be reached through an SSH tunnel."); return r; }
+  if (o.proxyMethod > 3 && !isFtpProxy(o.proxyMethod) && !o.tunnel && o.protocol != Protocol::Sftp && o.protocol != Protocol::Scp)
   { r.error = T("Telnet and local proxies are supported for SFTP and SCP only."); return r; }
   if (!ConfirmCommands(o, r)) return r;
   if (!AskEncryptKey(o, r)) return r;
@@ -2821,6 +2826,19 @@ std::string s3EnvAccessKey(const std::string & profile)
   catch (...) { return std::string(); }
 }
 
+std::string s3EnvRoleArn(const std::string & profile)
+{
+  ENGINE_LOCK;
+  try { EnsureEngineInited(); return ToU8(S3EnvRoleArn(FromU8(profile), nullptr, true)); }
+  catch (...) { return std::string(); }
+}
+
+bool isAmazonS3(const std::string & host) { return IsDomainOrSubdomain(FromU8(host).Trim(), S3HostName); }
+
+const char * const kFtpProxyTypes[kFtpProxyCount] = {
+  "SITE %host", "USER %proxyuser, USER %user@%host", "OPEN %host", "USER %proxyuser, USER %user", "USER %user@%host",
+  "USER %proxyuser@%host", "USER %user@%host %proxyuser", "USER %user@%proxyuser@%host" };
+
 std::string fullAlgorithmList(bool kex, const std::string & list)
 {
   ENGINE_LOCK;
@@ -3138,6 +3156,23 @@ OwnershipInfo remoteOwnership(const std::vector<std::string> & names)
   return r;
 }
 
+namespace {
+// Reads the permissions (ACL) of an S3 file into it. Throws if they cannot be read, and never leaves some there that were known before.
+void LoadAcl(TRemoteFile * rf)
+{
+  *rf->Rights = TRights();
+  // With one file in the list the engine asks for its tags, too, which not every server has (nor every user may see): the root beside it,
+  // for which there is nothing to ask.
+  std::unique_ptr<TRemoteFile> Root(new TRemoteDirectoryFile());
+  Root->FileName = UnicodeString(L"/");
+  std::unique_ptr<TStrings> files(new TStringList());
+  files->AddObject(UnicodeString(L"/"), Root.get());
+  files->AddObject(UnixExcludeTrailingBackslash(rf->FullFileName), rf);
+  g_terminal->LoadFilesProperties(files.get());
+  if (rf->Rights->Unknown) throw Exception(FromU8(g_lastTransferError.empty() ? T("The permissions could not be read.") : g_lastTransferError));
+}
+} // namespace
+
 bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, std::string * error)
 {
   ENGINE_LOCK;
@@ -3151,6 +3186,7 @@ bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, st
   if ((p.setOwner && p.owner.empty()) || (p.setGroup && p.group.empty())) { if (error) *error = T("Owner and group cannot be empty."); return false; }
   if (p.setRights && !g_terminal->IsCapable[fcModeChanging]) { if (error) *error = T("The server does not support changing permissions."); return false; }
   if (p.setOwner && !g_terminal->IsCapable[fcOwnerChanging]) { if (error) *error = T("The server does not support changing the owner."); return false; }
+  if (p.setAcl && !g_terminal->IsCapable[fcAclChangingFiles]) { if (error) *error = T("The server does not support changing permissions."); return false; }
   if (p.setGroup && !g_terminal->IsCapable[fcGroupChanging]) { if (error) *error = T("The server does not support changing the group."); return false; }
   try
   {
@@ -3159,6 +3195,23 @@ bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, st
     TRemoteProperties props;
     TValidProperties valid;
     if (p.setRights) { valid << vpRights; props.Rights.Octal = FromU8(p.octal); props.AddXToDirectories = p.addXToDirs; }
+    if (p.setAcl)
+    {
+      if (rf->IsDirectory) { if (error) *error = T("The permissions of a folder cannot be changed on S3."); return false; }
+      g_lastTransferError.clear();
+      // What is not to be changed is taken from the file: it has to be known, and as it is now (the engine would take away what is not)
+      TNames names(g_terminal.get(), { rf->FullFileName }, false);
+      LoadAcl(rf);
+      if (((rf->Rights->NumberSet | p.aclSet) & ~p.aclUnset) == rf->Rights->NumberSet) return true;
+      valid << vpRights;
+      props.Rights.AllowUndef = true; props.Rights.AllUndef();
+      for (int r = TRights::rrFirst; r <= TRights::rrLast; r++)
+      {
+        const TRights::TRight Right = static_cast<TRights::TRight>(r);
+        if (p.aclSet & TRights::RightToFlag(Right)) props.Rights.RightUndef[Right] = TRights::rsYes;
+        else if (p.aclUnset & TRights::RightToFlag(Right)) props.Rights.RightUndef[Right] = TRights::rsNo;
+      }
+    }
     if (p.setOwner) { valid << vpOwner; props.Owner = TokenOf(p.owner, false, rf); }
     if (p.setGroup) { valid << vpGroup; props.Group = TokenOf(p.group, true, rf); }
     // blanks only: nothing to send (an unset token would go out as id 0 or as an empty name)
@@ -3468,6 +3521,31 @@ ManyResult remoteSetPropertiesMany(const std::vector<std::string> & names, const
   return r;
 }
 
+ManyResult remoteAclMany(const std::vector<std::string> & names, std::vector<FileAcl> & acls, const OperationStep & step)
+{
+  ManyResult r;
+  for (size_t i = 0; i < names.size(); ++i)
+  {
+    if (!step(names[i], (int)i)) { r.cancelled = true; break; }
+    ENGINE_LOCK;
+    FileAcl a; a.name = names[i];
+    std::string error;
+    if (!remoteConnected()) error = T("not connected");
+    else try
+    {
+      g_lastTransferError.clear();
+      TRemoteFile * rf = FindInListing(FromU8(names[i]));
+      if (rf == nullptr) error = T("file not in current listing");
+      else { LoadAcl(rf); a.bits = rf->Rights->NumberSet; a.text = ToU8(rf->Rights->Text); a.known = true; }
+    }
+    catch (Exception & E) { error = OpError(E); }
+    catch (...) { error = T("unknown error"); }
+    if (a.known) ++r.done; else { r.failed.push_back(names[i]); r.error = error; }
+    acls.push_back(a);
+  }
+  return r;
+}
+
 bool remoteCapable(Capability capability)
 {
   ENGINE_LOCK;
@@ -3488,6 +3566,7 @@ bool remoteCapable(Capability capability)
     case Capability::TimestampChanging: c = fcTimestampChanging; break;
     case Capability::Checksum: c = fcCalculatingChecksum; break;
     case Capability::ChangePassword: c = fcChangePassword; break;
+    case Capability::ChangeAcl: c = fcAclChangingFiles; break;
   }
   // a second name that is not encrypted, for contents that are
   if (c == fcHardLink && g_terminal->IsEncryptingFiles()) return false;
@@ -6160,7 +6239,23 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
       o.proxyPassword = secret([&] { return d->ProxyPassword; }, o.proxyUser + o.proxyHost);
     }
   }
-  if (d->FtpProxyLogonType != 0) warn(T("Its FTP proxy type is not supported: the proxy was not imported."));
+  // (as in WinSCP's dialog: it counts for FTP only, and there more than the other type)
+  if (o.protocol == Protocol::Ftp && d->FtpProxyLogonType != 0)
+  {
+    if (!isFtpProxy(kFtpProxy + d->FtpProxyLogonType)) warn(T("Its FTP proxy type is not supported: the proxy was not imported."));
+    else
+    {
+      o.proxyMethod = kFtpProxy + d->FtpProxyLogonType;
+      o.proxyHost = ToU8(d->ProxyHost); o.proxyPort = d->ProxyPort; o.proxyUser = ToU8(d->ProxyUsername);
+      o.proxyPassword = secret([&] { return d->ProxyPassword; }, o.proxyUser + o.proxyHost);
+      if (!winScp)        // FileZilla has the port in the name, WinSCP's import does not look at it
+      {
+        const size_t colon = o.proxyHost.rfind(':'); o.proxyPort = 21;
+        if (colon != std::string::npos && o.proxyHost.find(':') == colon && atoi(o.proxyHost.c_str() + colon + 1) > 0)
+        { o.proxyPort = atoi(o.proxyHost.c_str() + colon + 1); o.proxyHost.erase(colon); }
+      }
+    }
+  }
   o.remoteDir = ToU8(d->RemoteDirectory);
   // a Windows path means nothing here
   if (const std::string l = ToU8(d->LocalDirectory); !l.empty() && l[0] == '/') o.localDir = l;
@@ -6182,7 +6277,7 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
   {
     o.s3Region = ToU8(d->S3DefaultRegion); o.s3VirtualHost = (d->S3UrlStyle == s3usVirtualHost); o.s3RequesterPays = d->S3RequesterPays;
     o.s3Env = d->S3CredentialsEnv; o.s3Profile = ToU8(d->S3Profile); o.s3Token = ToU8(d->S3SessionToken);
-    if (!d->S3RoleArn.IsEmpty()) warn(T("Its role ARN is not supported and was not imported."));
+    o.s3RoleArn = ToU8(d->S3RoleArn); o.s3RoleSession = ToU8(d->S3RoleSessionName);
   }
   o.noUserAuth = d->SshNoUserAuth; o.authKi = d->AuthKI; o.authKiPassword = d->AuthKIPassword; o.sshLegacyDes = d->Ssh2DES;
   for (const auto & b : kSshBugs) o.*b.option = FromAutoSwitch(d->Bug[b.bug]);

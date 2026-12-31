@@ -481,6 +481,8 @@ fi
 
 #==============================================================================================
 if want proxy; then
+  # parts: general ftp
+  if part general; then
   echo "== proxy"
   if [ -z "$IP" ]; then skip "no non-localhost address of this machine (SFTP/SCP never proxy localhost)"; else
     B="host=$IP port=2223 user=winscp pass=winscp123"
@@ -509,6 +511,57 @@ if want proxy; then
   proxylog httpauth; run $DAV proxy=http:127.0.0.1:13129:puser:ppass -- ls; chk "WebDAV via HTTP proxy with auth" "[ $RC -eq 0 ] && inlog httpauth 'auth=puser'"
   proxylog socks; run $S3 proxy=socks5:127.0.0.1:11080 -- "ls|/testbucket"; chk "S3 via SOCKS5" "[ $RC -eq 0 ] && inlog socks ':9101'"
   proxylog http;  run $S3 proxy=http:127.0.0.1:13128 -- "ls|/testbucket";   chk "S3 via HTTP proxy" "[ $RC -eq 0 ] && inlog http ':9101'"
+  fi
+
+  if part ftp; then
+  echo "== proxy: FTP proxies"
+  PXD="$(cd "$(dirname "$0")" && pwd)/e2e"; X="$W/ftpproxy"; mkdir -p "$X/pub" "$X/dl"; PXPIDS=""; trap 'kill $PXPIDS 2>/dev/null' EXIT
+  head -c 300000 /dev/urandom > "$X/up.bin"; echo hello > "$X/pub/f.txt"
+  FP="${FTP#port=}"; FP="${FP%% *}"; FO="${FTP#* }"      # the real server: its port, and the rest
+  # fpx <type> <log> [options] : a proxy of that type, in front of the real server; its port is in $PP
+  fpx() { PP=$(freeport); : > "$2"; python3 "$PXD/ftpproxy.py" $PP "$2" "$1" pu ppw ftp.example:2100 "$FP" ${3:-} >/dev/null 2>&1 & PXPIDS="$PXPIDS $!"; until_true 10 "grep -q ready '$2'"; }
+  # what each of them has to be told, and nothing else, until the server is connected (its own login follows)
+  want1='USER pu|PASS ppw|SITE ftp.example:2100|* connected|USER winscp|PASS winscp123|'
+  want2='USER pu|PASS ppw|USER winscp@ftp.example:2100|* connected|PASS winscp123|'
+  want3='OPEN ftp.example:2100|* connected|USER winscp|PASS winscp123|'
+  want4='USER pu|PASS ppw|* connected|USER winscp|PASS winscp123|'
+  want5='USER winscp@ftp.example:2100|* connected|PASS winscp123|'
+  want6='USER pu@ftp.example:2100|PASS ppw|* connected|USER winscp|PASS winscp123|'
+  want7='USER winscp@ftp.example:2100 pu|* connected|PASS winscp123|ACCT ppw|'
+  want8='USER winscp@pu@ftp.example:2100|* connected|PASS winscp123@ppw|'
+  FX="host=ftp.example port=2100 $FO"
+  for n in 1 2 3 4 5 6 7 8; do
+    fpx $n "$X/p$n.log"; eval "expect=\$want$n"; rm -f "$X/dl/"*
+    run $FX proxy=ftp$n:127.0.0.1:$PP:pu:ppw log="$X/s$n.log" loglevel=2 -- "put|$X/up.bin|/home/winscp" "get|/home/winscp/up.bin|$X/dl" "rm|up.bin"
+    said="$(sed -n '2,$p' "$X/p$n.log" | sed '/^SYST/,$d' | tr '\n' '|')"
+    chk "FTP proxy type $n: told what it has to be, in this order; a file there and back" "[ $RC -eq 0 ] && [ \"\$said\" = '$expect' ] && cmp -s $X/up.bin $X/dl/up.bin && grep -q '^\* data' $X/p$n.log"
+    chk "  ... and no password in the session log" "[ -s $X/s$n.log ] && ! grep -aq 'ppw\|winscp123' $X/s$n.log"
+  done
+  fpx 6 "$X/q.log"; echo q > "$X/q.txt"; run $FX proxy=ftp6:127.0.0.1:$PP:pu:ppw -- "ls|/home/winscp" "qput|$X/q.txt|/home/winscp" qwait "ls|/home/winscp" "rm|q.txt"
+  chk "the queue's connection goes through the proxy, too" "[ $RC -eq 0 ] && has ' q.txt ' && [ \$(grep -c '^USER pu@ftp.example:2100' $X/q.log) = 2 ]"
+  fpx 5 "$X/n.log"; run host=ftp.example port=2100 user=winscp proto=ftp proxy=ftp5:127.0.0.1:$PP "answers=winscp123" -- ls
+  chk "no password stored: asked for, once" "[ $RC -eq 0 ] && [ \$(grep -c 'PROMPT kind' $OUT) = 1 ]"
+  fpx 8 "$X/p8.log"
+  TMO=60 run $FX "proxy=ftp2:127.0.0.1:$PP:pu:ppw" -- ls; chk "another type than the proxy's is refused, with what it says" "[ $RC -eq 1 ] && has '530 USER user@proxyuser@host\|USER user@proxyuser@host'"
+  # the proxy's password is wrong: nobody is asked for the server's, and the server's is not given to the proxy
+  for n in 1 2 4 6; do
+    fpx $n "$X/w$n.log"
+    run $FX proxy=ftp$n:127.0.0.1:$PP:pu:wrong "answers=typed1|typed2" -- ls
+    chk "type $n, wrong proxy password: said so, no other password asked for or sent, tried once" "[ $RC -eq 1 ] && has 'Proxy authentication failed' && ! has PROMPT && ! grep -q 'winscp123\|typed' $X/w$n.log && [ \$(grep -c '^PASS' $X/w$n.log) = 1 ]"
+  done
+  for n in 7; do fpx $n "$X/w$n.log"; run $FX proxy=ftp$n:127.0.0.1:$PP:pu:wrong "answers=typed1" -- ls; chk "type $n, wrong proxy password: refused" "[ $RC -eq 1 ] && has 'Proxy login incorrect' && ! grep -q typed $X/w$n.log"; done
+  fpx 1 "$X/u.log"; run host=ftp.example port=2100 user=pu pass=ppw proto=ftp proxy=ftp1:127.0.0.1:$PP:pu:ppw "answers=ppw2" -- ls
+  chk "a user of the server with the proxy's name: the server's password is the one asked for" "[ $RC -eq 1 ] && [ \$(grep -c 'PROMPT kind' $OUT) -ge 1 ] && ! has 'Proxy authentication failed' && [ \$(grep -c '^PASS ppw\$' $X/u.log) -ge 3 ]"
+  fpx 2 "$X/s.log"; run host=ftp.example port=2100 user=winscp pass=bad proto=ftp proxy=ftp2:127.0.0.1:$PP:pu:ppw "answers=winscp123" -- ls
+  chk "the server's password is wrong: that one is asked for, and it goes on" "[ $RC -eq 0 ] && [ \$(grep -c 'PROMPT kind' $OUT) = 1 ] && ! has 'Proxy authentication failed'"
+  fpx 3 "$X/r.log" refuse; run $FX proxy=ftp3:127.0.0.1:$PP -- ls; chk "the proxy does not go there: its reason, no login sent" "[ $RC -eq 1 ] && has 'Not to ftp.example' && ! grep -q 'USER\|PASS' $X/r.log"
+  run $FX proxy=ftp1:127.0.0.1:$(freeport):pu:ppw -- ls; chk "the proxy is down: an error, not past it" "[ $RC -eq 1 ]"
+  fpx 5 "$X/x.log"
+  run host=127.0.0.1 $SSH proxy=ftp5:127.0.0.1:$PP -- ls; chk "SFTP with an FTP proxy: refused, not past it" "[ $RC -eq 1 ] && has 'supported for FTP only' && ! grep -q USER $X/x.log"
+  run $FX proxy=ftp5:127.0.0.1:$PP "tunnel=127.0.0.1:2224:jumper:jump456" -- ls; chk "a tunnel and an FTP proxy: refused" "[ $RC -eq 1 ] && has 'through an SSH tunnel' && ! grep -q USER $X/x.log"
+  run $FX tls=1 proxy=ftp5:127.0.0.1:$PP -- ls; chk "TLS and a proxy without it: no password in the clear" "[ $RC -eq 1 ] && ! grep -q '^USER\|^PASS' $X/x.log && grep -q '^AUTH' $X/x.log"
+  kill $PXPIDS 2>/dev/null; trap - EXIT
+  fi
 fi
 
 #==============================================================================================
@@ -4350,7 +4403,7 @@ if want toolbars; then
 fi
 
 if want advanced; then
-  # parts: recycle recycle-bin daylight dialog directories directories-symbolic directories-interface connection ftp proxies commands dialog-connection ssh sftp scp dialog-ssh s3
+  # parts: recycle recycle-bin daylight dialog directories directories-symbolic directories-interface connection ftp proxies commands dialog-connection ssh sftp scp dialog-ssh s3 s3-acl s3-role ftp-proxy
   # Every option is checked by what it does, not only by being stored: a line of the bridge can override it unseen.
   # Files are never removed from this side and made again under the same name: Docker's shared directory is
   # a second behind, and the server then sees the former one.
@@ -4793,6 +4846,118 @@ PY
   gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="master|remove|mm"
   : > "$L/s3.log"; gui $FS WINSCP_LOGIN_SELECT_SITE=z0 WINSCP_LOGIN_ACTIONS="edit" WINSCP_DIALOG_SET="login.s3Env=1;login.s3Profile=work" WINSCP_LOGIN_SAVE_AS=z2 WINSCP_UITEST="login;siteinfo|z2;siteopts|z2;connectsite|z2;nav|right|/bucket1;tabnames"
   chk "Login: \"Credentials from AWS environment\" and a profile; the key is not stored" "ghas 'z2 ok=1 user= pass=<>' && ghas 'z2 ok=1 s3Env=true s3Profile=work\$' && s3told 'Credential=WORKKEY/'"
+  fi
+  if part s3-acl; then
+  echo "== advanced: S3 permissions (ACLs) in Properties"
+  export AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_METADATA_SERVICE_TIMEOUT=1
+  aws() { P=$(freeport); helper "$1" "$E2E/miniaws.py" $P "$@"; ready "$1"; }
+  aws "$L/aws.log"; SA="host=127.0.0.1 port=$P user=AKIDUSER pass=SECRETUSER proto=s3"; GA="WINSCP_AUTOCONNECT=127.0.0.1:$P:AKIDUSER:SECRETUSER:s3"
+  B="nav|right|/bucket1"; set_() { grep -c '^ACL' "$L/aws.log"; }; PA="WINSCP_DIALOG_ACCEPT=properties"
+  field() { ghas "^\[field\] properties.$1=<$2>"; }
+  run $SA -- "ls|/bucket1" "acl|a.txt|b.txt|c.txt"
+  chk "read as WinSCP does: owner, AWS users, everyone; \"+\" for others" "[ $RC -eq 0 ] && has 'a.txt known=1 4500 O:F\$' && has 'b.txt known=1 4504 O:F,E:R,+\$' && has 'c.txt known=1 4550 O:F,U:R+\$'"
+  chk "  ... without asking for the tags, which this server does not have" "! grep -q tagging $L/aws.log"
+  gui $GA WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="$B;select|right|b.txt;props|right;columns|right"; mv "$SH/properties.png" "$SH/properties-acl.png" 2>/dev/null
+  chk "the dialog shows them, and no octal permissions; the column, too" "field aclOwnerRead 1 && field aclOwnerReadAcl 1 && field aclOwnerWriteAcl 1 && field aclUsersRead 0 && field aclEveryoneRead 1 && field aclEveryoneReadAcl 0 && field aclEveryoneWriteAcl 0 && ghas 'O:F,E:R,+' && [ \$(set_) = 0 ]"
+  gui $GA $PA WINSCP_UITEST="$B;select|right|b.txt;props|right"; chk "accepted without a change: nothing is sent" "[ \$(set_) = 0 ] && ! ghas 'could not be'"
+  gui $GA $PA WINSCP_DIALOG_SET="properties.aclEveryoneRead=0;properties.aclUsersRead=1" WINSCP_UITEST="$B;select|right|b.txt;props|right;columns|right"
+  chk "ticked and unticked: exactly that is set, the other account keeps what it has" "grep -q '^ACL b.txt AuthenticatedUsers:READ,other:READ,owner:FULL_CONTROL\$' $L/aws.log && [ \$(set_) = 1 ] && ghas 'O:F,U:R,+' && ! ghas 'could not be'"
+  : > "$L/aws.log"; gui $GA $PA WINSCP_DIALOG_SET="properties.aclEveryoneRead=1" WINSCP_UITEST="$B;select|right|a.txt, c.txt;props|right"
+  chk "two files with different ones: what was not touched stays different" "grep -q '^ACL a.txt AllUsers:READ,owner:FULL_CONTROL\$' $L/aws.log && grep -q '^ACL c.txt AllUsers:READ,AuthenticatedUsers:READ,AuthenticatedUsers:READ_ACP,owner:FULL_CONTROL\$' $L/aws.log && [ \$(set_) = 2 ]"
+  : > "$L/aws.log"; gui $GA $PA WINSCP_DIALOG_SET="properties.aclUsersRead=1" WINSCP_UITEST="$B;select|right|a.txt, locked.txt, b.txt, c.txt;props|right"
+  chk "denied for one of four: it is named with the reason, the others are done" "ghas 'properties of 1 of 4' && ghas locked.txt && ghas 'Access denied' && grep -q '^ACL a.txt AllUsers:READ,Auth' $L/aws.log && run $SA -- 'ls|/bucket1' 'acl|a.txt|b.txt|c.txt|locked.txt' && has 'a.txt known=1 4544' && has 'c.txt known=1 4554' && has 'locked.txt known=1 4500 O:F\$'"
+  : > "$L/aws.log"; gui $GA $PA WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SET="properties.aclUsersRead=1" WINSCP_UITEST="$B;select|right|a.txt, hidden.txt;props|right"
+  chk "cannot be read: said, and there is nothing to change (nor invented permissions)" "ghas 'permissions of 1 of 2' && ! ghas 'properties.aclUsersRead' && [ \$(set_) = 0 ]"
+  run $SA -- "ls|/bucket1" "props|hidden.txt|aclset=4"; chk "  ... nor by a change that comes without the dialog" "[ $RC -eq 2 ] && has 'Access denied' && [ \$(set_) = 0 ]"
+  : > "$L/aws.log"; run $SA -- "ls|/bucket1" "props|a.txt|aclunset=7777" "acl|a.txt"; chk "everything taken away" "[ $RC -eq 0 ] && grep -q '^ACL a.txt (none)\$' $L/aws.log && has 'a.txt known=1 0000'"
+  run $SA -- ls "props|bucket1|aclset=4"; chk "a bucket or folder: refused" "[ $RC -eq 2 ] && has 'permissions of a folder'"
+  run $SSH -- ls "props|nothing-here|aclset=4"; chk "not S3: refused" "[ $RC -eq 2 ] && has 'does not support changing permissions'"
+  aws "$L/aws2.log" disabled; run ${SA/port=* user/port=$P user} -- "ls|/bucket1" "acl|a.txt" "props|a.txt|aclset=4" "acl|a.txt"
+  chk "ACLs disabled for the bucket (Amazon's default): read, and the server's reason when changed" "[ $RC -eq 2 ] && has 'does not allow ACLs' && [ \$(grep -c 'a.txt known=1 4500 O:F\$' $OUT) = 2 ]"
+  for lang in ES CA; do gui FREESCP_LANG=$lang WINSCP_AUTOCONNECT=127.0.0.1:$P:AKIDUSER:SECRETUSER:s3 WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="$B;select|right|a.txt, b.txt;props|right"; mv "$SH/properties.png" "$SH/properties-acl-$lang.png" 2>/dev/null
+    chk "the dialog in $lang: nothing cut off" "[ -s $SH/properties-acl-$lang.png ] && ghas '^\[cutoff\] properties <>\$'"; done
+  unset AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_METADATA_SERVICE_TIMEOUT
+  fi
+
+  if part s3-role; then
+  echo "== advanced: S3, assuming a role (AWS STS)"
+  # never this user's AWS configuration, nor Amazon: everything goes to a proxy that answers in its place
+  export AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_METADATA_SERVICE_TIMEOUT=1; unset AWS_ROLE_ARN AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout "$L/ca.key" -out "$L/ca.pem" -days 30 -subj "/CN=FreeSCP e2e AWS" 2>/dev/null
+  openssl req -newkey rsa:2048 -nodes -keyout "$L/awskey.pem" -out "$L/aws.csr" -subj "/CN=s3.amazonaws.com" 2>/dev/null
+  printf 'subjectAltName=DNS:s3.amazonaws.com,DNS:*.amazonaws.com\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' > "$L/aws.ext"
+  openssl x509 -req -in "$L/aws.csr" -CA "$L/ca.pem" -CAkey "$L/ca.key" -CAcreateserial -days 30 -extfile "$L/aws.ext" -out "$L/awscert.pem" 2>/dev/null
+  aws() { P=$(freeport); helper "$1" "$E2E/miniaws.py" $P "$1" "$L/awscert.pem" "$L/awskey.pem" "${@:2}"; ready "$1"; }
+  amz() { SSL_CERT_FILE="$L/ca.pem" run host=s3.amazonaws.com port=443 tls=implicit user=AKIDUSER pass=SECRETUSER proto=s3 proxy=http:127.0.0.1:$P "$@"; }
+  ROLE=arn:aws:iam::1:role/good; mkdir -p "$L/rdl"
+  aws "$L/r1.log" roleonly
+  amz -- "ls|/bucket1"; chk "without the role this user sees nothing" "[ $RC -ne 0 ] && ! grep -q ROLE $L/r1.log"
+  amz x.s3RoleArn=$ROLE log="$L/role.log" loglevel=2 -- "ls|/bucket1" "put|$L/big.bin|/bucket1" "get|/bucket1/big.bin|$L/rdl" parallel "qget|a.txt|$L/rdl" qwait qlist
+  chk "with it: STS is asked, and the session works with the temporary credentials (signatures compared)" "[ $RC -eq 0 ] && grep -q '^ROLE $ROLE as WinSCP\$' $L/r1.log && has ' a.txt ' && cmp -s $L/big.bin $L/rdl/big.bin && grep -q 'PUT s3.amazonaws.com /bucket1/big.bin key=ASIAROLE' $L/r1.log"
+  chk "  ... the parallel connection and the queue, too" "has 'PARALLEL supported=1' && [ -s $L/rdl/a.txt ] && [ \$(grep -c '^ROLE' $L/r1.log) -ge 2 ]"
+  chk "neither the secret key nor the token of the role is in the session log, on its highest level" "grep -q 'Assumed role' $L/role.log && ! grep -aq 'ROLESECRET\|ROLETOKEN\|SECRETUSER' $L/role.log"
+  amz x.s3RoleArn=$ROLE log="$L/role0.log" -- "ls|/bucket1"; chk "  ... nor on the usual one" "grep -q 'Assumed role' $L/role0.log && ! grep -aq 'ROLESECRET\|ROLETOKEN' $L/role0.log"
+  : > "$L/r1.log"; amz x.s3RoleArn=arn:aws:iam::1:role/bad -- "ls|/bucket1"; chk "a role that is denied: said, and not gone on without it" "[ $RC -eq 1 ] && has \"Error assuming role 'arn:aws:iam::1:role/bad'\" && has 'not authorized' && ! grep -q ' s3.amazonaws.com ' $L/r1.log"
+  : > "$L/r1.log"; SSL_CERT_FILE=/dev/null run host=s3.amazonaws.com port=443 tls=implicit user=AKIDUSER pass=SECRETUSER proto=s3 proxy=http:127.0.0.1:$P noquery=1 x.s3RoleArn=$ROLE -- ls
+  chk "a certificate that is not to be trusted: no request is made" "[ $RC -eq 1 ] && grep -q CONNECT $L/r1.log && ! grep -q GET $L/r1.log"
+  : > "$L/r1.log"; run host=127.0.0.1 port=$P user=AKIDUSER pass=SECRETUSER proto=s3 x.s3RoleArn=$ROLE -- "ls|/bucket1"; chk "not Amazon: no role, and no request to Amazon (as WinSCP)" "grep -q 'GET 127.0.0.1' $L/r1.log && ! grep -q 'ROLE\|sts' $L/r1.log"
+  amz x.s3RoleArn=$ROLE x.s3RoleSession=me -- ls; chk "the name of the role's session" "grep -q '^ROLE $ROLE as me\$' $L/r1.log"
+  printf '[default]\naws_access_key_id=AKIDUSER\naws_secret_access_key=SECRETUSER\nrole_arn=%s\n' $ROLE > "$L/rolecred"; chmod 600 "$L/rolecred"; : > "$L/r1.log"
+  (export AWS_SHARED_CREDENTIALS_FILE="$L/rolecred"; amz x.s3Env=1 -- "ls|/bucket1"; echo "$RC" > "$L/rc"); chk "the role of the AWS environment" "[ \$(cat $L/rc) = 0 ] && grep -q '^ROLE $ROLE' $L/r1.log"
+  rm -f "$L/rdl"/*; aws "$L/r2.log" expire=9; amz x.s3RoleArn=$ROLE -- "ls|/bucket1" "get|/bucket1/a.txt|$L/rdl" "get|/bucket1/b.txt|$L/rdl" "get|/bucket1/c.txt|$L/rdl" reconnect "get|/bucket1/c.txt|$L/rdl"
+  chk "the role expires: said, nothing half there; connecting again takes it on anew" "has 'token has expired' && [ -s $L/rdl/a.txt ] && has 'RECONNECT ok=1' && [ \"\$(cat $L/rdl/c.txt)\" = 'content of c.txt' ] && [ \$(grep -c '^ROLE' $L/r2.log) = 2 ] && [ -z \"\$(find $L/rdl -size 0)\" ]"
+  # the page, the site
+  gui WINSCP_UITEST="savesite|am|s3.amazonaws.com:443:AKIDUSER:SECRETUSER||||||s3;savesite|other|127.0.0.1:$P:AKIDUSER:SECRETUSER||||||s3"
+  advset am1 am "advanced.s3RoleArn= $ROLE "; chk "the page S3 stores it with the site" "ghas 'am1 ok=1 s3RoleArn=$ROLE\$'"
+  gui WINSCP_DIALOG_DUMP=1 WINSCP_ADVANCED_PAGE=s3RoleArn WINSCP_DIALOG_SHOTS=$SH WINSCP_LOGIN_SELECT_SITE=am1 WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_UITEST=login; mv "$SH/advanced.png" "$SH/advanced-s3role.png" 2>/dev/null
+  chk "  ... and shows it" "ghas '^\[field\] advanced.s3RoleArn=<$ROLE>'"
+  advset ot1 other "advanced.s3RoleArn=$ROLE"; chk "another server than Amazon: it cannot be entered" "ghas '^\[siteopts\] ot1 ok=1 \$'"
+  printf '[Sessions\\ri]\r\nHostName=s3.amazonaws.com\r\nPortNumber=443\r\nUserName=AK\r\nFSProtocol=7\r\nFtps=1\r\nS3RoleArn=%s\r\nS3RoleSessionName=imp\r\n' "arn:aws:iam::1:role%2Fgood" > "$L/WinSCP.ini"
+  gui WINSCP_DIALOG_ACCEPT=importsites WINSCP_DIALOG_SET="importsites.importSource=WinSCP INI file;importsites.importFile=$L/WinSCP.ini" WINSCP_LOGIN_ACTIONS="import" WINSCP_UITEST="login;siteopts|ri"
+  chk "imported from WinSCP.ini" "ghas '\] ri ok=1 .*s3RoleArn=$ROLE.*s3RoleSession=imp'"
+  unset AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_METADATA_SERVICE_TIMEOUT
+  fi
+
+  if part ftp-proxy; then
+  echo "== advanced: FTP proxies and Autodetect on the page Proxy"
+  P=$(freeport); MP=$(freeport); helper "$L/mf.log" "$E2E/miniftp.py" $MP "$L/mf.log" "$L/froot"; ready "$L/mf.log"
+  helper "$L/fp.log" "$E2E/ftpproxy.py" $P "$L/fp.log" 2 pu ppw ftp.example:2100 $MP; ready "$L/fp.log"
+  gui WINSCP_UITEST="savesite|f0|ftp.example:2100:u:p||||||ftp;savesite|s0|127.0.0.1:2223:winscp:winscp123"
+  USE="WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_ADVANCED_TAB=1 WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST=login"
+  gui WINSCP_LOGIN_SELECT_SITE=f0 $USE
+  chk "FTP: WinSCP's list" "ghas '^\[field\] advanced.proxyType=<None> items=<None|SOCKS4|SOCKS5|HTTP|SITE %host|USER %proxyuser, USER %user@%host|OPEN %host|USER %proxyuser, USER %user|USER %user@%host|USER %proxyuser@%host|USER %user@%host %proxyuser|USER %user@%proxyuser@%host>'"
+  gui WINSCP_LOGIN_SELECT_SITE=s0 $USE; chk "SFTP: none of them" "ghas 'advanced.proxyType=<None> items=<None|SOCKS4|SOCKS5|HTTP|Telnet|Local>'"
+  setpx() { gui WINSCP_LOGIN_SELECT_SITE="$2" WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_DIALOG_SET="$3" WINSCP_DIALOG_ACCEPT=advanced WINSCP_LOGIN_SAVE_AS="$1" WINSCP_UITEST="login;siteinfo|$1${4:-}"; }
+  setpx f1 f0 "advanced.proxyType=5;advanced.proxyHost=127.0.0.1;advanced.proxyPort=$P;advanced.proxyUser=pu;advanced.proxyPassword=ppw" ";connectsite|f1;print|right"
+  chk "chosen, stored, and connected through" "ghas '^\[site\] f1 ok=1 .*proxypass=<ppw> .* proxy=12 ' && ghas pub && grep -q '^USER u@ftp.example:2100' $L/fp.log"
+  gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="master|set|mm;siteinfo|f1"; CONF="$(defaults read "$DOM" 2>/dev/null; cat "$HOME/.config/$ORG"/*.conf 2>/dev/null)"
+  chk "its password is kept as the others are (master password)" "ghas 'proxypass=<ppw>' && ! printf '%s' \"\$CONF\" | grep -q ppw"; gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="master|remove|mm"
+  for lang in EN ES CA; do gui FREESCP_LANG=$lang WINSCP_LOGIN_SELECT_SITE=f1 $USE; mv "$SH/advanced.png" "$SH/advanced-ftpproxy-$lang.png" 2>/dev/null
+    chk "the page in $lang: nothing cut off, no mnemonic twice" "ghas 'advanced.proxyType=<USER %proxyuser, USER %user@%host>' && ghas '^\[cutoff\] advanced <>\$'"; done
+  setpx f2 f1 "advanced.proxyType=6"; chk "another type: the rest stays" "ghas '\] f2 ok=1 .*proxypass=<ppw> .* proxy=13 '"
+  setpx f3 f0 "advanced.proxyType=4"; chk "without a host: refused" "ghas 'enter the proxy host name' && ghas '\] f3 .* proxy=0 '"
+  setpx f4 f1 "advanced.tunnel=1;advanced.proxyType=5"; chk "with a tunnel: refused" "ghas 'through an SSH tunnel'"
+  setpx a1 s0 "advanced.proxyAutodetect=1"; chk "Autodetect without a proxy in the system: said, nothing changed" "ghas 'No HTTP proxy was found' && ghas '\] a1 .* proxy=0 '"
+  export FREESCP_SYSTEM_PROXY="http://me:secret@127.0.0.1:13128"; proxylog http
+  setpx a2 s0 "advanced.proxyAutodetect=1;advanced.proxyLocalhost=1" ";connectsite|a2;tabnames"
+  chk "Autodetect: the system's HTTP proxy, without the login in it; the site connects through it" "ghas '\] a2 ok=1 .*proxypass=<> .* proxy=3 ' && inlog http ':2223' && ! grep -aq secret $GO"
+  setpx a3 f1 "advanced.proxyAutodetect=1"; chk "the login of the proxy that was there is not taken to another one" "ghas '\] a3 ok=1 .*proxypass=<> .* proxy=3 '"
+  unset FREESCP_SYSTEM_PROXY
+  if [ "$(uname)" != Darwin ]; then
+    mkdir -p "$L/bin"; printf '#!/bin/sh\ncase "$2 $3" in "org.gnome.system.proxy mode") echo "'"'manual'"'";; *http\\ host) echo "'"'gnome.example'"'";; *http\\ port) echo 8123;; *) echo "'"''"'";; esac\n' > "$L/bin/gsettings"; chmod +x "$L/bin/gsettings"
+    gui PATH="$L/bin:$PATH" FREESCP_SYSTEM_PROXY=system WINSCP_LOGIN_SELECT_SITE=s0 WINSCP_DIALOG_SET="advanced.proxyAutodetect=1" $USE; chk "GNOME's settings" "ghas 'advanced.proxyHost=<gnome.example>'"
+    printf '#!/bin/sh\nexit 1\n' > "$L/bin/gsettings"
+    gui PATH="$L/bin:$PATH" http_proxy=http://env.example:3128 FREESCP_SYSTEM_PROXY=system WINSCP_LOGIN_SELECT_SITE=s0 WINSCP_DIALOG_SET="advanced.proxyAutodetect=1" $USE; chk "http_proxy, without GNOME" "ghas 'advanced.proxyHost=<env.example>'"
+  fi
+  python3 "$E2E/importdata.py" "$L/imp"      # (for the way WinSCP writes a password)
+  { printf '[Sessions\\fi]\r\nHostName=h\r\nUserName=u\r\nFSProtocol=5\r\nFtpProxyLogonType=8\r\nProxyHost=px\r\nProxyPort=2121\r\nProxyUsername=pu\r\n'; sed -n 's/^ProxyPasswordEnc=.*/&/p' "$L/imp/WinSCP.ini"
+    printf '[Sessions\\fj]\r\nHostName=h\r\nUserName=u\r\nFSProtocol=5\r\nFtpProxyLogonType=9\r\nProxyHost=px\r\n'; } > "$L/WinSCP.ini"
+  gui WINSCP_DIALOG_ACCEPT=importsites WINSCP_DIALOG_SET="importsites.importSource=WinSCP INI file;importsites.importFile=$L/WinSCP.ini" WINSCP_LOGIN_ACTIONS="import" WINSCP_UITEST="login;siteinfo|fi;siteinfo|fj"
+  chk "imported from WinSCP.ini, with its password; a type nobody knows is not" "ghas '\] fi ok=1 .*proxypass=<ppw> .* proxy=18 ' && ghas '\] fj ok=1 .* proxy=0 '"
+  mkdir -p "$L/fz"; printf '<?xml version="1.0"?><FileZilla3><Settings><Setting name="FTP Proxy type">1</Setting><Setting name="FTP Proxy host">127.0.0.1:%s</Setting><Setting name="FTP Proxy user">pu</Setting><Setting name="FTP Proxy password">ppw</Setting></Settings></FileZilla3>' $P > "$L/fz/filezilla.xml"
+  printf '<?xml version="1.0"?><FileZilla3><Servers><Server><Host>ftp.example</Host><Port>2100</Port><Protocol>0</Protocol><Logontype>1</Logontype><User>u</User><Pass>p</Pass><Name>fz1</Name></Server></Servers></FileZilla3>' > "$L/fz/sitemanager.xml"
+  : > "$L/fp.log"; gui WINSCP_DIALOG_ACCEPT=importsites WINSCP_DIALOG_SET="importsites.importSource=FileZilla;importsites.importFile=$L/fz/sitemanager.xml" WINSCP_LOGIN_ACTIONS="import" WINSCP_UITEST="login;siteinfo|fz1;connectsite|fz1;print|right"
+  chk "imported from FileZilla: the port that is part of the proxy's name; it connects" "ghas '\] fz1 ok=1 .*proxypass=<ppw> .* proxy=12 ' && ghas pub && grep -q '^USER u@ftp.example:2100' $L/fp.log"
   fi
   kill $ADVPIDS 2>/dev/null; ADVPIDS=""; trap - EXIT; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN WINSCP_SESSIONLOG
 fi

@@ -326,7 +326,6 @@
 "Its encryption key is protected by a master password or damaged and was not imported. You are asked for it when you connect.": "La seva clau de xifratge està protegida amb una contrasenya mestra o està malmesa i no s'ha importat. Se us demanarà quan us connecteu.",
 "Its proxy type is not supported: the proxy was not imported.": "El seu tipus de servidor intermediari no és compatible: no s'ha importat el servidor intermediari.",
 "Its FTP proxy type is not supported: the proxy was not imported.": "El seu tipus de servidor intermediari FTP no és compatible: no s'ha importat el servidor intermediari.",
-"Its role ARN is not supported and was not imported.": "El seu ARN de rol no és compatible i no s'ha importat.",
 "The certificate file \"%1\" does not exist on this computer.": "El fitxer de certificat «%1» no existeix en aquest ordinador.",
 "No PuTTY sessions found.\n(%1)": "No s'ha trobat cap sessió del PuTTY.\n(%1)",
 "FileZilla site manager file was not found.\n(%1)": "No s'ha trobat el fitxer del gestor de llocs del FileZilla.\n(%1)",
@@ -1156,6 +1155,19 @@
 "Copy updated file to the right": "Copia el fitxer actualitzat a la dreta",
 "Copy updated file to the left": "Copia el fitxer actualitzat a l'esquerra",
 "Delete obsolete file on the right": "Suprimeix el fitxer obsolet a la dreta",
-"Delete obsolete file on the left": "Suprimeix el fitxer obsolet a l'esquerra"
+"Delete obsolete file on the left": "Suprimeix el fitxer obsolet a l'esquerra",
+"FTP proxies are supported for FTP only.": "Els servidors intermediaris FTP només s'admeten amb FTP.",
+"An FTP proxy cannot be reached through an SSH tunnel.": "A un servidor intermediari FTP no s'hi pot arribar a través d'un túnel SSH.",
+"Takes over the HTTP proxy of the system's settings": "Pren el servidor intermediari HTTP de la configuració del sistema",
+"No HTTP proxy was found in the settings of the system.": "No s'ha trobat cap servidor intermediari HTTP a la configuració del sistema.",
+"The session continues with the temporary credentials of this role (AWS Security Token Service). For Amazon S3 only.": "La sessió continua amb les credencials temporals d'aquest rol (AWS Security Token Service). Només per a Amazon S3.",
+"The permissions could not be read.": "No s'han pogut llegir els permisos.",
+"The permissions of a folder cannot be changed on S3.": "A S3 no es poden canviar els permisos d'una carpeta.",
+"The permissions of %1 of %2 item(s) could not be read. They cannot be changed.": "No s'han pogut llegir els permisos de %1 de %2 element(s). No es poden canviar.",
+"Reading permissions": "S'estan llegint els permisos",
+"R ACL": "R ACL",
+"W ACL": "W ACL",
+"Read ACL": "Lectura de l'ACL",
+"Write ACL": "Escriptura de l'ACL"
 }
 }

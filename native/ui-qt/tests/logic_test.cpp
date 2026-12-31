@@ -18,6 +18,7 @@
 #include "../dragfiles.h"
 #include "../queuerun.h"
 #include "../urllogic.h"
+#include "../proxylogic.h"
 #include <fstream>
 #include <sstream>
 
@@ -402,8 +403,22 @@ static void testTerminalLogic()
   j.tunnel = false; assert(sshCommand(j) == "ssh -p 2222 -- 'me@example.com'");
 }
 
+static void testSystemProxy()
+{
+  auto p = [](const char * text) { const proxylogic::HttpProxy x = proxylogic::parseHttpProxy(text); return x.found() ? x.host + " " + std::to_string(x.port) : std::string("-"); };
+  assert(p("proxy.example:3128") == "proxy.example 3128");
+  assert(p(" http://proxy.example:3128/ ") == "proxy.example 3128");
+  assert(p("proxy.example") == "proxy.example 80");                                       // (WinSCP's port)
+  assert(p("http://user:p%40ss:w@proxy.example:8080") == "proxy.example 8080");           // without the login
+  assert(p("http://[::1]:8080") == "::1 8080" && p("fe80::1") == "fe80::1 80");
+  assert(p("ftp=a:1;HTTP=b:2;https=c:3") == "b 2" && p("https=c:3") == "-" && p("a:1;http=b:2") == "a 1");      // (as WinSCP reads Windows' setting)
+  for (const char * no : { "", "  ", "socks5://p:1080", "socks5h://p:1080", "https://p:443", "http://", ":3128", "p:0", "p:65536", "p:99999999999", "p:12x", "[::1", "[::1]x", "a b:80", "http=" })
+    assert(p(no) == "-");
+}
+
 int main()
 {
+  testSystemProxy();
   siteTests();
   testPanelLogic();
   testKeepLogic();
