@@ -4257,7 +4257,7 @@ if want explorer; then
 fi
 
 if want toolbars; then
-  # parts: shown size those tabs each outlines menu
+  # parts: shown move size those tabs each outlines menu
   GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
   ghas() { grep -aq -- "$1" "$GO"; }
@@ -4273,20 +4273,59 @@ if want toolbars; then
   echo "== toolbars: shown and hidden"
   gui WINSCP_UITEST="resize|1280|760;wait|50;bars;menu|Options;$T|Commands Buttons;bars;menu|Commands;$T|Preferences Buttons;$T|Transfer Settings;bars;menu|Options|Left Panel|File Buttons;menu|Options|Left Panel|Selection Buttons;bars;clashes"
   chk "at first: as it has always been" "[ \"\$(row 1)\" = 'shown: $MAIN' ] && [ \"\$(bars | grep -c '^  hidden')\" = 5 ] && [ \"\$(row 8)\" = 'shown: $FILES' ]"
-  chk "the menus of WinSCP, what is shown is marked" "ghas 'menu Options. Toolbars(\\*Commands Buttons, Sessions and Tabs Buttons, \\*Preferences Buttons, Sort Buttons, Update Button, \\*Transfer Settings, Custom Command Buttons, Hot Keys Toolbar, \\*Show Selective Text Labels, Toolbar Icons Size(\\*Normal, Large, Very Large)), Left Panel(\\*History Buttons, \\*Navigation Buttons, \\*File Buttons, \\*Selection Buttons, Tree, \\*Status Bar), Right Panel('"
+  chk "the menus of WinSCP, what is shown is marked" "ghas 'menu Options. Toolbars(\\*Commands Buttons, Sessions and Tabs Buttons, \\*Preferences Buttons, Sort Buttons, Update Button, \\*Transfer Settings, Custom Command Buttons, Hot Keys Toolbar, Lock Toolbars, \\*Show Selective Text Labels, Toolbar Icons Size(\\*Normal, Large, Very Large)), Left Panel(\\*History Buttons, \\*Navigation Buttons, \\*File Buttons, \\*Selection Buttons, Tree, \\*Status Bar), Right Panel('"
   chk "one hidden: no separator is left over, its commands stay in the menu" "[ \"\$(row 1 2)\" = 'shown: Preferences Queue+text | Label List' ] && ghas 'menu Commands. .*, Synchronize Browsing, '"
   chk "all three hidden: the row is gone" "[ \"\$(row 1 3)\" = 'hidden:' ]"
   chk "a panel's: of that panel only" "[ \"\$(row 8 4)\" = 'hidden:' ] && [ \"\$(row 10 4)\" = 'shown: $FILES' ]"
   chk "no key is used twice" "ghas '^.clashes. keys=<>'"
   gui WINSCP_UITEST="resize|1280|760;wait|50;bars;$T|Commands Buttons;$T|Preferences Buttons;$T|Transfer Settings;bars;menu|Options|Left Panel|File Buttons;menu|Options|Left Panel|Selection Buttons;bars"
   chk "the next start remembers it; shown again they are where they were" "[ \"\$(row 1)\" = 'hidden:' ] && [ \"\$(row 8)\" = 'hidden:' ] && [ \"\$(row 1 2)\" = 'shown: $MAIN' ] && [ \"\$(row 8 3)\" = 'shown: $FILES' ]"
-  gui WINSCP_UITEST="resize|1280|760;wait|50;barbutton|commands|Synchronize|0;barbutton|commands|Console|0;barbutton|right/navigation|HomeDirectory|0;barbutton|left/file|New|0;bars;barmenu|Queue;barmenu|left"
+  gui WINSCP_UITEST="resize|1280|760;wait|50;barbutton|commands|Synchronize|0;barbutton|commands|Console|0;barbutton|right/navigation|HomeDirectory|0;barbutton|left/file|New|0;bars;barmenu|Queue;barmenu|Compare;barmenu|left"
   chk "single buttons hidden" "[ \"\$(row 1)\" = 'shown: CompareDirectories FullSynchronize+text | SynchronizeBrowsing | Preferences Queue+text | Label List' ] && [ \"\$(row 8)\" = 'shown: Transfer+text Edit+text Delete Rename Properties+text | Select Unselect SelectAll' ] && ! row 9 | grep -q HomeDirectory && row 7 | grep -q HomeDirectory"
-  chk "Customize Toolbar lists them, in the menu of the toolbar" "ghas 'barmenu. \\*Commands Buttons, .*Customize Toolbar(\\*Compare, Keep Remote Directory up to Date, \\*Synchronize, Terminal, \\*Synchronize Browsing, \\*Preferences, \\*Queue), \\*Tabs, \\*Status Bar' && ghas 'barmenu. \\*History Buttons.*Customize Toolbar(\\*Copy, \\*Edit, \\*Delete, \\*Rename, \\*Properties, New, \\*Select Files, \\*Unselect Files, \\*Select All)'"
+  chk "Customize Toolbar lists them, in the menu of the toolbar" "ghas 'barmenu. \\*Commands Buttons, .*Customize Toolbar(\\*Compare, Keep Remote Directory up to Date, \\*Synchronize, Terminal, \\*Synchronize Browsing), \\*Tabs, \\*Status Bar' && ghas 'barmenu. \\*Commands Buttons, .*Customize Toolbar(\\*Preferences, \\*Queue), \\*Tabs' && ghas 'barmenu. \\*History Buttons.*Customize Toolbar(\\*Copy, \\*Edit, \\*Delete, \\*Rename, \\*Properties, New)'"
   gui WINSCP_UITEST="resize|1280|760;wait|50;bars;barbutton|commands|Synchronize|1;barbutton|commands|Console|1;barbutton|right/navigation|HomeDirectory|1;barbutton|left/file|New|1;bars"
   chk "...remembered, and back" "row 1 | grep -vq 'Console' && [ \"\$(row 1 2)\" = 'shown: $MAIN' ] && [ \"\$(row 8 2)\" = 'shown: $FILES' ]"
   sclean; gui WINSCP_UITEST="setting|view/hotKeys|true"; gui WINSCP_UITEST="resize|1280|760;wait|50;bars;$T|Hot Keys Toolbar"; chk "the Hot Keys Toolbar somebody had switched on stays" "[ \"\$(row 6)\" = 'shown: Rename+text Edit+text Copy+text Move+text CreateDirectory+text Delete+text Properties+text Quit+text' ]"
   gui WINSCP_UITEST="resize|1280|760;wait|50;bars"; chk "...and off, once switched off" "[ \"\$(row 6)\" = 'hidden:' ]"
+  fi
+
+  if part move; then
+  echo "== toolbars: dragged to another place, locked"
+  where() { grep -a '^.barlayout. ' "$GO" | sed -n "${1}p" | sed 's/^.barlayout. //'; }       # where <n> : the n-th "barlayout"
+  P="left=left/path,left/history,left/navigation;left/file,left/selection|right=right/path,right/history,right/navigation;right/file,right/selection"
+  S="top=commands,preferences,transfer;session;sort;updates;custom|bottom=hotkeys|$P"; RZ="resize|1280|760"
+  sclean; gui WINSCP_UITEST="$RZ;barlayout;shot|$PX/m0.png;bardrag|transfer|before|commands;barlayout;bardrag|preferences|below|commands;barlayout;bardrag|commands|dock|bottom;barlayout;bars;showsetting|toolbars/commander/layout"
+  chk "at first: where they have always been, and nothing is stored" "[ \"\$(where 1)\" = \"$S seen=top=commands,preferences,transfer|bottom=|$P locked=0\" ]"
+  chk "before another one, in a line of its own, to the bottom of the window" "where 2 | grep -q '^top=transfer,commands,preferences;session;' && where 3 | grep -q '^top=transfer,commands;preferences;session;' && where 4 | grep -q '^top=transfer;preferences;session;.*|bottom=hotkeys;commands|.* seen=top=transfer;preferences|bottom=commands|'"
+  L="$(where 4)"; gui WINSCP_UITEST="$RZ;barlayout;bar|commands|0;barlayout;bar|commands|1;barlayout"
+  chk "the next start remembers it; hidden and shown again they are there, too" "[ \"\$(where 1)\" = '$L' ] && where 2 | grep -q 'seen=top=transfer;preferences|bottom=|' && [ \"\$(where 3)\" = '$L' ]"
+  gui WINSCP_UITEST="$RZ;bardrag|commands|above|transfer;bardrag|transfer|escape|commands;barlayout;bardrag|transfer|away;bardrag|transfer|before|left/file;bardrag|left/file|before|right/file;bardrag|left/file|before|transfer;bardrag|transfer|before|transfer;barlayout"
+  chk "Escape, let go elsewhere, into a panel, from one panel into the other: nothing moves" "where 1 | grep -q '^top=commands;transfer;preferences;' && [ \"\$(where 1)\" = \"\$(where 2)\" ]"
+  gui WINSCP_UITEST="$RZ;bardrag|transfer|after|commands;bardrag|preferences|before|transfer;barlayout;showsetting|toolbars/commander/layout;shot|$PX/m1.png"
+  chk "back again: as at first, to the last pixel, and nothing is stored" "where 1 | grep -q '^top=commands,preferences,transfer;session;' && ghas 'showsetting. toolbars/commander/layout=<>' && cmp -s $PX/m0.png $PX/m1.png"
+  gui WINSCP_UITEST="$RZ;bardrag|left/file|above|left/path;bardrag|right/selection|after|right/history;barlayout;barlock|1;bardrag|left/file|below|left/path;bardrag|commands|after|transfer;barlayout;menu|Options"
+  chk "a panel's toolbars, in that panel" "where 1 | grep -q 'left=left/file;left/path,left/history,left/navigation;left/selection|right=right/path,right/history,right/selection,right/navigation;right/file '"
+  chk "locked: they stay; the menu says it" "[ \"\$(where 2 | sed 's/ locked=1//')\" = \"\$(where 1 | sed 's/ locked=0//')\" ] && ghas ', \\*Lock Toolbars, '"
+  gui WINSCP_UITEST="$RZ;bardrag|commands|after|transfer;barlayout;$T|Lock Toolbars;bardrag|commands|after|transfer;barlayout"
+  chk "...remembered; unlocked in the menu they can be moved" "where 1 | grep -q '^top=commands,.*locked=1' && where 2 | grep -q '^top=preferences,transfer,commands;.*locked=0'"
+  sclean; gui WINSCP_UITEST="bar|session|1;bar|sort|1;bar|custom|1;bar|hotkeys|1;$RZ;bardrag|session|after|transfer;bardrag|sort|after|session;bardrag|custom|after|sort;barlayout;resize|0|0;barlayout;$T|Toolbar Icons Size|Very Large;resize|0|0;barlayout;$RZ;$T|Toolbar Icons Size|Normal;barlayout"
+  chk "more than a line has room for: it goes on in the next one, nothing is cut off, in a narrow window and with large icons either" "where 1 | grep -q '^top=commands,preferences,transfer,session,sort,custom;updates|' && ! ghas '^.barlayout. .*!' && where 2 | grep -q 'seen=top=[^|]*;[^|]*;' && [ \"\$(where 1)\" = \"\$(where 4)\" ]"
+  sclean; BAD="top=sort,nothing;commands,commands;left/file|elsewhere=x"
+  if [ "$(uname)" = Darwin ]; then defaults write "$DOM" toolbars.commander.layout -string "$BAD"; else mkdir -p "$HOME/.config/$ORG"; printf '[toolbars]\ncommander\\layout="%s"\n' "$BAD" > "$HOME/.config/$ORG/WinSCP.conf"; fi
+  gui WINSCP_UITEST="$RZ;barlayout;bars"
+  chk "a damaged setting: every toolbar is there once" "where 1 | grep -q '^top=sort;session;commands,preferences,transfer;updates;custom|bottom=hotkeys|left=left/path,left/history,left/navigation;left/file,left/selection|right=right/path,'"
+  sclean; gui WINSCP_UITEST="setting|interface/explorer|true"
+  gui WINSCP_UITEST="resize|1000|700;barlayout;bardrag|address|below|transfer;bardrag|updates|dock|bottom;bardrag|standard|after|updates;barlayout"
+  chk "the Explorer: its own, in the same way" "where 1 | grep -q '^top=address;standard;selection;preferences,transfer,updates;sort;session;custom|bottom= ' && where 2 | grep -q '^top=selection;preferences,transfer;address;sort;session;custom|bottom=updates,standard '"
+  gui WINSCP_UITEST="resize|1000|700;barlayout;setting|interface/explorer|false"; chk "...remembered" "where 1 | grep -q 'bottom=updates,standard '"
+  gui WINSCP_UITEST="$RZ;barlayout"; chk "...and the Commander has not changed" "where 1 | grep -q '^top=commands,preferences,transfer;session;'"
+  sclean
+
+  echo "== toolbars: the bookmarks below the button Open Directory/Bookmark"
+  gui WINSCP_UITEST="opendirmenu|left"; chk "none: opening and adding" "ghas '^.opendirmenu. Open Directory/Bookmark, Add Path to Bookmarks\$'"
+  gui $AC WINSCP_DIALOG_ACCEPT=addbookmark WINSCP_UITEST="nav|left|$X/d;bookmark|left;nav|left|$X;opendirmenu|left|$X/d;print|left;opendirmenu|right|$X/d;nav|right|/config;opendirmenu|right|Add Path to Bookmarks;opendirmenu|right"
+  chk "one of them opens it, in this panel" "ghas '^.opendirmenu. Open Directory/Bookmark, .*$X/d.*, Add Path to Bookmarks\$' && ghas '^.panel left. $X/d\$'"
+  sclean
   fi
 
   if part size; then
