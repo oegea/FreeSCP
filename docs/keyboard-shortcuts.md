@@ -19,6 +19,7 @@ section `keys` of the end-to-end tests checks that in both interfaces); a new ke
 | Delete | F8, Delete | Delete | |
 | Delete the other way (without the recycle bin, or to it) | Shift+F8, Shift+Delete | Shift+Delete | |
 | Rename (in the list: Enter takes the name, Escape does not) | F2, a second click on the name | the same | |
+| ... a local directory in the directory tree | the same | | |
 | Properties | F9 | Alt+Enter | |
 | Directory sizes | Shift+Alt+Enter | Shift+Alt+Enter | |
 | Refresh | Ctrl+R | F5 | Explorer: also Cmd+R |
@@ -62,10 +63,13 @@ section `keys` of the end-to-end tests checks that in both interfaces); a new ke
 | In the command line: run / clear and back to the panel / back to the panel | Enter / Escape / Tab | | |
 | Console: cancel the command, close / size of the window as its output | Escape / Ctrl+J | the same | |
 | Synchronize / Keep up to Date / Synchronize Browsing | Ctrl+S / Ctrl+U / Ctrl+Alt+B | Ctrl+S / Ctrl+U / - | |
+| Synchronization checklist: size of the selected / of all directories | Alt+Shift+Enter / Ctrl+Alt+Shift+Enter | the same | |
+| Synchronization checklist: Move / Find Move Candidate | F6 / Ctrl+Alt+F6 | the same | |
 | Compare Directories / Compare Files | Shift+F2 / Ctrl+Shift+F | | |
 | Server information | Ctrl+I | the same | |
 | Queue / Process Queue | Ctrl+Q / Ctrl+Shift+Q | the same | Control+Q / Control+Shift+Q (Cmd+Q quits, Cmd+Shift+Q logs out) |
 | Session log | Ctrl+L | | |
+| Help about the dialog that is open | F1 | the same | |
 | Preferences | Ctrl+Alt+P | the same | also Cmd+, |
 | Quit | F10 | | Cmd+Q |
 | Close the editor | Escape, F10, Ctrl+W | the same | |
