@@ -20,6 +20,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SUITE, SERVERS = os.path.join(HERE, "e2e-features.sh"), os.path.join(HERE, "e2e", "servers.sh")
 ROOT = os.path.dirname(os.path.dirname(HERE))
 FIRST_ONLY = {"kerberos"}          # needs a server that only the first set has
+# What bash says when it gives up a command - the whole "if want ..." - and goes on behind it. The same in .github/workflows/linux.yml
+BROKEN = re.compile(r"^.*\.sh: line \d+: .*(syntax error|error token|unbound variable|bad substitution|command not found|division by 0).*$", re.M)
 LONG = 120                         # s: a piece that takes longer has to be made faster or cut (e2e/budget.json lists the ones of before)
 
 # What a changed file can affect (--changed). The first line that matches counts; "quick": every piece known to be short, and SMOKE;
@@ -244,6 +246,9 @@ def main():
         text = open(path, errors="replace").read()
         if not done: text += "\nended after %d s: it hangs\n" % (time.time() - t)
         m = re.search(r"^passed (\d+), failed (\d+), skipped (\d+)", text, re.M)
+        broken = BROKEN.search(text)
+        if broken:                       # the rest of the section was not run, and the suite says "ALL OK"
+            text += "\n  FAIL  the suite itself broke off: %s\n" % broken.group(0); m = None
         took = time.time() - t
         with changed:
             results[u] = (tuple(map(int, m.groups())) if m else None, took, text)

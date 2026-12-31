@@ -251,6 +251,8 @@ jobs:
           native/scripts/e2e/servers.sh up "$RUNNER_TEMP/e2e-data"
           native/scripts/e2e-${{ matrix.group.suite }}.sh native/build-linux "$RUNNER_TEMP/e2e-data" ${{ matrix.group.sections }} 2>&1 | tee features.log
           grep -E '^passed|  FAIL |  skip ' features.log >> "$GITHUB_STEP_SUMMARY" || true
+          # (an error in the script ends a section without a word, and what follows says "ALL OK": see BROKEN in test.py)
+          if grep -E '\.sh: line [0-9]+: .*(syntax error|error token|unbound variable|bad substitution|command not found|division by 0)' features.log | tee -a "$GITHUB_STEP_SUMMARY" | grep -q .; then exit 1; fi
           grep -q '^ALL OK' features.log
       - name: State of the servers and the logs
         if: failure()
