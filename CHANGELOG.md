@@ -3,7 +3,7 @@
 What users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/); the
 [releases](https://github.com/oegea/FreeSCP/releases) have the full notes and the downloads.
 
-## Unreleased
+## 0.10.0 - 2026-12-31
 
 ### Added
 - **Cloud storage**: Google Drive, OneDrive, Dropbox, iCloud Drive, Box, Google Cloud Storage, Azure, shared folders of Windows and about 60 more, through

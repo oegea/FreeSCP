@@ -4054,6 +4054,7 @@ bool synchronizeMove(const std::vector<int> & from, int to, std::vector<int> & m
   }
   const bool into = from.size() > 1 || allDirs != target->IsDirectory;       // (else it is this one that got another name or place)
   if (into && !target->IsDirectory) return fail("");
+  if ((remote ? target->Info2.Directory : target->Info1.Directory).IsEmpty() || (remote ? target->Info1.FileName : target->Info2.FileName).IsEmpty()) return fail("");
   if (remote && !remoteConnected()) return fail(T("not connected"));
   if (remote && !g_terminal->IsCapable[fcRemoteMove]) return fail(T("The server does not support moving files."));
   try
