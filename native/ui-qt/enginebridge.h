@@ -1007,7 +1007,7 @@ struct SyncStatistics { std::int64_t uploaded = 0, uploadedBytes = 0, downloaded
 // `subdirs` = false compares the two directories' own files only.
 std::vector<SyncItem> synchronizeCollect(const std::string & localDir, const std::string & remoteDir,
                                          int mode, bool del, std::string * error = nullptr, bool subdirs = true,
-                                         const TransferSettings * settings = nullptr);
+                                         const TransferSettings * settings = nullptr, bool existingOnly = false);
 bool synchronizeApply(std::string * error = nullptr, SyncStatistics * statistics = nullptr);    // execute what is checked
 void synchronizeRelease();                                // free the checklist
 

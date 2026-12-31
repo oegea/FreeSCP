@@ -1466,6 +1466,17 @@ if want panels; then
   keepsetup; echo pre > "$KL/pre-existing.txt"
   gui $AC WINSCP_KEEP_MS=6000 WINSCP_DIALOG_SET="keepuptodate.initial=0" WINSCP_UITEST="$KN"
   chk "without it, what already differs is left alone until it changes" "[ ! -e $HK/pre-existing.txt ]"
+  keepsetup; mkdir "$HK/empty"; mkdir -p "$KL/empty" "$KL/there/in"; chmod 777 "$HK/empty"
+  find "$KL" "$HK" -type f -exec touch -t 202601021530 {} +       # (a change within the second of the copy is none: only times are compared)
+  : > "$GO"; ( until_true 30 "grep -aqs '^.keep.*Watching' $GO"; echo new > "$KL/new.txt"; echo new > "$KL/empty/e.txt"; echo new > "$KL/there/in/x.txt"; mkdir "$KL/nd"; echo y > "$KL/nd/y.txt"; echo changed >> "$KL/sub/s.txt"; rm "$KL/gone.txt" ) &
+  gui $AC WINSCP_KEEP_UNTIL="Upload  sub/s.txt|Delete remote  gone.txt" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.existing=1;keepuptodate.delete=1;keepuptodate.initial=0" WINSCP_UITEST="$KN"
+  wait
+  chk "'Existing files only': what is on the server is updated and deleted, no file and no directory is made" \
+      "grep -q changed $HK/sub/s.txt && [ ! -e $HK/gone.txt ] && [ ! -e $HK/new.txt ] && [ ! -e $HK/nd ] && [ ! -e $HK/there ] && [ -z \"\$(ls $HK/empty)\" ] && ! ghas 'keep.*Error'"
+  : > "$GO"; ( until_true 30 "grep -aqs '^.keep.*Watching' $GO"; echo more > "$KL/there/in/x.txt"; echo again >> "$KL/a.txt" ) &
+  gui $AC WINSCP_KEEP_UNTIL="Upload  a.txt" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.initial=0" WINSCP_UITEST="$KN"
+  wait
+  chk "...it is remembered; a change in a directory the server does not have is no error" "grep -q again $HK/a.txt && [ ! -e $HK/there ] && ! ghas 'keep.*Error'"
   keepsetup
   gui $AC WINSCP_KEEP_MS=4000 WINSCP_DIALOG_SET="keepuptodate.remote=/config/e2e-keep-nope;keepuptodate.delete=1;keepuptodate.initial=1" WINSCP_UITEST="$KN"
   chk "a remote directory that cannot be opened: refused, nothing is watched or uploaded" "ghas 'cannot be opened' && ! ghas 'Watching' && [ ! -e $DATA/sshhome/e2e-keep-nope ]"
@@ -1475,7 +1486,7 @@ if want panels; then
   chk "without a session it says so" "ghas 'Connect a remote session first'"
   KF="$DATA/ftphome/e2e-keep"; rm -rf "$KL" "$KF"; mkdir -p "$KL" "$KF"; chmod 777 "$KF"; echo a > "$KL/a.txt"
   : > "$GO"; ( until_true 30 "grep -aqs '^.keep.*Watching' $GO"; sleep 1; echo f1 > "$KL/f1.txt"; mkdir "$KL/fd"; echo f2 > "$KL/fd/f2.txt" ) &
-  gui WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp WINSCP_KEEP_UNTIL="Upload  f1.txt|Upload  fd" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.initial=1;keepuptodate.delete=0" WINSCP_UITEST="nav|left|$KL;nav|right|/home/winscp/e2e-keep;keepuptodate"
+  gui WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp WINSCP_KEEP_UNTIL="Upload  f1.txt|Upload  fd" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.initial=1;keepuptodate.delete=0;keepuptodate.existing=0" WINSCP_UITEST="nav|left|$KL;nav|right|/home/winscp/e2e-keep;keepuptodate"
   wait
   chk "the same over FTP" "[ \"\$(cat $KF/a.txt 2>/dev/null)\" = a ] && [ \"\$(cat $KF/f1.txt 2>/dev/null)\" = f1 ] && [ \"\$(cat $KF/fd/f2.txt 2>/dev/null)\" = f2 ]"
   rm -rf "$HK" "$KF" 2>/dev/null

@@ -4015,9 +4015,10 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
 }
 
 std::vector<SyncItem> synchronizeCollect(const std::string & localDir, const std::string & remoteDir,
-                                         int mode, bool del, std::string * error, bool subdirs, const TransferSettings * settings)
+                                         int mode, bool del, std::string * error, bool subdirs, const TransferSettings * settings,
+                                         bool existingOnly)
 {
-  SyncOptions o; o.direction = (mode == 1) ? 1 : (mode == 2) ? 2 : 0; o.del = del; o.subdirs = subdirs;
+  SyncOptions o; o.existingOnly = existingOnly; o.direction = (mode == 1) ? 1 : (mode == 2) ? 2 : 0; o.del = del; o.subdirs = subdirs;
   std::vector<SyncItem> out;
   // The checklist also carries what the engine noticed but will NOT do with these options (e.g. files that
   // exist only on the target when "delete" is off): unchecked items. SynchronizeApply skips them, so they are
