@@ -30,6 +30,7 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - **FTP: a directory with a `\` in its name was taken for another one**: deleting `a\b` deleted the files in `a/b`.
 - Files and directories with a `\` in their names can be downloaded, edited and synchronized.
 - *Use Another rclone* asks before it interrupts transfers.
+- A wrong passphrase of a client certificate was called an unreadable certificate once in 256 times, instead of being asked for again.
 - S3 with a role from the AWS configuration: the temporary secret key and token of the role were written to the session log, if there was one. If you have logged such sessions, delete
   the logs. On a Mac the role was always refused, and transfers in the background failed.
 - Properties on S3 and WebDAV showed permissions (644) that nobody had read.
