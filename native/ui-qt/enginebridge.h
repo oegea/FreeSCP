@@ -948,6 +948,7 @@ void queueRemove(int id);                 // forget a finished item
 void setQueueLimit(int connections);      // transfers at the same time, per session
 void setQueueEnabled(bool enabled);       // "Process Queue": off = waiting items do not start by themselves
 bool queueBusy(int session = 0);          // unfinished items (0 = of any session)
+int cloudTransfers();                     // how many of them go through rclone
 
 //--- parallel-transfer connection pool (extra connections to the same server) ---
 // Open an additional connection to the primary's server. Returns a handle (>=1) or 0 on failure.

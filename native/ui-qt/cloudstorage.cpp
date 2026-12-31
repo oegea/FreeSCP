@@ -735,13 +735,25 @@ bool available() { return !rclone::program().empty(); }
 bool choose(QWidget * parent)
 {
   const QString f = QFileDialog::getOpenFileName(parent, T("Select rclone"), "/usr/local/bin");
-  if (f.isEmpty()) return false;
+  return !f.isEmpty() && use(parent, f);
+}
+
+bool use(QWidget * parent, const QString & f)
+{
+  auto before = [] { rclone::setProgram(s8(QSettings().value("rclone/program").toString())); };
+  rclone::setProgram(s8(f));
+  const bool program = rclone::program() == s8(f);
+  before();
+  if (!program) { appMessage(parent, T("Cloud storage"), T("\"%1\" is not a program.", f)); return false; }
+  // The one that is running ends, and with it what it is doing
+  if (const int n = engine::cloudTransfers(); n > 0
+      && appWarning(parent, T("Cloud storage"), T("%1 transfer(s) with cloud storages have not finished yet. They are interrupted if another rclone is used now.\n\nDo you want to interrupt them?", n),
+                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No, qEnvironmentVariableIsEmpty("FREESCP_CLOUD_INTERRUPT") ? QMessageBox::No : QMessageBox::Yes) != QMessageBox::Yes) return false;
   rclone::setProgram(s8(f));
   QString error;
   rclone::Daemon::shutdown();
-  if (rclone::program() != s8(f)) error = T("\"%1\" is not a program.", f);
-  else if (run(parent, T("Starting rclone\xE2\x80\xA6"), [&](const rclone::Tick & tick, Waiting &) { rclone::Daemon::get(tick); }, &error)) { QSettings().setValue("rclone/program", f); return true; }
-  rclone::setProgram(s8(QSettings().value("rclone/program").toString()));       // the one there was
+  if (run(parent, T("Starting rclone\xE2\x80\xA6"), [&](const rclone::Tick & tick, Waiting &) { rclone::Daemon::get(tick); }, &error)) { QSettings().setValue("rclone/program", f); return true; }
+  before();                                                                     // the one there was
   if (!error.isEmpty()) appMessage(parent, T("Cloud storage"), error);
   return false;
 }

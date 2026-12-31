@@ -328,6 +328,21 @@ def window():
     c.check("the panel of a storage", "there.txt" in out, out)
     out = gui(WINSCP_UITEST="login;quit", WINSCP_LOGIN_ACTIONS="protocol|5;cloudprint", FREESCP_RCLONE="/none/x", PATH="/usr/bin:/bin")
     c.check("without rclone: said where the storages would be", "rclone is not there" in out, out)
+    # Another rclone, while a transfer is under way (3 s at that speed)
+    other = L + "/bin2/rclone"; env = {"FREESCP_RCLONE": None, "PATH": L + "/bin1:/usr/bin:/bin"}          # (the first one is found as one that is installed)
+    for n in ("1", "2"): os.makedirs(L + "/bin" + n); os.symlink(R, L + "/bin" + n + "/rclone")
+    write(L + "/big/big.bin", os.urandom(3000000))
+    def change(program, **e):
+        if os.path.exists(L + "/box/big.bin"): os.remove(L + "/box/big.bin")
+        return gui(WINSCP_AUTOCONNECT="My box:0:::rclone", WINSCP_LOGIN_ACTIONS="cloudprogram|" + program, WINSCP_UITEST="setxfer|speed=1000;go|left|%s/big;select|left|big.bin;xfer|left;login;waitidle;queueprint;setxfer|speed=0;quit" % L, **env, **e)
+    out = change(other)
+    c.check("another rclone during a transfer: asked; No: it goes on, and the rclone stays", "1 transfer(s) with cloud storages" in out and "[cloudprogram] 0" in out and "big.bin=done" in out and read(L + "/box/big.bin") == read(L + "/big/big.bin"), out)
+    out = change(L + "/big/big.bin")
+    c.check("... what is no program: said, and nothing is interrupted", "is not a program" in out and "[cloudprogram] 0" in out and "big.bin=done" in out, out)
+    out = change(other, FREESCP_CLOUD_INTERRUPT="1")
+    c.check("... Yes: the other one is used; what was interrupted is no whole file that is none", "[cloudprogram] 1" in out and read(L + "/box/big.bin") in (None, read(L + "/big/big.bin")) and "TIMEOUT" not in out, out)
+    out = gui(WINSCP_AUTOCONNECT="My box:0:::rclone", WINSCP_LOGIN_ACTIONS="cloudprogram|" + other, WINSCP_UITEST="login;login;quit", **env)
+    c.check("... without a transfer it is not asked", "transfer(s) with cloud" not in out and "[cloudprogram] 1" in out, out)
     subprocess.run(["defaults", "delete", "com.fse-rclone.WinSCP"], capture_output=True) if sys.platform == "darwin" else None
 
 

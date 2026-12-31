@@ -5431,6 +5431,19 @@ bool queueBusy(int session)
   return false;
 }
 
+int cloudTransfers()
+{
+  // (a queue goes on when its tab is closed)
+  auto cloud = [](int session) {
+    for (const auto & q : g_queues) if (q->session == session && q->params.o.protocol == Protocol::Rclone) return true;
+    SESSIONS_LOCK;
+    for (const auto & s : g_sess) if (s->id == session && s->params.o.protocol == Protocol::Rclone) return true;
+    return false; };
+  int n = 0;
+  for (const auto & e : g_queueEntries) if (!e->ended && (cloud(e->item.session) || (e->relay && (cloud(e->relay->from) || cloud(e->relay->to))))) ++n;
+  return n;
+}
+
 int sessionCount() { SESSIONS_LOCK; return (int)g_sess.size(); }
 int activeSession() { SESSIONS_LOCK; return g_active; }
 int shownSessionId() { return (g_active >= 0 && g_active < (int)g_sess.size()) ? g_sess[g_active]->id : 0; }
