@@ -85,11 +85,13 @@ public:
     QSettings s;
     FDelete = new QCheckBox(T("&Delete files (a file removed locally is removed on the server)")); FDelete->setObjectName("delete");
     FDelete->setChecked(s.value("keepuptodate/delete", false).toBool());
+    FExisting = new QCheckBox(T("&Existing files only")); FExisting->setObjectName("existing");
+    FExisting->setChecked(s.value("keepuptodate/existingOnly", false).toBool());
     FSubdirs = new QCheckBox(T("Update &subdirectories")); FSubdirs->setObjectName("subdirs");
     FSubdirs->setChecked(s.value("keepuptodate/subdirs", true).toBool());
     FInitial = new QCheckBox(T("Synchronize the whole directory when &starting")); FInitial->setObjectName("initial");
     FInitial->setChecked(s.value("keepuptodate/initial", false).toBool());
-    ol->addWidget(FDelete); ol->addWidget(FSubdirs); ol->addWidget(FInitial);
+    ol->addWidget(FDelete); ol->addWidget(FExisting); ol->addWidget(FSubdirs); ol->addWidget(FInitial);
     lay->addWidget(opts);
     // TSynchronizeDialog::ActualCopyParamAttrs
     const int limits = engine::transferLimits(engine::TransferSide::Upload) | engine::tlNoTime | engine::tlNoNewerOnly;
@@ -108,6 +110,7 @@ public:
     FClose = new QPushButton(T("&Close"));
     for (QPushButton * b : FTransfer->buttons()) btns->addWidget(b);
     btns->addStretch(1); btns->addWidget(FStart); btns->addWidget(FStop); btns->addWidget(FClose);
+    auto * help = new QPushButton; btns->addWidget(help); helpbutton::attach(*this, "keepuptodate", help);
     lay->addLayout(btns);
 
     FTimer = new QTimer(this);
@@ -140,11 +143,11 @@ public:
 
     QSettings s;
     s.setValue("keepuptodate/delete", FDelete->isChecked()); s.setValue("keepuptodate/subdirs", FSubdirs->isChecked());
-    s.setValue("keepuptodate/initial", FInitial->isChecked());
+    s.setValue("keepuptodate/initial", FInitial->isChecked()); s.setValue("keepuptodate/existingOnly", FExisting->isChecked());
     FWatching = true; FStopping = false;
     if (FCtx.started) FCtx.started(FRoot);
     history::remember(history::LocalDirectory, FLocal->text()); history::remember(history::RemoteDirectory, FRemote->text());
-    for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FSubdirs, FInitial, FStart, FTransfer->box(), FTransfer->buttons()[0], FTransfer->buttons()[1] }) w->setEnabled(false);
+    for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FExisting, FSubdirs, FInitial, FStart, FTransfer->box(), FTransfer->buttons()[0], FTransfer->buttons()[1] }) w->setEnabled(false);
     FStop->setEnabled(true);
     int n = 0;
     FSnapshot = takeSnapshot(FRoot, FSubdirs->isChecked(), &n);
@@ -160,7 +163,7 @@ public:
     FTimer->stop();
     if (FBusy) { FStopping = true; FStatus->setText(T("Stopping after the current synchronization\xE2\x80\xA6")); FStop->setEnabled(false); return; }
     FWatching = false; FStopping = false;
-    for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FSubdirs, FInitial, FStart, FTransfer->box(), FTransfer->buttons()[0], FTransfer->buttons()[1] }) w->setEnabled(true);
+    for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FExisting, FSubdirs, FInitial, FStart, FTransfer->box(), FTransfer->buttons()[0], FTransfer->buttons()[1] }) w->setEnabled(true);
     FStop->setEnabled(false);
     line(said("Stopped."));
     setStatus();
@@ -250,12 +253,12 @@ private:
     FBusy = true;
     FStatus->setText(T("Synchronizing\xE2\x80\xA6"));
     const std::string local = s8(FRoot), remote = s8(FRemoteRoot);
-    const bool del = FDelete->isChecked(), subdirs = FSubdirs->isChecked();
+    const bool del = FDelete->isChecked(), subdirs = FSubdirs->isChecked(), existing = FExisting->isChecked();
     // TSynchronizeDialog::GetCopyParams: files that do not keep their time would look changed for ever
     engine::TransferSettings xfer = FTransfer->settings(); xfer.preserveTime = true; xfer.newerOnly = false;
     struct Result { QList<Line> lines; int done = 0, errors = 0; std::vector<std::string> failed; };
     auto result = std::make_shared<Result>();
-    std::thread([this, roots, local, remote, del, subdirs, xfer, result] {
+    std::thread([this, roots, local, remote, del, subdirs, existing, xfer, result] {
       for (const std::string & rel : roots)
       {
         const std::string l = rel.empty() ? local : local + "/" + rel;
@@ -273,22 +276,31 @@ private:
           if (!probe.empty())
           {
             std::string child = rel, anc = keeplogic::parentOf(rel), ancRemote;
-            bool found = false;
+            bool found = false, there = false;      // there: listed, and cannot be opened
             for (;;)
             {
               ancRemote = anc.empty() ? remote : (remote == "/" ? "/" + anc : remote + "/" + anc);
-              std::string e2; engine::listRemoteDir(ancRemote, &e2);
-              if (e2.empty()) { found = true; break; }
+              std::string e2; const std::vector<engine::DirEntry> in = engine::listRemoteDir(ancRemote, &e2);
+              if (e2.empty())
+              {
+                found = true;
+                const std::string name = child.substr(child.rfind('/') + 1);
+                for (const engine::DirEntry & e : in) there = there || (!e.isParent && e.name == name);
+                break;
+              }
               if (anc.empty()) break;
               child = anc; anc = keeplogic::parentOf(anc);
             }
+            // ("Existing files only": what is not on the server stays away from it, with all that is in it)
+            if (existing && found && !there) continue;
+            if (existing) { result->lines << said("Error in %1: %2", where, u8(probe).section('\n', 0, 0)); ++result->errors; result->failed.push_back(rel); continue; }
             std::string upErr;
             if (found && engine::uploadToRemote(local + "/" + child, ancRemote, &upErr, false, &xfer)) { result->lines << said("Upload  %1/", u8(child)); ++result->done; }
             else { result->lines << said("Error in %1: %2", where, u8(found ? upErr : probe).section('\n', 0, 0)); ++result->errors; result->failed.push_back(rel); }
             continue;
           }
         }
-        const std::vector<engine::SyncItem> items = engine::synchronizeCollect(l, r, 0, del, &err, subdirs, &xfer);
+        const std::vector<engine::SyncItem> items = engine::synchronizeCollect(l, r, 0, del, &err, subdirs, &xfer, existing);
         if (!err.empty()) { result->lines << said(where.isEmpty() ? TN("Error in the directory: %2") : TN("Error in %1: %2"), where, u8(err).section('\n', 0, 0)); ++result->errors; result->failed.push_back(rel); engine::synchronizeRelease(); continue; }
         if (!items.empty())
         {
@@ -320,7 +332,7 @@ private:
   KeepUpToDateContext FCtx;
   TransferChoice * FTransfer;
   QLineEdit * FLocal, * FRemote;
-  QCheckBox * FDelete, * FSubdirs, * FInitial;
+  QCheckBox * FDelete, * FExisting, * FSubdirs, * FInitial;
   QListWidget * FLog;
   QLabel * FStatus;
   QPushButton * FStart, * FStop, * FClose;

@@ -4452,6 +4452,7 @@ int CFtpControlSocket::FileTransferHandleDirectoryListing(t_directory * pDirecto
 int CFtpControlSocket::CheckOverwriteFileAndCreateTarget()
 {
   int nReplyError = CheckOverwriteFile();
+#ifdef _WIN32  // WINSCP-NATIVE-PORT: the directory is there; a name with a backslash made ones of its parts
   if (!nReplyError)
   {
     CFileTransferData * pData = static_cast<CFileTransferData *>(m_Operation.pData);
@@ -4471,6 +4472,7 @@ int CFtpControlSocket::CheckOverwriteFileAndCreateTarget()
       }
     }
   }
+#endif
   return nReplyError;
 }
 

@@ -16,12 +16,20 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - **FTP proxies**: all of WinSCP's types (`SITE %host`, `USER %proxyuser, USER %user@%host`, ...) in Advanced > Proxy, also imported from WinSCP and FileZilla.
   *Autodetect* takes over the HTTP proxy of the system's settings.
 - **S3**: Properties shows and changes the permissions (ACL) of files: owner, AWS users, everyone. *Role ARN*: the session goes on with the temporary credentials of that role.
+- **Help** buttons and F1 in the dialogs open WinSCP's page about them.
+- Synchronization checklist: the **size of directories** (Tools > Calculate), and custom commands for pairs of files.
+- A site's key can be **chosen from the keys of the SSH agent**.
+- The **master password can be remembered**, in the Keychain or the desktop's keyring only. Off by default. WinSCP does not have this.
+- *Keep Remote Directory up to Date*: *Existing files only*. Local directories can be renamed in the directory tree (a second click on the name, or F2).
 
 ### Changed
 - As in WinSCP, the Login dialog is shown when the last session has been closed (Preferences > Window), and tab titles are shortened when they do not fit.
 - A file copied from one local panel to the other gets its name when it is complete: when the disk is full, the one that was there stays whole.
 
 ### Fixed
+- **FTP: a directory with a `\` in its name was taken for another one**: deleting `a\b` deleted the files in `a/b`.
+- Files and directories with a `\` in their names can be downloaded, edited and synchronized.
+- *Use Another rclone* asks before it interrupts transfers.
 - S3 with a role from the AWS configuration: the temporary secret key and token of the role were written to the session log, if there was one. If you have logged such sessions, delete
   the logs. On a Mac the role was always refused, and transfers in the background failed.
 - Properties on S3 and WebDAV showed permissions (644) that nobody had read.

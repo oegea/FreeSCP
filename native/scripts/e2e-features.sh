@@ -436,6 +436,23 @@ if want agent; then
   chk "the saved site connects through the agent" "ghas \"protocol='SFTP-\""
   gui WINSCP_UITEST="connectsite|e2e-noag;mainstatus"
   chk "the site with the agent switched off does not" "ghas \"^\\[mainstatus\\] protocol=''\""
+  # one of its keys, chosen from a list: with eight of them the server gives up before the right one
+  ML="$AD/list.sock"; agent_start "$ML"; for i in 1 2 3 4 5 6 7; do add "$ML" "$AD/decoy$i"; done; add "$ML" "$AD/k_agent"; AKD="$(dirname "$WINSCP_INI")/freescp-agent-keys"; rm -rf "$AKD"
+  pick() { gui SSH_AUTH_SOCK="$1" WINSCP_DIALOG_DUMP=1 WINSCP_LOGIN_SELECT_SITE="$2" WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_ADVANCED_TAB=3 WINSCP_DIALOG_SET="$3" WINSCP_DIALOG_ACCEPT="$4" WINSCP_LOGIN_SAVE_AS=e2e-pick WINSCP_UITEST="login;siteinfo|e2e-pick"; }
+  pick "$ML" e2e-ag "advanced.agentKey=1;agentkeys.agentKeys=7" advanced,agentkeys
+  FP="$(ssh-keygen -lf "$K/k_agent.pub" | cut -d' ' -f2)"; KF="$(ls "$AKD")"
+  chk "the keys of the agent in a list, with their fingerprints; the one chosen is the site's, by its public part" "[ \$(grep -ac '^.agentkey. ' $GO) = 8 ] && grep -a '^.agentkey. ' $GO | tail -1 | grep -qF '$FP' && ghas \"site. e2e-pick ok=1 .*key=<$AKD/$KF>\" && grep -qF '$AK' \"$AKD/$KF\" && ! grep -rq PRIVATE $AKD"
+  gui SSH_AUTH_SOCK="$ML" WINSCP_UITEST="connectsite|e2e-pick;mainstatus"; chk "...and it logs in with that one alone" "ghas \"protocol='SFTP-\""
+  pick "$ML" e2e-pick "advanced.agentKey=1" advanced,agentkeys; chk "chosen again: the same one is proposed, and no second file made" "ghas \"advanced.keyFile=<$AKD/$KF>\" && [ \"\$(ls $AKD)\" = '$KF' ]"
+  pick "$ML" e2e-pick "advanced.agentKey=1;agentkeys.agentKeys=0" advanced; chk "cancelled: it stays as it was" "ghas \"advanced.keyFile=<$AKD/$KF>\" && [ \"\$(ls $AKD)\" = '$KF' ]"
+  gui SSH_AUTH_SOCK="$ML" WINSCP_DIALOG_DUMP=1 WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_ADVANCED_TAB=3 WINSCP_DIALOG_SET="advanced.keyFile=$K/k_agent.pub;advanced.agentKey=1" WINSCP_DIALOG_ACCEPT=agentkeys WINSCP_UITEST="login"
+  chk "a .pub file of the user's own with that key stays the site's" "ghas 'advanced.keyFile=<$K/k_agent.pub>'"
+  SSH_AUTH_SOCK="$ML" ssh-add -D >/dev/null 2>&1; pick "$ML" e2e-ag "advanced.agentKey=1" advanced; chk "an agent without keys: said" "ghas 'The SSH agent has no keys'"
+  for M in close garbage short failure http; do
+    python3 "$(dirname "$0")/e2e/fakeagent.py" "$AD/fl-$M.sock" $M & FAKEPID=$!; until_true 5 "[ -S $AD/fl-$M.sock ]"
+    pick "$AD/fl-$M.sock" e2e-ag "advanced.agentKey=1" advanced; chk "an agent that is none ($M): said, and nothing is changed" "ghas 'The SSH agent does not answer' && ghas 'advanced.keyFile=<>'"
+    kill $FAKEPID 2>/dev/null; wait $FAKEPID 2>/dev/null; FAKEPID=""
+  done
   unset SSH_AUTH_SOCK
   gui WINSCP_UITEST="agentinfo;connectsite|e2e-ag;mainstatus"
   chk "without SSH_AUTH_SOCK the app has no agent" "ghas '^\\[agent\\] socket=<> available=0' && ghas \"^\\[mainstatus\\] protocol=''\""
@@ -851,6 +868,28 @@ if want sync; then
   chk "nothing is overwritten on the server" "ghas 'already exists' && [ \"\$(cat $H/a.bin)\" = mine ] && cmp -s $L/a.bin $H/sub/a.bin"
   other; sg "$D;synchronize.local=1" WINSCP_DIALOG_ACCEPT=synchronize WINSCP_CHECKLIST="select|a.bin|sub/a.bin;run|echo mine > '$L/a.bin';move"
   chk "nor on this computer; it is still in the list" "ghas 'already exists' && [ \"\$(cat $L/a.bin)\" = mine ] && cmp -s $H/a.bin $L/sub/a.bin && ghas '^.checklist. x .*: sub/a.bin'"
+  # Tools > Calculate
+  sizes() { rm -rf "$L" "$H"; mkdir -p "$L/up/in" "$L/up2" "$H/gone/in" "$H/shut/in"; head -c 3000 /dev/zero > "$L/up/a"; head -c 5000 /dev/zero > "$L/up/in/b"; head -c 700 /dev/zero > "$L/up2/c"
+    echo f > "$L/file"; head -c 9000 /dev/zero > "$H/gone/in/d"; echo x > "$H/shut/x"; chmod -R a+rwX "$H"; fresh gone/in/d shut/x; }
+  sizes; sg "synchronize.delete=1" WINSCP_DIALOG_ACCEPT=synchronize WINSCP_CHECKLIST="select|up;size;sizeall"
+  chk "Calculate: the size of the selected directory, then of all, on both sides; it counts in the total" \
+      "[ \"\$(grep -a '^.checklist. size' $GO | sed 's/.*size //' | head -4 | sort | tr '\n' ';')\" = 'gone local=<> remote=<>;shut local=<> remote=<>;up local=<8 KB> remote=<>;up2 local=<> remote=<>;' ] && ghas 'size gone local=<> remote=<9 KB>' && ghas 'size up2 local=<1 KB>' && ghas 'total 5 of 5 (8.50 KB)' && [ -d $H/gone ] && [ ! -e $H/up ]"
+  sizes; chmod 000 "$H/shut/in"; sg "synchronize.delete=1" WINSCP_DIALOG_ACCEPT=synchronize WINSCP_CHECKLIST="run|rm -r '$L/up';sizeall"; chmod 755 "$H/shut/in"
+  chk "...one that is gone, or cannot be read completely, has none, and it is said; the others have theirs" "ghas 'dialog. Synchronize: shut' && ghas '^up\$' && ghas 'size up local=<> ' && ghas 'size shut local=<> remote=<>' && ghas 'size gone local=<> remote=<9 KB>' && ghas 'size up2 local=<1 KB>'"
+  # Commands: for pairs. Two files with one name, and one with a name for a shell
+  EV="q\$(touch pwned)' x.txt"
+  pairs() { rm -rf "$L" "$H" "$W/pairs"; mkdir -p "$L/sub" "$H/sub"; for f in same.txt sub/same.txt "$EV"; do echo "remote $f" > "$H/$f"; echo "local $f" > "$L/$f"; done; echo n > "$L/new.txt"
+    find "$H" -type f -exec touch -t 202601010101 {} +; chmod -R a+rwX "$H"; fresh sub/same.txt same.txt; }
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
+  tmo 60 env WINSCP_UITEST="customadd|Pair|local|cat \"!^!\" ! >> $W/pairs && echo merged >> !;customadd|Names|local,remotefiles|echo !^! ! >> $W/pairs;customadd|One|local|cat !" "$APP" > /dev/null 2>&1
+  if [ "$(tmo 60 env WINSCP_UITEST="customadd|Probe|local,copy|echo ok;custom|left|Probe" "$APP" 2>&1 | grep -c 'fork failure')" != 0 ]; then skip "commands of the checklist (this emulator cannot start processes the way Qt does)"; else
+  pairs; sg "" WINSCP_DIALOG_ACCEPT=synchronize WINSCP_CHECKLIST="commands;select|sub/same.txt|$EV;commands;command|Pair;select|new.txt;commands;select|sub/same.txt|new.txt;commands;command|Pair"
+  chk "Commands: those for a pair of files, and only on files that are on both sides" "[ \"\$(grep -ao 'commands=.*' $GO | tr '\n' ';')\" = 'commands=off <Pair , Names>;commands=on <Pair , Names>;commands=off <Pair , Names>;commands=off <Pair , Names>;' ]"
+  chk "each pair is the right one - not another file of that name -, whatever its name; a copy that was changed goes back to its place" \
+      "[ \"\$(sort $W/pairs)\" = \"\$(printf '%s\n' \"local \$EV\" 'local sub/same.txt' \"remote \$EV\" 'remote sub/same.txt' | sort)\" ] && grep -q merged $H/sub/same.txt && grep -q merged \"\$H/\$EV\" && ! grep -q merged $H/same.txt && [ -z \"\$(find $L $H -name 'pwned*')\" ] && [ ! -e pwned ]"
+  pairs; sg "" WINSCP_DIALOG_ACCEPT=synchronize WINSCP_CHECKLIST="select|sub/same.txt;command|Names;run|rm '$H/same.txt';select|same.txt;command|Pair"
+  chk "the path of the remote file instead of a copy; one that is gone is an error, and the command does not run" "[ \"\$(cat $W/pairs)\" = '$L/sub/same.txt /config/e2e-sg/sub/same.txt' ] && ghas 'dialog. Pair: '"
+  fi
   tree2; rm -rf "$H"; mkdir "$H"; chmod 777 "$H"; cp -Rp "$L/." "$H/"; sleep 1; sg ""; chk "no differences: said so" "ghas 'already synchronized'"
   rm -rf "$L" "$H"; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi
@@ -968,6 +1007,9 @@ if want twolocal; then
   two; mv "$R/sub/r" "$R/r"; mv "$L/sub/l" "$L/l"; cp -p "$L/l" "$R/sub/moved"; rm "$R/r"; I1="$(ls -di "$R/sub/moved" | awk '{print $1}')"
   sg "synchronize.delete=1" WINSCP_CHECKLIST="select|l|sub/moved;move" WINSCP_UITEST="nav|left|$L;nav|right|$R;sync|left"
   chk "  ... a file that was only moved is moved" "ghas '^.checklist. move=1' && [ \"\$(ls -di $R/l | awk '{print \$1}')\" = $I1 ] && [ ! -e $R/sub/moved ]"
+  two; mkdir "$L/big" "$R/old"; head -c 5000 /dev/zero > "$L/big/f"; head -c 300 /dev/zero > "$R/old/g"
+  sg "synchronize.delete=1" WINSCP_CHECKLIST="sizeall" WINSCP_UITEST="nav|left|$L;nav|right|$R;sync|left"
+  chk "  ... the size of the directories in the checklist" "[ $RC -eq 0 ] && ghas '^.checklist. size big local=<5 KB> remote=<>' && ghas '^.checklist. size old local=<> remote=<1 KB>' && [ -f $R/big/f ] && [ ! -e $R/old ]"
   two; ln -s .. "$L/loop"; mkdir "$R/loop"; sg "" WINSCP_UITEST="nav|left|$L;nav|right|$R;sync|left"; chk "  ... what was left out is named" "ghas 'These were left out' && ghas 'left/loop'"
   gui FREESCP_NEED_SESSION=1 WINSCP_NO_AUTOLOGIN= WINSCP_UITEST="localtab;closetab|0;print|left"; chk "New Tab makes local ones, and the last is closed: the window stays" "[ $RC -eq 0 ] && ! ghas 'needsession. closed'"
   gui WINSCP_DIALOG_ACCEPT=workspace WINSCP_UITEST="nav|left|$L;nav|right|$R;localtab;workspace|save"
@@ -1328,7 +1370,7 @@ fi
 
 #==============================================================================================
 if want panels; then
-  # parts: layout hidden selection navigation properties links rename reconnect keep server
+  # parts: layout hidden selection navigation properties links rename tree reconnect keep server
   SH="$W/shots"; GO="$W/gui.out"; mkdir -p "$SH"
   export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"
@@ -1573,6 +1615,24 @@ if want panels; then
   chk "remote: rename to a free name, no question" "! ghas 'query' && [ -f $HP/rn-new.txt ] && [ ! -e $HP/rn-src.txt ]"
   fi
 
+  if part tree; then
+  echo "== panels: renaming a directory in the tree"
+  TR="$W/tr"; trset() { rm -rf "$TR"; mkdir -p "$TR/one/in/deep" "$TR/three" "$TR/zeta"; echo i > "$TR/one/in/i.txt"; echo z > "$TR/zeta/z.txt"; }
+  T1="tree|left;tree|left|open|$TR;tree|left|open|$TR/one"
+  trset; gui WINSCP_UITEST="nav|right|$TR/one/in;nav|left|$TR/one;press|Ctrl+Alt+T;$T1;tree|left|slowclick|$TR/one;shot|$SH/tree-rename.png;tree|left|type|two;tree|left;paths;nav|left|$TR;up|right;paths"
+  chk "a slow second click on the name: the directory is renamed with what is in it, and both panels go on in it" "[ \"\$(cat $TR/two/in/i.txt)\" = i ] && [ ! -e $TR/one ] && ghas '^.paths. left=.*$TR/two> right=<$TR/two/in>' && ghas '^.paths. .*right=<$TR/two>'"
+  chk "...in the tree at the place of its new name, with what was open in it" "grep -a '^.tree left' $GO | tail -1 | grep -q 'tr+; *three-; *two+\*; *in-; *zeta-'"
+  trset; gui WINSCP_UITEST="nav|left|$TR/one;press|Ctrl+Alt+T;tree|left|click|$TR/one;press|F2;tree|left|escape|x;tree|left|doubleclick|$TR/one;tree|left|slowclick|/;paths"
+  chk "Escape does not rename; a double click and the root have no field" "[ -d $TR/one ] && [ ! -e $TR/x ] && ghas 'tree. doubleclick.*: no' && ghas 'tree. slowclick /: no'"
+  trset; gui WINSCP_MESSAGE_OK=1 WINSCP_UITEST="nav|left|$TR/one;press|Ctrl+Alt+T;tree|left|click|$TR/one;press|F2;tree|left|type|zeta;tree|left|type|a/b;tree|left|type|four;paths"
+  chk "a name that is taken, or with a slash: refused, nothing is replaced, and it can be corrected" "ghas 'already exists' && ghas 'cannot contain' && [ \"\$(cat $TR/zeta/z.txt)\" = z ] && [ -f $TR/four/in/i.txt ] && ghas 'left=<$TR/four>'"
+  trset; chmod 555 "$TR"; gui WINSCP_MESSAGE_OK=1 WINSCP_UITEST="nav|left|$TR/one;press|Ctrl+Alt+T;tree|left|click|$TR/one;press|F2;tree|left|type|five;tree|left|escape;paths"; chmod 755 "$TR"
+  chk "one that may not be renamed: said, and the panel stays" "ghas 'Error renaming' && [ -d $TR/one ] && ghas 'left=<$TR/one>'"
+  gui $AC WINSCP_UITEST="$N;press|Ctrl+Alt+T;tree|right|slowclick|$RP;tree|right"
+  chk "the tree of the server is read-only, as in WinSCP" "ghas 'tree. slowclick $RP: no' && [ -d $HP ]"
+  rm -rf "$TR"
+  fi
+
   if part reconnect; then
   echo "== panels: reconnect"
   gui $AC WINSCP_UITEST="endurance|5000|200|60000|0;$N;dropsession;nav|right|$RP/sub;wait|600;print|right;mainstatus;tabs"
@@ -1624,6 +1684,17 @@ if want panels; then
   keepsetup; echo pre > "$KL/pre-existing.txt"
   gui $AC WINSCP_KEEP_MS=6000 WINSCP_DIALOG_SET="keepuptodate.initial=0" WINSCP_UITEST="$KN"
   chk "without it, what already differs is left alone until it changes" "[ ! -e $HK/pre-existing.txt ]"
+  keepsetup; mkdir "$HK/empty"; mkdir -p "$KL/empty" "$KL/there/in"; chmod 777 "$HK/empty"
+  find "$KL" "$HK" -type f -exec touch -t 202601021530 {} +       # (a change within the second of the copy is none: only times are compared)
+  : > "$GO"; ( until_true 30 "grep -aqs '^.keep.*Watching' $GO"; echo new > "$KL/new.txt"; echo new > "$KL/empty/e.txt"; echo new > "$KL/there/in/x.txt"; mkdir "$KL/nd"; echo y > "$KL/nd/y.txt"; echo changed >> "$KL/sub/s.txt"; rm "$KL/gone.txt" ) &
+  gui $AC WINSCP_KEEP_UNTIL="Upload  sub/s.txt|Delete remote  gone.txt" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.existing=1;keepuptodate.delete=1;keepuptodate.initial=0" WINSCP_UITEST="$KN"
+  wait
+  chk "'Existing files only': what is on the server is updated and deleted, no file and no directory is made" \
+      "grep -q changed $HK/sub/s.txt && [ ! -e $HK/gone.txt ] && [ ! -e $HK/new.txt ] && [ ! -e $HK/nd ] && [ ! -e $HK/there ] && [ -z \"\$(ls $HK/empty)\" ] && ! ghas 'keep.*Error'"
+  : > "$GO"; ( until_true 30 "grep -aqs '^.keep.*Watching' $GO"; echo more > "$KL/there/in/x.txt"; echo again >> "$KL/a.txt" ) &
+  gui $AC WINSCP_KEEP_UNTIL="Upload  a.txt" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.initial=0" WINSCP_UITEST="$KN"
+  wait
+  chk "...it is remembered; a change in a directory the server does not have is no error" "grep -q again $HK/a.txt && [ ! -e $HK/there ] && ! ghas 'keep.*Error'"
   keepsetup
   gui $AC WINSCP_KEEP_MS=4000 WINSCP_DIALOG_SET="keepuptodate.remote=/config/e2e-keep-nope;keepuptodate.delete=1;keepuptodate.initial=1" WINSCP_UITEST="$KN"
   chk "a remote directory that cannot be opened: refused, nothing is watched or uploaded" "ghas 'cannot be opened' && ! ghas 'Watching' && [ ! -e $DATA/sshhome/e2e-keep-nope ]"
@@ -1633,7 +1704,7 @@ if want panels; then
   chk "without a session it says so" "ghas 'Connect a remote session first'"
   KF="$DATA/ftphome/e2e-keep"; rm -rf "$KL" "$KF"; mkdir -p "$KL" "$KF"; chmod 777 "$KF"; echo a > "$KL/a.txt"
   : > "$GO"; ( until_true 30 "grep -aqs '^.keep.*Watching' $GO"; sleep 1; echo f1 > "$KL/f1.txt"; mkdir "$KL/fd"; echo f2 > "$KL/fd/f2.txt" ) &
-  gui WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp WINSCP_KEEP_UNTIL="Upload  f1.txt|Upload  fd" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.initial=1;keepuptodate.delete=0" WINSCP_UITEST="nav|left|$KL;nav|right|/home/winscp/e2e-keep;keepuptodate"
+  gui WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp WINSCP_KEEP_UNTIL="Upload  f1.txt|Upload  fd" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.initial=1;keepuptodate.delete=0;keepuptodate.existing=0" WINSCP_UITEST="nav|left|$KL;nav|right|/home/winscp/e2e-keep;keepuptodate"
   wait
   chk "the same over FTP" "[ \"\$(cat $KF/a.txt 2>/dev/null)\" = a ] && [ \"\$(cat $KF/f1.txt 2>/dev/null)\" = f1 ] && [ \"\$(cat $KF/fd/f2.txt 2>/dev/null)\" = f2 ]"
   rm -rf "$HK" "$KF" 2>/dev/null
@@ -1891,6 +1962,30 @@ fi
 # own: a keychain file, or a keyring on a message bus of our own.
 if want keychain; then
   # parts: saved keyring
+  # "Remember the master password", with a keychain that is open and settings without sites. $1: a command that prints the settings
+  remembers() {
+    local settings="$1"
+    kg WINSCP_UITEST="savesite|r1|127.0.0.1:2223:winscp:winscp123;master|set|rm-pw-1;master|state"
+    chk "the master password is not remembered unless wanted" "has 'state ok=1 enabled=1 unlocked=1 remembered=0' && [ \"\$(kcount)\" = 0 ]"
+    kg WINSCP_MASTER_PASSWORD=rm-pw-1 WINSCP_UITEST="master|remember|1"
+    chk "remembered: in the keychain, and not in the settings" "has 'remember ok=1 .*remembered=1' && [ \"\$(kcount)\" = 1 ] && ! $settings | grep -q rm-pw && ! has rm-pw"
+    kg WINSCP_UITEST="siteinfo|r1;master|state"; chk "...the next start does not ask for it" "has 'pass=<winscp123>' && has 'unlocked=1' && ! has 'was not given'"
+    kg WINSCP_UITEST="master|set|rm-pw-2|rm-pw-1"; kg WINSCP_UITEST="siteinfo|r1"; chk "changed: the new one is remembered" "has 'pass=<winscp123>' && [ \"\$(kcount)\" = 1 ]"
+    kg WINSCP_UITEST="master|remember|0;master|lock;siteinfo|r1"; chk "not anymore: deleted there at once, and asked for" "has 'remember ok=1 .*remembered=0' && [ \"\$(kcount)\" = 0 ] && has 'pass=<> ' && has 'was not given' && ! $settings | grep -q masterRemembered"
+    kg WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SET="masterprompt.master=wrong;masterprompt.remember=1" WINSCP_DIALOG_ACCEPT=masterprompt WINSCP_UITEST="siteinfo|r1"
+    chk "a wrong one is not remembered" "has 'pass=<> ' && has 'masterprompt.master=<wrong> dots' && [ \"\$(kcount)\" = 0 ]"
+    kg WINSCP_DIALOG_SET="masterprompt.master=rm-pw-2;masterprompt.remember=1" WINSCP_DIALOG_ACCEPT=masterprompt WINSCP_UITEST="siteinfo|r1"; kg WINSCP_UITEST="siteinfo|r1"
+    chk "ticked in the question for it: the next start does not ask" "has 'pass=<winscp123>' && [ \"\$(kcount)\" = 1 ]"
+    kg FREESCP_KEYCHAIN=off WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SET="masterprompt.master=rm-pw-2;masterprompt.remember=1" WINSCP_DIALOG_ACCEPT=masterprompt WINSCP_UITEST="siteinfo|r1"; cp "$OUT" "$W/rm1.out"; kg FREESCP_KEYCHAIN=off WINSCP_MASTER_PASSWORD=rm-pw-2 WINSCP_UITEST="master|remember|1"; cat "$W/rm1.out" >> "$OUT"
+    chk "no keychain: it cannot be ticked, and is stored nowhere else" "has 'pass=<winscp123>' && has 'masterprompt.remember=<.> disabled' && has 'remember ok=0' && has 'No keychain is in use' && ! $settings | grep -q rm-pw"
+    kg WINSCP_UITEST="siteinfo|r1;master|state"; chk "...a start without that keychain does not make it forget" "has 'pass=<winscp123>' && has 'remembered=1'"
+    # changed where that keychain was not there: the old one that is left in it does not open anything
+    kg FREESCP_KEYCHAIN=off WINSCP_UITEST="master|set|rm-pw-3|rm-pw-2;setting|security/masterRemembered|true"; kg WINSCP_UITEST="siteinfo|r1;master|state"
+    chk "one that is not right anymore: deleted, and asked for" "has 'is not the present one' && has 'pass=<> ' && has 'remembered=0' && [ \"\$(kcount)\" = 0 ]"
+    kg WINSCP_MASTER_PASSWORD=rm-pw-3 WINSCP_UITEST="master|remember|1;master|remove|rm-pw-3;siteinfo|r1"
+    chk "the master password removed: so is the remembered one, and the site has its item again" "has 'pass=<winscp123>' && [ \"\$(kcount)\" = 1 ] && ! $settings | grep -q 'master[RV]'"
+    kg WINSCP_UITEST="deletesite|r1"
+  }
   if part saved; then
   echo "== keychain: saved passwords in the macOS Keychain / the desktop's keyring, one item per site"
   if [ "$(uname)" != Darwin ]; then
@@ -2019,6 +2114,8 @@ XML
   kr_stop; kg WINSCP_UITEST="keychain|off|leave;keychain|state;savesite|late|h:22:u:late-pw;siteinfo|kc2"
   chk "a keyring that is gone for good can be turned off all the same: the markers stay, new sites are stored as typed" \
       "has 'keychain. off ok=1' && has 'wanted=0' && [ \"\$(kval kc2)\" = keychain: ] && [ \"\$(kval late)\" = late-pw ]"
+  kr_stop; rm -rf "$KD/data/keyrings"; kclean; kr_start
+  remembers "cat $KCONF"
   rm -rf "$W/kcshots"; mkdir -p "$W/kcshots"
   kr_start; kg WINSCP_UITEST="keychain|on;prefs" WINSCP_PREFS_TAB=5 WINSCP_DIALOG_SHOTS="$W/kcshots"
   chk "Preferences > Security renders with the keyring switch" "[ -s $W/kcshots/preferences.png ]"
@@ -2153,6 +2250,16 @@ XML
   kg WINSCP_UITEST="keychain|on;keychain|state;siteinfo|kc2"
   chk "turned on again: every password back in its own item" "has 'enabled=1' && [ \"\$(kval kc2)\" = keychain: ] && kitem kc2 && has 'pass=<other-pw>' && [ \"\$(kcount)\" = 3 ]"
 
+  kg WINSCP_UITEST="deletesite|old;deletesite|tagged;deletesite|kc2"; defaults delete $KPL >/dev/null 2>&1
+  remembers "defaults read $KPL"
+  kg WINSCP_UITEST="savesite|r2|127.0.0.1:2223:winscp:winscp123;master|set|rm-pw-1;master|remember|1"; security lock-keychain "$KC"
+  kg WINSCP_UITEST="siteinfo|r2;master|state"; security unlock-keychain -p e2e-kc "$KC"
+  chk "a locked keychain: the master password is asked for, and stays remembered" "has 'could not be read' && has 'pass=<> ' && has 'remembered=1' && [ \"\$(kcount)\" = 1 ]"
+  kg WINSCP_UITEST="siteinfo|r2"; chk "...it opens again afterwards" "has 'pass=<winscp123>'"
+  rm -rf "$W/kcshots"; mkdir -p "$W/kcshots"
+  kg WINSCP_PREFS_TAB=5 WINSCP_DIALOG_SHOTS="$W/kcshots" WINSCP_DIALOG_SET="preferences.rememberMaster=0" WINSCP_UITEST="prefs;master|state"
+  chk "Preferences > Security: turned off there, it is deleted at once" "[ -s $W/kcshots/preferences.png ] && has 'remembered=0' && [ \"\$(kcount)\" = 0 ]"
+  kg WINSCP_UITEST="master|remove|rm-pw-1;deletesite|r2"
   rm -rf "$W/kcshots"; mkdir -p "$W/kcshots"
   kg WINSCP_UITEST="prefs" WINSCP_PREFS_TAB=5 WINSCP_DIALOG_SHOTS="$W/kcshots"
   chk "Preferences > Security renders with the keychain switch" "[ -s $W/kcshots/preferences.png ]"
@@ -6516,7 +6623,7 @@ if want leaks; then
 fi
 
 if want losses; then
-  # parts: names long two links must local edited
+  # parts: names backslash long two links must local edited
   GO="$W/gui.out"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1; X="${W:?}/loss"; rm -rf "$X"; mkdir -p "$X"
   gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }; ghas() { grep -aq -- "$1" "$GO"; }
   sclean() { if [ "$(uname)" = Darwin ]; then defaults delete "${DOM:?}" >/dev/null 2>&1; else rm -f "${HOME:?}/.config/${ORG:?}/WinSCP.conf"; fi; true; }
@@ -6550,6 +6657,47 @@ if want losses; then
     chk "$p: a line break in a name is no command: refused, the file stays, the others are moved" \
         "[ \"\$(cat $HR/victim.txt)\$(cat $HR/x)\" = \"preciousthe server's\" ] && [ \$(ls $X/l | grep -c DELE) = 1 ] && [ -f $HR/fine.txt ] && [ ! -e $X/l/fine.txt ] && ghas 'failed' && ghas 'contains a line break' && [ \$(find $HR -mindepth 1 -print0 | tr -dc '\\0' | wc -c) = 3 ]"
   done
+  fi
+
+  if part backslash; then
+  echo "== losses: a backslash in a name is a part of the name"
+  # tree <dir> : every file in it with its content, in one line. (The conditions are in single quotes: eval must not see the backslashes.)
+  tree() { (cd "$1" && find . -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s=%s; ' "$f" "$(cat "$f")"; done); }
+  same() { [ "$(tree "$1")" = "$2" ] || { echo "$1 is now: $(tree "$1")" >> "$OUT"; false; }; }
+  # on the server: such files and directories, and what they would be if "\" divided a path; on this side: the files they would hit then
+  bs() { far $1; mkdir -p "$HR/d/in" "$HR/d\\in" "$HR/..\\up"; echo one > "$HR/c\\x.txt"; echo two > "$HR/..\\..\\evil.txt"; echo three > "$HR/d\\in/f\\g"; echo four > "$HR/..\\up/..\\h"; echo other > "$HR/d/in/other"; chmod -R a+rwX "$HR"
+         here; mkdir -p "$X/l/a/b/c" "$X/l/a/b/up"; for f in evil.txt a/evil.txt a/h a/b/h a/b/c/x.txt; do echo mine > "$X/l/$f"; done; soon; }
+  THERE='./..\..\evil.txt=two; ./..\up/..\h=four; ./c\x.txt=one; ./d/in/other=other; ./d\in/f\g=three; '
+  GOT='./a/b/..\..\evil.txt=two; ./a/b/..\up/..\h=four; ./a/b/c/x.txt=mine; ./a/b/c\x.txt=one; ./a/b/d/in/other=other; ./a/b/d\in/f\g=three; ./a/b/h=mine; ./a/evil.txt=mine; ./a/h=mine; ./evil.txt=mine; '
+  for p in sftp scp ftp dav; do
+    bs $p; AP="WINSCP_AUTOCONNECT=$AR"; NB="hidden|1;nav|left|$X/l/a/b;nav|right|$RR"
+    gui $AP $ACC WINSCP_UITEST="$NB;selectall|right;copy|right;waitidle;queueprint"
+    chk "$p: downloaded under their names, into the directory chosen and nowhere else" 'same "$X/l" "$GOT" && same "$HR" "$THERE"'
+    echo kept > "$X/l/a/b/c\\x.txt"; echo kept > "$X/l/a/b/..\\..\\evil.txt"; KEPT="$(tree "$X/l")"
+    gui $AP $ACC "FREESCP_ASK=No;No" WINSCP_UITEST="$NB;select|right|*x.txt,*evil.txt;copy|right;waitidle"
+    chk "$p: the question names the file itself; No keeps it" 'grep -aqF "c\\x.txt" "$GO" && ghas "already contains file" && same "$X/l" "$KEPT"'
+    rm -rf "$X/l/a/b/d" "$X/l/a/b/c" "$X/l/a/b/h" "$X/l/a/b/up"      # (now the way back, into a directory with such a name)
+    gui $AP $ACC WINSCP_UITEST="hidden|1;nav|left|$X/l/a/b;nav|right|$RR/d\\in;selectall|left;move|left;waitidle;queueprint"
+    chk "$p: moved to the server, into a directory with one in its name" 'same "$HR" "./..\\..\\evil.txt=two; ./..\\up/..\\h=four; ./c\\x.txt=one; ./d/in/other=other; ./d\\in/..\\..\\evil.txt=kept; ./d\\in/..\\up/..\\h=four; ./d\\in/c\\x.txt=kept; ./d\\in/d\\in/f\\g=three; ./d\\in/f\\g=three; " && [ -z "$(ls -A "$X/l/a/b")" ]'
+    case $p in ftp) O="$FTP";; dav) O="$DAV";; *) O="$SSH proto=$p";; esac
+    run $O -- "ls|$RR" 'rm|d\in' 'rename|c\x.txt|n\y'
+    chk "$p: \"d\\in\" deleted: that directory, not \"in\" in \"d\"; another one renamed" '[ $RC -eq 0 ] && same "$HR" "./..\\..\\evil.txt=two; ./..\\up/..\\h=four; ./d/in/other=other; ./n\\y=one; "'
+  done
+  bs sftp; NB="hidden|1;nav|left|$X/l/a/b;nav|right|$R"; MINE="$(tree "$X/l")"
+  gui $AC WINSCP_UITEST="hidden|1;nav|right|$R;select|right|*evil.txt;edit|right;editappend|mine;editsave;waitidle"
+  chk "the editor: saved where it was" 'until_true 5 "grep -q mine \"\$H/..\\\\..\\\\evil.txt\"" && [ $(find "$H" -type f | wc -l) = 5 ] && same "$X/l" "$MINE"'
+  bs sftp; rm -rf "$X/l/a/b/"*
+  gui $AC WINSCP_DIALOG_ACCEPT=synchronize,checklist WINSCP_DIALOG_SET="synchronize.local=1" WINSCP_UITEST="$NB;sync|left"
+  chk "Synchronize: here" 'same "$X/l/a/b" "$THERE"'
+  rm "$X/l/a/b/c\\x.txt"; echo newer > "$X/l/a/b/d\\in/f\\g"; echo add > "$X/l/a/b/..\\up/n\\w"
+  python3 -c 'import os,sys,time; os.utime(sys.argv[1], (time.time() + 60,) * 2)' "$X/l/a/b/d\\in/f\\g"
+  gui $AC WINSCP_DIALOG_ACCEPT=synchronize,checklist WINSCP_DIALOG_SET="synchronize.remote=1;synchronize.delete=1" WINSCP_UITEST="$NB;sync|left"
+  chk "...and there: changed, new, deleted" 'same "$H" "./..\\..\\evil.txt=two; ./..\\up/..\\h=four; ./..\\up/n\\w=add; ./d/in/other=other; ./d\\in/f\\g=newer; "'
+  # interrupted, and continued
+  far sftp; here; mkdir "$X/l/s"; echo mine > "$X/l/big"; echo mine > "$X/l/big.filepart"; BIG='..\big'; head -c 3000000 /dev/urandom > "$H/$BIG"; chmod a+r "$H/$BIG"; soon
+  ( "$C" $SSH -- "set|speed=300" "get|$R/$BIG|$X/l/s" > /dev/null 2>&1 & P=$!; until_true 20 '[ $(sz "$X/l/s/$BIG.filepart") -gt 200000 ]'; kill -9 $P ) 2>/dev/null
+  PART=$(sz "$X/l/s/$BIG.filepart"); rm -f "$LOG"; WINSCP_SESSIONLOG=1 tmo 60 "$C" $SSH -- "get|$R/$BIG|$X/l/s" > "$OUT" 2>&1; RC=$?
+  chk "a download that was interrupted ($PART bytes) goes on" '[ $RC -eq 0 ] && [ $PART -gt 200000 ] && [ $PART -lt 3000000 ] && grep -aq "Resuming file transfer" "$LOG" && cmp -s "$H/$BIG" "$X/l/s/$BIG" && [ "$(cat "$X/l/big" "$X/l/big.filepart" | tr -d "\n")" = minemine ] && [ $(ls -A "$X/l/s" | wc -l) = 1 ]'
   fi
 
   if part long; then
@@ -7809,15 +7957,12 @@ K
       NV9="go|left|$T9;go|right|$rd"; [ "$name" != local ] || NV9="nav|left|$T9;nav|right|$rd"
       # go <copy/move> <files> <what is typed as the target> [VAR=value ...]
       go() { local op="$1" f="$2" t="$3"; shift 3; [ -z "${E9:-}" ] || export WINSCP_MESSAGE_OK=1; gd "$ac2" "$@" "WINSCP_DIALOG_SET=copy.target=$t" WINSCP_UITEST="$NV9;select|$from|$f;$op|$from;waitidle;queueprint"; unset WINSCP_MESSAGE_OK; }
-      # (a "\" is refused for a file here, by the engine: it can only stay)
-      BS=yes; [ $d = up ] || BS=no
-      two; if [ $BS = no ]; then rm "$S/c\\d.txt"; go copy 'a*b?.txt, e:f.txt' "$td/"; W9='a*b?.txt=star e:f.txt=colon '; else go copy 'a*b?.txt, c?d.txt, e:f.txt' "$td/"; W9='a*b?.txt=star c\d.txt=back e:f.txt=colon '; fi
+      two; go copy 'a*b?.txt, c?d.txt, e:f.txt' "$td/"; W9='a*b?.txt=star c\d.txt=back e:f.txt=colon '
       chk "$name, $d: names with * ? \\ : are the same there" "[ \"\$(all $D9)\" = \"\$W9\" ] && [ -f '$S/a*b?.txt' ] && [ -f '$S/e:f.txt' ]"
       go move 'a*b?.txt' "$td/x\\*y\\?.t:t"
       chk "$name, $d: moved to a name with * ? :" "all $D9 | grep -qF 'x*y?.t:t=star ' && [ ! -e '$S/a*b?.txt' ]"
       printf back > "$S/c\\d.txt"; chmod 777 "$S/c\\d.txt"; sleep 1; go move 'c?d.txt' "$td/*.b?k"
-      if [ $BS = no ]; then chk "$name, $d: ... with \\ it stays" "[ \"\$(cat '$S/c\\d.txt')\" = back ]"
-      else chk "$name, $d: ... with \\, and a mask" "all $D9 | grep -qF 'c\\d.bxk=back ' && [ ! -e '$S/c\\d.txt' ]"; fi
+      chk "$name, $d: ... with \\, and a mask" "all $D9 | grep -qF 'c\\d.bxk=back ' && [ ! -e '$S/c\\d.txt' ]"
       go move 'e:f.txt' "$td/*.b?k"; chk "$name, $d: ... with :, and a mask" "all $D9 | grep -qF 'e:f.bxk=colon ' && [ ! -e '$S/e:f.txt' ]"
       go copy dir "$td/dir2"
       chk "$name, $d: a directory with another name" "[ \"\$(cat $D9/dir2/in.txt)\" = in ] && [ ! -e $D9/dir ] && [ ! -e $D9/dir2/dir ] && [ -f $S/dir/in.txt ]"
@@ -7918,6 +8063,25 @@ until Error renaming
 box
 K
   chk "a question has the question mark, an error the cross; only its first sentence is bold" "nth box 1 | grep -q '^question <Are you sure you want to move .*?> <>' && nth box 2 | grep -q \"^error <Error renaming file 'note1.txt' to 'note2.txt'.> <\\\"note2.txt\\\" already exists.>\""
+
+  echo "== daily: Help"
+  kb <<K
+key F7
+until folder
+click Help
+key F1
+key Escape
+gone folder
+key Ctrl+N
+until Login
+type private-host.example
+key F1
+click Advanced…
+until Advanced Site
+key F1
+key Escape
+K
+  chk "the Help button and F1 open the page about the dialog - about the page of it that is shown" "kend && [ \"\$(grep -a '^.help' $OUT | tr '\n' ' ')\" = '[help] https://winscp.net/eng/docs/ui_create_directory [help] https://winscp.net/eng/docs/ui_create_directory [help] https://winscp.net/eng/docs/ui_login [help] https://winscp.net/eng/docs/ui_login_environment ' ]"
   fi
 
   if part numbers; then

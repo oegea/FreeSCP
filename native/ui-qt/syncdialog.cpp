@@ -20,6 +20,7 @@
 #include <QLocale>
 #include <QMenu>
 #include <QSettings>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -177,7 +178,7 @@ bool moveCandidates(const I & a, const I & b)
 QString when(const I::Side & s) { return formatPanelTime(s.mtimeSecs, s.secondsKnown); }
 } // namespace
 
-bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items, const SyncMove & move, bool localBoth)
+bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items, const SyncMove & move, const SyncTools & tools, bool localBoth)
 {
   const char * const * const kinds = localBoth ? kKindTwoLocal : kKindText;
   QDialog d(parent);
@@ -201,7 +202,7 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items, const Sync
     it->setCheckState(0, i.checked ? Qt::Checked : Qt::Unchecked);
     auto side = [&](int c, const I::Side & s, bool nothing, bool isNew) {
       it->setText(c, nothing ? QString() : s.dir.empty() ? QString("./") : "./" + u8(s.dir) + "/");
-      it->setText(c + 1, (nothing || isNew || i.isDir) ? QString() : u8(engine::formatPanelSize(s.size)));
+      it->setText(c + 1, (nothing || isNew || (i.isDir && !i.sizeKnown)) ? QString() : u8(engine::formatPanelSize(s.size)));
       it->setText(c + 2, (nothing || isNew) ? QString() : when(s));
       it->setTextAlignment(c + 1, Qt::AlignRight | Qt::AlignVCenter);
     };
@@ -216,13 +217,19 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items, const Sync
   auto * side = new QVBoxLayout; row->addLayout(side);
   auto button = [&](const QString & text) { auto * b = new QPushButton(text); b->setAutoDefault(false); b->setMinimumWidth(110); side->addWidget(b); return b; };
   auto * ok = button(T("OK")); ok->setDefault(true); ok->setObjectName("dialogOk");
-  auto * cancel = button(T("Cancel")); side->addSpacing(24);
+  auto * cancel = button(T("Cancel")); helpbutton::attach(d, "checklist", button(T("Help"))); side->addSpacing(24);
   auto * bCheck = button(T("Chec&k")); auto * bUncheck = button(T("&Uncheck"));
   auto * bAll = button(T("Check &All")); auto * bNone = button(T("U&ncheck All")); side->addSpacing(24);
-  auto * bReverse = button(T("&Reverse")); side->addSpacing(24);
-  auto * bFind = button(T("&Find Move Candidate")); bFind->setShortcut(QKeySequence("Ctrl+Alt+F6"));
-  auto * bMove = button(T("&Move")); bMove->setShortcut(QKeySequence("F6")); side->addStretch(1);
-  bFind->setToolTip(T("Go to the next file that seems to have been only moved: new in one place, and to be deleted in another"));
+  auto * bReverse = button(T("&Reverse"));
+  auto * bMove = button(T("&Move")); bMove->setShortcut(QKeySequence("F6"));
+  auto * bCommands = button(T("Co&mmands")); auto * commandMenu = new QMenu(bCommands); bCommands->setMenu(commandMenu); side->addSpacing(24);
+  auto * bTools = button(T("&Tools")); auto * toolMenu = new QMenu(bTools); bTools->setMenu(toolMenu); side->addStretch(1);
+  auto action = [&](const QString & text, const char * keys) { auto * a = toolMenu->addAction(text); a->setShortcut(QKeySequence(keys)); d.addAction(a); return a; };
+  auto * aSize = action(T("C&alculate"), "Alt+Shift+Return"); auto * aSizeAll = action(T("Calc&ulate All"), "Ctrl+Alt+Shift+Return");
+  toolMenu->addSeparator();
+  auto * aFind = action(T("&Find Move Candidate"), "Ctrl+Alt+F6");
+  toolMenu->setToolTipsVisible(true); commandMenu->setToolTipsVisible(true);
+  aFind->setToolTip(T("Go to the next file that seems to have been only moved: new in one place, and to be deleted in another"));
   bMove->setToolTip(T("Move it on that side now, instead of deleting it and transferring it again"));
 
   // The status bar: all, then each kind of change - what is checked of what there is
@@ -260,7 +267,13 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items, const Sync
     for (QTreeWidgetItem * it : sel) (itemOf(it).checked ? anyOn : anyOff) = true;
     bCheck->setEnabled(anyOff); bUncheck->setEnabled(anyOn); bReverse->setEnabled(!sel.isEmpty());
     std::vector<int> from; int to = -1;
-    bMove->setEnabled(movable(from, to)); bFind->setEnabled(n[0] > 0);
+    bMove->setEnabled(movable(from, to)); aFind->setEnabled(n[0] > 0);
+    // (custom commands are for what is on both sides)
+    bool anyDir = false, pairs = !sel.isEmpty(), dirs = false;
+    for (QTreeWidgetItem * it : sel) { const I & i = itemOf(it); anyDir = anyDir || i.isDir; pairs = pairs && !i.isDir && (i.kind == I::UploadUpdate || i.kind == I::DownloadUpdate); }
+    for (const I & i : items) dirs = dirs || (i.kind != I::None && i.isDir);
+    aSize->setEnabled(tools.calculateSize && anyDir); aSizeAll->setEnabled(tools.calculateSize && dirs);
+    bCommands->setEnabled(tools.run && pairs);
   };
   auto set = [&](const QList<QTreeWidgetItem *> & which, bool on) {
     for (QTreeWidgetItem * it : which) { I & i = itemOf(it); i = engine::synchronizeSet(i.index, on); show(it, i); }
@@ -312,17 +325,46 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items, const Sync
     for (int m : moved) { items[(size_t)m].kind = I::None; items[(size_t)m].checked = false; }
     update();
   };
-  QObject::connect(bFind, &QPushButton::clicked, &d, [&] { if (!find()) QApplication::beep(); });
+  QObject::connect(aFind, &QAction::triggered, &d, [&] { if (!find()) QApplication::beep(); });
+  auto indexesOf = [&](const QList<QTreeWidgetItem *> & which, bool dirs) { std::vector<int> r; for (QTreeWidgetItem * it : which) if (itemOf(it).isDir == dirs) r.push_back(itemOf(it).index); return r; };
+  auto calculate = [&](const QList<QTreeWidgetItem *> & which) {
+    const std::vector<int> dirs = indexesOf(which, true);
+    if (dirs.empty() || !tools.calculateSize) return;
+    tools.calculateSize(dirs);
+    for (QTreeWidgetItem * it : which) if (I & i = itemOf(it); i.isDir) { i = engine::synchronizeItem(i.index); show(it, i); }
+    update();
+  };
+  QObject::connect(aSize, &QAction::triggered, &d, [&] { calculate(list->selectedItems()); });
+  QObject::connect(aSizeAll, &QAction::triggered, &d, [&] { calculate(everything()); });
+  // The commands have their keys here, too. They can be changed from this menu.
+  QList<QAction *> commandActions;
+  std::function<void()> fillCommands = [&] {
+    commandMenu->clear(); for (QAction * a : commandActions) { d.removeAction(a); a->deleteLater(); }
+    commandActions.clear();
+    if (tools.commands) for (const customcommands::Command & c : tools.commands())
+    {
+      auto * a = new QAction(c.name, &d); a->setToolTip(plainTip(c.command)); a->setShortcut(QKeySequence::fromString(c.shortcut, QKeySequence::PortableText));
+      QObject::connect(a, &QAction::triggered, &d, [&, c] { if (bCommands->isEnabled()) tools.run(c, indexesOf(list->selectedItems(), false)); });
+      commandActions << a; commandMenu->addAction(a); d.addAction(a);
+    }
+    commandMenu->addSeparator();
+    QAction * customize = commandMenu->addAction(appIcon("settings"), T("&Customize\xE2\x80\xA6"), &d, [&] { if (tools.customize) tools.customize(); QTimer::singleShot(0, &d, fillCommands); });
+    customize->setEnabled(static_cast<bool>(tools.customize));
+  };
+  fillCommands();
   QObject::connect(bMove, &QPushButton::clicked, &d, moveNow);
   list->setContextMenuPolicy(Qt::CustomContextMenu);
   QObject::connect(list, &QWidget::customContextMenuRequested, &d, [&](const QPoint & at) {
     QMenu m;
-    for (QPushButton * b : { bCheck, bUncheck, bReverse, bMove, bFind })
-    { if (b == bMove) m.addSeparator(); QAction * a = m.addAction(b->text(), b, [b] { b->click(); }); a->setEnabled(b->isEnabled()); a->setShortcut(b->shortcut()); }
+    for (QPushButton * b : { bCheck, bUncheck, bReverse, bMove })
+    { if (b == bReverse) m.addSeparator(); QAction * a = m.addAction(b->text(), b, [b] { b->click(); }); a->setEnabled(b->isEnabled()); a->setShortcut(b->shortcut()); }
+    m.addAction(aSize); m.addAction(aSizeAll);
+    QMenu * commands = m.addMenu(T("Custom Co&mmands")); commands->addActions(commandMenu->actions()); commands->setEnabled(bCommands->isEnabled());
+    m.addAction(aFind);
     m.exec(list->viewport()->mapToGlobal(at)); });
   update();
 
-  // Scripted runs: WINSCP_CHECKLIST="uncheck|<name>;reverse|<name>;none;all;find;select|<name>|<name>...;move;run|<command>", then what the list shows
+  // Scripted runs: WINSCP_CHECKLIST="uncheck|<name>;reverse|<name>;none;all;find;select|<name>|<name>...;move;run|<command>;size;sizeall;command|<name>;commands", then what the list shows
   if (uiScripted())
   {
     for (const QString & step : qEnvironmentVariable("WINSCP_CHECKLIST").split(';', Qt::SkipEmptyParts))
@@ -338,6 +380,13 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items, const Sync
       else if (what == "select") { list->clearSelection(); const QStringList names = step.split('|').mid(1); for (QTreeWidgetItem * it : everything()) if (names.contains(u8(itemOf(it).name))) it->setSelected(true);
                                    fprintf(stdout, "[checklist] move=%d\n", bMove->isEnabled()); }
       else if (what == "move") bMove->click();
+      else if (what == "size" || what == "sizeall")
+      {
+        (what == "size" ? aSize : aSizeAll)->trigger();
+        for (QTreeWidgetItem * it : everything()) if (itemOf(it).isDir) fprintf(stdout, "[checklist] size %s local=<%s> remote=<%s>\n", itemOf(it).name.c_str(), it->text(2).toUtf8().constData(), it->text(6).toUtf8().constData());
+      }
+      else if (what == "command") { for (QAction * a : commandActions) if (a->text() == name) a->trigger(); }
+      else if (what == "commands") { QStringList names; for (QAction * a : commandActions) names << a->text(); fprintf(stdout, "[checklist] commands=%s <%s>\n", bCommands->isEnabled() ? "on" : "off", names.join(" , ").toUtf8().constData()); fflush(stdout); }
       else if (what == "run") std::system(step.section('|', 1).toUtf8().constData());      // (what somebody else does meanwhile)
     }
     for (const I & i : items) if (i.kind != I::None) fprintf(stdout, "[checklist] %s %s: %s\n", i.checked ? "x" : "-", kinds[i.kind], i.name.c_str());

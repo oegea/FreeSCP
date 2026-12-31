@@ -21,7 +21,6 @@
 #include <QApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -845,7 +844,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
 
   QObject::connect(loginBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
   QObject::connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
-  QObject::connect(helpBtn, &QPushButton::clicked, &dlg, [] { QDesktopServices::openUrl(QUrl("https://winscp.net/eng/docs/ui_login")); });
+  helpbutton::attach(dlg, "login", helpBtn);
   auto * findKey = new QAction(&dlg); findKey->setShortcut(QKeySequence::Find); dlg.addAction(findKey);
   QObject::connect(findKey, &QAction::triggered, &dlg, [&] { if (!editing) { sites->setFocus(); searchLabel->setText(T("Search:") + " "); searchLabel->show(); } });
   // Another node while a site is being edited: save it? (WinSCP). The tree changes only after the answer.
@@ -884,7 +883,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     else if (what == "installkey") { QMenu m; fillTools(&m); for (QAction * x : m.actions()) if (isCalled(x->text(), TN("Install Public Key into Server")) && x->isEnabled()) { x->trigger(); break; } }
     else if (what == "advanced") advBtn->click(); else if (what == "host") host->setText(a); else if (what == "newsite") sites->setCurrentItem(newSite); else if (what == "protocol") proto->setCurrentIndex(a.toInt()); else if (what == "cloudnew") cloudAdd->click(); else if (what == "cloudprint") { showCloud(); QStringList l; for (int i = 0; i < cloud->count(); ++i) l << cloud->itemText(i); fprintf(stdout, "[cloud] <%s> chosen=<%s> button=<%s> note=<%s>\n", l.join(",").toUtf8().constData(), host->text().toUtf8().constData(), cloudAdd->text().toUtf8().constData(), cloudNote->text().toUtf8().constData()); fflush(stdout); }
     else if (what == "quitafter") QTimer::singleShot(a.toInt(), qApp, [] { QCoreApplication::quit(); });
-    else if (what == "cloudchange") { if (cloudstorage::change(&dlg, host->text())) reloadCloud(host->text()); } else if (what == "cloudremove") { if (cloudstorage::remove(&dlg, host->text())) reloadCloud(QString("")); } else if (what == "searchin") searchIn = a.toInt();
+    else if (what == "cloudchange") { if (cloudstorage::change(&dlg, host->text())) reloadCloud(host->text()); } else if (what == "cloudprogram") fprintf(stdout, "[cloudprogram] %d\n", cloudstorage::use(&dlg, a) ? 1 : 0); else if (what == "cloudremove") { if (cloudstorage::remove(&dlg, host->text())) reloadCloud(QString("")); } else if (what == "searchin") searchIn = a.toInt();
     else if (what == "menu") { QMenu m; fillManage(&m); QStringList o; for (QAction * x : m.actions()) if (!x->isSeparator()) o << QString(x->text()).remove('&'); fprintf(stdout, "[manage] %s\n", o.join(",").toUtf8().constData()); fflush(stdout); }
     else if (what == "form") { fprintf(stdout, "[form] readonly=%d save=%d edit=%d cancel=%d advanced=%d login=%d/%s note=<%s>\n", host->isReadOnly(), !saveBtn->isHidden(), !editBtn->isHidden(), !cancelBtn->isHidden(), advBtn->isEnabled(), loginBtn->isEnabled(), loginBtn->text().toUtf8().constData(), noteBox->isHidden() ? "" : noteText->toPlainText().toUtf8().constData()); fflush(stdout); }
     else if (what == "dropon") sites->onDrop(a.isEmpty() ? nullptr : findNode(NodeFolder, a));

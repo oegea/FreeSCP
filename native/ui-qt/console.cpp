@@ -99,9 +99,10 @@ console::Outcome console::show(QWidget * parent, const QString & command, const 
   auto * execute = new QPushButton(T("&Execute")); execute->setObjectName("execute"); execute->setDefault(true);
   auto * close = new QPushButton(T("Close")); close->setObjectName("close"); close->setAutoDefault(false);
   grid->addWidget(label, 0, 1); grid->addWidget(box, 0, 2); grid->addWidget(execute, 0, 3); grid->addWidget(close, 0, 4);
-  auto * hint = new QLabel(T("Do not execute commands that require user-input or data transfer")); hint->setWordWrap(true); grid->addWidget(hint, 1, 1, 1, 4);
+  auto * help = new QPushButton; grid->addWidget(help, 0, 5); helpbutton::attach(d, "console", help);
+  auto * hint = new QLabel(T("Do not execute commands that require user-input or data transfer")); hint->setWordWrap(true); grid->addWidget(hint, 1, 1, 1, 5);
   auto * where = new QLabel; where->setTextFormat(Qt::PlainText); where->setObjectName("directory"); where->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-  grid->addWidget(new QLabel(T("Current directory:")), 2, 1); grid->addWidget(where, 2, 2, 1, 3);
+  grid->addWidget(new QLabel(T("Current directory:")), 2, 1); grid->addWidget(where, 2, 2, 1, 4);
   outer->addWidget(head);
   // WinSCP's colors, in both themes
   auto * memo = new QPlainTextEdit; memo->setObjectName("output"); memo->setReadOnly(true); memo->setLineWrapMode(QPlainTextEdit::NoWrap); memo->setUndoRedoEnabled(false);

@@ -374,16 +374,15 @@ bool FindMaskMatches(const std::u16string & mask, const std::u16string & name)
 int __fastcall FindFirst(const UnicodeString & Path, int /*Attr*/, TSearchRec & F)
 {
   const std::u16string & raw = Path.raw();
-  size_t sep = raw.find_last_of(u"/\\");                 // the engine also builds "<dir>\\*"
+  size_t sep = raw.find_last_of(u'/');       // (as in ExtractFilePath: "..\\x" is a name, not a file in the directory above)
   std::u16string dirPart = (sep == std::u16string::npos) ? std::u16string() : raw.substr(0, sep + 1);
   std::u16string mask = (sep == std::u16string::npos) ? raw : raw.substr(sep + 1);
-  if (!dirPart.empty() && dirPart.back() == u'\\') dirPart.back() = u'/';
   std::string dirU8 = dirPart.empty() ? std::string(".") : ToU8(UnicodeString(dirPart.c_str(), (int)dirPart.size()));
   std::error_code ec;
   auto * st = new FindState();
   bool wild = (mask.find_first_of(u"*?") != std::u16string::npos);
-  // A path that exists as given is that file - even if its name contains '*', '?' or a backslash
-  // (all legal in a Unix file name), which would otherwise be read as a mask / a separator.
+  // A path that exists as given is that file - even if its name contains '*' or '?'
+  // (legal in a Unix file name), which would otherwise be read as a mask.
   {
     struct stat whole;
     const std::string asGiven = ToU8(Path);
@@ -583,10 +582,10 @@ System::DynamicArray<System::Byte> __fastcall DecodeBase64(const UnicodeString &
 UnicodeString __fastcall TPath::GetTempPath() { const char * t = ::getenv("TMPDIR"); return FromU8(t ? t : "/tmp"); }
 UnicodeString __fastcall TPath::Combine(const UnicodeString & A, const UnicodeString & B) { return IncludeTrailingBackslash(A) + B; }
 UnicodeString __fastcall TPath::GetFileName(const UnicodeString & P)
-{ int p = P.LastDelimiter(UnicodeString(L"/\\")); return (p > 0) ? P.SubString(p + 1, P.Length()) : P; }
+{ return ExtractFileName(P); }
 UnicodeString __fastcall TPath::GetDirectoryName(const UnicodeString & P) { return ExtractFileDir(P); }
 UnicodeString __fastcall TPath::GetExtension(const UnicodeString & P)
-{ int p = P.LastDelimiter(UnicodeString(L"./\\")); return (p > 0 && P[p] == L'.') ? P.SubString(p, P.Length()) : UnicodeString(); }
+{ int p = P.LastDelimiter(UnicodeString(L"./")); return (p > 0 && P[p] == L'.') ? P.SubString(p, P.Length()) : UnicodeString(); }
 bool __fastcall TPath::IsDriveRooted(const UnicodeString & P)
 { // POSIX: rooted == absolute (leading '/'); also accept Windows "X:\" so config paths round-trip.
   if (P.Length() >= 1 && (P[1] == L'/' || P[1] == L'\\')) return true;

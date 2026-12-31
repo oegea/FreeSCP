@@ -18,6 +18,7 @@ struct Storage { QString name, type, description; };
 void setup();                                   // where rclone is; when the application starts
 bool available();                               // there is one
 bool choose(QWidget * parent);                  // one that is on this computer already
+bool use(QWidget * parent, const QString & program);        // ... this one. Asks first if there are transfers that would break
 
 // false: `error` says why; empty: the user gave up
 bool list(QWidget * parent, QList<Storage> & storages, QString * error);

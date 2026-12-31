@@ -740,7 +740,12 @@ UnicodeString __fastcall ValidLocalFileName(
   }
   else
   {
+#ifdef _WIN32
     if (wcspbrk(FileName.c_str(), L"\\/") != nullptr)
+#else
+    // WINSCP-NATIVE-PORT: a backslash is an ordinary character of a name here, and divides no path (rtlcompat): "..\\..\\x" is one file
+    if (wcspbrk(FileName.c_str(), L"/") != nullptr)
+#endif
     {
       throw Exception(FMTLOAD(INVALID_FILENAME, (FileName)));
     }

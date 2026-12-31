@@ -13,6 +13,7 @@
 #ifndef WINSCP_UIQT_ENGINEBRIDGE_H
 #define WINSCP_UIQT_ENGINEBRIDGE_H
 
+#include "agentkeys.h"
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -395,6 +396,8 @@ void setAgentSocket(const std::string & path);
 // The agent socket in effect ("" = none), and whether something is there to talk to.
 std::string agentSocket();
 bool agentAvailable();
+// Its keys, in its order. False: it does not answer, or not as an agent. It may take its time (15 s); any thread.
+bool agentIdentities(std::vector<agentkeys::Key> & keys);
 
 // The private key to give the system ssh client (Open Terminal) for `keyFile` (`passphrase` is its
 // passphrase). OpenSSH cannot read .ppk keys: those are converted to a temporary OpenSSH file
@@ -975,6 +978,7 @@ void queueRemove(int id);                 // forget a finished item
 void setQueueLimit(int connections);      // transfers at the same time, per session
 void setQueueEnabled(bool enabled);       // "Process Queue": off = waiting items do not start by themselves
 bool queueBusy(int session = 0);          // unfinished items (0 = of any session)
+int cloudTransfers();                     // how many of them go through rclone
 
 //--- parallel-transfer connection pool (extra connections to the same server) ---
 // Open an additional connection to the primary's server. Returns a handle (>=1) or 0 on failure.
@@ -993,6 +997,8 @@ void closeParallelConnections();
 // should then leave with _exit() so no destructor touches the engine underneath the worker.
 bool shutdown(int timeoutMs);
 
+std::string engineIniFile();              // where the engine keeps its settings
+
 //--- directory synchronization (TSynchronizeChecklist) ---
 struct SyncItem
 {
@@ -1007,6 +1013,7 @@ struct SyncItem
   Kind kind = None;
   bool checked = false;
   Side local, remote;
+  bool sizeKnown = true;       // of a directory: only once synchronizeCalculateSize has been there
 };
 // WinSCP's Synchronize dialog.
 struct SyncOptions
@@ -1035,6 +1042,13 @@ SyncItem synchronizeSet(int index, bool checked, bool reverse = false);
 // the same side), what is there moves to where `to` would go - at once. If `to` is a directory and `from` are not one directory, they
 // move into it. Nothing that exists is overwritten. `moved`: those of `from` that were moved, also when it fails half-way.
 bool synchronizeMove(const std::vector<int> & from, int to, std::vector<int> & moved, std::string * error);
+// The sizes of these directories (WinSCP's checklist, "Calculate"), as much of them as would be transferred. `step` is called with each one
+// and polled meanwhile; false stops. False: stopped, or `error` - what could not be read completely has no size then, the others have.
+bool synchronizeCalculateSize(const std::vector<int> & indexes, const std::function<bool(const std::string & name)> & step, std::string * error);
+SyncItem synchronizeItem(int index);                      // as it is now
+// An item that is on both sides, for the custom commands: where it is, and a copy of the remote file in `localDir`
+bool synchronizePaths(int index, std::string & local, std::string & remote);
+bool synchronizeFetch(int index, const std::string & localDir, std::string * error);
 struct SyncStatistics { std::int64_t uploaded = 0, uploadedBytes = 0, downloaded = 0, downloadedBytes = 0, deletedLocal = 0, deletedRemote = 0; };
 // Compare localDir vs remoteDir. mode: 0 = mirror local->remote, 1 = mirror remote->local, 2 = both.
 // `del` includes deletions of extra files on the target. Returns the change list and keeps an internal
@@ -1042,7 +1056,7 @@ struct SyncStatistics { std::int64_t uploaded = 0, uploadedBytes = 0, downloaded
 // `subdirs` = false compares the two directories' own files only.
 std::vector<SyncItem> synchronizeCollect(const std::string & localDir, const std::string & remoteDir,
                                          int mode, bool del, std::string * error = nullptr, bool subdirs = true,
-                                         const TransferSettings * settings = nullptr);
+                                         const TransferSettings * settings = nullptr, bool existingOnly = false);
 bool synchronizeApply(std::string * error = nullptr, SyncStatistics * statistics = nullptr);    // execute what is checked
 void synchronizeRelease();                                // free the checklist
 

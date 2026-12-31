@@ -1177,6 +1177,26 @@
 "The first port of the range is larger than the last one.": "El primer port de l'interval és més gran que l'últim.",
 "The directory '%1' does not exist.": "El directori '%1' no existeix.",
 "Nothing can be written into the directory '%1'.": "No es pot escriure al directori '%1'.",
-"Do you want to delete past temporary folders?\n\nFreeSCP has found %1 temporary folders, which it has probably created in past. These folders may contain files previously edited or downloaded.\n\nYou may also open the folders to review their content and to delete them yourself.": "Voleu suprimir les carpetes temporals anteriors?\n\nFreeSCP ha trobat %1 carpetes temporals que probablement va crear en el passat. Poden contenir fitxers editats o baixats anteriorment.\n\nTambé podeu obrir les carpetes per revisar-ne el contingut i suprimir-les vosaltres mateixos."
+"Do you want to delete past temporary folders?\n\nFreeSCP has found %1 temporary folders, which it has probably created in past. These folders may contain files previously edited or downloaded.\n\nYou may also open the folders to review their content and to delete them yourself.": "Voleu suprimir les carpetes temporals anteriors?\n\nFreeSCP ha trobat %1 carpetes temporals que probablement va crear en el passat. Poden contenir fitxers editats o baixats anteriorment.\n\nTambé podeu obrir les carpetes per revisar-ne el contingut i suprimir-les vosaltres mateixos.",
+"Keys of the Agent": "Claus de l'agent",
+"The SSH agent does not answer.": "L'agent SSH no respon.",
+"The SSH agent has no keys. If it belongs to a password manager, that may have to be unlocked first.": "L'agent SSH no té cap clau. Si pertany a un gestor de contrasenyes, potser cal desbloquejar-lo primer.",
+"Comment": "Comentari",
+"Fingerprint": "Empremta",
+"Only this key is then requested from the agent, where the private key stays. The site gets a file with the public key.": "A l'agent només se li demana llavors aquesta clau; la clau privada no en surt. El lloc rep un fitxer amb la clau pública.",
+"The file \"%1\" could not be written.": "No s'ha pogut escriure el fitxer \"%1\".",
+"Choose one of the keys of the SSH agent": "Tria una de les claus de l'agent SSH",
+"Key to log in with": "&Clau amb què iniciar la sessió:",
+"Agent": "Agent…",
+"The remembered master password could not be read from %1. %2": "No s'ha pogut llegir la contrasenya mestra recordada dins %1. %2",
+"Remember it in %1": "&Recorda-la dins %1",
+"Remember it": "&Recorda-la",
+"It would have to be kept in a keychain. %1": "Caldria desar-la en un clauer. %1",
+"The master password could not be stored in %1. It is not remembered: you will be asked for it again at the next start.\n\n%2": "No s'ha pogut desar la contrasenya mestra dins %1. No es recordarà: se us tornarà a demanar el pròxim cop que s'iniciï.\n\n%2",
+"The master password could not be stored. It is not remembered: you will be asked for it again at the next start.\n\n%1": "No s'ha pogut desar la contrasenya mestra. No es recordarà: se us tornarà a demanar el pròxim cop que s'iniciï.\n\n%1",
+"Remember the master password in %1": "&Recorda la contrasenya mestra dins %1",
+"Remember the master password": "&Recorda la contrasenya mestra",
+"It is then not asked for anymore. Your saved passwords are protected as well as the keychain is, not better.": "Llavors ja no es demana. Les contrasenyes desades estan tan protegides com ho estigui el clauer, no més.",
+"%1 transfer(s) with cloud storages have not finished yet. They are interrupted if another rclone is used now.\n\nDo you want to interrupt them?": "%1 transferència(es) amb emmagatzematges al núvol no han acabat. Si ara es fa servir un altre rclone, s'interrompen.\n\nVoleu interrompre-les?"
 }
 }

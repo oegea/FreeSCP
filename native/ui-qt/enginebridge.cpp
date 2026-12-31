@@ -79,6 +79,7 @@ extern "C" {
 void winscp_agent_set_socket(const char * path);
 char * winscp_agent_socket(void);       // malloc'ed, or NULL
 bool agent_exists(void);
+char * winscp_agent_identities(size_t * len);       // malloc'ed, or NULL
 // native/putty/src/uxgss.c
 bool uxgss_available(void);
 bool uxgss_have_ticket(void);
@@ -1299,6 +1300,22 @@ std::string agentSocket()
 }
 
 bool agentAvailable() { return agent_exists(); }
+
+bool agentIdentities(std::vector<agentkeys::Key> & keys)
+{
+  keys.clear();
+  size_t n = 0; char * p = winscp_agent_identities(&n);
+  const std::string reply = (p != nullptr) ? std::string(p, n) : std::string();
+  free(p);
+  return agentkeys::parse(reply, keys);
+}
+
+std::string engineIniFile()
+{
+  ENGINE_LOCK;
+  EnsureEngineInited();
+  return ToU8(Configuration->IniFileStorageName);
+}
 
 std::string parentDir(const std::string & utf8Path)
 {
@@ -4103,6 +4120,7 @@ namespace {
 TSynchronizeChecklist * g_checklist = nullptr;
 int g_syncParams = 0;                       // what it was collected with: applying needs the same
 std::string g_syncLocal, g_syncRemote;
+std::set<int> g_syncPartSizes;             // directories of which only a part could be counted
 TransferSettings g_syncSettings;            // and these
 bool g_syncLocalBoth = false;               // two directories of this computer (SyncOptions::localBoth): "remote" is the right one
 std::vector<std::string> g_syncLeftOut;       // see synchronizeLeftOut
@@ -4114,6 +4132,7 @@ SyncItem SyncItemOf(int index)
   si.index = index;
   si.kind = static_cast<SyncItem::Kind>(it->Action);
   si.checked = it->Checked;
+  si.sizeKnown = it->HasSize() && g_syncPartSizes.count(index) == 0;
   switch (it->Action)
   {
     case TSynchronizeChecklist::saUploadNew: case TSynchronizeChecklist::saUploadUpdate: si.action = g_syncLocalBoth ? TN("Copy to the right") : TN("Upload"); break;
@@ -4132,7 +4151,7 @@ SyncItem SyncItemOf(int index)
   auto side = [&](const TSynchronizeChecklist::TItem::TFileInfo & f, const std::string & base) {
     SyncItem::Side x;
     x.dir = below(ToU8(f.Directory), base);
-    x.size = it->IsDirectory ? 0 : f.Size;
+    x.size = si.sizeKnown ? f.Size : 0;
     x.mtimeSecs = SecondsOf(f.Modification);
     x.secondsKnown = (f.ModificationFmt == mfFull);
     return x;
@@ -4187,6 +4206,7 @@ TTerminal * LocalTerminal()
     }
     Answer = (Answers & qaSkip) ? qaSkip : (Answers & qaAbort) ? qaAbort : (Answers & qaCancel) ? qaCancel : qaOK;
   };
+  g_localTerminal->OnProgress = [](TFileOperationProgressType & P) { if (g_opCancel && g_opCancel()) P.SetCancel(csCancel); };
   g_localTerminal->OnShowExtendedException = [](TTerminal *, Exception * E, void *)
   { if (E != nullptr && !IsLoggingFailure(*E) && g_lastTransferError.empty()) g_lastTransferError = ExceptionToU8(*E); };
   return g_localTerminal.get();
@@ -4367,9 +4387,10 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
 }
 
 std::vector<SyncItem> synchronizeCollect(const std::string & localDir, const std::string & remoteDir,
-                                         int mode, bool del, std::string * error, bool subdirs, const TransferSettings * settings)
+                                         int mode, bool del, std::string * error, bool subdirs, const TransferSettings * settings,
+                                         bool existingOnly)
 {
-  SyncOptions o; o.direction = (mode == 1) ? 1 : (mode == 2) ? 2 : 0; o.del = del; o.subdirs = subdirs;
+  SyncOptions o; o.existingOnly = existingOnly; o.direction = (mode == 1) ? 1 : (mode == 2) ? 2 : 0; o.del = del; o.subdirs = subdirs;
   std::vector<SyncItem> out;
   // The checklist also carries what the engine noticed but will NOT do with these options (e.g. files that
   // exist only on the target when "delete" is off): unchecked items. SynchronizeApply skips them, so they are
@@ -4557,7 +4578,88 @@ bool synchronizeApply(std::string * error, SyncStatistics * statistics)
   catch (...) { report(); if (error) *error = T("unknown error"); return false; }
 }
 
-void synchronizeRelease() { delete g_checklist; g_checklist = nullptr; }
+void synchronizeRelease() { delete g_checklist; g_checklist = nullptr; g_syncPartSizes.clear(); }
+
+SyncItem synchronizeItem(int index)
+{
+  ENGINE_LOCK;
+  return g_checklist == nullptr || index < 0 || index >= g_checklist->Count ? SyncItem() : SyncItemOf(index);
+}
+
+bool synchronizeCalculateSize(const std::vector<int> & indexes, const std::function<bool(const std::string & name)> & step, std::string * error)
+{
+  ENGINE_LOCK;
+  if (!g_syncLocalBoth && !remoteConnected()) { if (error) *error = T("not connected"); return false; }
+  TTerminal * const terminal = g_syncLocalBoth ? LocalTerminal() : g_terminal.get();
+  TCopyParamType cp; FillCopyParam(cp, g_syncSettings);
+  bool complete = true; int failed = 0;
+  // (one by one: given several, the engine mixes the sizes up when one of them does not exist anymore)
+  for (int i : indexes)
+  {
+    if (g_checklist == nullptr || i < 0 || i >= g_checklist->Count) continue;
+    const TSynchronizeChecklist::TItem * it = g_checklist->Item[i];
+    if (!it->IsDirectory || (!it->IsLocalOnly() && !it->IsRemoteOnly())) continue;
+    const std::string name = SyncItemOf(i).name;
+    bool stopped = !step(name);
+    if (stopped) return false;
+    g_lastTransferError.clear();
+    std::string why;
+    g_opCancel = [&] { return stopped = stopped || !step(name); };
+    try
+    {
+      std::error_code ec;
+      const std::string here = ToU8(it->IsLocalOnly() ? it->GetLocalPath() : g_syncLocalBoth ? it->GetLocalPath2() : UnicodeString());
+      if (!here.empty() && !std::filesystem::is_directory(here, ec)) why = T("The local directory \"%1\" does not exist.", here);
+      else { TSynchronizeChecklist::TItemList one; one.push_back(it); terminal->SynchronizeChecklistCalculateSize(g_checklist, one, &cp, g_syncParams); }
+    }
+    catch (Exception & E) { why = OpError(E); }
+    catch (...) { why = T("unknown error"); }
+    g_opCancel = nullptr;
+    if (why.empty()) why = g_lastTransferError;
+    if (stopped || !why.empty()) g_syncPartSizes.insert(i); else g_syncPartSizes.erase(i);
+    if (stopped) return false;
+    if (!why.empty())
+    {
+      complete = false;
+      if (error && ++failed <= 5) *error += (error->empty() ? "" : "\n\n") + (failed == 5 ? std::string("\xE2\x80\xA6") : name + "\n" + why);
+      if (!g_syncLocalBoth && sessionLost()) return false;
+    }
+  }
+  return complete;
+}
+
+bool synchronizePaths(int index, std::string & local, std::string & remote)
+{
+  ENGINE_LOCK;
+  if (g_syncLocalBoth) return false;                   // (one of them on the server)
+  if (g_checklist == nullptr || index < 0 || index >= g_checklist->Count) return false;
+  const TSynchronizeChecklist::TItem * it = g_checklist->Item[index];
+  if (it->IsLocalOnly() || it->IsRemoteOnly() || it->RemoteFile == nullptr) return false;
+  local = ToU8(it->GetLocalPath()); remote = ToU8(it->GetRemotePath());
+  return true;
+}
+
+bool synchronizeFetch(int index, const std::string & localDir, std::string * error)
+{
+  ENGINE_LOCK;
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return false; }
+  std::string local, remote;
+  if (!synchronizePaths(index, local, remote)) { if (error) *error = T("nothing to synchronize"); return false; }
+  try
+  {
+    TNames names(g_terminal.get(), { FromU8(remote) }, false);
+    std::unique_ptr<TStrings> files(new TStringList());
+    files->AddObject(FromU8(remote), g_checklist->Item[index]->RemoteFile);
+    TCopyParamType cp; FillPlainCopyParam(cp);
+    g_lastTransferError.clear();
+    const bool ok = g_terminal->CopyToLocal(files.get(), IncludeTrailingBackslash(FromU8(localDir)), &cp, cpNoConfirmation, nullptr);
+    if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
+    if (!ok && error) *error = T("unknown error");
+    return ok;
+  }
+  catch (Exception & E) { if (error) *error = OpError(E); return false; }
+  catch (...) { if (error) *error = T("unknown error"); return false; }
+}
 
 //=== find files / directory sizes ===========================================
 bool remoteFind(const std::string & dir, const std::string & mask,
@@ -5763,6 +5865,19 @@ bool queueBusy(int session)
   for (auto & e : g_queueEntries)
     if (!e->ended && (session == 0 || e->item.session == session || (e->relay && !e->relay->uploading && e->relay->from == session))) return true;
   return false;
+}
+
+int cloudTransfers()
+{
+  // (a queue goes on when its tab is closed)
+  auto cloud = [](int session) {
+    for (const auto & q : g_queues) if (q->session == session && q->params.o.protocol == Protocol::Rclone) return true;
+    SESSIONS_LOCK;
+    for (const auto & s : g_sess) if (s->id == session && s->params.o.protocol == Protocol::Rclone) return true;
+    return false; };
+  int n = 0;
+  for (const auto & e : g_queueEntries) if (!e->ended && (cloud(e->item.session) || (e->relay && (cloud(e->relay->from) || cloud(e->relay->to))))) ++n;
+  return n;
 }
 
 int sessionCount() { SESSIONS_LOCK; return (int)g_sess.size(); }

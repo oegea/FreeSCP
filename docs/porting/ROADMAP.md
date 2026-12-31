@@ -65,20 +65,21 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ✅ **Synchronize two local directories** (new in WinSCP 6.6). What differs: names are compared as the disks do it; links are compared as links,
   and what is not clear (names that differ only in case, if one disk does not tell them apart) is left out and named; a directory and one inside it are refused; what was changed after the comparison is kept; a file gets its name when it is complete.
 - 🟡 **Keep remote directory up to date**: done (delete files, subdirectories, synchronize on start).
-  Not there: "existing files only", minimising to the tray, beep on change.
+  Existing files only, too. Not there: minimising to the tray.
 
 ## Auth / connection (fidelity gaps)
 - ✅ Time zone offset / DST mode per site.
 - ✅ Proxy: SOCKS4/5, HTTP, Telnet, local command (SSH), the FTP proxy types, Autodetect (macOS, GNOME, environment variables; not KDE's). Not there: Open Terminal
   uses the local command only, not the other proxies.
 - 🟡 **ssh-agent**: done (keys of the running agent through `SSH_AUTH_SOCK`, per-site switch, socket setting,
-  a `.pub` file picks one key). Agent forwarding per site. Not there: choosing among the agent's keys in a list.
+  a `.pub` file picks one key). Agent forwarding per site; one of the agent's keys can be chosen from a list.
 - ✅ GSSAPI/Kerberos for SSH (SFTP, SCP, the tunnel): login, delegation, key exchange ([ADR 13](../adr/0013-kerberos.md)). Not there: FTP (GSSAPI of
   the FileZilla engine) and WebDAV (*Negotiate*), which stay compiled without it; a library of the user's choice (WinSCP's raw setting `GSSCustom`).
 - ✅ S3: region, URL style, session token, requester pays, credentials from the AWS environment, role ARN, permissions (ACLs) of files. Not there: the tags in Properties.
   A role that has expired is not renewed by itself (nor in WinSCP): reconnect.
 - 🟡 **Master password**: done, opt-in (Preferences > Security). Without it the passwords are kept in the Keychain (macOS) or the
-  desktop's keyring (Linux, Secret Service) by default, one item per site. Not there: "remember the master password"; making a
+  desktop's keyring (Linux, Secret Service) by default, one item per site. It can be remembered, in the keychain
+  only ([ADR 17](../adr/0017-remember-the-master-password.md); WinSCP cannot). Not there: making a
   keyring on a Linux desktop that has none; tested with GNOME Keyring and KeePassXC, not with KWallet.
 
 ## Compared with WinSCP's screenshots (2026-12-29): settings and buttons still missing
@@ -89,12 +90,12 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   (Linux), too. Not there: system tray, tips, passwords of workspaces, connecting all tabs of a workspace at once, random seed file. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
   directories. Not there: *Generate Code...*, the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
-- 🟡 **Synchronize**: selected files only and moved files are done. Not there: commands and size calculation in the checklist.
+- ✅ **Synchronize**: selected files only, moved files, size calculation and custom commands (for pairs of files) in the checklist.
 - 🟡 **Properties**: the checksum tab is done. Not there: keyboard shortcuts of shared bookmarks.
-- 🟡 Drop-down histories in the dialogs are done where WinSCP has them for targets and masks. Not there: Help buttons.
+- 🟡 Drop-down histories in the dialogs are done where WinSCP has them for targets and masks. Help buttons and F1 open WinSCP's page (not in message boxes).
 - ✅ The target of F5 / F6 is a directory with a name or a mask, renaming in the list, WinSCP's message boxes, closing asks (2026-12-30). What differs: two files that would get the same name because of a mask
-  are refused instead of asked about, and a directory typed without the slash at its end is one if it exists (WinSCP's Duplicate does that, its Upload dialog does not). Not there: renaming directories in the tree.
-- 🟡 A file whose name on the server has a "\\" cannot be downloaded: the engine refuses it (WinSCP writes %5C instead).
+  are refused instead of asked about, and a directory typed without the slash at its end is one if it exists (WinSCP's Duplicate does that, its Upload dialog does not). Local directories can be renamed in the tree (WinSCP's remote tree cannot, either).
+- ✅ A "\\" in a name is kept, also in local files, where WinSCP writes %5C: it is an ordinary character here, and the file would come back under another name.
 
 ## Transfer
 - ✅ Transfer settings: presets, autoselected by host, user and directory, and settings for one transfer.

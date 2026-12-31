@@ -3121,6 +3121,7 @@ int main(int argc, char ** argv)
   };
   auto doRename = [&, renameFile] {
     if (busy()) return;
+    if (active->treeHasKeyboard() && active->canRenameInTree()) { active->startTreeRename(active->tree()->currentIndex().data(FilePanel::TreePath).toString()); return; }
     const QString name = active->itemToRename();
     if (name.isEmpty()) { window.statusBar()->showMessage(T("Select exactly one item to rename")); return; }
     if (scriptedRename.isEmpty() && active->startRename(name)) return;
@@ -3141,6 +3142,23 @@ int main(int argc, char ** argv)
       });
     };
   }
+  // In the tree of local directories: both panels may be in it, and so may the tabs in the background. As in WinSCP, a name that is
+  // refused can be corrected.
+  for (FilePanel * p : { left, right }) p->onTreeRename = [&, p](const QString & path, const QString & nn) {
+    if (busy()) return;
+    const QString dir = u8(engine::parentDir(s8(path))), name = path.section('/', -1), now = u8(engine::joinPath(s8(dir), s8(nn)));
+    std::string err;
+    if (nn.contains('/') || nn == "." || nn == "..") appMessage(&window, T("Rename"), T("The file name cannot contain \"/\"."));
+    else if (engine::localRename(s8(dir), s8(name), s8(nn), &err))
+    {
+      for (FilePanel * q : { left, right }) q->directoryRenamed(path, now);
+      for (TabInfo & t : tabInfo) if (t.local == path || t.local.startsWith(path + "/")) t.local = now + t.local.mid(path.size());
+      window.statusBar()->showMessage(T("Renamed to %1", nn));
+      return;
+    }
+    else appMessage(&window, T("Rename"), T("Error renaming file '%1' to '%2'.", name, nn) + "\n\n" + u8(err));
+    p->startTreeRename(path, nn);
+  };
   // `alternative` (Shift+Delete, WinSCP): past the remote recycle bin when the site uses it
   auto deleteFiles = [&, fileOperation, reportOperation, namesOf](bool alternative) {
     if (busy()) return;
@@ -3605,6 +3623,8 @@ int main(int argc, char ** argv)
   };
   auto doQuit = [&] { window.close(); };
 
+  // Custom commands for the pairs of files in the synchronization checklist; set below, where the others are.
+  static std::function<customcommands::List()> pairCommands; static std::function<void(const customcommands::Command &, const std::vector<int> &)> runPairCommand; static std::function<void()> customizePairCommands;
   // Synchronize directories (local panel <-> remote panel) via the engine's TSynchronizeChecklist.
   auto doSync = [&, fileOperation] {
     if (noPanel()) return;
@@ -3651,7 +3671,13 @@ int main(int argc, char ** argv)
       for (int m : moved) log("Synchronize: moved " + u8(items[(size_t)m].name) + " to " + u8(items[(size_t)to].name));
       if (!ok) appMessage(QApplication::activeModalWidget(), T("Synchronize"), u8(why));
       return ok; };
-    if (rq.preview && !showSynchronizeChecklist(&window, items, move, two)) { shown(); window.statusBar()->showMessage(T("Synchronize cancelled")); return; }
+    SyncTools tools;
+    if (!two) { tools.commands = pairCommands; tools.run = runPairCommand; tools.customize = customizePairCommands; }      // (WinSCP: none for two local directories)
+    tools.calculateSize = [&](const std::vector<int> & which) {
+      std::string why; bool ok = false;
+      const bool all = work(T("Calculating directory size"), [&](const std::function<bool(const QString &)> & step) { ok = engine::synchronizeCalculateSize(which, [&](const std::string & at) { return step(u8(at)); }, &why); });
+      if (all && !ok) appMessage(QApplication::activeModalWidget(), T("Synchronize"), u8(why)); };
+    if (rq.preview && !showSynchronizeChecklist(&window, items, move, tools, two)) { shown(); window.statusBar()->showMessage(T("Synchronize cancelled")); return; }
     engine::SyncStatistics st; bool ok = false; err.clear();
     const bool finished = work(T("Synchronizing"), [&](const std::function<bool(const QString &)> & step) {
       engine::setProgressSink([&](const engine::TransferProgress & tp) { return !step(u8(tp.file) + (tp.total > 0 ? QString("   %1%").arg(tp.transferred * 100 / tp.total) : QString())); });
@@ -4112,6 +4138,40 @@ int main(int argc, char ** argv)
     other->setEnabled(list(other, !files) > 0);
     m->addSeparator();
     m->addAction(appIcon("settings"), T("&Customize\xE2\x80\xA6"), [&] { if (customizeCommands) customizeCommands(); });
+  };
+
+  // TCustomScpExplorerForm::BothCustomCommand: once for each pair, with a copy of the remote file (or its path only)
+  pairCommands = [] { customcommands::List r; for (const customcommands::Command & c : gCommands) if (const engine::CommandTraits t = engine::commandTraits(s8(c.command), c.local); c.local && t.error.empty() && t.localFile) r.push_back(c); return r; };
+  customizePairCommands = [] { if (customizeCommands) customizeCommands(); };
+  runPairCommand = [&](const customcommands::Command & c, const std::vector<int> & items) {
+    if (busy()) return;
+    const QString title = QString(c.name).remove('&'), localDir = left->path();
+    auto failed = [&](const QString & e) { if (!e.isEmpty()) appMessage(QApplication::activeModalWidget(), title, e); };
+    const bool list = engine::commandTraits(s8(c.command), c.local).fileList;
+    QString output;
+    for (int item : items)
+    {
+      std::string local, remote, err; QString command, error, out;
+      if (!engine::synchronizePaths(item, local, remote)) return;
+      if (!customcommands::ask(QApplication::activeModalWidget(), c, localDir, command, error)) { failed(error); return; }
+      QTemporaryDir temp;                                   // the copy (0700, removed at the end)
+      if (!temp.isValid()) { failed(T("The files could not be downloaded: %1", temp.errorString())); return; }
+      QString file = u8(remote); QFileInfo before;
+      if (!c.remoteFiles)
+      {
+        if (!engine::synchronizeFetch(item, s8(temp.path()), &err)) { failed(u8(err)); return; }
+        const QStringList there = QDir(temp.path()).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+        if (there.size() != 1) { failed(T("The files could not be downloaded: %1", file)); return; }
+        file = temp.path() + "/" + there[0]; before = QFileInfo(file); before.stat();
+      }
+      const engine::LocalCommandLine line = engine::completeLocalCommand(s8(command), list ? std::string() : s8(file), local, list ? std::vector<std::string>{ s8(file) } : std::vector<std::string>(), s8(localDir), &err);
+      if (error = u8(err); !err.empty() || !customcommands::runLocal(QApplication::activeModalWidget(), title, line, localDir, &out, error)) { failed(error); return; }
+      output += out;
+      // a copy the command has changed goes back to the server
+      if (const QFileInfo now(file); !c.remoteFiles && now.exists() && (now.size() != before.size() || now.lastModified() != before.lastModified())
+          && !engine::uploadToRemote(s8(file), engine::parentDir(remote), &err, true)) { failed(u8(err)); return; }
+    }
+    if (c.copyResults) QApplication::clipboard()->setText(output.endsWith('\n') ? output.chopped(1) : output);
   };
 
   //--- panels: sorting, columns, directories (WinSCP's Local / Remote menus) ---
@@ -5512,7 +5572,7 @@ int main(int argc, char ** argv)
       { fprintf(stdout, "[barpress] %s %s\n", a.value(0).toUtf8().constData(), x->isEnabled() ? "pressed" : "disabled"); fflush(stdout); if (x->isEnabled()) x->trigger(); return; }
     fprintf(stdout, "[barpress] %s not there\n", a.value(0).toUtf8().constData()); fflush(stdout);
   };
-  // tree|<side>[|click / open / close / drop|<directory>]   address[|<typed, with Enter>]
+  // tree|<side>[|click / open / close / drop / slowclick / doubleclick|<directory>][|type / escape|<name>]   address[|<typed, with Enter>]
   uiCmd["tree"] = [&](const QStringList & a) {
     FilePanel * pn = a.value(0) == "left" ? left : right;
     if (a.size() > 1 && !pn->testTree(a.value(1), a.value(2))) fprintf(stdout, "[tree] %s %s: no\n", a.value(1).toUtf8().constData(), a.value(2).toUtf8().constData());
@@ -6003,14 +6063,15 @@ int main(int argc, char ** argv)
     fprintf(stdout, "[querybox] plain=%d links=%d\n", l != nullptr && l->textFormat() == Qt::PlainText && l->text() == a.join("|"), l == nullptr || l->openExternalLinks()); fflush(stdout); };
   uiCmd["newfile"] = [&](const QStringList & a) { createFile(a.value(0)); };
   uiCmd["showsetting"] = [&](const QStringList & a) { fprintf(stdout, "[showsetting] %s=<%s>\n", a.value(0).toUtf8().constData(), QSettings().value(a.value(0)).toString().toUtf8().constData()); fflush(stdout); };
-  uiCmd["master"] = [&](const QStringList & a) {      // master|set|<new>[|<current>]  master|remove|<current>  master|dialog  master|lock  master|state
+  uiCmd["master"] = [&](const QStringList & a) {      // master|set|<new>[|<current>]  master|remove|<current>  master|dialog  master|lock  master|state  master|remember|0 / 1
     QString err; bool ok = true;
     if (a.value(0) == "set") ok = secrets::setMaster(a.value(2), a.value(1), &err);
     else if (a.value(0) == "remove") ok = secrets::removeMaster(a.value(1), &err);
     else if (a.value(0) == "dialog") ok = secrets::showMasterPasswordDialog(&window);
     else if (a.value(0) == "lock") secrets::lock();
-    fprintf(stdout, "[master] %s ok=%d enabled=%d unlocked=%d %s\n", a.value(0).toUtf8().constData(), ok ? 1 : 0,
-            secrets::masterEnabled() ? 1 : 0, secrets::unlocked() ? 1 : 0, err.toUtf8().constData());
+    else if (a.value(0) == "remember") ok = secrets::setMasterRemembered(a.value(1) == "1", &window, &err);
+    fprintf(stdout, "[master] %s ok=%d enabled=%d unlocked=%d remembered=%d %s\n", a.value(0).toUtf8().constData(), ok ? 1 : 0,
+            secrets::masterEnabled() ? 1 : 0, secrets::unlocked() ? 1 : 0, secrets::masterRemembered() ? 1 : 0, err.toUtf8().constData());
     fflush(stdout);
   };
   uiCmd["keychain"] = [&](const QStringList & a) {    // keychain|on  keychain|off[|leave]  keychain|state  keychain|text  keychain|again

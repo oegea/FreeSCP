@@ -331,12 +331,19 @@ bool show(Context & context)
 #endif
     ); secKeychain->setObjectName("useKeychain");
   secKeychain->setVisible(secrets::keychainSupported());
-  auto refreshSec = [secState, secBtn, secKeychain] {
+  // the master password itself, if the user does not want to type it at every start
+  auto * secRemember = new QCheckBox(secrets::keychainSupported() ? T("&Remember the master password in %1", secrets::keychainName()) : T("&Remember the master password")); secRemember->setObjectName("rememberMaster");
+  secRemember->setToolTip(T("It is then not asked for anymore. Your saved passwords are protected as well as the keychain is, not better."));
+  auto * secNoKeychain = new QLabel; secNoKeychain->setWordWrap(true); secNoKeychain->setStyleSheet("color: gray;");
+  auto refreshSec = [=] {
     const bool on = secrets::masterEnabled();
     secState->setText(secrets::stateText());
     secBtn->setText(on ? T("Change or remove the &master password\xE2\x80\xA6") : T("Set a &master password\xE2\x80\xA6"));
     const QSignalBlocker block(secKeychain);
     secKeychain->setChecked(secrets::keychainWanted());
+    const QSignalBlocker blockToo(secRemember); QString why; const bool can = secrets::canRememberMaster(&why);
+    secRemember->setVisible(on); secRemember->setChecked(secrets::masterRemembered()); secRemember->setEnabled(can || secrets::masterRemembered());
+    secNoKeychain->setVisible(on && !can); secNoKeychain->setText(T("It would have to be kept in a keychain. %1", why));
     secKeychain->setEnabled(!on && (secrets::keychainAvailable() || secrets::keychainWanted()));
   };
   refreshSec();
@@ -352,8 +359,14 @@ bool show(Context & context)
     }
     refreshSec();
   });
+  QObject::connect(secRemember, &QCheckBox::toggled, &d, [&d, refreshSec](bool on) {
+    QString error;
+    if (!secrets::setMasterRemembered(on, &d, &error) && !error.isEmpty())
+      appMessage(&d, T("Preferences"), T("The master password could not be stored. It is not remembered: you will be asked for it again at the next start.\n\n%1", error));
+    refreshSec();
+  });
   auto * secBtnRow = new QHBoxLayout; secBtnRow->addWidget(secBtn); secBtnRow->addStretch(1);
-  secLay->addWidget(secState); secLay->addWidget(secKeychain); secLay->addLayout(secBtnRow); secLay->addSpacing(8); secLay->addWidget(secHint);
+  secLay->addWidget(secState); secLay->addWidget(secKeychain); secLay->addLayout(secBtnRow); secLay->addWidget(secRemember); secLay->addWidget(secNoKeychain); secLay->addSpacing(8); secLay->addWidget(secHint);
   // SSH agent: which socket. Empty = the environment's SSH_AUTH_SOCK, which is right almost always.
   auto * agBox = new QGroupBox(T("SSH agent"));
   auto * agLay = new QVBoxLayout(agBox);

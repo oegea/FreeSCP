@@ -1308,6 +1308,26 @@
 "The first port of the range is larger than the last one.": "El primer puerto del intervalo es mayor que el último.",
 "The directory '%1' does not exist.": "El directorio '%1' no existe.",
 "Nothing can be written into the directory '%1'.": "No se puede escribir en el directorio '%1'.",
-"Do you want to delete past temporary folders?\n\nFreeSCP has found %1 temporary folders, which it has probably created in past. These folders may contain files previously edited or downloaded.\n\nYou may also open the folders to review their content and to delete them yourself.": "¿Desea eliminar las carpetas temporales anteriores?\n\nFreeSCP ha encontrado %1 carpetas temporales que probablemente creó en el pasado. Pueden contener archivos editados o descargados anteriormente.\n\nTambién puede abrir las carpetas para revisar su contenido y eliminarlas usted mismo."
+"Do you want to delete past temporary folders?\n\nFreeSCP has found %1 temporary folders, which it has probably created in past. These folders may contain files previously edited or downloaded.\n\nYou may also open the folders to review their content and to delete them yourself.": "¿Desea eliminar las carpetas temporales anteriores?\n\nFreeSCP ha encontrado %1 carpetas temporales que probablemente creó en el pasado. Pueden contener archivos editados o descargados anteriormente.\n\nTambién puede abrir las carpetas para revisar su contenido y eliminarlas usted mismo.",
+"Keys of the Agent": "Claves del agente",
+"The SSH agent does not answer.": "El agente SSH no responde.",
+"The SSH agent has no keys. If it belongs to a password manager, that may have to be unlocked first.": "El agente SSH no tiene ninguna clave. Si pertenece a un gestor de contraseñas, quizá haya que desbloquearlo primero.",
+"Comment": "Comentario",
+"Fingerprint": "Huella",
+"Only this key is then requested from the agent, where the private key stays. The site gets a file with the public key.": "Al agente solo se le pide entonces esta clave; la clave privada no sale de él. El sitio recibe un archivo con la clave pública.",
+"The file \"%1\" could not be written.": "No se pudo escribir el archivo «%1».",
+"Choose one of the keys of the SSH agent": "Elegir una de las claves del agente SSH",
+"Key to log in with": "&Clave con la que iniciar sesión:",
+"Agent": "Agente…",
+"The remembered master password could not be read from %1. %2": "No se pudo leer la contraseña maestra recordada en %1. %2",
+"Remember it in %1": "&Recordarla en %1",
+"Remember it": "&Recordarla",
+"It would have to be kept in a keychain. %1": "Habría que guardarla en un llavero. %1",
+"The master password could not be stored in %1. It is not remembered: you will be asked for it again at the next start.\n\n%2": "No se pudo guardar la contraseña maestra en %1. No se recordará: se le volverá a pedir la próxima vez que se inicie.\n\n%2",
+"The master password could not be stored. It is not remembered: you will be asked for it again at the next start.\n\n%1": "No se pudo guardar la contraseña maestra. No se recordará: se le volverá a pedir la próxima vez que se inicie.\n\n%1",
+"Remember the master password in %1": "&Recordar la contraseña maestra en %1",
+"Remember the master password": "&Recordar la contraseña maestra",
+"It is then not asked for anymore. Your saved passwords are protected as well as the keychain is, not better.": "Entonces ya no se pide. Las contraseñas guardadas están tan protegidas como lo esté el llavero, no más.",
+"%1 transfer(s) with cloud storages have not finished yet. They are interrupted if another rclone is used now.\n\nDo you want to interrupt them?": "%1 transferencia(s) con almacenamientos en la nube no han terminado. Si se usa ahora otro rclone, se interrumpen.\n\n¿Desea interrumpirlas?"
 }
 }

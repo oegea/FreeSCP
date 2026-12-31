@@ -39,7 +39,7 @@ bool isSsh(engine::Protocol p) { return p == engine::Protocol::Sftp || p == engi
 int defaultProxyPort(int method) { return engine::isFtpProxy(method) ? 21 : (method == 3) ? 80 : (method == 4) ? 23 : 1080; }
 
 // A small "file path + browse" row.
-QWidget * keyRow(QWidget * dlg, QLineEdit * edit)
+QWidget * keyRow(QWidget * dlg, QLineEdit * edit, const char * name)
 {
   auto * row = new QWidget;
   auto * lay = new QHBoxLayout(row);
@@ -50,6 +50,10 @@ QWidget * keyRow(QWidget * dlg, QLineEdit * edit)
     QString f = QFileDialog::getOpenFileName(dlg, T("Select SSH private key"), QDir::homePath() + "/.ssh");
     if (!f.isEmpty()) edit->setText(f);
   });
+  // instead of a file: a key that the agent has
+  auto * agent = new QPushButton(T("Agent\xE2\x80\xA6")); agent->setAutoDefault(false); agent->setObjectName(name); lay->addWidget(agent);
+  agent->setToolTip(T("Choose one of the keys of the SSH agent")); agent->setEnabled(engine::agentAvailable());
+  QObject::connect(agent, &QPushButton::clicked, dlg, [dlg, edit] { const QString f = keytools::chooseAgentKey(dlg, edit->text().trimmed()); if (!f.isEmpty()) edit->setText(f); });
   return row;
 }
 
@@ -369,7 +373,7 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   auto * tnPass = new QLineEdit(u8(o.tunnelPassword)); tnPass->setEchoMode(QLineEdit::Password);
   tnPass->setToolTip(T("The password, or the passphrase of the private key"));
   auto * tnKey = new QLineEdit(u8(o.tunnelKeyFile));
-  auto * tnKeyRow = keyRow(&d, tnKey);
+  auto * tnKeyRow = keyRow(&d, tnKey, "tunnelAgentKey");
   auto * tnBox = new QGroupBox(T("Host to setup tunnel on")); auto * tnGrid = new QGridLayout(tnBox);
   serverGrid(tnGrid, 0, T("&Hostname:"), tnHost, tnPort, tnUser, tnPass);
   auto * tnAuth = new QGroupBox(T("Tunnel authentication parameters")); auto * tnAuthLay = new QVBoxLayout(tnAuth);
@@ -413,7 +417,7 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   // WinSCP: "Authentication parameters"
   auto * auBox = new QGroupBox(T("Authentication parameters")); auto * auBoxLay = new QVBoxLayout(auBox);
   auto * auKey = new QLineEdit(u8(o.keyFile)); auKey->setObjectName("keyFile"); auKey->setPlaceholderText(T("(none)"));
-  auto * auKeyRow = keyRow(&d, auKey);
+  auto * auKeyRow = keyRow(&d, auKey, "agentKey");
   auto * auKeyLabel = new QLabel(T("Private &key file:")); auKeyLabel->setBuddy(auKey);
   // WinSCP: "Allow agent forwarding", for whoever administers the server can use the agent's keys meanwhile
   auto * cbForward = new QCheckBox(T("Allow agent &forwarding")); cbForward->setObjectName("agentForward"); cbForward->setChecked(o.agentForward);
