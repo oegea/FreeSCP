@@ -16,6 +16,7 @@
 #include <QApplication>
 #include <QScrollBar>
 #include <QComboBox>
+#include <QStylePainter>
 #include <QDateTime>
 #include <QDir>
 #include <QDrag>
@@ -70,6 +71,25 @@ inline const char * const kFlatButtons =
   "QToolButton:hover { background:palette(midlight); border-color:palette(mid); }"
   "QToolButton:pressed, QToolButton:checked { background:palette(mid); border-color:palette(dark); }"
   "QToolButton::menu-indicator { image:none; width:0px; }";
+
+// Between the buttons of the window's toolbars: a line as in those of the panels (macOS draws dots, as high as the toolbar)
+inline const char * const kBarSeparators = "QToolBar::separator { background:palette(mid); width:1px; margin:6px 3px; }";
+
+// The list of directories in a panel's toolbar. In a narrow window there is room for the icon or for the name: the name says more.
+struct DirectoryList : QComboBox
+{
+  // (the entries are indented by their depth: not in the closed list)
+  void initStyleOption(QStyleOptionComboBox * o) const override { QComboBox::initStyleOption(o); o->currentText = o->currentText.trimmed(); }
+  void paintEvent(QPaintEvent * ev) override
+  {
+    if (isEditable() || width() >= 110) { QComboBox::paintEvent(ev); return; }
+    QStylePainter p(this); QStyleOptionComboBox o; initStyleOption(&o);
+    p.drawComplexControl(QStyle::CC_ComboBox, o);
+    // (not the style's label: that of macOS leaves half of the little room empty)
+    const QRect field = rect().adjusted(8, 0, -22, 0);
+    p.drawItemText(field, Qt::AlignLeft | Qt::AlignVCenter, palette(), isEnabled(), fontMetrics().elidedText(o.currentText, Qt::ElideRight, field.width()), QPalette::ButtonText);
+  }
+};
 
 // The font of the file lists and other dense views: a notch smaller than the platform's default on
 // macOS (13 pt there; WinSCP's lists are compact).
@@ -426,7 +446,7 @@ public:
     auto * navLay = new QHBoxLayout(nav);
     navLay->setContentsMargins(2, 2, 2, 1); navLay->setSpacing(1);
     nav->setStyleSheet(kFlatButtons);
-    FDirCombo = new QComboBox;
+    FDirCombo = new DirectoryList;
     FDirCombo->setFocusPolicy(Qt::NoFocus);
     FDirCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     FDirCombo->setMinimumContentsLength(14);

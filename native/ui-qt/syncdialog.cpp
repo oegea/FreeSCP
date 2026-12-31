@@ -86,7 +86,7 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
   auto * cbExisting = check(T("E&xisting files only"), "existingOnly", rq.options.existingOnly);
   // (only for the directories it is selected in, and never kept for the next time: what is selected then is something else)
   auto * cbSelected = check(T("Selected files o&nly"), "selectedOnly", false);
-  optLay->addWidget(cbDelete); optLay->addWidget(cbPreview); optLay->addWidget(cbSelected); optLay->addWidget(cbExisting); optLay->addStretch(1);
+  optLay->addWidget(cbDelete); optLay->addWidget(cbPreview); optLay->addWidget(cbExisting); optLay->addWidget(cbSelected); optLay->addStretch(1);
   auto * cmpBox = new QGroupBox(T("Comparison criteria")); auto * cmpLay = new QVBoxLayout(cmpBox);
   auto * cbTime = check(T("Modification t&ime"), "byTime", rq.options.byTime);
   auto * cbSize = check(T("File si&ze"), "bySize", rq.options.bySize);

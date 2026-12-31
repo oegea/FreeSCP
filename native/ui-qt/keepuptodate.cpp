@@ -65,7 +65,8 @@ public:
   {
     setWindowTitle(T("Keep remote directory up to date"));
     resize(620, 460);
-    auto * lay = new QVBoxLayout(this);
+    auto * all = new QVBoxLayout(this);
+    auto * dirs = new QGroupBox(T("Directories")); auto * lay = new QVBoxLayout(dirs); all->addWidget(dirs);
 
     auto * watchLabel = new QLabel(T("&Watch for changes in the local directory:"));
     lay->addWidget(watchLabel);
@@ -74,16 +75,16 @@ public:
     auto * browse = new QPushButton(T("B&rowse\xE2\x80\xA6"));
     localRow->addWidget(history::dropDown(nullptr, FLocal, history::LocalDirectory), 1); localRow->addWidget(browse);
     lay->addLayout(localRow);
-    if (auto * l = qobject_cast<QLabel *>(lay->itemAt(0)->widget())) l->setBuddy(FLocal);
     auto * remoteLabel = new QLabel(T("\xE2\x80\xA6" "and automatically reflect them on the &remote directory:"));
     FRemote = new QLineEdit(ctx.remoteDir); FRemote->setObjectName("remote");
     remoteLabel->setBuddy(FRemote);
     lay->addWidget(remoteLabel); lay->addWidget(history::dropDown(nullptr, FRemote, history::RemoteDirectory));
+    lay = all;
 
     auto * opts = new QGroupBox(T("Synchronize options"));
-    auto * ol = new QVBoxLayout(opts);
+    auto * ol = new QGridLayout(opts);
     QSettings s;
-    FDelete = new QCheckBox(T("&Delete files (a file removed locally is removed on the server)")); FDelete->setObjectName("delete");
+    FDelete = new QCheckBox(T("&Delete files")); FDelete->setObjectName("delete"); FDelete->setToolTip(T("Delete files (a file removed locally is removed on the server)"));
     FDelete->setChecked(s.value("keepuptodate/delete", false).toBool());
     FExisting = new QCheckBox(T("&Existing files only")); FExisting->setObjectName("existing");
     FExisting->setChecked(s.value("keepuptodate/existingOnly", false).toBool());
@@ -91,7 +92,7 @@ public:
     FSubdirs->setChecked(s.value("keepuptodate/subdirs", true).toBool());
     FInitial = new QCheckBox(T("Synchronize the whole directory when &starting")); FInitial->setObjectName("initial");
     FInitial->setChecked(s.value("keepuptodate/initial", false).toBool());
-    ol->addWidget(FDelete); ol->addWidget(FExisting); ol->addWidget(FSubdirs); ol->addWidget(FInitial);
+    ol->addWidget(FDelete, 0, 0); ol->addWidget(FSubdirs, 1, 0); ol->addWidget(FExisting, 0, 1); ol->addWidget(FInitial, 1, 1);        // (WinSCP's places)
     lay->addWidget(opts);
     // TSynchronizeDialog::ActualCopyParamAttrs
     const int limits = engine::transferLimits(engine::TransferSide::Upload) | engine::tlNoTime | engine::tlNoNewerOnly;

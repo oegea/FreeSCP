@@ -84,7 +84,7 @@ PrefPage windowPage()
   auto * login = box(T("&Show Login dialog on startup and when the last session is closed"), "loginWhenNoSession", gUi.loginWhenNoSession);
   auto * truncate = box(T("&Truncate tab titles when they do not fit to window"), "truncateTabs", gUi.truncateTabs);
   auto * silent = box(T("Do not p&opup error message when idle session is disconnected"), "silentDisconnect", gUi.silentDisconnect);
-  for (QCheckBox * c : { keep, login, truncate, silent }) ml->addWidget(c);
+  for (QCheckBox * c : { login, keep, silent, truncate }) ml->addWidget(c);
   auto * work = new QGroupBox(T("Workspaces")); auto * wl = new QGridLayout(work);
   QSettings st;
   auto * automatic = box(T("&Automatically save workspace when closing, and open it at startup"), "workspaceAuto", st.value("workspace/auto", false).toBool());
@@ -96,7 +96,7 @@ PrefPage windowPage()
   wl->addWidget(automatic, 0, 0, 1, 2); wl->addWidget(nameLabel, 1, 0); wl->addWidget(name, 1, 1); wl->setColumnStretch(1, 1);
   auto sync = [=] { name->setEnabled(automatic->isChecked()); nameLabel->setEnabled(automatic->isChecked()); };
   sync(); QObject::connect(automatic, &QCheckBox::toggled, page, sync);
-  lay->addWidget(path); lay->addWidget(misc); lay->addWidget(work); lay->addStretch(1);
+  lay->addWidget(work); lay->addWidget(path); lay->addWidget(misc); lay->addStretch(1);
   PrefPage p; p.name = TN("Window"); p.widget = page;
   p.check = [=]() -> QString {
     const QString n = name->currentText().trimmed();

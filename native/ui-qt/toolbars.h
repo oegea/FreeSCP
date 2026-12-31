@@ -24,6 +24,9 @@ class QPoint;
 class QToolBar;
 class QWidget;
 
+// A button with a list below it: the arrow beside the icon, not on it
+inline const char * const kArrowBeside = "QToolButton[popupMode=\"1\"] { padding-right:13px; } QToolButton::menu-button { border:none; width:11px; }";
+
 class Toolbars
 {
 public:

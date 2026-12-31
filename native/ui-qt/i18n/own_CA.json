@@ -387,7 +387,7 @@
 "A script file for WinSCP's scripting (on Windows).": "Un fitxer d'script per a l'execució d'scripts del WinSCP (al Windows).",
 "Script": "Script",
 "…and automatically reflect them on the remote directory": "…i reflecteix-los automàticament al directori &remot",
-"Delete files (a file removed locally is removed on the server)": "&Suprimeix fitxers (un fitxer eliminat localment se suprimeix al servidor)",
+"Delete files (a file removed locally is removed on the server)": "Suprimeix fitxers (un fitxer eliminat localment se suprimeix al servidor)",
 "Synchronize the whole directory when starting": "Sincronitza tot el directori en &començar",
 "Not watching.": "No s'està vigilant.",
 "Local directory to watch": "Directori local que es vigila",
@@ -1197,6 +1197,7 @@
 "Remember the master password in %1": "&Recorda la contrasenya mestra dins %1",
 "Remember the master password": "&Recorda la contrasenya mestra",
 "It is then not asked for anymore. Your saved passwords are protected as well as the keychain is, not better.": "Llavors ja no es demana. Les contrasenyes desades estan tan protegides com ho estigui el clauer, no més.",
-"%1 transfer(s) with cloud storages have not finished yet. They are interrupted if another rclone is used now.\n\nDo you want to interrupt them?": "%1 transferència(es) amb emmagatzematges al núvol no han acabat. Si ara es fa servir un altre rclone, s'interrompen.\n\nVoleu interrompre-les?"
+"%1 transfer(s) with cloud storages have not finished yet. They are interrupted if another rclone is used now.\n\nDo you want to interrupt them?": "%1 transferència(es) amb emmagatzematges al núvol no han acabat. Si ara es fa servir un altre rclone, s'interrompen.\n\nVoleu interrompre-les?",
+"Direction/Target directory": "Direcció/Directori de destinació"
 }
 }

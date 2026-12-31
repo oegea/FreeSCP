@@ -23,12 +23,14 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - *Keep Remote Directory up to Date*: *Existing files only*. Local directories can be renamed in the directory tree (a second click on the name, or F2).
 
 ### Changed
+- Closer to WinSCP's windows: the arrow of *New Tab* with the two kinds of tabs, the places of the options in *Keep Remote Directory up to Date*, *Synchronize* and Preferences > Window.
 - As in WinSCP, the Login dialog is shown when the last session has been closed (Preferences > Window), and tab titles are shortened when they do not fit.
 - A file copied from one local panel to the other gets its name when it is complete: when the disk is full, the one that was there stays whole.
 
 ### Fixed
 - **FTP: a directory with a `\` in its name was taken for another one**: deleting `a\b` deleted the files in `a/b`.
 - Files and directories with a `\` in their names can be downloaded, edited and synchronized.
+- In a narrow window the list of directories above a panel was empty or showed one letter; it shows the name now.
 - *Use Another rclone* asks before it interrupts transfers.
 - A wrong passphrase of a client certificate was called an unreadable certificate once in 256 times, instead of being asked for again.
 - S3 with a role from the AWS configuration: the temporary secret key and token of the role were written to the session log, if there was one. If you have logged such sessions, delete

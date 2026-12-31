@@ -384,6 +384,7 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   tnHint->setWordWrap(true); tnHint->setStyleSheet("color: gray;");
   auto * tnOptions = new QGroupBox(T("Tunnel options")); auto * tnOptLay = new QHBoxLayout(tnOptions);
   auto * tnLocal = new QSpinBox; tnLocal->setObjectName("tunnelLocalPort"); tnLocal->setRange(0, 65535); tnLocal->setSpecialValueText(T("Autoselect")); tnLocal->setValue(o.tunnelLocalPort);
+  tnLocal->setMinimumWidth(tnLocal->fontMetrics().horizontalAdvance(tnLocal->specialValueText()) + 44);       // (macOS: the word is wider than the hint, its first letter was cut off)
   auto * tnLocalLabel = new QLabel(T("&Local tunnel port:")); tnLocalLabel->setBuddy(tnLocal);
   tnOptLay->addWidget(tnLocalLabel); tnOptLay->addWidget(tnLocal); tnOptLay->addStretch(1);
   onSave << [&o, tnLocal] { o.tunnelLocalPort = tnLocal->value(); };

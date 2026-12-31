@@ -1417,6 +1417,8 @@ if want panels; then
   gui $AC WINSCP_UITEST="whichpanel;activate|left;whichpanel;activate|right;whichpanel"
   chk "after connecting the keyboard is in the active panel, and stays with it" \
       "[ \"\$(sed -n 's/^.whichpanel. //p' $GO | tr '\n' ';')\" = 'active=right keyboard=right;active=left keyboard=left;active=right keyboard=right;' ]"
+  gui $AC WINSCP_UITEST="newtabmenu"
+  chk "the arrow of New Tab: a remote or a local tab" "grep '^.newtabmenu. ' $GO | grep -q 'Remote Tab.*Local Tab.*\*Default to Remote Tab'"
   gui $AC WINSCP_UITEST="wait|200;newtabpos;closetab|0;wait|200;newtabpos"
   chk "New Tab stands after the last tab, and at the left edge when there is none" \
       "[ \$(sed -n 's/^.newtabpos. \([0-9]*\) tabs=1/\1/p' $GO) -gt 80 ] && [ \$(sed -n 's/^.newtabpos. \([0-9]*\) tabs=0/\1/p' $GO) -lt 10 ]"

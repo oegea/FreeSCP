@@ -5103,7 +5103,7 @@ int main(int argc, char ** argv)
   // The docks: at the top and the bottom of the window, and above each panel. The one at the top is in a toolbar of Qt's, so that it is above the queue and the log, too.
   auto * topDock = new BarDock("top", true);
   auto * host = new QToolBar(&window); host->setMovable(false); host->toggleViewAction()->setVisible(false); host->setObjectName("toolbarHost");
-  host->setStyleSheet("QToolBar#toolbarHost { border:none; padding:0px; margin:0px; spacing:0px; }"); host->addWidget(topDock); window.addToolBar(host);
+  host->setStyleSheet("QToolBar#toolbarHost { border:none; padding:0px; margin:0px; spacing:0px; }" + QString(kBarSeparators)); host->addWidget(topDock); window.addToolBar(host); bottomDock->setStyleSheet(kBarSeparators);
   bars.addDock(topDock); bars.addDock(bottomDock);
   if (!explorer) for (FilePanel * pn : { left, right })
   {
@@ -5143,6 +5143,9 @@ int main(int argc, char ** argv)
   QObject::connect(newTabBtn, &QToolButton::clicked, doNewTab);   // "+" tab = open another session
   if (!explorer)
   {
+    // WinSCP: the arrow of "New Tab", with the two kinds of tabs
+    auto * kinds = new QMenu(newTabBtn); QObject::connect(kinds, &QMenu::aboutToShow, kinds, [kinds, fillNewTab] { kinds->clear(); fillNewTab(kinds); });
+    newTabBtn->setMenu(kinds); newTabBtn->setPopupMode(QToolButton::MenuButtonPopup); tabRow->setStyleSheet(kFlatButtons + QString(kArrowBeside));
     newTabBtn->setContextMenuPolicy(Qt::CustomContextMenu);
     QObject::connect(newTabBtn, &QWidget::customContextMenuRequested, &window, [&, fillNewTab](const QPoint & at) { QMenu m; fillNewTab(&m); m.exec(newTabBtn->mapToGlobal(at)); });
   }
@@ -6238,6 +6241,11 @@ int main(int argc, char ** argv)
   uiCmd["queuecolors"] = [&](const QStringList &) {     // which rows have a color of their own
     QStringList out; for (int r = 0; r < queueModel->rowCount(); ++r) out << queueModel->item(r, 0)->data(QNameRole).toString() + "=" + (queueModel->item(r, 0)->data(Qt::ForegroundRole).isValid() ? "own" : "normal");
     fprintf(stdout, "[queuecolors] %s\n", out.join(" ").toUtf8().constData()); fflush(stdout); };
+  // newtabmenu[|<file>] : what is below the arrow of "New Tab"
+  uiCmd["newtabmenu"] = [&, menuText](const QStringList & a) {
+    QMenu * m = newTabBtn->popupMode() == QToolButton::MenuButtonPopup ? newTabBtn->menu() : nullptr; if (m == nullptr) { fprintf(stdout, "[newtabmenu] none\n"); fflush(stdout); return; }
+    emit m->aboutToShow(); fprintf(stdout, "[newtabmenu] %s\n", menuText(m).toUtf8().constData()); fflush(stdout);
+    if (!a.isEmpty()) { m->popup(QPoint(0, 0)); QApplication::processEvents(); m->grab().save(a[0]); m->close(); } };
   uiCmd["newtabpos"] = [&](const QStringList &) { fprintf(stdout, "[newtabpos] %d tabs=%d\n", newTabBtn->mapTo(&window, QPoint(0, 0)).x(), tabBar->count()); fflush(stdout); };
   uiCmd["queuetext"] = [&](const QStringList &) {          // as it can be read: the title, the columns, operation and progress of each row
     pollQueue();

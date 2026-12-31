@@ -81,8 +81,7 @@ void Toolbars::addGroups(const QString & styleSheet)
 {
   FGroupStyle = styleSheet;
   auto * w = new QWidget; auto * lay = new QHBoxLayout(w);
-  // (a button with a list below it: the arrow beside the icon, not on it)
-  lay->setContentsMargins(2, 1, 2, 1); lay->setSpacing(1); w->setStyleSheet(styleSheet + "QToolButton[popupMode=\"1\"] { padding-right:13px; } QToolButton::menu-button { border:none; width:11px; }");
+  lay->setContentsMargins(2, 1, 2, 1); lay->setSpacing(1); w->setStyleSheet(styleSheet + kArrowBeside);
   addRow(w);
   FRows.last().group = true; FRows.last().stretch = false;
 }
