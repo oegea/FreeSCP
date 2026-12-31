@@ -5891,14 +5891,15 @@ int main(int argc, char ** argv)
     fprintf(stdout, "[querybox] plain=%d links=%d\n", l != nullptr && l->textFormat() == Qt::PlainText && l->text() == a.join("|"), l == nullptr || l->openExternalLinks()); fflush(stdout); };
   uiCmd["newfile"] = [&](const QStringList & a) { createFile(a.value(0)); };
   uiCmd["showsetting"] = [&](const QStringList & a) { fprintf(stdout, "[showsetting] %s=<%s>\n", a.value(0).toUtf8().constData(), QSettings().value(a.value(0)).toString().toUtf8().constData()); fflush(stdout); };
-  uiCmd["master"] = [&](const QStringList & a) {      // master|set|<new>[|<current>]  master|remove|<current>  master|dialog  master|lock  master|state
+  uiCmd["master"] = [&](const QStringList & a) {      // master|set|<new>[|<current>]  master|remove|<current>  master|dialog  master|lock  master|state  master|remember|0 / 1
     QString err; bool ok = true;
     if (a.value(0) == "set") ok = secrets::setMaster(a.value(2), a.value(1), &err);
     else if (a.value(0) == "remove") ok = secrets::removeMaster(a.value(1), &err);
     else if (a.value(0) == "dialog") ok = secrets::showMasterPasswordDialog(&window);
     else if (a.value(0) == "lock") secrets::lock();
-    fprintf(stdout, "[master] %s ok=%d enabled=%d unlocked=%d %s\n", a.value(0).toUtf8().constData(), ok ? 1 : 0,
-            secrets::masterEnabled() ? 1 : 0, secrets::unlocked() ? 1 : 0, err.toUtf8().constData());
+    else if (a.value(0) == "remember") ok = secrets::setMasterRemembered(a.value(1) == "1", &window, &err);
+    fprintf(stdout, "[master] %s ok=%d enabled=%d unlocked=%d remembered=%d %s\n", a.value(0).toUtf8().constData(), ok ? 1 : 0,
+            secrets::masterEnabled() ? 1 : 0, secrets::unlocked() ? 1 : 0, secrets::masterRemembered() ? 1 : 0, err.toUtf8().constData());
     fflush(stdout);
   };
   uiCmd["keychain"] = [&](const QStringList & a) {    // keychain|on  keychain|off[|leave]  keychain|state  keychain|text  keychain|again

@@ -1279,6 +1279,15 @@
 "The file \"%1\" could not be written.": "No se pudo escribir el archivo «%1».",
 "Choose one of the keys of the SSH agent": "Elegir una de las claves del agente SSH",
 "Key to log in with": "&Clave con la que iniciar sesión:",
-"Agent": "Agente…"
+"Agent": "Agente…",
+"The remembered master password could not be read from %1. %2": "No se pudo leer la contraseña maestra recordada en %1. %2",
+"Remember it in %1": "&Recordarla en %1",
+"Remember it": "&Recordarla",
+"It would have to be kept in a keychain. %1": "Habría que guardarla en un llavero. %1",
+"The master password could not be stored in %1. It is not remembered: you will be asked for it again at the next start.\n\n%2": "No se pudo guardar la contraseña maestra en %1. No se recordará: se le volverá a pedir la próxima vez que se inicie.\n\n%2",
+"The master password could not be stored. It is not remembered: you will be asked for it again at the next start.\n\n%1": "No se pudo guardar la contraseña maestra. No se recordará: se le volverá a pedir la próxima vez que se inicie.\n\n%1",
+"Remember the master password in %1": "&Recordar la contraseña maestra en %1",
+"Remember the master password": "&Recordar la contraseña maestra",
+"It is then not asked for anymore. Your saved passwords are protected as well as the keychain is, not better.": "Entonces ya no se pide. Las contraseñas guardadas están tan protegidas como lo esté el llavero, no más."
 }
 }

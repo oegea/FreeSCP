@@ -1148,6 +1148,15 @@
 "The file \"%1\" could not be written.": "No s'ha pogut escriure el fitxer \"%1\".",
 "Choose one of the keys of the SSH agent": "Tria una de les claus de l'agent SSH",
 "Key to log in with": "&Clau amb què iniciar la sessió:",
-"Agent": "Agent…"
+"Agent": "Agent…",
+"The remembered master password could not be read from %1. %2": "No s'ha pogut llegir la contrasenya mestra recordada dins %1. %2",
+"Remember it in %1": "&Recorda-la dins %1",
+"Remember it": "&Recorda-la",
+"It would have to be kept in a keychain. %1": "Caldria desar-la en un clauer. %1",
+"The master password could not be stored in %1. It is not remembered: you will be asked for it again at the next start.\n\n%2": "No s'ha pogut desar la contrasenya mestra dins %1. No es recordarà: se us tornarà a demanar el pròxim cop que s'iniciï.\n\n%2",
+"The master password could not be stored. It is not remembered: you will be asked for it again at the next start.\n\n%1": "No s'ha pogut desar la contrasenya mestra. No es recordarà: se us tornarà a demanar el pròxim cop que s'iniciï.\n\n%1",
+"Remember the master password in %1": "&Recorda la contrasenya mestra dins %1",
+"Remember the master password": "&Recorda la contrasenya mestra",
+"It is then not asked for anymore. Your saved passwords are protected as well as the keychain is, not better.": "Llavors ja no es demana. Les contrasenyes desades estan tan protegides com ho estigui el clauer, no més."
 }
 }

@@ -1783,6 +1783,30 @@ fi
 # own: a keychain file, or a keyring on a message bus of our own.
 if want keychain; then
   # parts: saved keyring
+  # "Remember the master password", with a keychain that is open and settings without sites. $1: a command that prints the settings
+  remembers() {
+    local settings="$1"
+    kg WINSCP_UITEST="savesite|r1|127.0.0.1:2223:winscp:winscp123;master|set|rm-pw-1;master|state"
+    chk "the master password is not remembered unless wanted" "has 'state ok=1 enabled=1 unlocked=1 remembered=0' && [ \"\$(kcount)\" = 0 ]"
+    kg WINSCP_MASTER_PASSWORD=rm-pw-1 WINSCP_UITEST="master|remember|1"
+    chk "remembered: in the keychain, and not in the settings" "has 'remember ok=1 .*remembered=1' && [ \"\$(kcount)\" = 1 ] && ! $settings | grep -q rm-pw && ! has rm-pw"
+    kg WINSCP_UITEST="siteinfo|r1;master|state"; chk "...the next start does not ask for it" "has 'pass=<winscp123>' && has 'unlocked=1' && ! has 'was not given'"
+    kg WINSCP_UITEST="master|set|rm-pw-2|rm-pw-1"; kg WINSCP_UITEST="siteinfo|r1"; chk "changed: the new one is remembered" "has 'pass=<winscp123>' && [ \"\$(kcount)\" = 1 ]"
+    kg WINSCP_UITEST="master|remember|0;master|lock;siteinfo|r1"; chk "not anymore: deleted there at once, and asked for" "has 'remember ok=1 .*remembered=0' && [ \"\$(kcount)\" = 0 ] && has 'pass=<> ' && has 'was not given' && ! $settings | grep -q masterRemembered"
+    kg WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SET="masterprompt.master=wrong;masterprompt.remember=1" WINSCP_DIALOG_ACCEPT=masterprompt WINSCP_UITEST="siteinfo|r1"
+    chk "a wrong one is not remembered" "has 'pass=<> ' && has 'masterprompt.master=<wrong> dots' && [ \"\$(kcount)\" = 0 ]"
+    kg WINSCP_DIALOG_SET="masterprompt.master=rm-pw-2;masterprompt.remember=1" WINSCP_DIALOG_ACCEPT=masterprompt WINSCP_UITEST="siteinfo|r1"; kg WINSCP_UITEST="siteinfo|r1"
+    chk "ticked in the question for it: the next start does not ask" "has 'pass=<winscp123>' && [ \"\$(kcount)\" = 1 ]"
+    kg FREESCP_KEYCHAIN=off WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SET="masterprompt.master=rm-pw-2;masterprompt.remember=1" WINSCP_DIALOG_ACCEPT=masterprompt WINSCP_UITEST="siteinfo|r1"; cp "$OUT" "$W/rm1.out"; kg FREESCP_KEYCHAIN=off WINSCP_MASTER_PASSWORD=rm-pw-2 WINSCP_UITEST="master|remember|1"; cat "$W/rm1.out" >> "$OUT"
+    chk "no keychain: it cannot be ticked, and is stored nowhere else" "has 'pass=<winscp123>' && has 'masterprompt.remember=<.> disabled' && has 'remember ok=0' && has 'No keychain is in use' && ! $settings | grep -q rm-pw"
+    kg WINSCP_UITEST="siteinfo|r1;master|state"; chk "...a start without that keychain does not make it forget" "has 'pass=<winscp123>' && has 'remembered=1'"
+    # changed where that keychain was not there: the old one that is left in it does not open anything
+    kg FREESCP_KEYCHAIN=off WINSCP_UITEST="master|set|rm-pw-3|rm-pw-2;setting|security/masterRemembered|true"; kg WINSCP_UITEST="siteinfo|r1;master|state"
+    chk "one that is not right anymore: deleted, and asked for" "has 'is not the present one' && has 'pass=<> ' && has 'remembered=0' && [ \"\$(kcount)\" = 0 ]"
+    kg WINSCP_MASTER_PASSWORD=rm-pw-3 WINSCP_UITEST="master|remember|1;master|remove|rm-pw-3;siteinfo|r1"
+    chk "the master password removed: so is the remembered one, and the site has its item again" "has 'pass=<winscp123>' && [ \"\$(kcount)\" = 1 ] && ! $settings | grep -q 'master[RV]'"
+    kg WINSCP_UITEST="deletesite|r1"
+  }
   if part saved; then
   echo "== keychain: saved passwords in the macOS Keychain / the desktop's keyring, one item per site"
   if [ "$(uname)" != Darwin ]; then
@@ -1911,6 +1935,8 @@ XML
   kr_stop; kg WINSCP_UITEST="keychain|off|leave;keychain|state;savesite|late|h:22:u:late-pw;siteinfo|kc2"
   chk "a keyring that is gone for good can be turned off all the same: the markers stay, new sites are stored as typed" \
       "has 'keychain. off ok=1' && has 'wanted=0' && [ \"\$(kval kc2)\" = keychain: ] && [ \"\$(kval late)\" = late-pw ]"
+  kr_stop; rm -rf "$KD/data/keyrings"; kclean; kr_start
+  remembers "cat $KCONF"
   rm -rf "$W/kcshots"; mkdir -p "$W/kcshots"
   kr_start; kg WINSCP_UITEST="keychain|on;prefs" WINSCP_PREFS_TAB=5 WINSCP_DIALOG_SHOTS="$W/kcshots"
   chk "Preferences > Security renders with the keyring switch" "[ -s $W/kcshots/preferences.png ]"
@@ -2045,6 +2071,16 @@ XML
   kg WINSCP_UITEST="keychain|on;keychain|state;siteinfo|kc2"
   chk "turned on again: every password back in its own item" "has 'enabled=1' && [ \"\$(kval kc2)\" = keychain: ] && kitem kc2 && has 'pass=<other-pw>' && [ \"\$(kcount)\" = 3 ]"
 
+  kg WINSCP_UITEST="deletesite|old;deletesite|tagged;deletesite|kc2"; defaults delete $KPL >/dev/null 2>&1
+  remembers "defaults read $KPL"
+  kg WINSCP_UITEST="savesite|r2|127.0.0.1:2223:winscp:winscp123;master|set|rm-pw-1;master|remember|1"; security lock-keychain "$KC"
+  kg WINSCP_UITEST="siteinfo|r2;master|state"; security unlock-keychain -p e2e-kc "$KC"
+  chk "a locked keychain: the master password is asked for, and stays remembered" "has 'could not be read' && has 'pass=<> ' && has 'remembered=1' && [ \"\$(kcount)\" = 1 ]"
+  kg WINSCP_UITEST="siteinfo|r2"; chk "...it opens again afterwards" "has 'pass=<winscp123>'"
+  rm -rf "$W/kcshots"; mkdir -p "$W/kcshots"
+  kg WINSCP_PREFS_TAB=5 WINSCP_DIALOG_SHOTS="$W/kcshots" WINSCP_DIALOG_SET="preferences.rememberMaster=0" WINSCP_UITEST="prefs;master|state"
+  chk "Preferences > Security: turned off there, it is deleted at once" "[ -s $W/kcshots/preferences.png ] && has 'remembered=0' && [ \"\$(kcount)\" = 0 ]"
+  kg WINSCP_UITEST="master|remove|rm-pw-1;deletesite|r2"
   rm -rf "$W/kcshots"; mkdir -p "$W/kcshots"
   kg WINSCP_UITEST="prefs" WINSCP_PREFS_TAB=5 WINSCP_DIALOG_SHOTS="$W/kcshots"
   chk "Preferences > Security renders with the keychain switch" "[ -s $W/kcshots/preferences.png ]"
@@ -7471,8 +7507,7 @@ K
       go move 'a*b?.txt' "$td/x\\*y\\?.t:t"
       chk "$name, $d: moved to a name with * ? :" "all $D9 | grep -qF 'x*y?.t:t=star ' && [ ! -e '$S/a*b?.txt' ]"
       printf back > "$S/c\\d.txt"; chmod 777 "$S/c\\d.txt"; sleep 1; go move 'c?d.txt' "$td/*.b?k"
-      if [ $BS = no ]; then chk "$name, $d: ... with \\ it stays" "[ \"\$(cat '$S/c\\d.txt')\" = back ]"
-      else chk "$name, $d: ... with \\, and a mask" "all $D9 | grep -qF 'c\\d.bxk=back ' && [ ! -e '$S/c\\d.txt' ]"; fi
+      chk "$name, $d: ... with \\, and a mask" "all $D9 | grep -qF 'c\\d.bxk=back ' && [ ! -e '$S/c\\d.txt' ]"
       go move 'e:f.txt' "$td/*.b?k"; chk "$name, $d: ... with :, and a mask" "all $D9 | grep -qF 'e:f.bxk=colon ' && [ ! -e '$S/e:f.txt' ]"
       go copy dir "$td/dir2"
       chk "$name, $d: a directory with another name" "[ \"\$(cat $D9/dir2/in.txt)\" = in ] && [ ! -e $D9/dir ] && [ ! -e $D9/dir2/dir ] && [ -f $S/dir/in.txt ]"
