@@ -3375,7 +3375,8 @@ if want commands; then
   echo "== commands: Edit With"
   sclean; cclean; printf 'one\n' > "$X/e.txt"; printf 'one\n' > "$H/e.txt"; chmod 666 "$H/e.txt"
   printf '#!/bin/sh\necho edited-by-%s >> "$2"\n' '$1' > "$X/ed.sh"; chmod 755 "$X/ed.sh"; ES="WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_ACCEPT=editwith"
-  gui $ES "WINSCP_DIALOG_SET=editwith.command=$X/ed.sh once" WINSCP_UITEST="$L;focus|left|e.txt;menu|Files|Edit With|Edit With;wait|500;menu|Files;editors"
+  gui $ES "WINSCP_DIALOG_SET=editwith.command=$X/ed.sh once" WINSCP_UITEST="$L;focus|left|e.txt;menu|Files|Edit With|Edit With;menu|Files;editors"
+  until_true 20 "grep -q edited-by $X/e.txt"      # (an editor is a program of its own: this one has ended soon, but not at once)
   chk "Edit With...: another editor for this one time" "[ \"\$(cat $X/e.txt | tr '\n' ' ')\" = 'one edited-by-once ' ] && ghas 'Edit With(Internal editor, Edit With, Configure)' && [ \$(grep -c '^.editors.' $GO) = 1 ] && [ -s $SH/editwith.png ]"
   gui $AC $ES "WINSCP_DIALOG_SET=editwith.command=$X/ed.sh kept;editwith.remember=1" WINSCP_UITEST="$N;focus|right|e.txt;menu|Files|Edit With|Edit With;wait|2500;waitidle;menu|Files;editors"
   chk "...remembered: behind the others, in the menu; a remote file goes back when it is saved" "[ \"\$(cat $H/e.txt | tr '\n' ' ')\" = 'one edited-by-kept ' ] && ghas 'Edit With(Internal editor, $X/ed.sh kept, Edit With, Configure)' && grep -a '^.editors.' $GO | tail -1 | grep -q 'ed.sh kept'"

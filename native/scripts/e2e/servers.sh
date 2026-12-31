@@ -204,14 +204,14 @@ export E2E_HAVE_KBDINT=$KBD
 export E2E_STACK=$STACK
 export E2E_SSH_PORT=$(port 2223)
 EOF
-# What e2e-features.sh makes of the ports and containers it names
+# What e2e-features.sh and e2e-adversarial.sh make of the ports and containers it names
 : > "$D/ports.sed"
 if [ "$STACK" != 0 ]; then
   { for q in $PORTS; do [ $q = 21 ] && continue; for i in 1 2; do echo "s/(^|[^0-9.])$q([^0-9]|\$)/\\1$(port $q)\\2/g"; done; done
     # (21 is a number like any other; in the network of the containers it stays)
-    echo "s/127\.0\.0\.1:21:/127.0.0.1:$(port 21):/g"; echo "s/^(FTP=.port=)21 /\\1$(port 21) /"
+    echo "s/127\.0\.0\.1:21:/127.0.0.1:$(port 21):/g"; echo "s/(^|; )(FTP=.port=)21 /\\1\\2$(port 21) /"; echo "s/( port int )21;/\\1$(port 21);/g"
     echo "s/(nosftp_sshd\.py. [^ ]+ [^ ]+ )freescp-e2e-/\\1$E-/"          # (it runs docker itself)
-    echo "s/(docker (exec|stop|start|restart|pause|unpause)( -u root| -d| -i)? )freescp-e2e-/\\1$E-/g"; } > "$D/ports.sed"
+    echo "s/(docker (exec|stop|start|restart|pause|unpause)( -u root| -d| -i| -t 0)? )freescp-e2e-/\\1$E-/g"; } > "$D/ports.sed"
 fi
 sleep 6
 # A login that may change owners: a second sshd in the same container, for root, on port 2225.
