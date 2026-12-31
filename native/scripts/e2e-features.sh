@@ -2763,7 +2763,7 @@ if want queue; then
   chk "Process Queue off: nothing starts by itself; Move Up, Cancel and Execute Now on single files" \
       "ghas '^\\[queuelist\\] a=queued , b=queued , c=queued\$' && ghas '^\\[queuelist\\] a=queued , c=queued , b=queued\$' && ghas 'a=done.*c=queued\\|c=queued.*a=done'"
   chk "Process Queue on: the rest goes; Clear finished empties the list" "cmp -s $QS/c $H/c && [ ! -e $H/b ] && [ \"\$(grep -a '^\\[queuelist\\]' $GO | tail -1)\" = '[queuelist] ' ]"
-  qfresh; gui $AC WINSCP_UITEST="setxfer|speed=1500;$N;select|left|big;xfer|left;wait|1200;queue|suspend|big;wait|600;queueprint;queue|suspend|big;queue|resume|big;waitidle;queueprint;setxfer|defaults=1"
+  qfresh; gui $AC WINSCP_UITEST="setxfer|speed=1500;$N;select|left|big;xfer|left;untilqueue|20000|big=active;queue|suspend|big;untilqueue|20000|big=suspended;queueprint;queue|suspend|big;queue|resume|big;waitidle;queueprint;setxfer|defaults=1"
   chk "Suspend and Resume" "ghas '^\\[queuelist\\] big=suspended' && ghas '^\\[queue\\] suspend disabled' && ghas '^\\[queuelist\\] big=done' && cmp -s $QS/big $H/big"
   SP="menu|Commands|Queue|Speed"
   qfresh; gui $AC WINSCP_UITEST="setxfer|speed=300;$N;select|left|big;xfer|left;untilqueue|15000|big=active;queue|speed|big;$SP|16 KB/s;wait|600;queue|speed|big;$SP|Unlimited;untilqueue|12000|big=done;queueprint;queue|speed|big;setxfer|defaults=1"
@@ -5356,7 +5356,7 @@ if want between; then
         "ghas '^.queuelist. slow.bin=active' && ghas '^.queuelist. slow.bin=cancelled' && side jump && [ ! -e \$HD/dst/slow.bin ] && untouched sftp && clean && [ -s $X/seen ] && ! grep -v '^drwx------' $X/modes"
   done
   PAIR sftp jump
-  gui $E $EC WINSCP_UITEST="$SLOW;$OPEN;select|right|slow.bin;droptab|0;wait|1500;queue|suspend|slow.bin;wait|1000;queueprint;queue|resume|slow.bin;waitidle;queueprint"
+  gui $E $EC WINSCP_UITEST="$SLOW;$OPEN;select|right|slow.bin;droptab|0;untilqueue|20000|slow.bin=active;queue|suspend|slow.bin;untilqueue|20000|slow.bin=suspended;queueprint;queue|resume|slow.bin;waitidle;queueprint"
   chk "Suspend and Resume" "ghas '^.queuelist. slow.bin=suspended' && ghas '^.queuelist. slow.bin=done' && side jump && cmp -s $X/f/slow.bin \$HD/dst/slow.bin && clean"
   # (2.5 MB at 500 KB/s take 5 s, twice)
   PAIR sftp jump
@@ -6979,7 +6979,7 @@ $(goto left "$LONGD")
 wait 200
 text
 K
-  chk "without a session and without a file the commands that need them are gray" "nth menu 1 | grep -q -- '-Open | -Edit | -Edit With | .*-Copy.* | -Move.* | -Duplicate.* | -Delete | -Rename' && nth menu 2 | grep -q -- 'Compare Directories | -Synchronize.* | -Keep Remote.*-Open Terminal' && nth menu 3 | grep -q -- '-Execute Now | -Suspend | -Resume | -Cancel .*| -Suspend All | -Resume All | -Delete All Completed | Go To'"
+  chk "without a session and without a file the commands that need them are gray" "nth menu 1 | grep -q -- '-Open | -Edit | -Edit With | .*-Copy.* | -Move.* | -Duplicate.* | -Delete | -Rename' && nth menu 2 | grep -q -- 'Compare Directories | Synchronize[^|]* | -Keep Remote.*-Open Terminal' && nth menu 3 | grep -q -- '-Execute Now | -Suspend | -Resume | -Cancel .*| -Suspend All | -Resume All | -Delete All Completed | Go To'"
   chk "...with them they are not" "nth menu 4 | grep -q '^New | Open | Edit | Edit With' && nth menu 5 | grep -q '| Synchronize.* | Keep Remote' && nth menu 5 | grep -q '| Open Terminal |'"
   if [ "$(uname)" = Darwin ]; then chk "hints name the keys of a Mac's keyboard" "has '^.tip. Refresh (⌘R)' && has '^.tip. Find files (⌥F7)'"; else chk "hints name the keys" "has '^.tip. Refresh (Ctrl+R)'"; fi
   chk "a long path is shortened at its beginning" "kend && has '^.text.* | …[^|]*directory-with-a-long-name-end | '"

@@ -215,9 +215,15 @@ if [ "$STACK" != 0 ]; then
 fi
 sleep 6
 # A login that may change owners: a second sshd in the same container, for root, on port 2225.
-docker exec $E-sshd sh -c 'echo "root:rootpw789" | chpasswd' >/dev/null 2>&1
-docker exec -d $E-sshd /usr/sbin/sshd.pam -D -e -p 2225 -f /config/sshd/sshd_config -h /config/ssh_host_keys/ssh_host_ed25519_key \
-  -o PermitRootLogin=yes -o PasswordAuthentication=yes -o AllowUsers=root -o PidFile=/tmp/sshd-root.pid >/dev/null 2>&1
+# (as a script: who restarts the container has to start it again)
+cat > "$D/sshhome/root-sshd.sh" <<'EOS'
+#!/bin/sh
+echo "root:rootpw789" | chpasswd
+exec /usr/sbin/sshd.pam -D -e -p 2225 -f /config/sshd/sshd_config -h /config/ssh_host_keys/ssh_host_ed25519_key \
+  -o PermitRootLogin=yes -o PasswordAuthentication=yes -o AllowUsers=root -o PidFile=/tmp/sshd-root.pid
+EOS
+chmod 755 "$D/sshhome/root-sshd.sh"
+docker exec -d $E-sshd /config/root-sshd.sh >/dev/null 2>&1
 
 # A read-only fixture for the Group column, in the sshd container's own file system (a bind mount
 # shows every file as owned by whoever looks): /opt/e2e-grp, a.txt and c.txt group "users", b.txt group "root".
