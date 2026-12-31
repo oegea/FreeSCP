@@ -3523,11 +3523,17 @@ static FILE * __fastcall OpenCertificate(const UnicodeString & Path)
 struct TPemPasswordCallbackData
 {
   UnicodeString * Passphrase;
+#ifndef _WIN32
+  bool Asked = false; // the key is encrypted
+#endif
 };
 //---------------------------------------------------------------------------
 static int PemPasswordCallback(char * Buf, int Size, int /*RWFlag*/, void * UserData)
 {
   TPemPasswordCallbackData & Data = *reinterpret_cast<TPemPasswordCallbackData *>(UserData);
+#ifndef _WIN32
+  Data.Asked = true;
+#endif
   UTF8String UtfPassphrase = UTF8String(*Data.Passphrase);
   strncpy(Buf, UtfPassphrase.c_str(), Size);
   Shred(UtfPassphrase);
@@ -3629,6 +3635,15 @@ void __fastcall ParseCertificate(const UnicodeString & Path,
 
         if (PrivateKey == NULL)
         {
+#ifndef _WIN32
+          // WINSCP-NATIVE-PORT: what a wrong passphrase makes of the key has a valid padding by chance, once in 256 times.
+          // It is then no "bad decrypt", but a key that is "unsupported", and nobody was asked again.
+          if (HasPassphrase && CallbackUserData.Asked)
+          {
+            ERR_clear_error();
+          }
+          else
+#endif
           ThrowTlsCertificateErrorIgnorePassphraseErrors(Path, HasPassphrase);
           WrongPassphrase = true;
         }

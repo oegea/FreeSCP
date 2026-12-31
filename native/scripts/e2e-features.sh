@@ -6428,6 +6428,10 @@ if want tls; then
     run port=$PORT $o "x.tlsCert=$X/none.pem" -- ls;                              chk "$pn: a file that is not there" "[ $RC -eq 1 ] && has 'none.pem' && [ ! -s $X/$n.log ]"
     run port=$PORT $o "x.tlsCert=$X/ca.key" -- ls;                                chk "$pn: a key without a certificate" "[ $RC -eq 1 ] && has 'ca.key' && [ ! -s $X/$n.log ]"
   done
+  # A wrong passphrase looks right to OpenSSL once in 256 times: a key for which "falsch" does
+  for i in $(seq 6000); do openssl pkcs8 -topk8 -v2 aes-256-cbc -iter 1 -in "$X/c.key" -passout "pass:$PASS" -out "$X/odd.key" 2>/dev/null; case "$(openssl pkey -in "$X/odd.key" -passin pass:falsch -noout 2>&1)" in *'bad decrypt'*) ;; *) break;; esac; done
+  cp "$X/c.crt" "$X/odd.crt"; run port=$P_cert $F "x.tlsCert=$X/odd.key" "answers=falsch|$PASS" -- ls
+  chk "a wrong passphrase that only makes the key unreadable: asked for again, too" "[ $RC -eq 0 ] && [ \$(grep -ac '^PROMPT .*Client certificate passphrase' $OUT) = 2 ] && has 'Wrong passphrase'"
   run $DAV "x.tlsCert=$X/none.pem" -- ls; chk "without TLS the certificate is not looked at" "[ $RC -eq 0 ]"
   # A login that is refused asks for the password: the passphrase is no answer to that
   run port=$P_cert user=u pass=nein proto=ftp tls=1 "x.tlsCert=$X/enc.key" "certpass=$PASS" -- ls; run port=$P_dcert user=u pass=nein proto=dav tls=1 "x.tlsCert=$X/enc.key" "certpass=$PASS" -- ls

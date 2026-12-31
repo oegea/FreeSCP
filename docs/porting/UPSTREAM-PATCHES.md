@@ -387,3 +387,8 @@ All `#ifndef _WIN32`, but the last. Sections `proxy.ftp` and `advanced.s3-role` 
   the user's own secret key, and failed with "Authentication failed".
 - **libs/libs3/src/request.c**, `compose_auth_header()`, in its `__APPLE__` branch (Windows does not compile it): requests were signed for the service "s3" whatever the service was, so on
   a Mac STS refused every one of them.
+
+## A wrong passphrase of a client certificate
+
+- **source/core/Common.cpp**, `ParseCertificate()`, under `#ifndef _WIN32`: a wrong passphrase gives a valid padding by chance, once in 256 times, and OpenSSL calls the key
+  "unsupported" then. An encrypted key that cannot be read with the passphrase that was typed is one with a wrong passphrase: it is asked for again.
