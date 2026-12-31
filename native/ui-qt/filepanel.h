@@ -59,6 +59,7 @@
 #include "uioptions.h"
 #include "icons.h"
 #include "panellogic.h"
+#include "nameorder.h"
 #include "filelist.h"
 #include "nameedit.h"
 #include "localops.h"
@@ -233,7 +234,7 @@ public:
       {
         if (!node->data(TreeRead).toBool()) dropPlaceholder(node);
         child = makeTreeNode(name, at);
-        int row = 0; while (row < node->rowCount() && QString::compare(node->child(row)->text(), name, Qt::CaseInsensitive) < 0) ++row;
+        int row = 0; while (row < node->rowCount() && nameorder::compare(node->child(row)->text(), name, gUi.naturalOrder) < 0) ++row;
         node->insertRow(row, child);
       }
       FTree->expand(node->index());
@@ -291,7 +292,7 @@ public:
   void fillTreeNode(QStandardItem * node, QStringList names)
   {
     dropPlaceholder(node);
-    std::sort(names.begin(), names.end(), [](const QString & a, const QString & b) { const int c = QString::compare(a, b, Qt::CaseInsensitive); return c != 0 ? c < 0 : a < b; });
+    nameorder::sort(names, gUi.naturalOrder);
     const QString path = node->data(TreePath).toString();
     const QSet<QString> wanted(names.begin(), names.end());
     QSet<QString> there;
@@ -812,30 +813,38 @@ public:
   {
     FRowsKnown = false;
     const Column key = FSortKey;                                        // (may be a column that is not shown)
-    std::stable_sort(FEntries.begin(), FEntries.end(), [this, key](const engine::DirEntry & a, const engine::DirEntry & b) {
+    const bool natural = gUi.naturalOrder;
+    struct Item { QString name, key; size_t at; };                      // (made once: a comparison is made many times)
+    std::vector<Item> order; order.reserve(FEntries.size());
+    for (size_t i = 0; i < FEntries.size(); ++i) { const QString n = u8(FEntries[i].name); order.push_back({ n, nameorder::key(n), i }); }
+    auto texts = [natural](const QString & a, const QString & b) { return nameorder::compareKeys(nameorder::key(a), nameorder::key(b), natural); };
+    std::stable_sort(order.begin(), order.end(), [&, this](const Item & x, const Item & y) {
+      const engine::DirEntry & a = FEntries[x.at], & b = FEntries[y.at];
       if (a.isParent != b.isParent) return a.isParent > b.isParent;     // ".." first
       if (a.isDir != b.isDir) return a.isDir > b.isDir;                 // dirs before files
       int c = 0;
-      switch (key)
+      switch (a.isDir && gUi.dirsByName ? ColName : key)
       {
-        case ColSize: { qint64 sa = a.isDir ? FDirSizes.value(u8(a.name), 0) : (qint64)a.size,   // Size (calculated, for directories)
-                               sb = b.isDir ? FDirSizes.value(u8(b.name), 0) : (qint64)b.size;
+        case ColSize: { qint64 sa = a.isDir ? FDirSizes.value(x.name, 0) : (qint64)a.size,       // Size (calculated, for directories)
+                               sb = b.isDir ? FDirSizes.value(y.name, 0) : (qint64)b.size;
                         c = (sa < sb) ? -1 : (sa > sb) ? 1 : 0; break; }
         case ColChanged: c = (a.mtimeSecs < b.mtimeSecs) ? -1 : (a.mtimeSecs > b.mtimeSecs) ? 1 : 0; break;
         case ColRights: c = QString::compare(u8(a.rights), u8(b.rights)); break;
         case ColOwner: c = QString::compare(ownerOf(a), ownerOf(b)); break;
         case ColGroup: c = QString::compare(u8(a.groupName), u8(b.groupName)); break;
-        case ColExt: c = a.isDir ? 0 : QString::compare(extensionOf(u8(a.name)), extensionOf(u8(b.name)), Qt::CaseInsensitive); break;
-        case ColLinkTarget: c = QString::compare(u8(a.linkTarget), u8(b.linkTarget), Qt::CaseInsensitive); break;
-        case ColType: c = QString::compare(typeOf(a), typeOf(b), Qt::CaseInsensitive);
-                      if (c == 0 && !a.isDir) c = QString::compare(extensionOf(u8(a.name)), extensionOf(u8(b.name)), Qt::CaseInsensitive);
+        case ColExt: c = a.isDir ? 0 : texts(extensionOf(x.name), extensionOf(y.name)); break;
+        case ColLinkTarget: c = texts(u8(a.linkTarget), u8(b.linkTarget)); break;
+        case ColType: c = texts(typeOf(a), typeOf(b));
+                      if (c == 0 && !a.isDir) c = texts(extensionOf(x.name), extensionOf(y.name));
                       break;
         default: break;
       }
-      if (c == 0) c = QString::compare(u8(a.name), u8(b.name), Qt::CaseInsensitive);   // Name, and the tie-break
-      if (c == 0) c = QString::compare(u8(a.name), u8(b.name));
+      if (c == 0) c = nameorder::compare(x.name, x.key, y.name, y.key, natural);                 // Name, and the tie-break
       return FSortAsc ? (c < 0) : (c > 0);
     });
+    std::vector<engine::DirEntry> sorted; sorted.reserve(FEntries.size());
+    for (const Item & x : order) sorted.push_back(std::move(FEntries[x.at]));
+    FEntries = std::move(sorted);
   }
 
   void renderEntries()

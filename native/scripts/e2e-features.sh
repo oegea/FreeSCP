@@ -3338,6 +3338,13 @@ if want commands; then
   chk "By Date modified: the newest first; Ascending turns it round, the selection stays" "[ \"\$(names left | cut -d, -f1-4)\" = 'dir.zip/,c.zip,noext,a.zip' ] && [ \"\$(marked left)\" = 'c.zip,' ]"
   gui $AC WINSCP_UITEST="$N;menu|Remote|Sort|By Owner;menu|Remote;print|right"; chk "the remote panel has its own" "ghas 'By Permissions, \*By Owner, By Group), Columns('"
   sclean
+  Y="$X/num"; mkdir -p "$Y/d10" "$Y/d9" "$H/n10" "$H/n9"; for f in p10 p9 P1; do echo $f > "$Y/$f"; echo $f > "$H/$f"; done; touch -t 202001010101 "$Y/d9" "$Y/p9"; touch -t 202101010101 "$Y/d10" "$Y/p10"
+  gui $AC WINSCP_UITEST="go|left|$Y;go|right|$R;print|left;print|right"
+  chk "numbers in names by their value, on both sides" "[ \"\$(names left)\" = 'd9/,d10/,P1,p9,p10,' ] && names right | grep -q '^n9/,n10/,P1,p9,p10,'"
+  gui WINSCP_DIALOG_SET="preferences.naturalOrder=0;preferences.dirsByName=1" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="go|left|$Y;prefs;print|left"
+  chk "...or digit by digit, at once" "[ \"\$(names left)\" = 'd10/,d9/,P1,p10,p9,' ]"
+  gui WINSCP_UITEST="go|left|$Y;sortby|left|changed;print|left"; chk "remembered; directories always by name, whatever the files are sorted by" "[ \"\$(names left)\" = 'd9/,d10/,P1,p10,p9,' ]"
+  sclean; rm -rf "${Y:?}"
   fi
 
   if part selection; then

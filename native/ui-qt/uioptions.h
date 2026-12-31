@@ -23,6 +23,8 @@ struct UiOptions
   // Panels
   enum { SizeBytes, SizeKilobytes, SizeShort };
   int sizeFormat = SizeKilobytes;
+  bool naturalOrder = true;                          // "photo 2" before "photo 10" (WinSCP's "natural order numerical sorting")
+  bool dirsByName = false;                           // directories stay sorted by name, whatever the files are sorted by
   QString panelFontName; int panelFontSize = 0;      // "" = the system's
   enum { DoubleClickOpen, DoubleClickCopy, DoubleClickEdit };
   int doubleClick = DoubleClickEdit;                 // on a file (WinSCP's default is Open)

@@ -10,6 +10,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   [rclone](https://rclone.org/), which comes with FreeSCP. *File protocol: Cloud storage (rclone)* in the Login dialog; then it is a session like the others, with the
   queue, synchronizing and editing. An assistant asks for what is needed and lets you sign in with your browser. WinSCP does not have this. How to set it up, and what is different: [cloud-storage.md](docs/cloud-storage.md).
 - **Catalan**: the whole interface, also what WinSCP's translation does not have.
+- **Numbers in names are sorted by their value**: "photo 2" before "photo 10", in the panels and the trees, as in WinSCP. Letters with accents stand with those without.
+  Preferences > Panels turns it off, and has WinSCP's *Always sort directories by name*.
 
 ### Fixed
 - An open FTP session used a whole processor core while nothing was happening.

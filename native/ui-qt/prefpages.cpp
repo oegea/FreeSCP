@@ -65,6 +65,7 @@ void loadInterface(QSettings & s)
   u.explorer = s.value("interface/explorer", u.explorer).toBool(); u.explorerFullPath = s.value("explorer/fullPath", u.explorerFullPath).toBool();
   u.toolbarSize = qBound(0, s.value("toolbars/size", u.toolbarSize).toInt(), 2); u.toolbarText = s.value("toolbars/text", u.toolbarText).toBool();
   u.sizeFormat = qBound(0, s.value("panels/sizeFormat", u.sizeFormat).toInt(), 2);
+  u.naturalOrder = s.value("panels/naturalOrder", u.naturalOrder).toBool(); u.dirsByName = s.value("panels/dirsByName", u.dirsByName).toBool();
   u.panelFontName = s.value("panels/fontName").toString(); u.panelFontSize = qBound(4, s.value("panels/fontSize", 12).toInt(), 72);
   u.editorFontName = s.value("editor/fontName").toString(); u.editorFontSize = qBound(4, s.value("editor/fontSize", 12).toInt(), 96);
   u.editorTextColor = qBound(-1, s.value("editor/textColor", -1).toInt(), 0xFFFFFF); u.editorBackground = qBound(-1, s.value("editor/background", -1).toInt(), 0xFFFFFF);
@@ -191,7 +192,9 @@ PrefPage panelsPage(QDialog *)
   auto * size = new QComboBox; size->setObjectName("sizeFormat"); size->addItems({ T("Bytes"), T("Kilobytes"), T("Short format") }); size->setCurrentIndex(gUi.sizeFormat);
   auto * sizeLabel = new QLabel(T("Show file si&zes in:")); sizeLabel->setBuddy(size);
   auto * sizeRow = new QHBoxLayout; sizeRow->addWidget(sizeLabel); sizeRow->addStretch(1); sizeRow->addWidget(size);
-  cl->addWidget(hidden); cl->addWidget(alt); cl->addLayout(sizeRow);
+  auto * natural = new QCheckBox(T("Use &natural order numerical sorting")); natural->setObjectName("naturalOrder"); natural->setChecked(gUi.naturalOrder);
+  auto * dirsByName = new QCheckBox(T("Always sort &directories by name")); dirsByName->setObjectName("dirsByName"); dirsByName->setChecked(gUi.dirsByName);
+  cl->addWidget(hidden); cl->addWidget(alt); cl->addWidget(natural); cl->addWidget(dirsByName); cl->addLayout(sizeRow);
   auto * search = new QComboBox; search->setObjectName("panelSearch"); search->addItems({ T("Beginning of name only"), T("Any part of name"), T("All columns") });
   search->setCurrentIndex(qBound(0, QSettings().value("panel/search", 0).toInt(), 2));
   auto * searchLabel = new QLabel(T("&Incremental search:")); searchLabel->setBuddy(search);
@@ -225,6 +228,8 @@ PrefPage panelsPage(QDialog *)
     gUi.sizeFormat = size->currentIndex(); gUi.panelFontName = font.family(); gUi.panelFontSize = font.size->value();
     s.setValue("panels/sizeFormat", gUi.sizeFormat); s.setValue("panels/fontName", gUi.panelFontName); s.setValue("panels/fontSize", gUi.panelFontSize);
     engine::setPanelSizeFormat(gUi.sizeFormat);
+    gUi.naturalOrder = natural->isChecked(); s.setValue("panels/naturalOrder", gUi.naturalOrder);
+    gUi.dirsByName = dirsByName->isChecked(); s.setValue("panels/dirsByName", gUi.dirsByName);
     gUi.explorerSelection = marks->currentIndex() == 1; s.setValue("panels/explorerSelection", gUi.explorerSelection);
     gUi.doubleClick = action->currentIndex(); gUi.confirmDoubleClickCopy = ask->isChecked();
     s.setValue("panels/doubleClick", gUi.doubleClick); s.setValue("panels/confirmDoubleClickCopy", gUi.confirmDoubleClickCopy);
