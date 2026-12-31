@@ -69,32 +69,31 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 
 ## Auth / connection (fidelity gaps)
 - ✅ Time zone offset / DST mode per site.
-- 🟡 Proxy: SOCKS4/5, HTTP, Telnet and local command (SSH) done. Not there: the FTP proxy types (`USER %user@%host`...), Autodetect; Open Terminal
+- ✅ Proxy: SOCKS4/5, HTTP, Telnet, local command (SSH), the FTP proxy types, Autodetect (macOS, GNOME, environment variables; not KDE's). Not there: Open Terminal
   uses the local command only, not the other proxies.
 - 🟡 **ssh-agent**: done (keys of the running agent through `SSH_AUTH_SOCK`, per-site switch, socket setting,
   a `.pub` file picks one key). Agent forwarding per site. Not there: choosing among the agent's keys in a list.
 - ✅ GSSAPI/Kerberos for SSH (SFTP, SCP, the tunnel): login, delegation, key exchange ([ADR 13](../adr/0013-kerberos.md)). Not there: FTP (GSSAPI of
   the FileZilla engine) and WebDAV (*Negotiate*), which stay compiled without it; a library of the user's choice (WinSCP's raw setting `GSSCustom`).
-- 🟡 S3: region, URL style, session token, requester pays, credentials from the AWS environment done. Not there: role ARN, permissions (ACLs) in
-  Properties - the servers of the tests have neither.
+- ✅ S3: region, URL style, session token, requester pays, credentials from the AWS environment, role ARN, permissions (ACLs) of files. Not there: the tags in Properties.
+  A role that has expired is not renewed by itself (nor in WinSCP): reconnect.
 - 🟡 **Master password**: done, opt-in (Preferences > Security). Without it the passwords are kept in the Keychain (macOS) or the
   desktop's keyring (Linux, Secret Service) by default, one item per site. Not there: "remember the master password"; making a
   keyring on a Linux desktop that has none; tested with GNOME Keyring and KeePassXC, not with KWallet.
 
 ## Compared with WinSCP's screenshots (2026-12-29): settings and buttons still missing
 - 🟡 **Advanced Site Settings**: TLS/SSL, WebDAV, Bugs, all of Authentication, single-DES and the local tunnel port are done (2026-12-30). Still missing:
-  VMS options; FTP proxy types. Left out on purpose:
+  VMS options. Left out on purpose:
   PuTTY terminal settings.
-- 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Not there: window, drag & drop, network,
-  storage. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
+- 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Window, network, storage and drag & drop
+  (Linux), too. Not there: system tray, tips, passwords of workspaces, connecting all tabs of a workspace at once, random seed file. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
   directories. Not there: *Generate Code...*, the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
 - 🟡 **Synchronize**: selected files only and moved files are done. Not there: commands and size calculation in the checklist.
 - 🟡 **Properties**: the checksum tab is done. Not there: keyboard shortcuts of shared bookmarks.
 - 🟡 Drop-down histories in the dialogs are done where WinSCP has them for targets and masks. Not there: Help buttons.
 - ✅ The target of F5 / F6 is a directory with a name or a mask, renaming in the list, WinSCP's message boxes, closing asks (2026-12-30). What differs: two files that would get the same name because of a mask
-  are refused instead of asked about, and a directory typed without the slash at its end is one if it exists (WinSCP's Duplicate does that, its Upload dialog does not). Not there: *Select whole name when renaming
-  file* (Preferences > Panels), renaming directories in the tree.
+  are refused instead of asked about, and a directory typed without the slash at its end is one if it exists (WinSCP's Duplicate does that, its Upload dialog does not). Not there: renaming directories in the tree.
 - 🟡 A file whose name on the server has a "\\" cannot be downloaded: the engine refuses it (WinSCP writes %5C instead).
 
 ## Transfer
@@ -108,9 +107,9 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 
 ## Navigation / panels
 - 🟡 **Explorer interface** (one panel + tree): done (Preferences > Environment > Interface). Not there: the icon and list views (always
-  *Details*, as is the Commander), *Lock*, *Open in PuTTY*, a speed limit in its Queue menu, dragging toolbars to another place.
+  *Details*, as is the Commander), *Open in PuTTY*, a speed limit in its Queue menu.
 - 🟡 Workspaces: done; not there: "Save passwords" for sessions that are not saved sites, connecting all tabs at once.
-- 🟡 Bookmarks: of the site and shared ones, Open Directory dialog (Ctrl+O) and the Local / Remote > Bookmarks menus; no bookmark toolbar.
+- 🟡 Bookmarks: of the site and shared ones, Open Directory dialog (Ctrl+O) and the Local / Remote > Bookmarks menus, the list below the button *Open Directory/Bookmark* (WinSCP has no toolbar for them).
 - ✅ Marks and focus as in WinSCP's lists (`filelist.h`), "Explorer-style selection" with two of its three choices ("Never" is not there).
 - ✅ Columns: chosen, moved, widths and sort order remembered per side. Numbers in names by their value, directories always by name (Preferences > Panels).
 
@@ -134,10 +133,10 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 
 ## UI / polish
 - ✅ Theme (automatic, light, dark), fonts of the panels and the editor (2026-12-29).
-- ✅ Toolbars: WinSCP's arrangement, own icons; shown and hidden with their buttons, three icon sizes, text labels. Not there: dragging them
-  to another place (nor *Lock Toolbars*). WinSCP has no command that resets them, either.
+- ✅ Toolbars: WinSCP's arrangement, own icons; shown and hidden with their buttons, three icon sizes, text labels. Dragged to another place,
+  *Lock Toolbars*. Not there: floating ones, the left and right edge of the window. WinSCP has no command that resets them, either.
 - 🟡 Free space: in Server and Protocol Information (SFTP, WebDAV); not in the status bar.
-- 🟡 Preferences: logging, integration, editors, presets, languages are there. Not there: storage, network, window.
+- 🟡 Preferences: logging, integration, editors, presets, languages, storage, network, window are there.
 - ✅ Reconnect (0.6.0): WinSCP's error with "Reconnect" pressed by itself, Preferences > Endurance
   (during transfer / while idle / stalls / keep reconnecting for), server response timeout and
   keepalives per site (Advanced > Connection), a broken transfer reconnects and continues, a lost

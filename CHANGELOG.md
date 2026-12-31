@@ -9,9 +9,22 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - **Synchronize two directories of this computer**: *Synchronize* works with two local panels, too, with the preview, *Delete files*, mirroring, by time, size or
   checksum. Deleted files go to the recycle bin.
 - **A tab with two local panels** (*Tabs > New Local or Remote Tab*, Ctrl+Shift+N), kept in workspaces.
+- **Toolbars can be moved**: drag them by the grip at their left end, also those of the panels. *Lock Toolbars* keeps them where they are.
+- The button *Open Directory/Bookmark* of the panels has the bookmarks below it.
+- **Preferences**: new pages *Window* (path in the title, what happens when the last session is closed, tab titles, lost idle sessions, workspace name), *Network* (external
+  address and ports for active FTP), *Storage* (temporary directory, clean-up after a crash) and, on Linux, *Drag & Drop*; *Select whole name when renaming file*.
+- **FTP proxies**: all of WinSCP's types (`SITE %host`, `USER %proxyuser, USER %user@%host`, ...) in Advanced > Proxy, also imported from WinSCP and FileZilla.
+  *Autodetect* takes over the HTTP proxy of the system's settings.
+- **S3**: Properties shows and changes the permissions (ACL) of files: owner, AWS users, everyone. *Role ARN*: the session goes on with the temporary credentials of that role.
 
 ### Changed
+- As in WinSCP, the Login dialog is shown when the last session has been closed (Preferences > Window), and tab titles are shortened when they do not fit.
 - A file copied from one local panel to the other gets its name when it is complete: when the disk is full, the one that was there stays whole.
+
+### Fixed
+- S3 with a role from the AWS configuration: the temporary secret key and token of the role were written to the session log, if there was one. If you have logged such sessions, delete
+  the logs. On a Mac the role was always refused, and transfers in the background failed.
+- Properties on S3 and WebDAV showed permissions (644) that nobody had read.
 
 ## 0.10.0 - 2026-12-31
 
