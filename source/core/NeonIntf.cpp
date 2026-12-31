@@ -416,6 +416,7 @@ static std::unique_ptr<TCriticalSection> DebugSection(TraceInitPtr(new TCritical
 static std::set<TTerminal *> NeonTerminals;
 //---------------------------------------------------------------------------
 #ifndef _WIN32
+thread_local bool NeonHideBody = false;
 // neon hides the Authorization header of the requests it logs (unless passwords are to be logged),
 // but not the headers that carry a temporary S3 credential
 static UnicodeString HideTokenHeaders(const UnicodeString & Message)
@@ -462,6 +463,12 @@ void ne_debug(void * Context, int Channel, const char * Format, ...)
   {
     DoLog = (Configuration->ActualLogProtocol >= 1);
   }
+#ifndef _WIN32
+  else if (NeonHideBody && FLAGSET(Channel, NE_DBG_HTTPBODY))
+  {
+    DoLog = false;
+  }
+#endif
   else if (FLAGSET(Channel, NE_DBG_LOCKS) ||
            FLAGSET(Channel, NE_DBG_XMLPARSE) ||
            FLAGSET(Channel, NE_DBG_HTTPBODY))

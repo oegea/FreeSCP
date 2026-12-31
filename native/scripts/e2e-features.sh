@@ -4322,7 +4322,7 @@ if want toolbars; then
 fi
 
 if want advanced; then
-  # parts: recycle recycle-bin daylight dialog directories directories-symbolic directories-interface connection ftp proxies commands dialog-connection ssh sftp scp dialog-ssh s3 ftp-proxy
+  # parts: recycle recycle-bin daylight dialog directories directories-symbolic directories-interface connection ftp proxies commands dialog-connection ssh sftp scp dialog-ssh s3 s3-role ftp-proxy
   # Every option is checked by what it does, not only by being stored: a line of the bridge can override it unseen.
   # Files are never removed from this side and made again under the same name: Docker's shared directory is
   # a second behind, and the server then sees the former one.
@@ -4766,6 +4766,45 @@ PY
   : > "$L/s3.log"; gui $FS WINSCP_LOGIN_SELECT_SITE=z0 WINSCP_LOGIN_ACTIONS="edit" WINSCP_DIALOG_SET="login.s3Env=1;login.s3Profile=work" WINSCP_LOGIN_SAVE_AS=z2 WINSCP_UITEST="login;siteinfo|z2;siteopts|z2;connectsite|z2;nav|right|/bucket1;tabnames"
   chk "Login: \"Credentials from AWS environment\" and a profile; the key is not stored" "ghas 'z2 ok=1 user= pass=<>' && ghas 'z2 ok=1 s3Env=true s3Profile=work\$' && s3told 'Credential=WORKKEY/'"
   fi
+  if part s3-role; then
+  echo "== advanced: S3, assuming a role (AWS STS)"
+  # never this user's AWS configuration, nor Amazon: everything goes to a proxy that answers in its place
+  export AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_METADATA_SERVICE_TIMEOUT=1; unset AWS_ROLE_ARN AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+  openssl req -x509 -newkey rsa:2048 -nodes -keyout "$L/ca.key" -out "$L/ca.pem" -days 30 -subj "/CN=FreeSCP e2e AWS" 2>/dev/null
+  openssl req -newkey rsa:2048 -nodes -keyout "$L/awskey.pem" -out "$L/aws.csr" -subj "/CN=s3.amazonaws.com" 2>/dev/null
+  printf 'subjectAltName=DNS:s3.amazonaws.com,DNS:*.amazonaws.com\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' > "$L/aws.ext"
+  openssl x509 -req -in "$L/aws.csr" -CA "$L/ca.pem" -CAkey "$L/ca.key" -CAcreateserial -days 30 -extfile "$L/aws.ext" -out "$L/awscert.pem" 2>/dev/null
+  aws() { P=$(freeport); helper "$1" "$E2E/miniaws.py" $P "$1" "$L/awscert.pem" "$L/awskey.pem" "${@:2}"; ready "$1"; }
+  amz() { SSL_CERT_FILE="$L/ca.pem" run host=s3.amazonaws.com port=443 tls=implicit user=AKIDUSER pass=SECRETUSER proto=s3 proxy=http:127.0.0.1:$P "$@"; }
+  ROLE=arn:aws:iam::1:role/good; mkdir -p "$L/rdl"
+  aws "$L/r1.log" roleonly
+  amz -- "ls|/bucket1"; chk "without the role this user sees nothing" "[ $RC -ne 0 ] && ! grep -q ROLE $L/r1.log"
+  amz x.s3RoleArn=$ROLE log="$L/role.log" loglevel=2 -- "ls|/bucket1" "put|$L/big.bin|/bucket1" "get|/bucket1/big.bin|$L/rdl" parallel "qget|a.txt|$L/rdl" qwait qlist
+  chk "with it: STS is asked, and the session works with the temporary credentials (signatures compared)" "[ $RC -eq 0 ] && grep -q '^ROLE $ROLE as WinSCP\$' $L/r1.log && has ' a.txt ' && cmp -s $L/big.bin $L/rdl/big.bin && grep -q 'PUT s3.amazonaws.com /bucket1/big.bin key=ASIAROLE' $L/r1.log"
+  chk "  ... the parallel connection and the queue, too" "has 'PARALLEL supported=1' && [ -s $L/rdl/a.txt ] && [ \$(grep -c '^ROLE' $L/r1.log) -ge 2 ]"
+  chk "neither the secret key nor the token of the role is in the session log, on its highest level" "grep -q 'Assumed role' $L/role.log && ! grep -aq 'ROLESECRET\|ROLETOKEN\|SECRETUSER' $L/role.log"
+  amz x.s3RoleArn=$ROLE log="$L/role0.log" -- "ls|/bucket1"; chk "  ... nor on the usual one" "grep -q 'Assumed role' $L/role0.log && ! grep -aq 'ROLESECRET\|ROLETOKEN' $L/role0.log"
+  : > "$L/r1.log"; amz x.s3RoleArn=arn:aws:iam::1:role/bad -- "ls|/bucket1"; chk "a role that is denied: said, and not gone on without it" "[ $RC -eq 1 ] && has \"Error assuming role 'arn:aws:iam::1:role/bad'\" && has 'not authorized' && ! grep -q ' s3.amazonaws.com ' $L/r1.log"
+  : > "$L/r1.log"; SSL_CERT_FILE=/dev/null run host=s3.amazonaws.com port=443 tls=implicit user=AKIDUSER pass=SECRETUSER proto=s3 proxy=http:127.0.0.1:$P noquery=1 x.s3RoleArn=$ROLE -- ls
+  chk "a certificate that is not to be trusted: no request is made" "[ $RC -eq 1 ] && grep -q CONNECT $L/r1.log && ! grep -q GET $L/r1.log"
+  : > "$L/r1.log"; run host=127.0.0.1 port=$P user=AKIDUSER pass=SECRETUSER proto=s3 x.s3RoleArn=$ROLE -- "ls|/bucket1"; chk "not Amazon: no role, and no request to Amazon (as WinSCP)" "grep -q 'GET 127.0.0.1' $L/r1.log && ! grep -q 'ROLE\|sts' $L/r1.log"
+  amz x.s3RoleArn=$ROLE x.s3RoleSession=me -- ls; chk "the name of the role's session" "grep -q '^ROLE $ROLE as me\$' $L/r1.log"
+  printf '[default]\naws_access_key_id=AKIDUSER\naws_secret_access_key=SECRETUSER\nrole_arn=%s\n' $ROLE > "$L/rolecred"; chmod 600 "$L/rolecred"; : > "$L/r1.log"
+  (export AWS_SHARED_CREDENTIALS_FILE="$L/rolecred"; amz x.s3Env=1 -- "ls|/bucket1"; echo "$RC" > "$L/rc"); chk "the role of the AWS environment" "[ \$(cat $L/rc) = 0 ] && grep -q '^ROLE $ROLE' $L/r1.log"
+  rm -f "$L/rdl"/*; aws "$L/r2.log" expire=9; amz x.s3RoleArn=$ROLE -- "ls|/bucket1" "get|/bucket1/a.txt|$L/rdl" "get|/bucket1/b.txt|$L/rdl" "get|/bucket1/c.txt|$L/rdl" reconnect "get|/bucket1/c.txt|$L/rdl"
+  chk "the role expires: said, nothing half there; connecting again takes it on anew" "has 'token has expired' && [ -s $L/rdl/a.txt ] && has 'RECONNECT ok=1' && [ \"\$(cat $L/rdl/c.txt)\" = 'content of c.txt' ] && [ \$(grep -c '^ROLE' $L/r2.log) = 2 ] && [ -z \"\$(find $L/rdl -size 0)\" ]"
+  # the page, the site
+  gui WINSCP_UITEST="savesite|am|s3.amazonaws.com:443:AKIDUSER:SECRETUSER||||||s3;savesite|other|127.0.0.1:$P:AKIDUSER:SECRETUSER||||||s3"
+  advset am1 am "advanced.s3RoleArn= $ROLE "; chk "the page S3 stores it with the site" "ghas 'am1 ok=1 s3RoleArn=$ROLE\$'"
+  gui WINSCP_DIALOG_DUMP=1 WINSCP_ADVANCED_PAGE=s3RoleArn WINSCP_DIALOG_SHOTS=$SH WINSCP_LOGIN_SELECT_SITE=am1 WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_UITEST=login; mv "$SH/advanced.png" "$SH/advanced-s3role.png" 2>/dev/null
+  chk "  ... and shows it" "ghas '^\[field\] advanced.s3RoleArn=<$ROLE>'"
+  advset ot1 other "advanced.s3RoleArn=$ROLE"; chk "another server than Amazon: it cannot be entered" "ghas '^\[siteopts\] ot1 ok=1 \$'"
+  printf '[Sessions\\ri]\r\nHostName=s3.amazonaws.com\r\nPortNumber=443\r\nUserName=AK\r\nFSProtocol=7\r\nFtps=1\r\nS3RoleArn=%s\r\nS3RoleSessionName=imp\r\n' "arn:aws:iam::1:role%2Fgood" > "$L/WinSCP.ini"
+  gui WINSCP_DIALOG_ACCEPT=importsites WINSCP_DIALOG_SET="importsites.importSource=WinSCP INI file;importsites.importFile=$L/WinSCP.ini" WINSCP_LOGIN_ACTIONS="import" WINSCP_UITEST="login;siteopts|ri"
+  chk "imported from WinSCP.ini" "ghas '\] ri ok=1 .*s3RoleArn=$ROLE.*s3RoleSession=imp'"
+  unset AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE AWS_METADATA_SERVICE_TIMEOUT
+  fi
+
   if part ftp-proxy; then
   echo "== advanced: FTP proxies and Autodetect on the page Proxy"
   P=$(freeport); MP=$(freeport); helper "$L/mf.log" "$E2E/miniftp.py" $MP "$L/mf.log" "$L/froot"; ready "$L/mf.log"

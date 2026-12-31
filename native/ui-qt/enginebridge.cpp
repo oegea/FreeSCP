@@ -1033,6 +1033,8 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
                            d->S3DefaultRegion = o.s3Region.empty() ? UnicodeString(L"us-east-1") : FromU8(o.s3Region);
                            d->S3RequesterPays = o.s3RequesterPays;
                            d->S3CredentialsEnv = o.s3Env;
+                           d->S3RoleArn = FromU8(o.s3RoleArn);
+                           d->S3RoleSessionName = FromU8(o.s3RoleSession);
                            if (o.s3Env) { d->S3Profile = FromU8(o.s3Profile); d->UserName = UnicodeString(); }
                            else d->S3SessionToken = FromU8(o.s3Token);
                            break;
@@ -2761,6 +2763,19 @@ std::string s3EnvAccessKey(const std::string & profile)
   try { EnsureEngineInited(); return ToU8(S3EnvUserName(FromU8(profile), nullptr, true)); }
   catch (...) { return std::string(); }
 }
+
+std::string s3EnvRoleArn(const std::string & profile)
+{
+  ENGINE_LOCK;
+  try { EnsureEngineInited(); return ToU8(S3EnvRoleArn(FromU8(profile), nullptr, true)); }
+  catch (...) { return std::string(); }
+}
+
+bool isAmazonS3(const std::string & host) { return IsDomainOrSubdomain(FromU8(host).Trim(), S3HostName); }
+
+const char * const kFtpProxyTypes[kFtpProxyCount] = {
+  "SITE %host", "USER %proxyuser, USER %user@%host", "OPEN %host", "USER %proxyuser, USER %user", "USER %user@%host",
+  "USER %proxyuser@%host", "USER %user@%host %proxyuser", "USER %user@%proxyuser@%host" };
 
 std::string fullAlgorithmList(bool kex, const std::string & list)
 {
@@ -5968,7 +5983,7 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
   {
     o.s3Region = ToU8(d->S3DefaultRegion); o.s3VirtualHost = (d->S3UrlStyle == s3usVirtualHost); o.s3RequesterPays = d->S3RequesterPays;
     o.s3Env = d->S3CredentialsEnv; o.s3Profile = ToU8(d->S3Profile); o.s3Token = ToU8(d->S3SessionToken);
-    if (!d->S3RoleArn.IsEmpty()) warn(T("Its role ARN is not supported and was not imported."));
+    o.s3RoleArn = ToU8(d->S3RoleArn); o.s3RoleSession = ToU8(d->S3RoleSessionName);
   }
   o.noUserAuth = d->SshNoUserAuth; o.authKi = d->AuthKI; o.authKiPassword = d->AuthKIPassword; o.sshLegacyDes = d->Ssh2DES;
   for (const auto & b : kSshBugs) o.*b.option = FromAutoSwitch(d->Bug[b.bug]);

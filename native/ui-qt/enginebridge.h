@@ -172,6 +172,8 @@ struct SiteOptions
   bool s3RequesterPays = false;
   bool s3Env = false;             // credentials from the AWS environment: the variables, or
   std::string s3Profile;          // this profile of ~/.aws/credentials and ~/.aws/config; empty = "General"
+  std::string s3RoleArn;          // Amazon only: the role taken on (AWS STS) with these credentials; empty = the one of the AWS environment, if any
+  std::string s3RoleSession;      // ...under this name (empty: WinSCP's). As in WinSCP not in the dialog; it comes with imported sites
   // The site was imported (or is part of something imported) and has commands - siteCommands() - that the user has
   // not confirmed: connect() asks before anything of it runs.
   bool commandsUnseen = false;
@@ -253,6 +255,8 @@ template <class O, class F> void eachSiteOption(O & o, F f)
   f("s3RequesterPays", o.s3RequesterPays);
   f("s3Env", o.s3Env);
   f("s3Profile", o.s3Profile);
+  f("s3RoleArn", o.s3RoleArn);
+  f("s3RoleSession", o.s3RoleSession);
   f("commandsUnseen", o.commandsUnseen);
 }
 // Sets the member `key` from a text (test tools). False: there is no such member.
@@ -328,6 +332,8 @@ bool gssapiTicket();
 // credentials from the AWS environment uses, if it is known without asking anybody.
 std::vector<std::string> s3Profiles();
 std::string s3EnvAccessKey(const std::string & profile);
+std::string s3EnvRoleArn(const std::string & profile);      // ... and the role it takes on
+bool isAmazonS3(const std::string & host);                  // only there a role can be taken on
 
 // What a site has run without further ado, one line each: a local proxy command (on this computer!), the Telnet
 // proxy's command, post login commands, the SFTP server, the shell, the listing command.

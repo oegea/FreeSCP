@@ -657,6 +657,10 @@ bool showSiteAdvanced(QWidget * parent, engine::ConnectOptions & original)
   auto * s3Token = new QPlainTextEdit(u8(o.s3Token)); s3Token->setMaximumHeight(90);
   s3A.field(T("&Session token:"), "s3Token", s3Token, true);
   enable(s3Token, !o.s3Env);
+  auto * s3Role = s3A.field(T("&Role ARN:"), "s3RoleArn", new QLineEdit(u8(o.s3Env && o.s3RoleArn.empty() ? engine::s3EnvRoleArn(o.s3Profile) : o.s3RoleArn)), true);
+  enable(s3Role, !o.s3Env && engine::isAmazonS3(o.host));
+  s3Role->setToolTip(T("The session continues with the temporary credentials of this role (AWS Security Token Service). For Amazon S3 only."));
+  onSave << [&o, s3Role] { if (s3Role->isEnabledTo(s3Role->window())) o.s3RoleArn = s8(s3Role->text().trimmed()); };
   // (without a stray new line, that comes with copying)
   onSave << [&o, s3Token] { o.s3Token = o.s3Env ? std::string() : s8(s3Token->toPlainText().remove(QRegularExpression("\\s"))); };
   s3.lay->addStretch(1);

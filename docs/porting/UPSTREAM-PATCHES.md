@@ -363,9 +363,15 @@ All `#ifndef _WIN32`. Section `losses` of `e2e-features.sh`.
 - **source/core/Terminal.cpp**, `#ifdef __APPLE__`: `TSynchronizeData::MatchLeftFile()` finds a local file also under another spelling of its name (composed or
   not, upper or lower case where the disk does not distinguish them; `winscp_local_key`, rtlcompat `LocalKey.cpp`), and calls it as the server does.
 
-## FTP proxies
+## FTP proxies and roles on S3
 
-`#ifndef _WIN32`. Section `proxy.ftp` of `e2e-features.sh`.
+All `#ifndef _WIN32`, but the last. Sections `proxy.ftp` and `advanced.s3-role` of `e2e-features.sh`.
 
 - **source/core/FtpFileSystem.cpp / .h**, `HandleStatus()`, `HandleReplyStatus()`: when an FTP proxy refuses its own password, the session ends and says so.
   Upstream takes every refused `PASS` for the server's: it asked for a password again and again, and what the user typed (the proxy's) went to the server.
+- **source/core/S3FileSystem.cpp**, `AssumeRole()`, and **NeonIntf.cpp / .h**, `NeonHideBody`: the answer of AWS STS has the secret key and the session token of the
+  role in it, and was written to the session log, on the usual level too. It is logged only if passwords are.
+- **source/core/S3FileSystem.cpp / .h**, `GetUserName()`: with a role it was the temporary access key; background transfers took it as their user name, together with
+  the user's own secret key, and failed with "Authentication failed".
+- **libs/libs3/src/request.c**, `compose_auth_header()`, in its `__APPLE__` branch (Windows does not compile it): requests were signed for the service "s3" whatever the service was, so on
+  a Mac STS refused every one of them.

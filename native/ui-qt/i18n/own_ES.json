@@ -499,7 +499,6 @@
 "Its encryption key is protected by a master password or damaged and was not imported. You are asked for it when you connect.": "Su clave de cifrado está protegida con una contraseña maestra o dañada y no se ha importado. Se le pedirá al conectar.",
 "Its password is protected by a master password and was not imported.": "Su contraseña está protegida con una contraseña maestra y no se ha importado.",
 "Its proxy type is not supported: the proxy was not imported.": "Su tipo de proxy no se admite: el proxy no se ha importado.",
-"Its role ARN is not supported and was not imported.": "Su ARN de rol no se admite y no se ha importado.",
 "Its session has been closed.": "Su sesión se ha cerrado.",
 "Its settings are missing.": "Faltan sus opciones.",
 "Its signature could not be downloaded. %1": "No se pudo descargar su firma. %1",
@@ -1273,6 +1272,7 @@
 "FTP proxies are supported for FTP only.": "Los proxies FTP solo se admiten con FTP.",
 "An FTP proxy cannot be reached through an SSH tunnel.": "A un proxy FTP no se puede llegar a través de un túnel SSH.",
 "Takes over the HTTP proxy of the system's settings": "Toma el proxy HTTP de los ajustes del sistema",
-"No HTTP proxy was found in the settings of the system.": "No se ha encontrado ningún proxy HTTP en los ajustes del sistema."
+"No HTTP proxy was found in the settings of the system.": "No se ha encontrado ningún proxy HTTP en los ajustes del sistema.",
+"The session continues with the temporary credentials of this role (AWS Security Token Service). For Amazon S3 only.": "La sesión continúa con las credenciales temporales de este rol (AWS Security Token Service). Solo para Amazon S3."
 }
 }

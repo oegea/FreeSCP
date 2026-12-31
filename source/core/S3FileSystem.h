@@ -120,6 +120,9 @@ protected:
   UnicodeString FCachedDirectoryChange;
   TSessionInfo FSessionInfo;
   UTF8String FAccessKeyId;
+#ifndef _WIN32
+  UnicodeString FRoleUserName; // with a role: the access key it was assumed with (FAccessKeyId is the temporary one)
+#endif
   UTF8String FSecretAccessKey;
   UTF8String FSecurityTokenBuf;
   const char * FSecurityToken;
