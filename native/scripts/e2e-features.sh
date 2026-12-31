@@ -7608,6 +7608,25 @@ until Error renaming
 box
 K
   chk "a question has the question mark, an error the cross; only its first sentence is bold" "nth box 1 | grep -q '^question <Are you sure you want to move .*?> <>' && nth box 2 | grep -q \"^error <Error renaming file 'note1.txt' to 'note2.txt'.> <\\\"note2.txt\\\" already exists.>\""
+
+  echo "== daily: Help"
+  kb <<K
+key F7
+until folder
+click Help
+key F1
+key Escape
+gone folder
+key Ctrl+N
+until Login
+type private-host.example
+key F1
+click Advanced…
+until Advanced Site
+key F1
+key Escape
+K
+  chk "the Help button and F1 open the page about the dialog - about the page of it that is shown" "kend && [ \"\$(grep -a '^.help' $OUT | tr '\n' ' ')\" = '[help] https://winscp.net/eng/docs/ui_create_directory [help] https://winscp.net/eng/docs/ui_create_directory [help] https://winscp.net/eng/docs/ui_login [help] https://winscp.net/eng/docs/ui_login_environment ' ]"
   fi
 
   if part numbers; then

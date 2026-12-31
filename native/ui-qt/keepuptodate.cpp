@@ -110,6 +110,7 @@ public:
     FClose = new QPushButton(T("&Close"));
     for (QPushButton * b : FTransfer->buttons()) btns->addWidget(b);
     btns->addStretch(1); btns->addWidget(FStart); btns->addWidget(FStop); btns->addWidget(FClose);
+    auto * help = new QPushButton; btns->addWidget(help); helpbutton::attach(*this, "keepuptodate", help);
     lay->addLayout(btns);
 
     FTimer = new QTimer(this);

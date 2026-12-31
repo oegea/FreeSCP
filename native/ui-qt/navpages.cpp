@@ -73,6 +73,7 @@ const int kName = Qt::UserRole + 1;                           // of an entry of 
 
 NavPages::NavPages()
 {
+  setObjectName("navPages");
   auto * l = new QHBoxLayout(this); l->setContentsMargins(0, 0, 0, 0);
   auto * side = new QVBoxLayout; side->setContentsMargins(0, 0, 0, 0);
   FSearch = new QLineEdit; FSearch->setObjectName("search"); FSearch->setPlaceholderText(T("Search")); FSearch->setClearButtonEnabled(true);
@@ -222,7 +223,7 @@ void NavPages::showPage(QTreeWidgetItem * item, QWidget * focus)
 {
   const int page = item->data(0, Qt::UserRole).toInt();
   if (FTree->currentItem() != item) { const QSignalBlocker block(FTree); FTree->setCurrentItem(item); }
-  FStack->setCurrentIndex(page);
+  FStack->setCurrentIndex(page); setProperty("pageName", item->data(0, kName));       // (for the Help button)
   mark(page);
   if (focus != nullptr && focus->focusPolicy() != Qt::NoFocus) focus->setFocus();
   else if (auto * t = qobject_cast<QLabel *>(focus); t != nullptr && t->buddy() != nullptr) t->buddy()->setFocus();

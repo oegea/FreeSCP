@@ -21,7 +21,6 @@
 #include <QApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -845,7 +844,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
 
   QObject::connect(loginBtn, &QPushButton::clicked, &dlg, &QDialog::accept);
   QObject::connect(closeBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
-  QObject::connect(helpBtn, &QPushButton::clicked, &dlg, [] { QDesktopServices::openUrl(QUrl("https://winscp.net/eng/docs/ui_login")); });
+  helpbutton::attach(dlg, "login", helpBtn);
   auto * findKey = new QAction(&dlg); findKey->setShortcut(QKeySequence::Find); dlg.addAction(findKey);
   QObject::connect(findKey, &QAction::triggered, &dlg, [&] { if (!editing) { sites->setFocus(); searchLabel->setText(T("Search:") + " "); searchLabel->show(); } });
   // Another node while a site is being edited: save it? (WinSCP). The tree changes only after the answer.

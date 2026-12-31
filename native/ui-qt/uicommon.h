@@ -31,6 +31,7 @@
 #include <QLayout>
 #include <QTabBar>
 
+#include "helpbutton.h"
 #include "messagetext.h"
 #include "mnemonics.h"
 #include "textcheck.h"
@@ -301,6 +302,7 @@ inline int columnFor(const QWidget * view, const QString & title, int width)
 
 inline int execDialog(QDialog & d, const QString & name)
 {
+  helpbutton::attach(d, name);
   keepTextsVisible(d);
   const QString dir = qEnvironmentVariable("WINSCP_DIALOG_SHOTS");
   if (!dir.isEmpty() || uiScripted())      // scripted without a shots directory: just do not wait for a human

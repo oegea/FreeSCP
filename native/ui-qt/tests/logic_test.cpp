@@ -19,6 +19,7 @@
 #include "../queuerun.h"
 #include "../urllogic.h"
 #include "../agentkeys.h"
+#include "../helppages.h"
 #include <fstream>
 #include <sstream>
 
@@ -690,6 +691,15 @@ int main()
     assert(parse(answer(1, str("abc") + str("a")), k) && k.empty() && parse(answer(1, str(str("a b\n") + "x") + str("a")), k) && k.empty());
     assert(fileName({ "", "", "/Users/me/.ssh/id_ed25519" }, "12ab") == "id_ed25519-12ab.pub" && fileName({ "", "", "../../x/" }, "1") == "key-1.pub" && fileName({ "", "", "-a b\\c%$" }, "1") == "a_b_c__-1.pub"
            && fileName({ "", "", ".." }, "1") == "key-1.pub" && fileName({ "", "", "me@home" }, "1") == "me@home-1.pub" && fileName({ "", "", std::string(300, 'a') }, "1").size() == 66);
+  }
+
+  // helppages: only the page is in the address
+  {
+    using helppages::url;
+    assert(url("login") == "https://winscp.net/eng/docs/ui_login" && url("preferences", "Security") == "https://winscp.net/eng/docs/ui_pref_security" && url("preferences", "Languages") == "https://winscp.net/eng/docs/ui_preferences"
+           && url("advanced", "Security") == "https://winscp.net/eng/docs/ui_login_advanced" && url("advanced", "TLS/SSL") == "https://winscp.net/eng/docs/ui_login_tls" && url("copy", "x") == "https://winscp.net/eng/docs/ui_copy");
+    assert(url("cloudstorage").empty() && url("").empty());
+    for (const helppages::Page & p : helppages::kPages) for (const char * c = p.keyword; *c; ++c) assert((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_');
   }
 
   std::printf("ui logic: all assertions passed\n");

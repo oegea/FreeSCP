@@ -51,6 +51,7 @@ EXCEPTIONS = [
     ('filepanel.h', r'^(Filter|Back|Forward|Refresh|Tree|Transfer|Edit|Delete|Rename|Properties|New|Select|Unselect)$', 'identifiers of toolbar buttons; what is shown is beside them'),
     ('locations.cpp', r'^(Add|Remove|Rename|Move|Up|Down)$', 'parts of object names; what is shown is beside them'),
     ('siteadvanced.cpp', r'^((Environment|Connection|SSH)(/[A-Z].*)?|Note|Label)$', 'pages by their identifiers (NavPages::arrange), part of an object name'),
+    ('helppages.h', r'.', 'pages by their identifiers (NavPages::arrange), and those of the documentation'),
     ('transferdialog.cpp', r'^Default$', 'part of an object name'), ('overwrite.cpp', r'^Yes$', "a scripted run's answer"),
     ('main.cpp', r'^<div align', 'markup, and the names of protocols'),
     ('customcommands.cpp', r'^(touch|lpr|grep|tar) |archive.tgz', 'commands'),

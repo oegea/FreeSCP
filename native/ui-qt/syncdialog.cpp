@@ -205,7 +205,7 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items, const Sync
   auto * side = new QVBoxLayout; row->addLayout(side);
   auto button = [&](const QString & text) { auto * b = new QPushButton(text); b->setAutoDefault(false); b->setMinimumWidth(110); side->addWidget(b); return b; };
   auto * ok = button(T("OK")); ok->setDefault(true); ok->setObjectName("dialogOk");
-  auto * cancel = button(T("Cancel")); side->addSpacing(24);
+  auto * cancel = button(T("Cancel")); helpbutton::attach(d, "checklist", button(T("Help"))); side->addSpacing(24);
   auto * bCheck = button(T("Chec&k")); auto * bUncheck = button(T("&Uncheck"));
   auto * bAll = button(T("Check &All")); auto * bNone = button(T("U&ncheck All")); side->addSpacing(24);
   auto * bReverse = button(T("&Reverse"));

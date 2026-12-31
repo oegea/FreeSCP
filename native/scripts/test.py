@@ -45,6 +45,7 @@ AFFECTS = [
     (r"native/ui-qt/(queue|transferdialog|remotetransfer|opwindow)", "queue presets answers between commands.queue xfer"),
     (r"native/ui-qt/overwrite", "answers queue between"),
     (r"native/ui-qt/(syncdialog|panelcompare)", "sync gui explorer.synchronize keys.synchronize"),
+    (r"native/ui-qt/help(pages|button)", "daily.message language gui"),
     (r"native/ui-qt/finddialog", "find gui keys.find"),
     (r"native/ui-qt/(preferences|prefpages|navpages|uioptions|colorbutton|theme)", "prefs presets editors endurance toolbars"),
     (r"native/ui-qt/(toolbars|icons)", "toolbars explorer commands"),
