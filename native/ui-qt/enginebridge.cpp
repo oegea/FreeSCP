@@ -76,6 +76,7 @@ extern "C" {
 void winscp_agent_set_socket(const char * path);
 char * winscp_agent_socket(void);       // malloc'ed, or NULL
 bool agent_exists(void);
+char * winscp_agent_identities(size_t * len);       // malloc'ed, or NULL
 // native/putty/src/uxgss.c
 bool uxgss_available(void);
 bool uxgss_have_ticket(void);
@@ -1289,6 +1290,22 @@ std::string agentSocket()
 }
 
 bool agentAvailable() { return agent_exists(); }
+
+bool agentIdentities(std::vector<agentkeys::Key> & keys)
+{
+  keys.clear();
+  size_t n = 0; char * p = winscp_agent_identities(&n);
+  const std::string reply = (p != nullptr) ? std::string(p, n) : std::string();
+  free(p);
+  return agentkeys::parse(reply, keys);
+}
+
+std::string engineIniFile()
+{
+  ENGINE_LOCK;
+  EnsureEngineInited();
+  return ToU8(Configuration->IniFileStorageName);
+}
 
 std::string parentDir(const std::string & utf8Path)
 {

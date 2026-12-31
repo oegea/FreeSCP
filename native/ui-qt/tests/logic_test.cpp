@@ -18,6 +18,7 @@
 #include "../dragfiles.h"
 #include "../queuerun.h"
 #include "../urllogic.h"
+#include "../agentkeys.h"
 #include <fstream>
 #include <sstream>
 
@@ -673,6 +674,22 @@ int main()
     assert(decoded("%41%zz%4") == "A%zz%4");
     assert(desktopExec("/opt/My App/x") == "\"/opt/My App/x\"" && desktopExec("/a%b$c`d\"e\\f") == "\"/a%%b\\\\$c\\\\`d\\\\\"e\\\\\\\\f\"");
     assert(desktopMimeTypes().find("x-scheme-handler/sftp;") == 0 && desktopMimeTypes().find("x-scheme-handler/winscp-ftp;") != std::string::npos);
+  }
+
+  // agentkeys: the agent's answer
+  {
+    using namespace agentkeys;
+    auto str = [](const std::string & s) { std::string r; for (int i = 3; i >= 0; --i) r += (char)((s.size() >> (8 * i)) & 0xFF); return r + s; };
+    const std::string ed = str("ssh-ed25519") + str(std::string(32, 'k')), cert = str("ssh-ed25519-cert-v01@openssh.com") + str("x");
+    auto answer = [&](char count, const std::string & rest) { return str(std::string("\x0C\0\0\0", 4) + count + rest); };
+    std::vector<Key> k;
+    assert(parse(answer(2, str(ed) + str("me@home\n") + str(cert) + str("c")), k) && k.size() == 1 && k[0].algorithm == "ssh-ed25519" && k[0].blob == ed && k[0].comment == "me@home ");
+    assert(parse(answer(0, ""), k) && k.empty());
+    for (const std::string & bad : { std::string(), str(std::string(1, 5)), answer(1, ""), answer(1, str(ed)), answer(2, str(ed) + str("a")), answer(1, std::string("\xFF\xFF\xFF\xFF", 4) + ed), std::string("HTTP/1.1 400 Bad"), answer(1, str(ed) + str("a")).substr(0, 20) })
+      assert(!parse(bad, k) && k.empty());
+    assert(parse(answer(1, str("abc") + str("a")), k) && k.empty() && parse(answer(1, str(str("a b\n") + "x") + str("a")), k) && k.empty());
+    assert(fileName({ "", "", "/Users/me/.ssh/id_ed25519" }, "12ab") == "id_ed25519-12ab.pub" && fileName({ "", "", "../../x/" }, "1") == "key-1.pub" && fileName({ "", "", "-a b\\c%$" }, "1") == "a_b_c__-1.pub"
+           && fileName({ "", "", ".." }, "1") == "key-1.pub" && fileName({ "", "", "me@home" }, "1") == "me@home-1.pub" && fileName({ "", "", std::string(300, 'a') }, "1").size() == 66);
   }
 
   std::printf("ui logic: all assertions passed\n");

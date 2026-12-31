@@ -1269,6 +1269,16 @@
 "Files are encrypted before they leave this computer. Choose a storage you have set up, and a directory in it. Without the password nobody can read the files again, not even you: write it down.": "Los ficheros se cifran antes de salir de este ordenador. Elija un almacenamiento ya configurado y un directorio dentro de él. Sin la contraseña nadie podrá volver a leer los ficheros, tampoco usted: apúntela.",
 "Error creating directory '%1'.": "Error al crear el directorio '%1'.",
 "Go to the next file that seems to have been only moved: new in one place, and to be deleted in another": "Ir al siguiente archivo que parece que solo se ha movido: nuevo en un sitio y por eliminar en otro",
-"Move it on that side now, instead of deleting it and transferring it again": "Moverlo ahora en ese lado, en lugar de eliminarlo y transferirlo otra vez"
+"Move it on that side now, instead of deleting it and transferring it again": "Moverlo ahora en ese lado, en lugar de eliminarlo y transferirlo otra vez",
+"Keys of the Agent": "Claves del agente",
+"The SSH agent does not answer.": "El agente SSH no responde.",
+"The SSH agent has no keys. If it belongs to a password manager, that may have to be unlocked first.": "El agente SSH no tiene ninguna clave. Si pertenece a un gestor de contraseñas, quizá haya que desbloquearlo primero.",
+"Comment": "Comentario",
+"Fingerprint": "Huella",
+"Only this key is then requested from the agent, where the private key stays. The site gets a file with the public key.": "Al agente solo se le pide entonces esta clave; la clave privada no sale de él. El sitio recibe un archivo con la clave pública.",
+"The file \"%1\" could not be written.": "No se pudo escribir el archivo «%1».",
+"Choose one of the keys of the SSH agent": "Elegir una de las claves del agente SSH",
+"Key to log in with": "&Clave con la que iniciar sesión:",
+"Agent": "Agente…"
 }
 }

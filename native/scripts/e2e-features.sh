@@ -435,6 +435,23 @@ if want agent; then
   chk "the saved site connects through the agent" "ghas \"protocol='SFTP-\""
   gui WINSCP_UITEST="connectsite|e2e-noag;mainstatus"
   chk "the site with the agent switched off does not" "ghas \"^\\[mainstatus\\] protocol=''\""
+  # one of its keys, chosen from a list: with eight of them the server gives up before the right one
+  ML="$AD/list.sock"; agent_start "$ML"; for i in 1 2 3 4 5 6 7; do add "$ML" "$AD/decoy$i"; done; add "$ML" "$AD/k_agent"; AKD="$(dirname "$WINSCP_INI")/freescp-agent-keys"; rm -rf "$AKD"
+  pick() { gui SSH_AUTH_SOCK="$1" WINSCP_DIALOG_DUMP=1 WINSCP_LOGIN_SELECT_SITE="$2" WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_ADVANCED_TAB=3 WINSCP_DIALOG_SET="$3" WINSCP_DIALOG_ACCEPT="$4" WINSCP_LOGIN_SAVE_AS=e2e-pick WINSCP_UITEST="login;siteinfo|e2e-pick"; }
+  pick "$ML" e2e-ag "advanced.agentKey=1;agentkeys.agentKeys=7" advanced,agentkeys
+  FP="$(ssh-keygen -lf "$K/k_agent.pub" | cut -d' ' -f2)"; KF="$(ls "$AKD")"
+  chk "the keys of the agent in a list, with their fingerprints; the one chosen is the site's, by its public part" "[ \$(grep -ac '^.agentkey. ' $GO) = 8 ] && grep -a '^.agentkey. ' $GO | tail -1 | grep -qF '$FP' && ghas \"site. e2e-pick ok=1 .*key=<$AKD/$KF>\" && grep -qF '$AK' \"$AKD/$KF\" && ! grep -rq PRIVATE $AKD"
+  gui SSH_AUTH_SOCK="$ML" WINSCP_UITEST="connectsite|e2e-pick;mainstatus"; chk "...and it logs in with that one alone" "ghas \"protocol='SFTP-\""
+  pick "$ML" e2e-pick "advanced.agentKey=1" advanced,agentkeys; chk "chosen again: the same one is proposed, and no second file made" "ghas \"advanced.keyFile=<$AKD/$KF>\" && [ \"\$(ls $AKD)\" = '$KF' ]"
+  pick "$ML" e2e-pick "advanced.agentKey=1;agentkeys.agentKeys=0" advanced; chk "cancelled: it stays as it was" "ghas \"advanced.keyFile=<$AKD/$KF>\" && [ \"\$(ls $AKD)\" = '$KF' ]"
+  gui SSH_AUTH_SOCK="$ML" WINSCP_DIALOG_DUMP=1 WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_ADVANCED_TAB=3 WINSCP_DIALOG_SET="advanced.keyFile=$K/k_agent.pub;advanced.agentKey=1" WINSCP_DIALOG_ACCEPT=agentkeys WINSCP_UITEST="login"
+  chk "a .pub file of the user's own with that key stays the site's" "ghas 'advanced.keyFile=<$K/k_agent.pub>'"
+  SSH_AUTH_SOCK="$ML" ssh-add -D >/dev/null 2>&1; pick "$ML" e2e-ag "advanced.agentKey=1" advanced; chk "an agent without keys: said" "ghas 'The SSH agent has no keys'"
+  for M in close garbage short failure http; do
+    python3 "$(dirname "$0")/e2e/fakeagent.py" "$AD/fl-$M.sock" $M & FAKEPID=$!; until_true 5 "[ -S $AD/fl-$M.sock ]"
+    pick "$AD/fl-$M.sock" e2e-ag "advanced.agentKey=1" advanced; chk "an agent that is none ($M): said, and nothing is changed" "ghas 'The SSH agent does not answer' && ghas 'advanced.keyFile=<>'"
+    kill $FAKEPID 2>/dev/null; wait $FAKEPID 2>/dev/null; FAKEPID=""
+  done
   unset SSH_AUTH_SOCK
   gui WINSCP_UITEST="agentinfo;connectsite|e2e-ag;mainstatus"
   chk "without SSH_AUTH_SOCK the app has no agent" "ghas '^\\[agent\\] socket=<> available=0' && ghas \"^\\[mainstatus\\] protocol=''\""

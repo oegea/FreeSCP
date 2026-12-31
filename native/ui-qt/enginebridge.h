@@ -13,6 +13,7 @@
 #ifndef WINSCP_UIQT_ENGINEBRIDGE_H
 #define WINSCP_UIQT_ENGINEBRIDGE_H
 
+#include "agentkeys.h"
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -383,6 +384,8 @@ void setAgentSocket(const std::string & path);
 // The agent socket in effect ("" = none), and whether something is there to talk to.
 std::string agentSocket();
 bool agentAvailable();
+// Its keys, in its order. False: it does not answer, or not as an agent. It may take its time (15 s); any thread.
+bool agentIdentities(std::vector<agentkeys::Key> & keys);
 
 // The private key to give the system ssh client (Open Terminal) for `keyFile` (`passphrase` is its
 // passphrase). OpenSSH cannot read .ppk keys: those are converted to a temporary OpenSSH file
@@ -962,6 +965,8 @@ void closeParallelConnections();
 // Returns false if the engine stayed busy (a transfer still running) for timeoutMs; the caller
 // should then leave with _exit() so no destructor touches the engine underneath the worker.
 bool shutdown(int timeoutMs);
+
+std::string engineIniFile();              // where the engine keeps its settings
 
 //--- directory synchronization (TSynchronizeChecklist) ---
 struct SyncItem

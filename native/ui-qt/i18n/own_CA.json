@@ -1138,6 +1138,16 @@
 "Try to get full timestamp": "Prova d'aconseguir la marca horària &completa",
 "Error creating directory '%1'.": "Error en crear el directori '%1'.",
 "Go to the next file that seems to have been only moved: new in one place, and to be deleted in another": "Ves al següent fitxer que sembla que només s'ha mogut: nou en un lloc i per suprimir en un altre",
-"Move it on that side now, instead of deleting it and transferring it again": "Mou-lo ara en aquest costat, en lloc de suprimir-lo i transferir-lo una altra vegada"
+"Move it on that side now, instead of deleting it and transferring it again": "Mou-lo ara en aquest costat, en lloc de suprimir-lo i transferir-lo una altra vegada",
+"Keys of the Agent": "Claus de l'agent",
+"The SSH agent does not answer.": "L'agent SSH no respon.",
+"The SSH agent has no keys. If it belongs to a password manager, that may have to be unlocked first.": "L'agent SSH no té cap clau. Si pertany a un gestor de contrasenyes, potser cal desbloquejar-lo primer.",
+"Comment": "Comentari",
+"Fingerprint": "Empremta",
+"Only this key is then requested from the agent, where the private key stays. The site gets a file with the public key.": "A l'agent només se li demana llavors aquesta clau; la clau privada no en surt. El lloc rep un fitxer amb la clau pública.",
+"The file \"%1\" could not be written.": "No s'ha pogut escriure el fitxer \"%1\".",
+"Choose one of the keys of the SSH agent": "Tria una de les claus de l'agent SSH",
+"Key to log in with": "&Clau amb què iniciar la sessió:",
+"Agent": "Agent…"
 }
 }

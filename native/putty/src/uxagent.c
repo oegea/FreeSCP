@@ -28,6 +28,7 @@
 #include "marshal.h"
 #include "network.h"
 #include "pageant.h" /* for AGENT_MAX_MSGLEN */
+#include "ssh.h"
 #include "puttyexp.h"
 
 /* Which agent endpoint to talk to on Windows (Pageant vs the OpenSSH named pipe). TConfiguration
@@ -225,6 +226,24 @@ agent_pending_query *agent_query(
     close(fd);
     sfree(reply);
     return NULL;
+}
+
+/* The agent's answer to "which keys do you have", with its length before it; NULL if there is none. The caller frees it. */
+char *winscp_agent_identities(size_t *len)
+{
+    strbuf *query = strbuf_new_for_agent_query();
+    void *out;
+    int outlen;
+    char *reply = NULL;
+    put_byte(query, SSH2_AGENTC_REQUEST_IDENTITIES);
+    agent_query(query, &out, &outlen, NULL, NULL, NULL);
+    strbuf_free(query);
+    if (out != NULL && outlen > 0 && (reply = malloc((size_t)outlen)) != NULL) {
+        memcpy(reply, out, (size_t)outlen);
+        *len = (size_t)outlen;
+    }
+    sfree(out);
+    return reply;
 }
 
 /* Queries complete inside agent_query(), so there is never one pending to cancel. */
