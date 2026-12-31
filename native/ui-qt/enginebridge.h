@@ -858,6 +858,9 @@ void closeSession(int i);           // close + remove session i
 // A tab that is not connected yet (a workspace, a folder of sites): a session that has its options but
 // no connection. reconnect() opens it when its tab is shown. Returns its index; the active one stays.
 int addDormantSession(const ConnectOptions & o);
+// A tab without a server: both panels show this computer (WinSCP's local tab). It has a place among the sessions, and is never connected, dormant or lost.
+int addLocalSession();
+bool sessionLocal(int i = -1);                       // -1: the active one
 bool sessionDormant(int i = -1);    // -1 = the active one. (Not "lost": sessionLost() is false.)
 void disconnectSession();           // closes the active session's connection, the tab stays (dormant)
 void moveSession(int from, int to); // the tab was dragged to another place
@@ -987,7 +990,12 @@ struct SyncOptions
   bool byTime = true, bySize = false, byChecksum = false, caseSensitive = false;
   bool selectedOnly = false;                // only `selected`: names in the two directories themselves. What is not among them is not looked at, nor deleted
   std::vector<std::string> selected;
+  // Two directories of this computer ("local" is the left one, "remote" the right one); no session is needed. Names are compared as the disks do, so
+  // `caseSensitive` is not used; mode 2 and the transfer settings are not either (WinSCP). Linked directories are not looked into.
+  bool localBoth = false;
 };
+// The linked directories the last comparison of two local directories left out
+std::vector<std::string> synchronizeLinksLeftOut();
 // Compares the directories and keeps the checklist; every item WinSCP's checklist shows, also those that are not
 // checked. `progress` is called with the directory being read; it returns false to stop (the result is then empty
 // and `error` too). `settings`: of this synchronization, for the comparison (masks) and synchronizeApply (null = the ones in use).

@@ -593,7 +593,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
       if (kind == NodeFolder)
         for (const QString & n : sitesIn(pathOf(cur))) lines << n.mid(pathOf(cur).size() + 1);
       else
-        for (const WorkspaceTab & t : loadWorkspace(pathOf(cur))) lines << (!t.title.isEmpty() ? t.title : !t.o.siteName.empty() ? u8(t.o.siteName) : u8(t.o.user) + "@" + u8(t.o.host));
+        for (const WorkspaceTab & t : loadWorkspace(pathOf(cur))) lines << (!t.title.isEmpty() ? t.title : t.local ? localTabName(u8(t.o.localDir), u8(t.o.remoteDir)) : !t.o.siteName.empty() ? u8(t.o.siteName) : u8(t.o.user) + "@" + u8(t.o.host));
       contents->setTitle(kind == NodeFolder ? T("Site Folder") : T("Workspace"));
       contentsName->setText(pathOf(cur));
       contentsText->setPlainText(lines.join("\n"));

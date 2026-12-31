@@ -53,10 +53,16 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
   auto * edLocal = new QLineEdit(rq.local); edLocal->setObjectName("localDir"); edLocal->setMinimumWidth(360);
   auto * edRemote = new QLineEdit(rq.remote); edRemote->setObjectName("remoteDir");
   auto * browse = new QPushButton(T("B&rowse\xE2\x80\xA6")); browse->setAutoDefault(false);
-  auto * lLocal = new QLabel(T("&Local directory:")); lLocal->setBuddy(edLocal);
-  auto * lRemote = new QLabel(T("&Remote directory:")); lRemote->setBuddy(edRemote);
+  const bool two = rq.options.localBoth;                  // both on this computer: the left and the right one (WinSCP: fsoLocalLocal)
+  auto * lLocal = new QLabel(two ? T("Left dire&ctory:") : T("&Local directory:")); lLocal->setBuddy(edLocal);
+  auto * lRemote = new QLabel(two ? T("Right director&y:") : T("&Remote directory:")); lRemote->setBuddy(edRemote);
   dirGrid->addWidget(lLocal, 0, 0); dirGrid->addWidget(history::dropDown(&d, edLocal, history::LocalDirectory), 1, 0); dirGrid->addWidget(browse, 1, 1);
-  dirGrid->addWidget(lRemote, 2, 0); dirGrid->addWidget(history::dropDown(&d, edRemote, history::RemoteDirectory), 3, 0, 1, 2);
+  dirGrid->addWidget(lRemote, 2, 0); dirGrid->addWidget(history::dropDown(&d, edRemote, two ? history::LocalDirectory : history::RemoteDirectory), 3, 0, 1, two ? 1 : 2);
+  if (two)
+  {
+    auto * other = new QPushButton(T("Bro&wse\xE2\x80\xA6")); other->setAutoDefault(false); dirGrid->addWidget(other, 3, 1);
+    QObject::connect(other, &QPushButton::clicked, &d, [&] { const QString f = QFileDialog::getExistingDirectory(&d, T("Select local directory"), edRemote->text()); if (!f.isEmpty()) edRemote->setText(f); });
+  }
   lay->addWidget(dirBox);
   QObject::connect(browse, &QPushButton::clicked, &d, [&] {
     const QString f = QFileDialog::getExistingDirectory(&d, T("Select local directory"), edLocal->text()); if (!f.isEmpty()) edLocal->setText(f); });
@@ -67,7 +73,7 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
     lay->addWidget(box);
     return r;
   };
-  const QList<QRadioButton *> dir = radios(T("Direction/Target directory"), { { T("&Both"), "both" }, { T("Re&mote"), "remote" }, { T("Lo&cal"), "local" } });
+  const QList<QRadioButton *> dir = radios(T("Direction/Target directory"), { { T("&Both"), "both" }, { two ? T("&Right") : T("Re&mote"), "remote" }, { two ? T("&Left") : T("Lo&cal"), "local" } });
   const QList<QRadioButton *> mode = radios(T("Mode"), { { T("Synchronize &files"), "files" }, { T("Mirror fil&es"), "mirror" }, { T("Synchronize &timestamps"), "timestamps" } });
   dir[rq.options.direction == 2 ? 0 : rq.options.direction == 1 ? 2 : 1]->setChecked(true);
   mode[(rq.options.mode == 2 && !timestamps) ? 0 : rq.options.mode]->setChecked(true);
@@ -87,7 +93,8 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
   auto * cbCase = check(T("Case se&nsitive"), "caseSensitive", rq.options.caseSensitive);
   cmpLay->addWidget(cbTime); cmpLay->addWidget(cbSize); cmpLay->addWidget(cbSum); cmpLay->addWidget(cbCase); cmpLay->addStretch(1);
   if (!checksum) cbSum->setToolTip(T("The server cannot calculate checksums."));
-  auto * two = new QHBoxLayout; two->addWidget(optBox, 1); two->addWidget(cmpBox, 1); lay->addLayout(two);
+  if (two) { cbCase->setEnabled(false); cbCase->setChecked(false); cbCase->setToolTip(T("Names are compared as the disks of the two directories do it.")); }
+  auto * boxes = new QHBoxLayout; boxes->addWidget(optBox, 1); boxes->addWidget(cmpBox, 1); lay->addLayout(boxes);
   auto * cbSave = check(T("&Use same options next time"), "saveOptions", false);
   lay->addWidget(cbSave);
   // for this synchronization; what it cannot use depends on the direction (TFullSynchronizeDialog::ActualCopyParamAttrs)
@@ -96,11 +103,11 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
   auto * transfer = new TransferChoice(&d, false, [=] {
     return (mode[2]->isChecked() ? engine::tlMaskOnly : limits[dir[0]->isChecked() ? 0 : dir[1]->isChecked() ? 1 : 2])
            | (cbTime->isChecked() ? engine::tlNoTime : 0) | engine::tlNoNewerOnly; });
-  lay->addWidget(transfer->box());
+  lay->addWidget(transfer->box()); transfer->box()->setVisible(!two);
 
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
   bb->button(QDialogButtonBox::Ok)->setObjectName("dialogOk");
-  for (QPushButton * b : transfer->buttons()) bb->addButton(b, QDialogButtonBox::ResetRole);
+  if (!two) for (QPushButton * b : transfer->buttons()) bb->addButton(b, QDialogButtonBox::ResetRole);
   lay->addWidget(bb);
 
   // TFullSynchronizeDialog::UpdateControls
@@ -123,6 +130,7 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
   QObject::connect(cbTime, &QCheckBox::toggled, &d, sync);
   for (QLineEdit * e : { edLocal, edRemote }) QObject::connect(e, &QLineEdit::textChanged, &d, sync);
   sync();
+  const bool savedCase = rq.options.caseSensitive;
   auto criteria = [&] { return dir[0]->isChecked() || mode[2]->isChecked() || cbTime->isChecked() || cbSize->isChecked() || cbSum->isChecked(); };
   QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
@@ -139,7 +147,8 @@ bool showSynchronizeDialog(QWidget * parent, SyncRequest & rq, bool timestamps, 
   o.del = cbDelete->isChecked(); o.existingOnly = cbExisting->isChecked();
   o.byTime = cbTime->isChecked(); o.bySize = cbSize->isChecked(); o.byChecksum = cbSum->isChecked(); o.caseSensitive = cbCase->isChecked();
   o.selectedOnly = cbSelected->isChecked();
-  rq.preview = cbPreview->isChecked(); rq.transfer = transfer->settings();
+  rq.preview = cbPreview->isChecked(); rq.transfer = two ? engine::TransferSettings() : transfer->settings();
+  if (two) o.caseSensitive = savedCase;                   // (that of the synchronizations with a server)
   if (cbSave->isChecked()) saveSyncOptions(rq);
   return true;
 }
@@ -150,6 +159,8 @@ typedef engine::SyncItem I;
 const char * const kKindIcon[] = { "", "syncupnew", "syncdownnew", "syncup", "syncdown", "syncdelremote", "syncdellocal" };
 const char * const kKindText[] = { "", TN("Upload new local file"), TN("Download new remote file"), TN("Upload updated local file"),
                                    TN("Download updated remote file"), TN("Delete obsolete remote file"), TN("Delete obsolete local file") };
+const char * const kKindTwoLocal[] = { "", TN("Copy new file to the right"), TN("Copy new file to the left"), TN("Copy updated file to the right"),
+                                       TN("Copy updated file to the left"), TN("Delete obsolete file on the right"), TN("Delete obsolete file on the left") };
 // What a file that was only moved looks like: new in one place, and to be deleted, on the same side, in another
 I::Kind oppositeMove(I::Kind k)
 { return k == I::UploadNew ? I::DeleteRemote : k == I::DeleteRemote ? I::UploadNew : k == I::DownloadNew ? I::DeleteLocal : k == I::DeleteLocal ? I::DownloadNew : I::None; }
@@ -166,8 +177,9 @@ bool moveCandidates(const I & a, const I & b)
 QString when(const I::Side & s) { return formatPanelTime(s.mtimeSecs, s.secondsKnown); }
 } // namespace
 
-bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items, const SyncMove & move)
+bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items, const SyncMove & move, bool localBoth)
 {
+  const char * const * const kinds = localBoth ? kKindTwoLocal : kKindText;
   QDialog d(parent);
   d.setWindowTitle(T("Synchronization checklist"));
   d.resize(1060, 520);
@@ -175,7 +187,7 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items, const Sync
   auto * row = new QHBoxLayout; outer->addLayout(row, 1);
   auto * list = new QTreeWidget; list->setObjectName("checklist");
   list->setRootIsDecorated(false); list->setUniformRowHeights(true); list->setSelectionMode(QAbstractItemView::ExtendedSelection);
-  list->setHeaderLabels({ T("Name"), T("Local directory"), T("Size"), T("Date modified"), "", T("Remote directory"), T("Size"), T("Date modified") });
+  list->setHeaderLabels({ T("Name"), localBoth ? T("Left directory") : T("Local directory"), T("Size"), T("Date modified"), "", localBoth ? T("Right directory") : T("Remote directory"), T("Size"), T("Date modified") });
   { const int w[] = { 170, 110, 75, 150, 34, 120, 75, 150 }; for (int i = 0; i < 8; ++i) list->setColumnWidth(i, columnFor(list, list->headerItem()->text(i), w[i])); }
   list->headerItem()->setTextAlignment(2, Qt::AlignRight); list->headerItem()->setTextAlignment(6, Qt::AlignRight);
   row->addWidget(list, 1);
@@ -194,7 +206,7 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items, const Sync
       it->setTextAlignment(c + 1, Qt::AlignRight | Qt::AlignVCenter);
     };
     side(1, i.local, noLocal, i.kind == I::DownloadNew); side(5, i.remote, noRemote, i.kind == I::UploadNew);
-    it->setIcon(4, appIcon(kKindIcon[i.kind])); it->setToolTip(4, T(kKindText[i.kind]));
+    it->setIcon(4, appIcon(kKindIcon[i.kind])); it->setToolTip(4, T(kinds[i.kind]));
     filling = false;
   };
   for (size_t n = 0; n < items.size(); ++n)
@@ -217,7 +229,7 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items, const Sync
   auto * status = new QHBoxLayout; QList<QLabel *> icons, texts;
   for (int k = 0; k <= 6; ++k)
   {
-    auto * ic = new QLabel; ic->setPixmap(appIcon(k == 0 ? "sync" : kKindIcon[k]).pixmap(16, 16)); ic->setToolTip(k == 0 ? T("All") : T(kKindText[k]));
+    auto * ic = new QLabel; ic->setPixmap(appIcon(k == 0 ? "sync" : kKindIcon[k]).pixmap(16, 16)); ic->setToolTip(k == 0 ? T("All") : T(kinds[k]));
     auto * tx = new QLabel; tx->setToolTip(ic->toolTip());
     status->addWidget(ic); status->addWidget(tx, 1); icons << ic; texts << tx;
   }
@@ -328,7 +340,7 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items, const Sync
       else if (what == "move") bMove->click();
       else if (what == "run") std::system(step.section('|', 1).toUtf8().constData());      // (what somebody else does meanwhile)
     }
-    for (const I & i : items) if (i.kind != I::None) fprintf(stdout, "[checklist] %s %s: %s\n", i.checked ? "x" : "-", kKindText[i.kind], i.name.c_str());
+    for (const I & i : items) if (i.kind != I::None) fprintf(stdout, "[checklist] %s %s: %s\n", i.checked ? "x" : "-", kinds[i.kind], i.name.c_str());
     fprintf(stdout, "[checklist] total %s\n", texts[0]->text().toUtf8().constData()); fflush(stdout);
   }
   return execDialog(d, "checklist") == QDialog::Accepted;

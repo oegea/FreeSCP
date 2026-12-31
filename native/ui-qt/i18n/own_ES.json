@@ -1269,6 +1269,24 @@
 "Files are encrypted before they leave this computer. Choose a storage you have set up, and a directory in it. Without the password nobody can read the files again, not even you: write it down.": "Los ficheros se cifran antes de salir de este ordenador. Elija un almacenamiento ya configurado y un directorio dentro de él. Sin la contraseña nadie podrá volver a leer los ficheros, tampoco usted: apúntela.",
 "Error creating directory '%1'.": "Error al crear el directorio '%1'.",
 "Go to the next file that seems to have been only moved: new in one place, and to be deleted in another": "Ir al siguiente archivo que parece que solo se ha movido: nuevo en un sitio y por eliminar en otro",
-"Move it on that side now, instead of deleting it and transferring it again": "Moverlo ahora en ese lado, en lugar de eliminarlo y transferirlo otra vez"
+"Move it on that side now, instead of deleting it and transferring it again": "Moverlo ahora en ese lado, en lugar de eliminarlo y transferirlo otra vez",
+"Copy to the right": "Copiar a la derecha",
+"Copy to the left": "Copiar a la izquierda",
+"Delete on the right": "Eliminar a la derecha",
+"Delete on the left": "Eliminar a la izquierda",
+"The two directories are the same, or one of them is inside the other.": "Los dos directorios son el mismo, o uno está dentro del otro.",
+"It was changed after the comparison, and was kept.": "Se modificó después de la comparación y se ha conservado.",
+"\"%1\" could not be copied.\n%2": "No se pudo copiar «%1».\n%2",
+"... and %1 more.": "... y %1 más.",
+"Linked directories were not looked into": "No se ha mirado dentro de los directorios enlazados",
+"Files copied to the right: %L1 (%2)\nFiles copied to the left: %L3 (%4)\nDeleted on the left: %L5\nDeleted on the right: %L6": "Archivos copiados a la derecha: %L1 (%2)\nArchivos copiados a la izquierda: %L3 (%4)\nEliminados a la izquierda: %L5\nEliminados a la derecha: %L6",
+"New Local or Remote Tab": "Nueva pestaña local o remota",
+"Names are compared as the disks of the two directories do it.": "Los nombres se comparan como lo hacen los discos de los dos directorios.",
+"Copy new file to the right": "Copiar archivo nuevo a la derecha",
+"Copy new file to the left": "Copiar archivo nuevo a la izquierda",
+"Copy updated file to the right": "Copiar archivo actualizado a la derecha",
+"Copy updated file to the left": "Copiar archivo actualizado a la izquierda",
+"Delete obsolete file on the right": "Eliminar archivo obsoleto a la derecha",
+"Delete obsolete file on the left": "Eliminar archivo obsoleto a la izquierda"
 }
 }

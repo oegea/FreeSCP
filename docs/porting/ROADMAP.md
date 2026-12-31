@@ -54,7 +54,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   Console and command line (2026-12-30). Not there: "Help" of the console; a program started from the local command line shows no output. Remote files pasted in other applications on Linux (drag them); *Generate Code...* of a transfer, and code for batch files, PowerShell and .NET (they need Windows). *Transfer Files in Clipboard* is an
   empty command in WinSCP, too. *Clear Caches* is gray as long as directories are always read again.
 - ✅ **Queue**: Once Empty, Show / Hide when Empty / Hide, file list of an item.
-- 🟡 **Panels**: sort menu and columns are done. Not there: a tab with two local panels.
+- ✅ **Panels**: sort menu, columns, a tab with two local panels (*Local Tab*, *Default to Remote Tab*).
 - ✅ **Synchronize**: moved files (*Find Move Candidate*, *Move*); unlike WinSCP it refuses to overwrite.
 - 🟡 Location profiles are done (without keyboard shortcuts of their own). Not there: extensions (`.WinSCPextension`).
 
@@ -62,8 +62,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - 🟡 **Drag OUT** — files and folders. macOS: file promises, downloaded by the queue after the drop. Linux: local copies made when the
   drag begins; what is not ready within a second has to be dragged again. Not there: a drop that tells its directory on Linux (XDS on X11,
   Ark's D-Bus interface in KDE), moving instead of copying, the overwrite question (a new name is used).
-- ⬜ **Synchronize two local directories** (new in WinSCP 6.6; engine side merged, needs a native
-  replacement for the Windows shell copy/delete + UI).
+- ✅ **Synchronize two local directories** (new in WinSCP 6.6). What differs: names are compared as the disks do it; linked directories are not looked into, and
+  are named; a directory and one inside it are refused; what was changed after the comparison is kept; a file gets its name when it is complete.
 - 🟡 **Keep remote directory up to date**: done (delete files, subdirectories, synchronize on start).
   Not there: "existing files only", minimising to the tray, beep on change.
 

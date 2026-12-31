@@ -3,6 +3,16 @@
 What users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/); the
 [releases](https://github.com/oegea/FreeSCP/releases) have the full notes and the downloads.
 
+## Unreleased
+
+### Added
+- **Synchronize two directories of this computer**: *Synchronize* works with two local panels, too, with the preview, *Delete files*, mirroring, by time, size or
+  checksum. Deleted files go to the recycle bin.
+- **A tab with two local panels** (*Tabs > New Local or Remote Tab*, Ctrl+Shift+N), kept in workspaces.
+
+### Changed
+- A file copied from one local panel to the other gets its name when it is complete: when the disk is full, the one that was there stays whole.
+
 ## 0.10.0 - 2026-12-31
 
 ### Added

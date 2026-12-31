@@ -362,3 +362,8 @@ All `#ifndef _WIN32`. Section `losses` of `e2e-features.sh`.
 
 - **source/core/Terminal.cpp**, `#ifdef __APPLE__`: `TSynchronizeData::MatchLeftFile()` finds a local file also under another spelling of its name (composed or
   not, upper or lower case where the disk does not distinguish them; `winscp_local_key`, rtlcompat `LocalKey.cpp`), and calls it as the server does.
+
+## Two local directories
+
+- **source/core/Terminal.cpp**, under `#ifndef _WIN32`: `GetSupportedChecksumAlgs()` gives none when the terminal was never opened. Two local directories are
+  compared by such a terminal, and *Checksum* called a file system that is not there.

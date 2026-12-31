@@ -61,6 +61,40 @@ static void lookAfterQueue()
   g_longestLook = std::max(g_longestLook, (int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
 }
 
+// lsync|<left>|<right>|right|left|both[|delete][|dry][|mirror][|size][|checksum][|change=<shell command between comparing and doing it>][|stop=<step>]
+static bool localSync(const std::vector<std::string> & a, std::string & err)
+{
+  engine::SyncOptions o; o.localBoth = true; const std::string dir = arg(a, 3, "right"); o.direction = dir == "left" ? 1 : dir == "both" ? 2 : 0;
+  bool dry = false; std::string change; int stopAt = -1, steps = 0;
+  for (size_t i = 4; i < a.size(); ++i)
+  {
+    if (a[i] == "delete") o.del = true;
+    if (a[i] == "dry") dry = true;
+    if (a[i] == "mirror") o.mode = 1;
+    if (a[i] == "size") o.bySize = true;
+    if (a[i] == "checksum") { o.byChecksum = true; o.byTime = false; }
+    if (a[i].compare(0, 7, "change=") == 0) change = a[i].substr(7);
+    if (a[i].compare(0, 5, "stop=") == 0) stopAt = std::atoi(a[i].c_str() + 5);
+  }
+  const auto items = engine::synchronizeCompare(arg(a, 1), arg(a, 2), o, nullptr, &err);
+  bool ok = err.empty(); int n = 0;
+  for (const auto & it : items) if (it.checked) { ++n; std::printf("  %s: %s%s\n", it.action.c_str(), it.name.c_str(), it.isDir ? "/" : ""); }
+  std::printf("LSYNC %d change(s)\n", n);
+  for (const std::string & l : engine::synchronizeLinksLeftOut()) std::printf("  link left out: %s\n", l.c_str());
+  std::fflush(stdout);
+  if (!change.empty() && std::system(change.c_str()) != 0) std::printf("  (the command failed)\n");
+  if (ok && !dry)
+  {
+    engine::SyncStatistics st;
+    if (stopAt >= 0) engine::setProgressSink([&](const engine::TransferProgress &) { return steps++ >= stopAt; });
+    ok = engine::synchronizeApply(&err, &st);
+    engine::setProgressSink(nullptr);
+    std::printf("DONE right=%lld left=%lld deleted right=%lld left=%lld\n", (long long)st.uploaded, (long long)st.downloaded, (long long)st.deletedRemote, (long long)st.deletedLocal);
+  }
+  engine::synchronizeRelease();
+  return ok;
+}
+
 static const char * const stateNames[] = { "waiting", "connecting", "active", "suspended", "question", "done", "failed", "cancelled", "skipped" };
 
 int main(int argc, char ** argv)
@@ -182,7 +216,8 @@ int main(int argc, char ** argv)
     {
       std::vector<std::string> a = split(c, '|');
       bool ok = true;
-      if (a[0] == "protect") std::printf("PROTECTED %s\n", engine::protectSecret(arg(a, 1), arg(a, 2)).c_str());        // protect|plain|master
+      if (a[0] == "lsync") { std::string err; ok = localSync(a, err); if (!ok) std::printf("ERROR %s\n", err.c_str()); }
+      else if (a[0] == "protect") std::printf("PROTECTED %s\n", engine::protectSecret(arg(a, 1), arg(a, 2)).c_str());        // protect|plain|master
       else if (a[0] == "unprotect")                                                                                     // unprotect|hex|master
       { std::string plain; ok = engine::unprotectSecret(arg(a, 1), arg(a, 2), plain); std::printf("UNPROTECTED ok=%d plain=%s\n", ok ? 1 : 0, plain.c_str()); }
       else if (a[0] == "verifier") std::printf("VERIFIER %s\n", engine::masterVerifier(arg(a, 1)).c_str());             // verifier|master

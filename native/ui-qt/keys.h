@@ -22,6 +22,7 @@ inline constexpr bool mac = false;
 // (Cmd+W and Cmd+T are what every application there has for a tab; Ctrl+Shift+D works, too)
 inline const char * closeTab() { return mac ? "Ctrl+W" : "Ctrl+Shift+D"; }
 inline const char * newTab(bool explorer) { return mac || !explorer ? "Ctrl+T" : "Ctrl+N"; }        // Ctrl+T is Download in WinSCP's Explorer
+inline const char * newLocalTab() { return "Ctrl+Shift+N"; }                                       // of the Commander
 inline const char * download() { return mac ? "Ctrl+K" : "Ctrl+T"; }                                // of the Explorer. (Ctrl+K: WinSCP's Commander with the keys of Explorer)
 // Cmd+Q quits, Cmd+Shift+Q logs out, Cmd+Alt+H hides the other applications
 inline const char * queue() { return mac ? "Meta+Q" : "Ctrl+Q"; }

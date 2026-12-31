@@ -351,4 +351,11 @@ inline int execDialog(QDialog & d, const QString & name)
   return d.exec();
 }
 
+// The name of a tab with two local panels (WinSCP: GetLocalBrowserSessionTitle)
+inline QString localTabName(const QString & left, const QString & right)
+{
+  auto last = [](QString d) { while (d.size() > 1 && d.endsWith('/')) d.chop(1); return d == "/" || d.isEmpty() ? QString("/") : d.section('/', -1); };
+  return last(left) + " \xE2\x80\x93 " + last(right);
+}
+
 #endif

@@ -1138,6 +1138,24 @@
 "Try to get full timestamp": "Prova d'aconseguir la marca horària &completa",
 "Error creating directory '%1'.": "Error en crear el directori '%1'.",
 "Go to the next file that seems to have been only moved: new in one place, and to be deleted in another": "Ves al següent fitxer que sembla que només s'ha mogut: nou en un lloc i per suprimir en un altre",
-"Move it on that side now, instead of deleting it and transferring it again": "Mou-lo ara en aquest costat, en lloc de suprimir-lo i transferir-lo una altra vegada"
+"Move it on that side now, instead of deleting it and transferring it again": "Mou-lo ara en aquest costat, en lloc de suprimir-lo i transferir-lo una altra vegada",
+"Copy to the right": "Copia a la dreta",
+"Copy to the left": "Copia a l'esquerra",
+"Delete on the right": "Suprimeix a la dreta",
+"Delete on the left": "Suprimeix a l'esquerra",
+"The two directories are the same, or one of them is inside the other.": "Els dos directoris són el mateix, o un és dins de l'altre.",
+"It was changed after the comparison, and was kept.": "S'ha modificat després de la comparació i s'ha conservat.",
+"\"%1\" could not be copied.\n%2": "No s'ha pogut copiar «%1».\n%2",
+"... and %1 more.": "... i %1 més.",
+"Linked directories were not looked into": "No s'ha mirat dins dels directoris enllaçats",
+"Files copied to the right: %L1 (%2)\nFiles copied to the left: %L3 (%4)\nDeleted on the left: %L5\nDeleted on the right: %L6": "Fitxers copiats a la dreta: %L1 (%2)\nFitxers copiats a l'esquerra: %L3 (%4)\nSuprimits a l'esquerra: %L5\nSuprimits a la dreta: %L6",
+"New Local or Remote Tab": "Pestanya nova local o remota",
+"Names are compared as the disks of the two directories do it.": "Els noms es comparen com ho fan els discs dels dos directoris.",
+"Copy new file to the right": "Copia el fitxer nou a la dreta",
+"Copy new file to the left": "Copia el fitxer nou a l'esquerra",
+"Copy updated file to the right": "Copia el fitxer actualitzat a la dreta",
+"Copy updated file to the left": "Copia el fitxer actualitzat a l'esquerra",
+"Delete obsolete file on the right": "Suprimeix el fitxer obsolet a la dreta",
+"Delete obsolete file on the left": "Suprimeix el fitxer obsolet a l'esquerra"
 }
 }

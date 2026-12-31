@@ -7516,6 +7516,11 @@ void __fastcall TTerminal::GetSupportedChecksumAlgs(TStrings * Algs)
       GetShellChecksumAlgs(Algs);
     }
   }
+#ifndef _WIN32 // WINSCP-NATIVE-PORT: two local directories are compared by a terminal that was never opened
+  else if (FFileSystem == NULL)
+  {
+  }
+#endif
   else
   {
     FFileSystem->GetSupportedChecksumAlgs(Algs);

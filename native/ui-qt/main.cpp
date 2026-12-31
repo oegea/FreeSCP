@@ -1831,10 +1831,11 @@ int main(int argc, char ** argv)
     rememberSiteDirectories(u8(o.siteName), t.remote, t.local, t.ownSync ? t.sync : windowSync);
   };
   auto keepPaths = [&] {                      // the panels are about to show another tab
-    if (curTab >= 0 && curTab < tabBar->count() && right->isRemote()) { TabInfo & t = tabInfo[tabId(curTab)]; t.remote = right->path(); if (!explorer) t.local = left->path(); }      // (the Explorer leaves the local directory of a site as it is)
+    if (curTab >= 0 && curTab < tabBar->count() && (right->isRemote() || engine::sessionLocal(curTab))) { TabInfo & t = tabInfo[tabId(curTab)]; t.remote = right->path(); if (!explorer) t.local = left->path(); }      // (the Explorer leaves the local directory of a site as it is)
   };
   auto tabName = [&](int i) {
     const TabInfo t = tabInfo.value(tabId(i));
+    if (t.name.isEmpty() && engine::sessionLocal(i)) { const bool shown = i == curTab && !tabSwitching && !right->isRemote(); return localTabName(shown ? left->path() : t.local, shown ? right->path() : t.remote); }
     return !t.name.isEmpty() ? t.name : u8(engine::sessionLabel(i));
   };
   // WinSCP's tab captions: the session's name; with the directory when another tab has the same one.
@@ -1843,26 +1844,26 @@ int main(int argc, char ** argv)
     if (tabBar->count() != engine::sessionCount()) return;     // in the middle of opening or closing one
     QStringList names, connected;
     for (int i = 0; i < tabBar->count(); ++i)
-    { names << tabName(i); if (!engine::sessionDormant(i) && !lostTabs.contains(tabId(i))) connected << names.last(); }
+    { names << tabName(i); if (!engine::sessionDormant(i) && !engine::sessionLocal(i) && !lostTabs.contains(tabId(i))) connected << names.last(); }
     for (int i = 0; i < tabBar->count(); ++i)
     {
       const int id = tabId(i); const TabInfo t = tabInfo.value(id);
-      const bool dormant = engine::sessionDormant(i), lost = lostTabs.contains(id);
+      const bool dormant = engine::sessionDormant(i), lost = lostTabs.contains(id), local = engine::sessionLocal(i);
       QString text = names[i];
       const QString dir = (i == curTab && right->isRemote()) ? right->path() : t.remote;
-      if (!dormant && !lost && connected.count(names[i]) > 1 && !dir.isEmpty()) text += " (" + (dir == "/" ? dir : dir.section('/', -1)) + ")";
+      if (!dormant && !lost && !local && connected.count(names[i]) > 1 && !dir.isEmpty()) text += " (" + (dir == "/" ? dir : dir.section('/', -1)) + ")";
       text.replace("&", "&&");
       if (tabBar->tabText(i) != text) tabBar->setTabText(i, text);
       // set only when it changes: this runs with every change of a selection
       const QString look = QString("%1/%2").arg(lost ? 1 : 0).arg(t.color);
       if (tabLook.value(id) != look)
-      { tabLook[id] = look; tabBar->setTabIcon(i, lost ? window.style()->standardIcon(QStyle::SP_MessageBoxWarning) : sessionIcon(t.color)); }
-      const QString tip = lost ? lostTabs.value(id) : dormant ? T("%1\nNot connected", u8(engine::sessionLabel(i))) : u8(engine::sessionLabel(i));
+      { tabLook[id] = look; tabBar->setTabIcon(i, lost ? window.style()->standardIcon(QStyle::SP_MessageBoxWarning) : local && t.color == 0 ? appIcon("folder") : sessionIcon(t.color)); }
+      const QString tip = local ? (i == curTab && !tabSwitching && !right->isRemote() ? left->path() + "\n" + right->path() : t.local + "\n" + t.remote) : lost ? lostTabs.value(id) : dormant ? T("%1\nNot connected", u8(engine::sessionLabel(i))) : u8(engine::sessionLabel(i));
       if (tabBar->tabToolTip(i) != tip) tabBar->setTabToolTip(i, tip);
       const QColor color = dormant ? QApplication::palette().color(QPalette::Disabled, QPalette::Text) : QColor();
       if (tabBar->tabTextColor(i) != color) tabBar->setTabTextColor(i, color);
     }
-    const int tint = (curTab >= 0 && right->isRemote()) ? tabInfo.value(tabId(curTab)).color : 0;
+    const int tint = (curTab >= 0 && (right->isRemote() || engine::sessionLocal(curTab))) ? tabInfo.value(tabId(curTab)).color : 0;
     left->setTint(tint); right->setTint(tint);
     if (curTab >= 0 && curTab < names.size())     {
       // WinSCP: directory - session - program
@@ -1965,6 +1966,15 @@ int main(int argc, char ** argv)
     right->setRemote(QString()); right->showNothing(QString()); right->clearHistory(); right->setOff(true);
     updateStatuses();
   };
+  // Two local panels (WinSCP's local tab); a directory that is gone leaves the panel where it is, or at home
+  auto showLocalTab = [&](const QString & leftDir, const QString & rightDir) {
+    connOpts = engine::ConnectOptions(); connHost.clear(); connUser.clear(); connPort = 22; connSsh = false;
+    right->setOff(false); right->setLocal(); right->clearHistory();
+    openLocal(leftDir);
+    right->navigate(!rightDir.isEmpty() && QDir(rightDir).exists() ? rightDir : u8(engine::homeDir()));
+    actDisconnect->setEnabled(true);
+    readSessionStatus(); refreshPanelRoles(); updateTabs();
+  };
   // Switch panels to reflect tab i (assumes engine session i is/should be active).
   auto activateTab = [&](int i) {
     PresetHold hold(autoSelectPreset);
@@ -1972,6 +1982,11 @@ int main(int argc, char ** argv)
     curTab = i; curId = tabId(i);
     showSync();
     const TabInfo st = tabInfo.value(curId);
+    if (engine::sessionLocal(i))
+    {
+      showLocalTab(st.local, st.remote);
+      return;
+    }
     takeSession();
     right->setRemote(u8(engine::sessionLabel(i)));
     actDisconnect->setEnabled(true);
@@ -2111,6 +2126,17 @@ int main(int argc, char ** argv)
     window.statusBar()->clearMessage();      // not "Connecting..." left behind
     return true;
   };
+  // A new tab with two local panels. As in WinSCP the left one stays where it is, and the right one is there, too, if it showed a server
+  auto addLocalTab = [&](const QString & leftDir, const QString & rightDir, const QString & name = QString()) {
+    if (explorer || busy()) return;
+    keepPaths();
+    const int i = engine::addLocalSession();
+    engine::ConnectOptions o; o.localDir = s8(leftDir); o.remoteDir = s8(rightDir);
+    addTab(o, name);
+    tabSwitching = true; tabBar->setCurrentIndex(i); activateTab(i); tabSwitching = false;
+    updateTabs(); left->onActivated();
+  };
+  auto newLocalTab = [&, addLocalTab] { addLocalTab(left->path(), right->isRemote() ? left->path() : right->path()); };
   //--- several sessions at once: a site folder or a workspace -----------------
   // A tab each; the first one connects, the others when they are shown (as WinSCP).
   auto openTabs = [&](const QList<WorkspaceTab> & tabs) {
@@ -2119,12 +2145,14 @@ int main(int argc, char ** argv)
     int first = -1;
     for (const WorkspaceTab & t : tabs)
     {
-      engine::addDormantSession(t.o);
+      if (t.local && explorer) continue;                    // (it has one panel)
+      if (t.local) engine::addLocalSession(); else engine::addDormantSession(t.o);
       const int i = addTab(t.o, t.title);
       if (first < 0) first = i;
     }
+    if (first < 0) return;
     tabSwitching = true; tabBar->setCurrentIndex(first); activateTab(first); tabSwitching = false;
-    right->onActivated();
+    updateTabs(); right->onActivated();
   };
   auto openSiteFolder = [&](const QString & folder) {
     secrets::askAgain();
@@ -2145,7 +2173,7 @@ int main(int argc, char ** argv)
     for (int i = 0; i < tabBar->count(); ++i)
     {
       const TabInfo t = tabInfo.value(tabId(i));
-      WorkspaceTab w; w.o = engine::sessionOptions(i);
+      WorkspaceTab w; w.o = engine::sessionOptions(i); w.local = engine::sessionLocal(i);
       w.title = (t.name == u8(w.o.siteName)) ? QString() : t.name;
       w.o.color = t.color; w.o.remoteDir = s8(t.remote); w.o.localDir = s8(t.local);
       tabs << w;
@@ -2308,13 +2336,14 @@ int main(int argc, char ** argv)
   };
   auto doDuplicateTab = [&] {
     if (busy() || curTab < 0) return;
-    const engine::ConnectOptions o = currentAsSite();
     const QString name = tabInfo.value(curId).name;
+    if (engine::sessionLocal()) { const int color = tabInfo.value(curId).color; addLocalTab(left->path(), right->path(), name); setTabColor(color); return; }
+    const engine::ConnectOptions o = currentAsSite();
     if (engine::sessionDormant()) { WorkspaceTab t; t.o = o; t.title = name; openTabs({ t }); return; }
     if (connectWith(o)) doRenameTab(name.contains('/') ? QString() : name);
   };
   auto doDisconnectSession = [&] {
-    if (busy() || curTab < 0 || engine::sessionDormant() || !mayEndTransfers(curId)) return;
+    if (busy() || curTab < 0 || engine::sessionDormant() || engine::sessionLocal() || !mayEndTransfers(curId)) return;
     keepPaths(); rememberDirs(curTab);
     engine::disconnectSession();
     lostTabs.remove(curId);
@@ -2329,7 +2358,7 @@ int main(int argc, char ** argv)
     if (engine::sessionDormant()) openDormant();
   };
   auto doSaveAsSite = [&] {
-    if (busy() || curTab < 0) return;
+    if (busy() || curTab < 0 || engine::sessionLocal()) return;
     engine::ConnectOptions o = currentAsSite();
     const QString from = savedSiteNames().contains(u8(o.siteName)) ? u8(o.siteName) : QString();
     QString name = !from.isEmpty() ? from : tabName(curTab).replace('/', '_');
@@ -2379,6 +2408,15 @@ int main(int argc, char ** argv)
       if (connectWith(lp.o) || uiScripted()) return;
       typed.reset(lp.o.siteName.empty() ? new engine::ConnectOptions(lp.o) : nullptr);
     }
+  };
+  // "New Tab" (WinSCP's "Default to Remote Tab", on by default)
+  auto remoteTabs = [explorer] { return explorer || QSettings().value("tabs/defaultRemote", true).toBool(); };
+  auto doNewTab = [&, doConnect, newLocalTab, remoteTabs] { if (remoteTabs()) doConnect(); else newLocalTab(); };
+  auto fillNewTab = [&, doConnect, newLocalTab, remoteTabs](QMenu * m) {
+    m->addAction(appIcon("folder"), T("&Local Tab") + keys::inMenu(keys::newLocalTab()), newLocalTab)->setToolTip(T("Open new tab with two local panels"));
+    m->addAction(appIcon("login"), T("&Remote Tab") + (remoteTabs() ? keys::inMenu(keys::newTab(explorer)) : QString()), doConnect)->setToolTip(T("Open new tab with one local panel and one remote session panel"));
+    m->addSeparator();
+    QAction * a = m->addAction(T("&Default to Remote Tab"), [remoteTabs] { QSettings().setValue("tabs/defaultRemote", !remoteTabs()); }); a->setCheckable(true); a->setChecked(remoteTabs());
   };
   auto doDisconnect = [&] {
     if (busy()) return;
@@ -3511,14 +3549,16 @@ int main(int argc, char ** argv)
     if (noPanel()) return;
     FilePanel * lp = left->isRemote() ? right : left;
     FilePanel * rp = left->isRemote() ? left : right;
-    if (!rp->isRemote()) { appMessage(&window, T("Synchronize"), T("Connect a remote session first.")); return; }
+    const bool two = !rp->isRemote();                       // two local panels: the left and the right one
+    if (two && explorer) { appMessage(&window, T("Synchronize"), T("Connect a remote session first.")); return; }
+    if (two) { lp = left; rp = right; }
     if (busy()) return;
-    SyncRequest rq; rq.local = lp->path(); rq.remote = rp->path();
+    SyncRequest rq; rq.local = lp->path(); rq.remote = rp->path(); rq.options.localBoth = two;
     loadSyncOptions(rq);
     for (FilePanel * p : { lp, rp }) for (const QString & n : p->selectedItems()) rq.options.selected.push_back(s8(n));      // (of both panels, WinSCP)
     rq.options.direction = explorer ? qBound(0, QSettings().value("explorer/syncDirection", 0).toInt(), 2)      // WinSCP: the last one
-                                    : active->isRemote() ? 1 : 0;       // WinSCP: from the panel in use to the other one
-    if (!showSynchronizeDialog(&window, rq, engine::remoteCapable(engine::Capability::TimestampChanging), engine::remoteCapable(engine::Capability::Checksum))) return;
+                                    : active == rp ? 1 : 0;       // WinSCP: from the panel in use to the other one
+    if (!showSynchronizeDialog(&window, rq, !two && engine::remoteCapable(engine::Capability::TimestampChanging), two || engine::remoteCapable(engine::Capability::Checksum))) return;
     if (explorer) { rememberLocal(rq.local); QSettings().setValue("explorer/syncDirection", rq.options.direction); }
 
     qint64 took = 0;                         // without the time the user takes to answer
@@ -3535,15 +3575,22 @@ int main(int argc, char ** argv)
     auto shown = [&] { lp->refresh(); rp->refresh(); };      // (the comparison may have moved the session to another directory)
     if (!compared) { shown(); window.statusBar()->showMessage(T("Synchronize cancelled")); return; }
     if (!err.empty()) { shown(); if (engine::sessionLost()) offerReconnect(u8(err)); else appMessage(&window, T("Synchronize"), u8(err)); return; }
+    // (they are not what the user thinks if it is not said)
+    QString links;
+    if (const std::vector<std::string> l = engine::synchronizeLinksLeftOut(); two && !l.empty())
+    {
+      QStringList names; for (const std::string & n : l) { names << u8(n); log("Synchronize: linked directory left out: " + u8(n)); }
+      links = "\n\n" + T("Linked directories were not looked into:") + "\n" + names.mid(0, 5).join("\n") + (names.size() > 5 ? "\n\xE2\x80\xA6" : "");
+    }
     if (items.empty() || (!rq.preview && std::none_of(items.begin(), items.end(), [](const engine::SyncItem & i) { return i.checked; })))
-    { shown(); appInformation(&window, T("Synchronize"), T("The directories are already synchronized. No differences were found.")); return; }
+    { shown(); appInformation(&window, T("Synchronize"), T("The directories are already synchronized. No differences were found.") + links); return; }
     auto move = [&](const std::vector<int> & from, int to, std::vector<int> & moved) {
       std::string why; bool ok = false;
       work(T("Move"), [&](const std::function<bool(const QString &)> &) { ok = engine::synchronizeMove(from, to, moved, &why); });
       for (int m : moved) log("Synchronize: moved " + u8(items[(size_t)m].name) + " to " + u8(items[(size_t)to].name));
       if (!ok) appMessage(QApplication::activeModalWidget(), T("Synchronize"), u8(why));
       return ok; };
-    if (rq.preview && !showSynchronizeChecklist(&window, items, move)) { shown(); window.statusBar()->showMessage(T("Synchronize cancelled")); return; }
+    if (rq.preview && !showSynchronizeChecklist(&window, items, move, two)) { shown(); window.statusBar()->showMessage(T("Synchronize cancelled")); return; }
     engine::SyncStatistics st; bool ok = false; err.clear();
     const bool finished = work(T("Synchronizing"), [&](const std::function<bool(const QString &)> & step) {
       engine::setProgressSink([&](const engine::TransferProgress & tp) { return !step(u8(tp.file) + (tp.total > 0 ? QString("   %1%").arg(tp.transferred * 100 / tp.total) : QString())); });
@@ -3552,9 +3599,10 @@ int main(int argc, char ** argv)
     });
     shown();
     const char * const kDone = TN("Files uploaded: %L1 (%2)\nFiles downloaded: %L3 (%4)\nLocal files deleted: %L5\nRemote files deleted: %L6");
+    const char * const kDoneTwo = TN("Files copied to the right: %L1 (%2)\nFiles copied to the left: %L3 (%4)\nDeleted on the left: %L5\nDeleted on the right: %L6");
     auto summary = [&](const QString & text) { return translate::format(text, { st.uploaded, u8(engine::formatSize(st.uploadedBytes)), st.downloaded, u8(engine::formatSize(st.downloadedBytes)), st.deletedLocal, st.deletedRemote }); };
-    const QString done = summary(T(kDone));
-    log("Synchronize: " + summary(kDone).replace('\n', ", "));
+    const QString done = summary(T(two ? kDoneTwo : kDone)) + links;
+    log("Synchronize: " + summary(two ? kDoneTwo : kDone).replace('\n', ", "));
     if (!finished) appInformation(&window, T("Synchronize"), T("Synchronization was cancelled.\n\n%1", done));
     else if (!ok) { if (engine::sessionLost()) offerReconnect(u8(err)); else appMessage(&window, T("Synchronize"), T("Not everything was synchronized.\n\n%1\n\n%2", u8(err), done)); }
     else if (gUi.syncSummary) { operationComplete(took); appInformation(&window, T("Synchronize"), T("Synchronization was completed.\n\n%1", done)); }
@@ -4268,7 +4316,7 @@ int main(int argc, char ** argv)
 
   // WinSCP's tab menu: on a tab (right click), and in the Tabs menu.
   auto fillTabMenu = [&](QMenu * m, bool menuBar) {
-    const bool any = curTab >= 0, dormant = any && engine::sessionDormant();
+    const bool any = curTab >= 0, dormant = any && engine::sessionDormant(), server = any && !engine::sessionLocal();
     auto add = [&](const QString & icon, const QString & text, const std::function<void()> & f, bool on) {
       auto * a = icon.isEmpty() ? m->addAction(text) : m->addAction(appIcon(icon), text);
       QObject::connect(a, &QAction::triggered, f); a->setEnabled(on);
@@ -4280,14 +4328,14 @@ int main(int argc, char ** argv)
     auto * co = m->addMenu(T("C&olor")); co->setEnabled(any);
     fillColorMenu(co, &window, any ? tabInfo.value(curId).color : 0, setTabColor);
     m->addSeparator();
-    if (!any || (!dormant && !engine::sessionLost())) add("", T("&Disconnect Session"), doDisconnectSession, any && !dormant && !engine::sessionLost());
+    if (!any || (!dormant && !engine::sessionLost())) add("", T("&Disconnect Session"), doDisconnectSession, server && !dormant && !engine::sessionLost());
     else add("", T("&Reconnect Session\tCtrl+Shift+R"), doReconnectSession, true);
-    add("", T("&Save Session as Site\xE2\x80\xA6"), doSaveAsSite, any);
+    add("", T("&Save Session as Site\xE2\x80\xA6"), doSaveAsSite, server);
     m->addSeparator();
-    add("info", T("Server/Protocol &Information\tCtrl+I"), doSessionInfo, any);
-    add("", T("Generate Session &URL/Code\xE2\x80\xA6"), doSessionUrl, any && !dormant && !engine::sessionLost() && connOpts.protocol != engine::Protocol::Rclone);
+    add("info", T("Server/Protocol &Information\tCtrl+I"), doSessionInfo, server);
+    add("", T("Generate Session &URL/Code\xE2\x80\xA6"), doSessionUrl, server && !dormant && !engine::sessionLost() && connOpts.protocol != engine::Protocol::Rclone);
     if (!menuBar) return;                       // (WinSCP has the rest in its Tabs menu only)
-    const bool open = any && !dormant && engine::engineFree() && engine::remoteConnected();
+    const bool open = server && !dormant && engine::engineFree() && engine::remoteConnected();
     add("", T("Chan&ge Password\xE2\x80\xA6"), doChangePassword, open && engine::remoteCapable(engine::Capability::ChangePassword));
     add("", T("Install Public Key into Ser&ver\xE2\x80\xA6"), doInstallKey, open && connOpts.protocol == engine::Protocol::Sftp);
   };
@@ -4313,7 +4361,8 @@ int main(int argc, char ** argv)
   auto fillTabPopup = [&](QMenu * m) {
     fillTabMenu(m, false);
     m->addSeparator();
-    m->addAction(appIcon("newtab"), T("&New Tab\xE2\x80\xA6") + keys::inMenu(keys::newTab(explorer)), doConnect);
+    m->addAction(appIcon("newtab"), T("&New Tab\xE2\x80\xA6") + keys::inMenu(keys::newTab(explorer)), doNewTab);
+    if (!explorer) fillNewTab(m->addMenu(T("Ne&w Local or Remote Tab")));
     auto * sites = m->addMenu(appIcon("folder"), T("Si&tes")); fillSitesMenu(sites, QString()); sites->setEnabled(!sites->isEmpty());
     m->addSeparator(); m->addAction(actTabs);
   };
@@ -4507,7 +4556,7 @@ int main(int argc, char ** argv)
       mCommands->addSeparator();
       auto * mConsole = mCommands->addAction(appIcon("terminal"), T("Open C&onsole"), [&] { openConsole(QString()); }); mConsole->setObjectName("console");
       auto * mTerminal = mCommands->addAction(appIcon("terminal"), T("Open &Terminal\tCtrl+Shift+T"), doOpenTerminal);
-      needs(mCommands, { { mSync, withSession }, { mKeep, withSession }, { mConsole, [withSession] { return withSession() && engine::engineFree() && engine::consolePossible(); } }, { mTerminal, [withSession] { return withSession() && connSsh; } } });
+      needs(mCommands, { { mSync, [&, withSession] { return !right->isRemote() || withSession(); } }, { mKeep, withSession }, { mConsole, [withSession] { return withSession() && engine::engineFree() && engine::consolePossible(); } }, { mTerminal, [withSession] { return withSession() && connSsh; } } });
       auto * mStatic = mCommands->addMenu(T("Static &Custom Commands"));
       QObject::connect(mStatic, &QMenu::aboutToShow, [&, mStatic]{ fillCommandMenu(mStatic, false); });
       mCommands->addSeparator();
@@ -4521,7 +4570,8 @@ int main(int argc, char ** argv)
       // in WinSCP's order
       auto fillTabs = [&, mTabs] {
         mTabs->clear();
-        mTabs->addAction(appIcon("newtab"), T("&New Tab\xE2\x80\xA6") + keys::inMenu(keys::newTab(explorer)), doConnect);
+        mTabs->addAction(appIcon("newtab"), T("&New Tab\xE2\x80\xA6") + keys::inMenu(keys::newTab(explorer)), doNewTab);
+        if (!explorer) fillNewTab(mTabs->addMenu(T("Ne&w Local or Remote Tab")));
         mTabs->addSeparator();
         fillTabMenu(mTabs, true);
         mTabs->addSeparator();
@@ -4764,8 +4814,8 @@ int main(int argc, char ** argv)
   auto hasTab = [&] { return tabBar->count() > 0; };
   auto sessionBar = [&] {
     auto * t = newRow(T("Sessions and Tabs"));
-    button(t, "session", "NewTab", "newtab", T("New Tab"), T("New session (%1)", keys::newTab(explorer)), doConnect, true);
-    usable << std::make_pair(button(t, "session", "SaveCurrentSession", "save", T("Save Session as Site"), T("Save current session as site"), doSaveAsSite), hasTab);
+    button(t, "session", "NewTab", "newtab", T("New Tab"), T("New session (%1)", keys::newTab(explorer)), doNewTab, true);
+    usable << std::make_pair(button(t, "session", "SaveCurrentSession", "save", T("Save Session as Site"), T("Save current session as site"), doSaveAsSite), [&] { return tabBar->count() > 0 && !engine::sessionLocal(); });
     separator(t);
     usable << std::make_pair(button(t, "session", "DuplicateTab", "duplicate", T("Duplicate Tab"), T("Duplicate current tab"), doDuplicateTab), hasTab);
     usable << std::make_pair(button(t, "session", "CloseTab", "disconnect", T("Close Tab"), T("Close current tab (%1)", keys::closeTab()), doDisconnect), hasTab);
@@ -4933,7 +4983,12 @@ int main(int argc, char ** argv)
 
   //--- toolbar / shortcuts ------------------------------------------------
   QObject::connect(tbKeep, &QAction::triggered, doKeepUpToDate);
-  QObject::connect(newTabBtn, &QToolButton::clicked, doConnect);   // "+" tab = open another session
+  QObject::connect(newTabBtn, &QToolButton::clicked, doNewTab);   // "+" tab = open another session
+  if (!explorer)
+  {
+    newTabBtn->setContextMenuPolicy(Qt::CustomContextMenu);
+    QObject::connect(newTabBtn, &QWidget::customContextMenuRequested, &window, [&, fillNewTab](const QPoint & at) { QMenu m; fillNewTab(&m); m.exec(newTabBtn->mapToGlobal(at)); });
+  }
   QObject::connect(tbSyncDirs, &QAction::triggered, doSync);
   QObject::connect(tbCompare, &QAction::triggered, doCompareDirs);
   QObject::connect(tbTerminal, &QAction::triggered, doOpenTerminal);
@@ -4988,7 +5043,8 @@ int main(int argc, char ** argv)
     shortcut(Qt::Key_F9, doProps);
     shortcut(Qt::Key_F10, doQuit);
     shortcut(Qt::CTRL | Qt::Key_R, [&]{ active->refresh(); });               // refresh
-    shortcut(QKeySequence(keys::newTab(false)), doConnect);
+    shortcut(QKeySequence(keys::newTab(false)), doNewTab);
+    shortcut(QKeySequence(keys::newLocalTab()), newLocalTab);
     // the path of the left and of the right panel (WinSCP's Change Drive / Change Directory)
     for (const auto & k : { std::make_pair(Qt::Key_F1, left), std::make_pair(Qt::Key_F2, right) })
       shortcut(QKeyCombination(Qt::ALT, k.first), [pn = k.second] { pn->onActivated(); pn->view()->setFocus(); pn->addressBox()->showPopup(); });
@@ -5145,7 +5201,7 @@ int main(int argc, char ** argv)
     if (gUi.confirmClosing && !transfers && !closeAsked)
     {
       int open = 0; QString name;
-      for (int i = 0; i < tabBar->count(); ++i) if (!engine::sessionDormant(i)) { ++open; name = tabName(i); }
+      for (int i = 0; i < tabBar->count(); ++i) if (!engine::sessionDormant(i) && !engine::sessionLocal(i)) { ++open; name = tabName(i); }
       const bool saves = QSettings().value("workspace/auto", false).toBool();
       QString question = open == 1 ? (saves ? T("Terminate session '%1' and close application?", name) : T("Terminate session '%1' and close application without saving a workspace?", name))
                                          : saves ? T("Terminate all sessions and close application?") : T("Terminate all sessions and close application without saving a workspace?");
@@ -5528,6 +5584,7 @@ int main(int argc, char ** argv)
     FilePanel * from = (a.value(0) == "right" ? right : left), * to = (from == right ? left : right);
     startTransfer(from, to, from->selectedItems(), false);
   };
+  uiCmd["localtab"] = [&, newLocalTab](const QStringList &) { newLocalTab(); };
   uiCmd["sync"] = [&](const QStringList & a) { (a.value(0) == "right" ? right : left)->onActivated(); doSync(); };
   uiCmd["drop"] = [&](const QStringList & a) {     // drop|<from>|<to>|<folder> : the selection dropped on a folder of the list ("" = beside)
     FilePanel * to = (a.value(1) == "right" ? right : left);

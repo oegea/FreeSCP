@@ -55,6 +55,7 @@
 #            file names a shell would take for something else, Preferences > Commands
 #   queue    the transfer queue: suspend, resume, order, cancel, execute now, moves with all protocols;
 #            browsing and queueing more meanwhile; tunnels, keys, a cut connection, closing with transfers left
+#   twolocal two directories of this computer: Synchronize, and the tab with two local panels
 #   dragout  remote files and directories dragged to other applications (what the drop writes, without a mouse),
 #            the Dock icon / launcher entry and the notification when the queue is empty (none is really shown)
 #   advanced the options of Advanced Site Settings, each by its effect: recycle bin, times (DST, zone offset), ...
@@ -107,7 +108,7 @@ if [ -s "${2:-}/ports.sed" ] && [ -z "${E2E_SCRIPT:-}" ]; then
   export E2E_SCRIPT; bash "$E2E_SCRIPT" "$@"; R=$?; rm -f "$E2E_SCRIPT"; exit $R
 fi
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses language keys daily console tls}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync twolocal gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses language keys daily console tls}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -799,6 +800,86 @@ if want sync; then
   chk "nor on this computer; it is still in the list" "ghas 'already exists' && [ \"\$(cat $L/a.bin)\" = mine ] && cmp -s $H/a.bin $L/sub/a.bin && ghas '^.checklist. x .*: sub/a.bin'"
   tree2; rm -rf "$H"; mkdir "$H"; chmod 777 "$H"; cp -Rp "$L/." "$H/"; sleep 1; sg ""; chk "no differences: said so" "ghas 'already synchronized'"
   rm -rf "$L" "$H"; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+fi
+
+#==============================================================================================
+if want twolocal; then
+  # parts: engine window
+  L="$W/tl/left"; R="$W/tl/right"
+  LS() { tmo 40 "$C" offline=1 -- "$@" > "$OUT" 2>&1; RC=$?; }
+  did() { grep -aE '^  (Copy|Delete) ' "$OUT" | sed 's/^  //' | sort | tr '\n' ';'; }
+  tfresh() { chmod -R u+rwx "$W/tl" 2>/dev/null; rm -rf "$W/tl"; mkdir -p "$L/sub" "$R/sub"; }
+  two() {     # new on one side, on the other, newer on one, on the other, equal
+    tfresh; echo same > "$L/same"; cp "$L/same" "$R/same"; echo old > "$R/up"; echo newer > "$L/up"; echo old > "$L/down"; echo newer > "$R/down"; echo l > "$L/sub/l"; echo r > "$R/sub/r"
+    touch -t 202601010101.01 "$L/same" "$R/same" "$R/up" "$L/down"; touch -t 202602020202.02 "$L/up" "$R/down" "$L/sub/l" "$R/sub/r"; }
+  leftovers() { find "$W/tl" -name '.freescp-*' | wc -l | tr -d ' '; }
+
+  if part engine; then
+  echo "== twolocal: two directories of this computer"
+  two; LS "lsync|$L|$R|both" "lsync|$L|$R|both|dry"
+  chk "both directions: each gets the newer and the missing files, and then there is nothing left to do" "[ $RC -eq 0 ] && diff -r $L $R && grep -q newer $R/up && grep -q newer $L/down && has 'DONE right=2 left=2' && has 'LSYNC 0 change'"
+  two; LS "lsync|$L|$R|right"; chk "to the right: what is newer there stays, and nothing is deleted" "[ \"\$(did)\" = 'Copy to the right: sub/l;Copy to the right: up;' ] && grep -q newer $R/down && [ -f $R/sub/r ] && [ ! -e $L/sub/r ]"
+  two; LS "lsync|$L|$R|left|delete"; chk "to the left, with delete" "[ $RC -eq 0 ] && [ -f $L/sub/r ] && [ ! -e $L/sub/l ] && grep -q newer $L/down && grep -q newer $L/up && grep -q old $R/up"
+  two; mkdir -p "$L/new/deep/empty"; echo n > "$L/new/deep/n"; chmod 640 "$L/new/deep/n"; ln -s same "$L/link"; ln -s nowhere "$L/broken"
+  LS "lsync|$L|$R|right|mirror|delete" "lsync|$L|$R|right|mirror|delete|dry"
+  chk "mirrored: also directories, empty ones, links as links, permissions" "[ $RC -eq 0 ] && has 'LSYNC 0 change' && [ -d $R/new/deep/empty ] && [ \"\$(readlink $R/link)\" = same ] && [ \"\$(readlink $R/broken)\" = nowhere ] && [ \$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode)[-3:])' $R/new/deep/n) = 640 ] && grep -q old $R/down && [ ! -e $R/sub/r ]"
+  two; printf 'smAe\n' > "$R/same"; touch -t 202601010101.01 "$R/same"; LS "lsync|$L|$R|right|checksum"
+  chk "by checksum: also a file of the same size and time" "[ $RC -eq 0 ] && cmp -s $L/same $R/same"
+  two; N0="$(find "$W/tl" | sort | md5sum 2>/dev/null || find "$W/tl" | sort | md5)"
+  LS "lsync|$L|$L/sub|right|delete" "lsync|$L/sub|$L|right|delete" "lsync|$L|$L/../left|left|delete" "lsync|$L|$W/tl/none|left|delete" "lsync|$W/tl/none|$R|right|delete"
+  chk "refused: a directory with itself, with one inside of it, and with one that is not there" "[ \$(grep -c '^FAIL' $OUT) = 5 ] && [ \$(grep -c 'one of them is inside the other' $OUT) = 3 ] && [ \"\$(find $W/tl | sort | md5sum 2>/dev/null || find $W/tl | sort | md5)\" = \"$N0\" ]"
+  # half a copy must not take the place of a whole file: it has a new date, and would be copied back over the good one
+  two; head -c 3000000 /dev/urandom > "$L/big"; echo good > "$R/big"; touch -t 202601010101.01 "$R/big"; mkdir "$L/tree"; cp "$L/big" "$L/tree/big"; echo t > "$L/tree/a"
+  ( trap '' XFSZ; ulimit -f 1000; LS "lsync|$L|$R|right"; exit $RC ); RC=$?
+  chk "no room for a file: said, the old one is whole, the others are copied, nothing is left lying about" "[ $RC -eq 2 ] && has 'could not be copied' && [ \"\$(cat $R/big)\" = good ] && [ ! -e $R/tree/big ] && grep -q newer $R/up && [ \$(leftovers) = 0 ]"
+  LS "lsync|$L|$R|right" "lsync|$L|$R|both|dry"; chk "  ... with room again it is completed" "[ $RC -eq 0 ] && cmp -s $L/big $R/big && cmp -s $L/big $R/tree/big"
+  two; rm "$L/up"; head -c 3000000 /dev/urandom > "$L/big"; echo good > "$R/big"; touch -t 202601010101.01 "$R/big"
+  LS "lsync|$L|$R|right|stop=2"; chk "stopped in the middle of a file: the old one is whole" "[ \"\$(cat $R/big)\" = good ] && [ ! -e $R/sub/l ] && [ \$(leftovers) = 0 ]"
+  two; mkdir "$W/tl/out" "$L/o"; echo precious > "$W/tl/out/f"; ln -s ../out "$R/o"; ln -s .. "$L/loop"; ln -s .. "$R/loop"
+  LS "lsync|$L|$R|right|mirror|delete"
+  chk "linked directories are not looked into (for ever, or to delete what is elsewhere), and it is said" "[ $RC -eq 0 ] && [ \"\$(cat $W/tl/out/f)\" = precious ] && [ \$(grep -c 'link left out' $OUT) = 2 ] && grep -q newer $R/up"
+  two; ln -s "$W/tl/out" "$R/away"; mkdir "$W/tl/out"; echo precious > "$W/tl/out/f"; LS "lsync|$L|$R|right|mirror|delete"
+  chk "an obsolete link is deleted, not what it points to" "[ $RC -eq 0 ] && [ ! -L $R/away ] && [ -f $W/tl/out/f ]"
+  two; LS "lsync|$L|$R|right|delete|change=echo mine-and-longer > $R/up; echo mine-and-longer > $R/sub/r; echo mine > $R/sub/l"
+  chk "changed or made after the comparison: kept, and said" "[ $RC -eq 2 ] && grep -q mine $R/up && grep -q mine $R/sub/r && [ \"\$(cat $R/sub/l)\" = mine ] && has 'was changed after' && has 'already exists'"
+  two; LS "lsync|$L|$R|right|delete|change=rm -rf $L"; chk "the source gone meanwhile (a disk pulled out): nothing is deleted" "[ $RC -eq 2 ] && has 'does not exist' && [ -f $R/sub/r ] && [ -f $R/up ]"
+  if [ "$(id -u)" = 0 ]; then skip "a directory that cannot be read (root can read all)"
+  else
+    two; chmod 000 "$L/sub"; LS "lsync|$L|$R|right|delete"; chmod 755 "$L/sub"; chk "a directory that cannot be read is not an empty one: nothing is deleted" "[ $RC -eq 2 ] && [ -f $R/sub/r ] && grep -q old $R/up"
+    two; chmod 444 "$R/up"; LS "lsync|$L|$R|right"; chk "a write-protected file is not replaced" "[ $RC -eq 2 ] && grep -q old $R/up && [ -f $R/sub/l ]"
+  fi
+  # one name in two ways: composed or not, upper or lower case. One file for a Mac's disk, two on Linux
+  tfresh; printf 'first' > "$L/$(printf 'caf\303\251')"; printf 'second!' > "$R/$(printf 'CAFe\314\201')"; touch -t 202601010101.01 "$R/"CAF*; LS "lsync|$L|$R|right|delete" "lsync|$L|$R|right|delete|dry"
+  chk "a name written in another way: one file with the new content" "[ $RC -eq 0 ] && has 'LSYNC 0 change' && [ \"\$(find $R -type f -exec cat {} +)\" = first ]"
+  fi
+
+  if part window; then
+  echo "== twolocal: a tab with two local panels"
+  GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
+  two; gui WINSCP_UITEST="nav|left|$L;nav|right|$R;localtab;tabnames;shot|$SH/tl-tab.png;tabmenu;tabdo|duplicate;tabnames;nav|right|$W/tl;tabnames;tabdo|next;tabnames;print|right"
+  chk "it is there without a server, named after its directories; each tab has its own" "[ $RC -eq 0 ] && ghas 'left . right' && [ \$(grep -ac 'left . tl' $GO) -ge 2 ] && ghas ' same '"
+  gui WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp WINSCP_UITEST="nav|left|$L;nav|right|/config;localtab;nav|right|$R;print|right;tab|0;print|right;print|left;tab|1;print|right;tabs;closetab|0;tabs;print|right;closetab|0;tabs"
+  chk "beside a session: going to and fro, closing either" "[ $RC -eq 0 ] && ghas 'count=2 current=1' && ghas 'count=1 current=0' && ghas 'count=0' && [ \$(grep -ac ' down ' $GO) -ge 4 ]"
+  two; gui WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="nav|left|$L;nav|right|$R;localtab;select|left|same;nav|right|$R/sub;copy|left;waitidle;print|right"
+  chk "F5 copies from one to the other" "[ $RC -eq 0 ] && cmp -s $L/same $R/sub/same"
+  sg() { local set="$1"; shift; gui WINSCP_DIALOG_ACCEPT=synchronize,checklist WINSCP_DIALOG_SET="$set" WINSCP_DIALOG_SHOTS="$SH" FREESCP_TRASH="$W/tl/trash" "$@"; }
+  two; sg "" WINSCP_UITEST="nav|left|$L;nav|right|$R;localtab;sync|left"
+  chk "Synchronize, from the left to the right" "[ $RC -eq 0 ] && ghas 'x Copy new file to the right: sub/l' && ghas 'x Copy updated file to the right: up' && ghas 'Files copied to the right: 2 ' && grep -q newer $R/up && grep -q newer $R/down && [ -f $R/sub/r ]"
+  two; sg "synchronize.delete=1" WINSCP_UITEST="nav|left|$L;nav|right|$R;sync|right"
+  chk "  ... from the panel in use to the other one, also without a tab; what is deleted is in the recycle bin" "[ $RC -eq 0 ] && ghas 'Deleted on the left: 1' && [ ! -e $L/sub/l ] && [ -f $W/tl/trash/l ] && grep -q newer $L/down && grep -q newer $L/up"
+  two; sg "" WINSCP_DIALOG_ACCEPT=synchronize WINSCP_UITEST="nav|left|$L;nav|right|$R;sync|left"; chk "  ... cancelled: nothing is changed" "grep -q old $R/up && [ ! -e $R/sub/l ]"
+  two; mv "$R/sub/r" "$R/r"; mv "$L/sub/l" "$L/l"; cp -p "$L/l" "$R/sub/moved"; rm "$R/r"; I1="$(ls -di "$R/sub/moved" | awk '{print $1}')"
+  sg "synchronize.delete=1" WINSCP_CHECKLIST="select|l|sub/moved;move" WINSCP_UITEST="nav|left|$L;nav|right|$R;sync|left"
+  chk "  ... a file that was only moved is moved" "ghas '^.checklist. move=1' && [ \"\$(ls -di $R/l | awk '{print \$1}')\" = $I1 ] && [ ! -e $R/sub/moved ]"
+  two; ln -s .. "$L/loop"; ln -s .. "$R/loop"; sg "" WINSCP_UITEST="nav|left|$L;nav|right|$R;sync|left"; chk "  ... linked directories that were left out are named" "ghas 'Linked directories were not looked into' && ghas 'left/loop'"
+  gui WINSCP_DIALOG_ACCEPT=workspace WINSCP_UITEST="nav|left|$L;nav|right|$R;localtab;workspace|save"
+  gui WINSCP_UITEST="workspace|open|My Workspace;tabnames;print|left;print|right"
+  chk "a workspace brings it back" "[ $RC -eq 0 ] && ghas 'left . right' && [ \$(grep -ac ' down ' $GO) -ge 2 ]"
+  unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
+  fi
 fi
 
 #==============================================================================================

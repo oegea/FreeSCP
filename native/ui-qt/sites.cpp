@@ -396,7 +396,8 @@ void saveWorkspace(const QString & name, const QList<WorkspaceTab> & tabs)
   {
     s.beginGroup(QString("workspaces/%1/%2").arg(name).arg(index++, 4, 16, QChar('0')));
     const QString site = u8(t.o.siteName);
-    if (!site.isEmpty() && sites.contains(site)) s.setValue("link", siteKey(site));
+    if (t.local) s.setValue("localBrowser", true);        // (an older version leaves it out: it has no host)
+    else if (!site.isEmpty() && sites.contains(site)) s.setValue("link", siteKey(site));
     else writeFields(s, t.o);                // without its passwords: they are asked for
     s.setValue("title", t.title);
     s.setValue("color", t.o.color);
@@ -420,13 +421,14 @@ QList<WorkspaceTab> loadWorkspace(const QString & name)
     s.beginGroup(i);
     const QString link = s.value("link").toString();
     const bool found = link.isEmpty() || loadSite(u8(sitelogic::nameOf(s8(link))), t.o);   // a site deleted since is left out
-    if (link.isEmpty()) readFields(s, t.o);
+    t.local = s.value("localBrowser", false).toBool();
+    if (link.isEmpty() && !t.local) readFields(s, t.o);
     t.title = s.value("title").toString();
     t.o.color = s.value("color", 0).toInt() & 0xFFFFFF;
     t.o.remoteDir = s8(s.value("remoteDir").toString());
     t.o.localDir = s8(s.value("localDir").toString());
     s.endGroup();
-    if (found && !t.o.host.empty()) r << t;
+    if (found && (t.local || !t.o.host.empty())) r << t;
   }
   return r;
 }
