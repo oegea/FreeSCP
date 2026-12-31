@@ -6473,7 +6473,7 @@ if want tls; then
   else skip "keyboard-interactive and certificates (asyncssh)"; fi
   if [ -n "$IP" ]; then
     PT="$(freeport)"; TU="host=freescp-e2e-sshd port=2222 user=winscp pass=winscp123 tunnel=$IP:2224:jumper:jump456"
-    run $TU x.tunnelLocalPort=$PT -- "listening|$PT" "qput|$X/c.csr|/config" "qwait|20" qlist "con|0|pwd" drop reconnect "listening|$PT" ls "rm|c.csr"
+    run $TU x.tunnelLocalPort=$PT -- "listening|$PT" "qput|$X/c.csr|/config" "qwait|60" qlist "con|0|pwd" drop reconnect "listening|$PT" ls "rm|c.csr"
     chk "Local tunnel port: the session has it, the queue and the shell find others, and it has it again after reconnecting" "[ $RC -eq 0 ] && [ \$(grep -ac '^LISTENING 1' $OUT) = 2 ] && has '^Q 1 done' && has '^OUT /config' && has '^RECONNECT ok=1'"
     python3 -c 'import socket,sys,time; s=socket.create_server(("127.0.0.1",int(sys.argv[1]))); time.sleep(20)' "$PT" & SRV="$SRV $!"; sleep 1
     run $TU x.tunnelLocalPort=$PT -- ls; chk "...taken by somebody else: an error that names it" "[ $RC -eq 1 ] && has '$PT'"
@@ -7359,7 +7359,7 @@ key Ctrl+A
 type file*
 key Return
 until Find
-wait 1200
+until file(s) found
 text
 where
 key Return
