@@ -29,7 +29,17 @@ WinSCP's Windows build (`build.bat`) needs C++Builder and is only a reference he
 ctest --test-dir native/build
 ```
 
-and the suites against real servers: [testing.md](testing.md).
+and the end-to-end tests against real servers in Docker:
+
+```sh
+native/scripts/test.py --changed native/build      # what your changes since origin/main can affect; use this while you work
+native/scripts/test.py native/build queue panels.links     # sections, or parts of them
+native/scripts/test.py native/build                # everything, once before merging
+native/scripts/test.py --down                      # stops the test servers, which stay up otherwise
+```
+
+The log of each piece is in `/tmp/freescp-stacks/log`. `--changed` goes by the table `AFFECTS` in `test.py`: add a new file there.
+How tests have to be written: [ADR 15](adr/0015-tests-side-by-side-without-fixed-waits.md). The suites themselves: [testing.md](testing.md).
 
 ## Debug
 

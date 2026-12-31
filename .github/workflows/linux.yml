@@ -98,6 +98,9 @@ jobs:
       - name: End-to-end tests (engine, SFTP + SCP)
         run: native/scripts/e2e-ssh.sh native/build-linux 127.0.0.1 2222 winscp winscp123
 
+      - name: Cloud storage through rclone (throw-away storages on this machine)
+        run: python3 native/scripts/e2e-rclone.py native/build-linux
+
       - name: Keep the binaries for the feature tests
         run: |
           tar -czf binaries-${{ matrix.arch }}.tar.gz -C native/build-linux ui-qt/winscp-qt ui-qt/freescp-bridge-cli ui-qt/freescp-e2e-keys.so harness/winscp-harness
@@ -136,6 +139,10 @@ jobs:
           test -s /tmp/appimage.png
           test "$(cat /tmp/dlq/hello.txt)" = hello
           test "$(cat /tmp/dlq/testdir/nested.txt)" = n
+          # its own rclone is found and answers
+          RCLONE_CONFIG=/tmp/none.conf xvfb-run -a env WINSCP_NO_AUTOLOGIN=1 WINSCP_UITEST="login;quit" WINSCP_LOGIN_ACTIONS="protocol|5;cloudprint" \
+            ./FreeSCP-Linux-${{ matrix.arch }}.AppImage --appimage-extract-and-run 2>&1 | tee /tmp/cloud.txt | grep -a "cloud" || true
+          grep -aq "No storage has been set up yet" /tmp/cloud.txt
 
       # The real AppImage replaces itself with a signed copy and starts again (the section `update` of the feature
       # tests uses the bare program). With a key made here; the real one is not available to this job.

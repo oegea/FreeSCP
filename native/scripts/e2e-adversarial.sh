@@ -17,6 +17,11 @@
 #        (everything: about 12 minutes; the groups can run on different machines)
 # It restarts / pauses the test containers while it runs.
 set -uo pipefail
+# A data directory of another set of servers (E2E_STACK in e2e/servers.sh): this script again, with the ports and containers of that one
+if [ -s "${2:-}/ports.sed" ] && [ -z "${E2E_SCRIPT:-}" ]; then
+  E2E_SCRIPT="$2/run/e2e-$$.sh"; sed -E -f "$2/ports.sed" "$0" | sed "s|\"\$(dirname \"\$0\")|\"$(cd "$(dirname "$0")" && pwd)|g; s|\$(dirname \"\$0\")|$(cd "$(dirname "$0")" && pwd)|g" > "$E2E_SCRIPT"
+  export E2E_SCRIPT; bash "$E2E_SCRIPT" "$@"; R=$?; rm -f "$E2E_SCRIPT"; exit $R
+fi
 BUILD="$(cd "${1:?build dir}" && pwd)"; D="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
 SECTIONS="${*:-content patience outage gui}"
 want() { case " $SECTIONS " in *" $1 "*) return 0;; *) return 1;; esac; }

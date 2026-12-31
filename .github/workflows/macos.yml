@@ -92,6 +92,13 @@ jobs:
             grep -q 'does not exist' /tmp/h.txt
           done
 
+      - name: Cloud storage through rclone, with the one in the bundle (both architectures start)
+        run: |
+          RC=native/build-universal/dist/FreeSCP.app/Contents/MacOS/rclone
+          sw_vers -productVersion
+          for A in arm64 x86_64; do arch -$A "$RC" version | head -1; done
+          RCLONE="$PWD/$RC" python3 native/scripts/e2e-rclone.py native/build-universal
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: FreeSCP-macOS-unsigned

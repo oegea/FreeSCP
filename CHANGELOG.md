@@ -3,6 +3,22 @@
 What users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/); the
 [releases](https://github.com/oegea/FreeSCP/releases) have the full notes and the downloads.
 
+## 0.10.0 - 2026-12-31
+
+### Added
+- **Cloud storage**: Google Drive, OneDrive, Dropbox, iCloud Drive, Box, Google Cloud Storage, Azure, shared folders of Windows and about 60 more, through
+  [rclone](https://rclone.org/), which comes with FreeSCP. *File protocol: Cloud storage (rclone)* in the Login dialog; then it is a session like the others, with the
+  queue, synchronizing and editing. An assistant asks for what is needed and lets you sign in with your browser. WinSCP does not have this. How to set it up, and what is different: [cloud-storage.md](docs/cloud-storage.md).
+- **Catalan**: the whole interface, also what WinSCP's translation does not have.
+- **Numbers in names are sorted by their value**: "photo 2" before "photo 10", in the panels and the trees, as in WinSCP. Letters with accents stand with those without.
+  Preferences > Panels turns it off, and has WinSCP's *Always sort directories by name*.
+- **Synchronize recognizes files that were only moved**: *Find Move Candidate* and *Move* in the checklist, as in WinSCP. The file moves on its side, at once, instead of being
+  deleted and transferred again. Nothing that is already there is overwritten.
+
+### Fixed
+- An open FTP session used a whole processor core while nothing was happening.
+- SCP: a file with a line break in its name kept the session busy for over a minute and left a piece on the server. It is refused at once now.
+
 ## 0.9.0 - 2026-12-30
 
 ### Added

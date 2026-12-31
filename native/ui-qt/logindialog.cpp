@@ -8,6 +8,7 @@
 //---------------------------------------------------------------------------
 #include "logindialog.h"
 #include "keytools.h"
+#include "cloudstorage.h"
 #include "siteadvanced.h"
 #include "uicommon.h"
 #include <QRadioButton>
@@ -52,10 +53,10 @@ namespace {
 
 // Protocol <-> combo index (the index is also what saved sites store as "protocol").
 const engine::Protocol kProtocols[] = { engine::Protocol::Sftp, engine::Protocol::Scp, engine::Protocol::Ftp,
-                                        engine::Protocol::WebDav, engine::Protocol::S3 };
+                                        engine::Protocol::WebDav, engine::Protocol::S3, engine::Protocol::Rclone };
 int protocolIndex(engine::Protocol p)
 {
-  for (int i = 0; i < 5; ++i) if (kProtocols[i] == p) return i;
+  for (int i = 0; i < 6; ++i) if (kProtocols[i] == p) return i;
   return 0;
 }
 bool isSsh(engine::Protocol p) { return p == engine::Protocol::Sftp || p == engine::Protocol::Scp; }
@@ -153,6 +154,7 @@ QString protocolName(engine::Protocol p)
     case engine::Protocol::Ftp:    return "FTP";
     case engine::Protocol::WebDav: return "WebDAV";
     case engine::Protocol::S3:     return "S3";
+    case engine::Protocol::Rclone: return "rclone";
     default:                       return "SFTP";
   }
 }
@@ -274,7 +276,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
   auto * grid = new QGridLayout(session);
   auto * proto = new QComboBox; proto->setObjectName("protocol");
   proto->addItem("SFTP"); proto->addItem("SCP"); proto->addItem("FTP");
-  proto->addItem("WebDAV"); proto->addItem(T("Amazon S3"));
+  proto->addItem("WebDAV"); proto->addItem(T("Amazon S3")); proto->addItem(T("Cloud storage (rclone)"));
   auto * enc = new QComboBox; enc->setObjectName("encryption");
   auto * encLabel = new QLabel(T("Encryption:"));
   auto * host = new QLineEdit; host->setObjectName("host");
@@ -293,8 +295,19 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
   grid->addWidget(proto, 1, 0);
   grid->addWidget(enc, 1, 1, 1, 2);
   grid->setRowMinimumHeight(2, 8);
-  grid->addWidget(caption(T("&Hostname:"), host), 3, 0, 1, 2);
-  grid->addWidget(caption(T("Po&rt number:"), port), 3, 2);
+  auto * hostLabel = caption(T("&Hostname:"), host); auto * portLabel = caption(T("Po&rt number:"), port);
+  grid->addWidget(hostLabel, 3, 0, 1, 2);
+  grid->addWidget(portLabel, 3, 2);
+  // Cloud storage: one of those in rclone's configuration, in place of host and port (`host` has its name)
+  auto * cloudLabel = new QLabel(T("St&orage:")); auto * cloud = new QComboBox; cloud->setObjectName("cloud"); cloudLabel->setBuddy(cloud);
+  cloud->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+  auto * cloudRow = new QWidget; auto * cloudLay = new QHBoxLayout(cloudRow); cloudLay->setContentsMargins(0, 0, 0, 0);
+  auto * cloudAdd = new QPushButton(T("Ne&w\xE2\x80\xA6")); cloudAdd->setObjectName("cloudNew"); cloudAdd->setAutoDefault(false);
+  auto * cloudMore = new QPushButton; cloudMore->setObjectName("cloudMore"); cloudMore->setFixedWidth(30); cloudMore->setAutoDefault(false); cloudMore->setToolTip(T("Change or remove the storage"));
+  auto * cloudMenu = new QMenu(cloudMore); cloudMore->setMenu(cloudMenu);
+  auto * cloudNote = new QLabel; cloudNote->setWordWrap(true); cloudNote->setTextFormat(Qt::PlainText); cloudNote->setStyleSheet("color: gray;"); cloudNote->setObjectName("cloudNote");
+  cloudLay->addWidget(cloud, 1); cloudLay->addWidget(cloudAdd); cloudLay->addWidget(cloudMore);
+  grid->addWidget(cloudLabel, 3, 0, 1, 3); grid->addWidget(cloudRow, 4, 0, 1, 3); grid->addWidget(cloudNote, 6, 0, 2, 3);
   grid->addWidget(host, 4, 0, 1, 2);
   grid->addWidget(port, 4, 2);
   grid->setRowMinimumHeight(5, 8);
@@ -341,7 +354,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
   auto * rightCol = new QVBoxLayout; rightCol->addWidget(stack, 1);
   top->addLayout(rightCol, 7);
 
-  auto currentProtocol = [&]() { return kProtocols[qBound(0, proto->currentIndex(), 4)]; };
+  auto currentProtocol = [&]() { return kProtocols[qBound(0, proto->currentIndex(), 5)]; };
   // The form's encryption choice as (tls, ftpExplicit).
   auto currentTls = [&]() { return enc->currentIndex() > 0; };
   auto currentFtpExplicit = [&]() { return enc->currentIndex() != 2; };
@@ -353,6 +366,27 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     advSummary->setText(sum); advSummary->setVisible(!sum.isEmpty());
   };
 
+  // The storages, read once rclone is wanted; the one of the form stays, also when it is not there (any more)
+  bool cloudRead = false;
+  auto showCloud = [&] {
+    const bool there = cloudstorage::available();
+    const QSignalBlocker block(cloud);
+    const QString now = host->text();
+    if (!cloudRead)
+    {
+      cloud->clear();
+      QList<cloudstorage::Storage> all; QString error;
+      if (there && (dlg.isVisible() || uiScripted()) && cloudstorage::list(&dlg, all, &error)) cloudRead = true;
+      for (const cloudstorage::Storage & s : all) cloud->addItem(s.name + " (" + s.type + ")", s.name);
+      cloudNote->setText(!there ? T("The program rclone is not there. It comes with the FreeSCP that is offered for download; for a version of your own, install it.") : !error.isEmpty() ? error
+                         : cloudRead && all.isEmpty() ? T("No storage has been set up yet. Google Drive, OneDrive, Dropbox and many more can be.") : QString());
+    }
+    int at = cloud->findData(now);
+    if (now.isEmpty() && cloud->count() > 0) { host->setText(cloud->itemData(0).toString()); at = 0; }
+    if (at < 0 && !now.isEmpty() && !host->text().isEmpty()) { cloud->addItem(now, now); at = cloud->count() - 1; }
+    cloud->setCurrentIndex(at);
+    cloudAdd->setEnabled(there);
+  };
   bool loading = false;   // true while the form is being filled programmatically: no default-port side effects
   // Rebuild the Encryption choices for a protocol; key file applies to SSH protocols only.
   auto syncAws = [&] {
@@ -384,13 +418,25 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     syncAws();
     userLabel->setText(pr == engine::Protocol::S3 ? T("A&ccess key ID:") : T("&Username:"));
     passLabel->setText(pr == engine::Protocol::S3 ? T("Secret access &key:") : T("&Password:"));
+    const bool rc = pr == engine::Protocol::Rclone;
+    for (QWidget * w : { (QWidget *)hostLabel, (QWidget *)host, (QWidget *)portLabel, (QWidget *)port, (QWidget *)userLabel, (QWidget *)user, (QWidget *)passLabel, (QWidget *)pass }) w->setVisible(!rc);
+    for (QWidget * w : { (QWidget *)cloudLabel, (QWidget *)cloudRow, (QWidget *)cloudNote }) w->setVisible(rc);
+    if (rc) { encLabel->hide(); enc->hide(); }
     if (dlg.isVisible()) mnemonics::resolve(&dlg);          // (when it opens: by itself)
   };
+  bool wasCloud = false;
   QObject::connect(proto, &QComboBox::currentIndexChanged, &dlg, [&](int) {
     engine::Protocol pr = currentProtocol();
     const bool tls = (pr == engine::Protocol::S3);        // S3 is HTTPS unless told otherwise (as in WinSCP)
     applyProtocol(pr, tls, true);
-    if (!loading) port->setValue(defaultPort(pr, tls, true));
+    if (!loading)
+    {
+      port->setValue(defaultPort(pr, tls, true));
+      // (the name of a server is not one of a storage, nor the reverse)
+      if ((pr == engine::Protocol::Rclone) != wasCloud) { host->clear(); user->clear(); pass->clear(); }
+      if (pr == engine::Protocol::Rclone) showCloud();
+    }
+    wasCloud = pr == engine::Protocol::Rclone;
     refreshSummary();
   });
   QObject::connect(enc, &QComboBox::currentIndexChanged, &dlg, [&](int) {
@@ -416,6 +462,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     cbAws->setChecked(o.s3Env);
     syncAws();
     adv = o; loadedFrom = o;
+    if (o.protocol == engine::Protocol::Rclone) showCloud();
     noteText->setPlainText(u8(o.note)); noteBox->setVisible(!noteText->toPlainText().trimmed().isEmpty());
     loading = false;
     refreshSummary();
@@ -431,7 +478,9 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     o.s3Profile = (o.s3Env && awsProfile->currentIndex() > 0) ? s8(awsProfile->currentText()) : std::string();
     if (o.s3Env) { o.user.clear(); o.password.clear(); }
     if (!isSsh(o.protocol)) o.keyFile.clear();
-    o.tls = !isSsh(o.protocol) && currentTls();
+    if (o.protocol == engine::Protocol::Rclone)       // nothing of a server
+    { o.port = 0; o.user.clear(); o.proxyMethod = 0; o.tunnel = false; o.encryptFiles = false; }
+    o.tls = !isSsh(o.protocol) && o.protocol != engine::Protocol::Rclone && currentTls();
     o.ftpExplicitTls = currentFtpExplicit();
     // changed into another account or server: no longer the saved site it was filled from
     if (o.host != loadedFrom.host || o.user != loadedFrom.user || o.protocol != loadedFrom.protocol) o.siteName.clear();
@@ -490,7 +539,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     const bool site = (kind == NodeSite), editable = editing || kind == NodeNewSite;
     for (QLineEdit * e : { host, user, pass }) e->setReadOnly(!editable);
     port->setReadOnly(!editable); port->setButtonSymbols(editable ? QAbstractSpinBox::UpDownArrows : QAbstractSpinBox::NoButtons);
-    proto->setEnabled(editable); enc->setEnabled(editable); cbAws->setEnabled(editable); syncAws(); cbAnonymous->setEnabled(editable);
+    cloudRow->setEnabled(editable); proto->setEnabled(editable); enc->setEnabled(editable); cbAws->setEnabled(editable); syncAws(); cbAnonymous->setEnabled(editable);
     cbAnonymous->setVisible(editable && currentProtocol() == engine::Protocol::Ftp);
     QPalette ro = dlg.palette(); if (!editable) ro.setColor(QPalette::Base, ro.color(QPalette::Window));
     for (QWidget * w : { (QWidget *)host, (QWidget *)user, (QWidget *)pass, (QWidget *)port }) w->setPalette(ro);
@@ -504,6 +553,22 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     loginBtn->setDefault(!editing); saveBtn->setDefault(editing);
   };
   QObject::connect(host, &QLineEdit::textChanged, &dlg, [&] { syncForm(); });
+  QObject::connect(cloud, &QComboBox::currentIndexChanged, &dlg, [&](int i) { if (i >= 0) host->setText(cloud->itemData(i).toString()); });
+  auto reloadCloud = [&](const QString & name) { cloudRead = false; if (!name.isNull()) host->setText(name); showCloud(); syncForm(); };
+  std::function<void()> newCloud;                 // (below: it saves a site, too)
+  // Nothing there yet: whoever chooses this wants to add one
+  QObject::connect(proto, &QComboBox::activated, &dlg, [&](int) { if (currentProtocol() == engine::Protocol::Rclone && cloudRead && cloud->count() == 0) newCloud(); });
+  QObject::connect(cloudAdd, &QPushButton::clicked, &dlg, [&] {
+    newCloud();
+  });
+  QObject::connect(cloudMenu, &QMenu::aboutToShow, &dlg, [&] {
+    cloudMenu->clear();
+    const bool one = !host->text().isEmpty() && cloudstorage::available();
+    cloudMenu->addAction(T("&Change\xE2\x80\xA6"), [&] { if (cloudstorage::change(&dlg, host->text())) reloadCloud(host->text()); })->setEnabled(one);
+    cloudMenu->addAction(T("&Remove\xE2\x80\xA6"), [&] { if (cloudstorage::remove(&dlg, host->text())) reloadCloud(QString("")); })->setEnabled(one);
+    cloudMenu->addSeparator();
+    cloudMenu->addAction(T("Use Another &rclone\xE2\x80\xA6"), [&] { if (cloudstorage::choose(&dlg)) reloadCloud(QString()); });
+  });
   QObject::connect(proto, &QComboBox::currentIndexChanged, &dlg, [&](int) { syncForm(); });
   auto startEditing = [&] {
     if (kindOf(sites->currentItem()) != NodeSite || editing) return;
@@ -668,7 +733,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     engine::ConnectOptions o = getForm();
     const QString from = currentSiteName();
     QString name = !from.isEmpty() ? from
-      : u8(sitelogic::join(s8(currentFolder()), s8(QString(u8(o.user) + "@" + u8(o.host)).replace('/', '_'))));
+      : u8(sitelogic::join(s8(currentFolder()), s8(QString(o.protocol == engine::Protocol::Rclone ? u8(o.host) : u8(o.user) + "@" + u8(o.host)).replace('/', '_'))));
     if (!askSiteName(&dlg, from, name, nullptr)) return;
     if (!saveSite(name, o, from)) { refused(T("Save session"), siteNotSaved()); return; }
     editing = false;
@@ -682,6 +747,21 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     editing = false;
     reloadSites(openFolders());
     sites->setCurrentItem(nullptr); selectNode(NodeSite, name);
+  };
+  newCloud = [&] {
+    const cloudstorage::Added made = cloudstorage::add(&dlg);
+    if (made.name.isEmpty()) return;
+    reloadCloud(made.name);
+    if (editing) return;                                      // it is for the site that is being edited
+    if (made.save)
+    {
+      QString name = u8(sitelogic::join(s8(currentFolder()), s8(made.name)));
+      const QStringList there = savedSiteNames();
+      const QString base = name; for (int i = 2; there.contains(name); ++i) name = base + " " + QString::number(i);
+      if (!saveSite(name, getForm())) { refused(T("Save session"), siteNotSaved()); return; }
+      reloadSites(openFolders()); selectNode(NodeSite, name);
+    }
+    if (made.open) dlg.accept();
   };
   auto * saveMenu = new QMenu(saveMore); saveMore->setMenu(saveMenu);
   QObject::connect(saveMenu, &QMenu::aboutToShow, &dlg, [&] {
@@ -802,7 +882,9 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     else if (what == "import") importInto(); else if (what == "save") saveBtn->click();
     else if (what == "edit") startEditing(); else if (what == "cancel") cancelEditing(); else if (what == "leave") sites->mayChange();
     else if (what == "installkey") { QMenu m; fillTools(&m); for (QAction * x : m.actions()) if (isCalled(x->text(), TN("Install Public Key into Server")) && x->isEnabled()) { x->trigger(); break; } }
-    else if (what == "advanced") advBtn->click(); else if (what == "host") host->setText(a); else if (what == "searchin") searchIn = a.toInt();
+    else if (what == "advanced") advBtn->click(); else if (what == "host") host->setText(a); else if (what == "newsite") sites->setCurrentItem(newSite); else if (what == "protocol") proto->setCurrentIndex(a.toInt()); else if (what == "cloudnew") cloudAdd->click(); else if (what == "cloudprint") { showCloud(); QStringList l; for (int i = 0; i < cloud->count(); ++i) l << cloud->itemText(i); fprintf(stdout, "[cloud] <%s> chosen=<%s> button=<%s> note=<%s>\n", l.join(",").toUtf8().constData(), host->text().toUtf8().constData(), cloudAdd->text().toUtf8().constData(), cloudNote->text().toUtf8().constData()); fflush(stdout); }
+    else if (what == "quitafter") QTimer::singleShot(a.toInt(), qApp, [] { QCoreApplication::quit(); });
+    else if (what == "cloudchange") { if (cloudstorage::change(&dlg, host->text())) reloadCloud(host->text()); } else if (what == "cloudremove") { if (cloudstorage::remove(&dlg, host->text())) reloadCloud(QString("")); } else if (what == "searchin") searchIn = a.toInt();
     else if (what == "menu") { QMenu m; fillManage(&m); QStringList o; for (QAction * x : m.actions()) if (!x->isSeparator()) o << QString(x->text()).remove('&'); fprintf(stdout, "[manage] %s\n", o.join(",").toUtf8().constData()); fflush(stdout); }
     else if (what == "form") { fprintf(stdout, "[form] readonly=%d save=%d edit=%d cancel=%d advanced=%d login=%d/%s note=<%s>\n", host->isReadOnly(), !saveBtn->isHidden(), !editBtn->isHidden(), !cancelBtn->isHidden(), advBtn->isEnabled(), loginBtn->isEnabled(), loginBtn->text().toUtf8().constData(), noteBox->isHidden() ? "" : noteText->toPlainText().toUtf8().constData()); fflush(stdout); }
     else if (what == "dropon") sites->onDrop(a.isEmpty() ? nullptr : findNode(NodeFolder, a));
@@ -826,6 +908,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     if (kindOf(sites->currentItem()) == NodeNewSite && host->text().isEmpty() && user->text().isEmpty() && pass->text().isEmpty() && QApplication::activeModalWidget() == &dlg &&
         QApplication::activePopupWidget() == nullptr) dlg.reject();
   };
+  if (currentProtocol() == engine::Protocol::Rclone) QTimer::singleShot(0, &dlg, [&] { showCloud(); syncForm(); });
   const int rc = execDialog(dlg, "login");
   if (!qEnvironmentVariableIsEmpty("WINSCP_LOGIN_SAVE_AS"))
   { saveSite(qEnvironmentVariable("WINSCP_LOGIN_SAVE_AS"), getForm()); }

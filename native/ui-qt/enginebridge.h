@@ -98,7 +98,7 @@ struct ConnectResult
 };
 
 // File-transfer protocol for a remote session.
-enum class Protocol { Sftp = 0, Scp = 1, WebDav = 2, S3 = 3, Ftp = 4 };
+enum class Protocol { Sftp = 0, Scp = 1, WebDav = 2, S3 = 3, Ftp = 4, Rclone = 5 };   // Rclone: `host` is a storage of rclone's configuration
 
 // The rest of WinSCP's Advanced Site Settings. To be stored with a site, copied and set by the test tools a
 // member only has to be listed in eachSiteOption(); it is stored when it differs from its default. The defaults
@@ -996,6 +996,10 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
                                          const TransferSettings * settings = nullptr);
 // Checks an item (or not), and optionally turns its direction round. Returns the item as it is then.
 SyncItem synchronizeSet(int index, bool checked, bool reverse = false);
+// Files that were only moved (WinSCP's checklist, "Move"): instead of deleting `from` (items to be deleted) and transferring `to` (a new one, on
+// the same side), what is there moves to where `to` would go - at once. If `to` is a directory and `from` are not one directory, they
+// move into it. Nothing that exists is overwritten. `moved`: those of `from` that were moved, also when it fails half-way.
+bool synchronizeMove(const std::vector<int> & from, int to, std::vector<int> & moved, std::string * error);
 struct SyncStatistics { std::int64_t uploaded = 0, uploadedBytes = 0, downloaded = 0, downloadedBytes = 0, deletedLocal = 0, deletedRemote = 0; };
 // Compare localDir vs remoteDir. mode: 0 = mirror local->remote, 1 = mirror remote->local, 2 = both.
 // `del` includes deletions of extra files on the target. Returns the change list and keeps an internal

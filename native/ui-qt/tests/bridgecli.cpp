@@ -13,6 +13,7 @@
 //           answers=a|b|c   (queue of answers for authentication prompts; unset = no prompt callback)
 //           log=<file> loglevel= logsensitive= logappend= logmax= logkeep= logxml=   (Preferences > Logging)
 //           reopen=<ms>     (Preferences > Endurance: keep reconnecting for; default unlimited)
+//           stall=<ms>      (the same: a server that has gone silent is given up after this; default a minute)
 // Commands: see the dispatch table in main().
 // Exit code: 0 = every command succeeded, 1 = connect failed, 2 = a command failed, 3 = usage.
 //---------------------------------------------------------------------------
@@ -60,6 +61,8 @@ static void lookAfterQueue()
   g_longestLook = std::max(g_longestLook, (int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
 }
 
+static const char * const stateNames[] = { "waiting", "connecting", "active", "suspended", "question", "done", "failed", "cancelled", "skipped" };
+
 int main(int argc, char ** argv)
 {
   // English, whatever this computer says; FREESCP_LANG=ES: the engine's and the bridge's messages in that language
@@ -86,17 +89,18 @@ int main(int argc, char ** argv)
   o.user = opt["user"]; o.password = opt["pass"]; o.keyFile = opt["key"];
   const std::string proto = opt.count("proto") ? opt["proto"] : "sftp";
   o.protocol = proto == "scp" ? engine::Protocol::Scp : proto == "ftp" ? engine::Protocol::Ftp
-             : proto == "dav" ? engine::Protocol::WebDav : proto == "s3" ? engine::Protocol::S3 : engine::Protocol::Sftp;
+             : proto == "dav" ? engine::Protocol::WebDav : proto == "s3" ? engine::Protocol::S3 : proto == "rclone" ? engine::Protocol::Rclone : engine::Protocol::Sftp;
   o.port = opt.count("port") ? std::atoi(opt["port"].c_str()) : 22;
   if (opt.count("tls")) { o.tls = (opt["tls"] != "0"); o.ftpExplicitTls = (opt["tls"] != "implicit"); }
   if (opt.count("passive")) o.ftpPassive = (opt["passive"] != "0");
   if (opt.count("crlf")) o.serverCrLf = (opt["crlf"] != "0");
   if (opt.count("utf8")) o.utf8Names = (opt["utf8"] == "on") ? 1 : (opt["utf8"] == "off") ? 2 : 0;
   if (opt.count("timeout")) o.timeout = std::atoi(opt["timeout"].c_str());   // server response timeout, s
-  if (opt.count("reopen"))   // reopen=<ms>: Preferences > Endurance "keep reconnecting for" (default unlimited)
+  if (opt.count("reopen") || opt.count("stall"))   // Preferences > Endurance: "keep reconnecting for", "if it stalls"
   {
     engine::Endurance e;
-    e.reopenTimeout = std::atoi(opt["reopen"].c_str());
+    if (opt.count("reopen")) e.reopenTimeout = std::atoi(opt["reopen"].c_str());
+    if (opt.count("stall")) e.reopenAutoStall = std::atoi(opt["stall"].c_str());
     engine::setEndurance(e);
   }
   if (opt.count("ping"))                                                // ping=<type>:<interval> (SSH and FTP alike)
@@ -239,7 +243,8 @@ int main(int argc, char ** argv)
     {
       // downloadFromRemote looks the file up in the current listing, like the panel does.
       std::string path = arg(a, 1); size_t slash = path.rfind('/');
-      engine::listRemoteDir(slash == 0 ? "/" : path.substr(0, slash));
+      const auto listed = engine::listRemoteDir(slash == 0 ? "/" : path.substr(0, slash), &err);
+      if (!err.empty()) { std::printf("  (the listing: %s)\n", err.c_str()); err.clear(); } else if (std::getenv("BRIDGE_LISTED")) std::printf("  (%zu listed)\n", listed.size());
       ok = engine::downloadFromRemote(path, arg(a, 2), &err);
     }
     else if (cmd == "set")   // set|key=value|key=value... : transfer settings (unset keys keep their value)
@@ -405,6 +410,16 @@ int main(int argc, char ** argv)
     else if (cmd == "qenabled") engine::setQueueEnabled(arg(a, 1) != "0");
     else if (cmd == "qsleep")     // qsleep|<ms> : time passes, the queue is looked after
     { for (int ms = std::atoi(arg(a, 1).c_str()); ms > 0; ms -= 50) { lookAfterQueue(); std::this_thread::sleep_for(std::chrono::milliseconds(50)); } }
+    else if (cmd == "quntil")     // quntil|<id>|<state>[|<s>] : until that item is so far (at most <s>, default 30)
+    {
+      for (int ms = std::atoi(arg(a, 3, "30").c_str()) * 1000; ms > 0; ms -= 20)
+      {
+        lookAfterQueue(); bool there = false;
+        for (const engine::QueueItem & i : engine::queueItems()) there = there || (i.id == std::atoi(arg(a, 1).c_str()) && arg(a, 2) == stateNames[i.state]);
+        if (there) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      }
+    }
     else if (cmd == "qwait")      // until everything has ended (at most <s>, default 60)
     { int ms = std::atoi(arg(a, 1, "60").c_str()) * 1000; do { lookAfterQueue(); if (!engine::queueBusy()) break; std::this_thread::sleep_for(std::chrono::milliseconds(50)); } while ((ms -= 50) > 0); ok = !engine::queueBusy(); if (!ok) err = "the queue did not finish"; }
     else if (cmd == "qanswer")      // qanswer|<label>[|<s>] : answers every question of the queue so, until all has ended; says how many there were
@@ -428,9 +443,8 @@ int main(int argc, char ** argv)
     else if (cmd == "close") engine::closeSession(engine::activeSession());
     else if (cmd == "qlist")
     {
-      static const char * names[] = { "waiting", "connecting", "active", "suspended", "question", "done", "failed", "cancelled", "skipped" };
       for (const engine::QueueItem & i : engine::queueItems())
-        std::printf("Q %d %s %s %d%% %s -> %s %s\n", i.id, names[i.state], i.upload ? "up" : "down", i.percent, i.source.c_str(), i.target.c_str(), i.error.c_str());
+        std::printf("Q %d %s %s %d%% %s -> %s %s\n", i.id, stateNames[i.state], i.upload ? "up" : "down", i.percent, i.source.c_str(), i.target.c_str(), i.error.c_str());
     }
     else if (cmd == "cc")      // cc|<command>[|names=a,b][|answers=x,y][|dirs][|recursive] : a remote custom command
     {

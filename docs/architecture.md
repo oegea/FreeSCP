@@ -24,6 +24,8 @@ PuTTY (SSH), FileZilla (FTP), neon (WebDAV), libs3 (S3), expat, OpenSSL
   connections (`TTerminalQueue`).
 - **A tab is a session** of the bridge, known by an id. It can be *dormant*: options without a connection, opened when
   the tab is shown.
+- **Cloud storage** is a protocol of the engine, too (`rclonefs.cpp`), but its work is done by a separate process, `rclone rcd`
+  (`native/rclone`), one for all sessions. See [ADR 16](adr/0016-cloud-storage-through-rclone.md).
 - **Settings.** The application's (sites, preferences, workspaces) are in `QSettings`; the engine's (host keys,
   certificates) in `~/.config/winscp-qt.ini`. Passwords: see [ADR 7](adr/0007-passwords.md).
 - **Diagnostics.** `~/Library/Logs/FreeSCP` or `~/.local/state/freescp`. `WINSCP_SESSIONLOG=1` adds the protocol log.

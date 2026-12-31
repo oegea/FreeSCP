@@ -55,8 +55,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   empty command in WinSCP, too. *Clear Caches* is gray as long as directories are always read again.
 - ✅ **Queue**: Once Empty, Show / Hide when Empty / Hide, file list of an item.
 - 🟡 **Panels**: sort menu and columns are done. Not there: a tab with two local panels.
-- ⬜ **Synchronize**: moved files. WinSCP's engine does not look for them: its checklist has two commands, *Find Move Candidate* (goes to the next entry with the same name or
-  size and the opposite action) and *Move* (F6, of the two entries that are selected: `TTerminal::MoveFiles` or a local move, at once).
+- ✅ **Synchronize**: moved files (*Find Move Candidate*, *Move*); unlike WinSCP it refuses to overwrite.
 - 🟡 Location profiles are done (without keyboard shortcuts of their own). Not there: extensions (`.WinSCPextension`).
 
 ## High value, next
@@ -90,7 +89,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   storage. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
   directories. Not there: *Generate Code...*, the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
-- 🟡 **Synchronize**: selected files only is done. Not there: move detection, commands and size calculation in the checklist.
+- 🟡 **Synchronize**: selected files only and moved files are done. Not there: commands and size calculation in the checklist.
 - 🟡 **Properties**: the checksum tab is done. Not there: keyboard shortcuts of shared bookmarks.
 - 🟡 Drop-down histories in the dialogs are done where WinSCP has them for targets and masks. Not there: Help buttons.
 - ✅ The target of F5 / F6 is a directory with a name or a mask, renaming in the list, WinSCP's message boxes, closing asks (2026-12-30). What differs: two files that would get the same name because of a mask
@@ -113,12 +112,12 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - 🟡 Workspaces: done; not there: "Save passwords" for sessions that are not saved sites, connecting all tabs at once.
 - 🟡 Bookmarks: of the site and shared ones, Open Directory dialog (Ctrl+O) and the Local / Remote > Bookmarks menus; no bookmark toolbar.
 - ✅ Marks and focus as in WinSCP's lists (`filelist.h`), "Explorer-style selection" with two of its three choices ("Never" is not there).
-- ✅ Columns: chosen, moved, widths and sort order remembered per side.
+- ✅ Columns: chosen, moved, widths and sort order remembered per side. Numbers in names by their value, directories always by name (Preferences > Panels).
 
 ## Operations
 - 🟡 Owner / group: by name or id (SFTP-3 sends ids only: a name must be one the session has seen); no
   drop-down of the server's users and groups.
-- ⬜ Touch / set timestamps.
+- ✅ Touch: a custom command, as in WinSCP (it has no dialog for it).
 - ✅ The *Checksum* tab of Properties (remote files; calculated when asked for, WinSCP does it when the tab is opened).
 - ✅ Progress window for deleting, moving, duplicating and properties (`opwindow.h`); local files go to the recycle bin.
 - ✅ Duplicate: by the server, in a separate shell session (directories over SFTP) or via a local temporary copy; Move To has still our own

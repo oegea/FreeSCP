@@ -324,7 +324,7 @@ inline int execDialog(QDialog & d, const QString & name)
           }
         for (QLineEdit * e : d.findChildren<QLineEdit *>())
           if (!e->objectName().isEmpty() && !e->objectName().startsWith("qt_"))
-            fprintf(stdout, "[field] %s.%s=<%s>\n", name.toUtf8().constData(), e->objectName().toUtf8().constData(), e->text().toUtf8().constData());
+            fprintf(stdout, "[field] %s.%s=<%s>%s\n", name.toUtf8().constData(), e->objectName().toUtf8().constData(), e->text().toUtf8().constData(), e->echoMode() == QLineEdit::Password ? " dots" : "");
         for (QPlainTextEdit * e : d.findChildren<QPlainTextEdit *>())
           if (!e->objectName().isEmpty())
             fprintf(stdout, "[field] %s.%s=<%s>\n", name.toUtf8().constData(), e->objectName().toUtf8().constData(), e->toPlainText().replace('\n', "\\n").toUtf8().constData());

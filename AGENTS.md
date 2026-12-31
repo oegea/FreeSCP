@@ -16,6 +16,7 @@ scope ([ADR 6](docs/adr/0006-replicate-winscp.md)).
 |---|---|
 | `source/`, `libs/`, `dotnet/`, `deployment/`, `translations/` | WinSCP's tree. Do not edit (see below) |
 | `native/rtlcompat`, `native/platform`, `native/putty`, `native/neon`, `native/libs3`, `native/filezilla` | what lets the engine build and run on Unix |
+| `native/rclone` | the rclone process behind cloud storage ([ADR 16](docs/adr/0016-cloud-storage-through-rclone.md)); tests: `native/scripts/e2e-rclone.py <build>` |
 | `native/ui-qt` | the application; `enginebridge.{h,cpp}` is the only part that talks to the engine |
 | `native/scripts` | build, test and release scripts |
 | `docs/` | documentation, decisions (`adr/`), notes about the port (`porting/`) |
@@ -42,12 +43,14 @@ scope ([ADR 6](docs/adr/0006-replicate-winscp.md)).
 2. **A bug is reproduced before it is fixed**, if possible with the released version, and gets a check that fails
    without the fix.
 3. **Test the change here, before pushing**: build, unit tests, and every section of the suites that the change can touch
-   (not only the new check). If in doubt, run the section.
+   (not only the new check). `test.py` finds out which, starts the servers and runs them side by side, in about a minute:
    ```sh
    cmake --build native/build && ctest --test-dir native/build
-   native/scripts/e2e/servers.sh up <data-dir>
-   native/scripts/e2e-features.sh native/build <data-dir> <sections>
+   native/scripts/test.py --changed native/build          # or: test.py native/build <section> <section.part>; without a name: all
    ```
+   Do not run everything after each step; once, in the background, before merging. New tests follow
+   [ADR 15](docs/adr/0015-tests-side-by-side-without-fixed-waits.md): **no fixed waits** (wait until it has happened), each part runs by itself,
+   nothing depends on the speed of the computer. A budget checked by ctest only goes down.
 4. **Every change goes through a pull request**, small ones too: that is what runs *all* the tests, on Linux x86-64 and ARM64
    and for the macOS app. CI moves the work to other machines; it does not replace step 3 and does not make any test optional.
    Do not run Linux in Docker here, it is emulated and takes hours; `linux-docker.sh` is for reproducing a failure of CI.
@@ -61,7 +64,7 @@ scope ([ADR 6](docs/adr/0006-replicate-winscp.md)).
 
 | | Every push to a pull request | Before merging into `main` | Before publishing |
 |---|---|---|---|
-| Unit tests, `e2e-ssh.sh` | CI: Linux x86-64, ARM64 (macOS: unit tests) | + macOS arm64, Intel | |
+| Unit tests, `e2e-ssh.sh`, `e2e-rclone.py` | CI: Linux x86-64, ARM64 (macOS: unit tests, `e2e-rclone.py`) | + macOS arm64, Intel | |
 | `e2e-features.sh`, all sections | CI: Linux x86-64, ARM64 | + macOS arm64, macOS Intel (Rosetta) | |
 | `e2e-adversarial.sh`, all groups | CI: Linux x86-64, ARM64 | + macOS arm64 | |
 | New screens compared with WinSCP's | | yes, with screenshots | |
@@ -88,8 +91,8 @@ that attaches files to a release may write). Do not copy code from a fork withou
 
 ## Writing
 
-- Every text a person sees goes through `T("...")` (`native/ui-qt/translate.h`), as a whole sentence, and gets its Spanish in
-  `native/ui-qt/i18n/own_ES.json` if WinSCP has none. ctest (`native/tools/checktexts.py`) says what is missing.
+- Every text a person sees goes through `T("...")` (`native/ui-qt/translate.h`), as a whole sentence, and gets its Spanish and Catalan in
+  `native/ui-qt/i18n/own_ES.json` and `own_CA.json` if WinSCP has none. ctest (`native/tools/checktexts.py`) says what is missing.
 - Code in the style around it. Comments say why, and what went wrong before; not what the line does.
 - Commits: `type: what changes for the user` (`fix:`, `feat:`, `docs:`, `test:`, `ci:`, `chore:`), one subject each.
 - Documentation in English, plain and short. Where things go:

@@ -11,6 +11,8 @@
 #include "dragfiles.h"
 #include "textmark.h"
 #include "urllogic.h"
+#include "rclonefs.h"
+#include "../rclone/rclonedaemon.h"
 
 #include <vcl.h>              // ported RTL + platform layer (rtlcompat): UnicodeString,
                               // FindFirst/TSearchRec, path helpers, GetEnvironmentVariable.
@@ -705,6 +707,7 @@ std::string ExceptionToU8(Exception & E);
 void EnsureEngineInited()
 {
   if (g_engineInited) return;
+  registerRcloneFileSystem([](const char * english) { return T(english); });
   FreeSCPGuiPump = &GuiPump;          // (for Cancel in the console also without an interface)
   RemoveStaleKeys();
   ApplicationLog = new TApplicationLog();          // AppLog macro derefs this unguarded
@@ -1033,6 +1036,7 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
                            if (o.s3Env) { d->S3Profile = FromU8(o.s3Profile); d->UserName = UnicodeString(); }
                            else d->S3SessionToken = FromU8(o.s3Token);
                            break;
+    case Protocol::Rclone: d->FSProtocol = fsRclone; d->PortNumber = 0; break;
     case Protocol::Ftp:    d->FSProtocol = fsFTP;
                            d->Ftps = !o.tls ? ftpsNone : (o.ftpExplicitTls ? ftpsExplicitTls : ftpsImplicit);
                            d->FtpPasvMode = o.ftpPassive; break;
@@ -1749,7 +1753,7 @@ ConnectResult connect(const ConnectOptions & requested)
     g_active = (int)g_sess.size() - 1;
     Sess * self = g_sess[g_active].get();   // stable: sessions are held by unique_ptr
     self->id = g_nextSessionId++;
-    self->label = ((o.user.empty() && o.s3Env) ? s3EnvAccessKey(o.s3Profile) : o.user) + "@" + o.host;
+    self->label = o.protocol == Protocol::Rclone ? o.host : ((o.user.empty() && o.s3Env) ? s3EnvAccessKey(o.s3Profile) : o.user) + "@" + o.host;
     self->params.o = o;
     // Optional full SSH/SFTP protocol log (heavy — every packet). Off by default; set
     // WINSCP_SESSIONLOG=1 to capture <log dir>/freescp-session.log for diagnosing protocol issues.
@@ -2552,6 +2556,7 @@ bool shutdown(int timeoutMs)
   }
   g_active = -1;
   g_engineMutex.unlock();
+  rclone::Daemon::shutdown();
   LogLine("shutdown: sessions closed");
   return true;
 }
@@ -4030,6 +4035,70 @@ SyncItem synchronizeSet(int index, bool checked, bool reverse)
   return SyncItemOf(index);
 }
 
+bool synchronizeMove(const std::vector<int> & from, int to, std::vector<int> & moved, std::string * error)
+{
+  ENGINE_LOCK;
+  typedef TSynchronizeChecklist C;
+  moved.clear();
+  auto fail = [error](const std::string & why) { if (error) *error = why.empty() ? T("unknown error") : why; return false; };
+  auto valid = [](int i) { return g_checklist != nullptr && i >= 0 && i < g_checklist->Count; };
+  if (!valid(to) || from.empty()) return fail(T("nothing to synchronize"));
+  const C::TItem * target = g_checklist->Item[to];
+  const bool remote = target->Action == C::saUploadNew;
+  if (!remote && target->Action != C::saDownloadNew) return fail("");
+  bool allDirs = true;
+  for (int i : from)
+  {
+    if (!valid(i) || g_checklist->Item[i]->Action != (remote ? C::saDeleteRemote : C::saDeleteLocal)) return fail("");
+    allDirs = allDirs && g_checklist->Item[i]->IsDirectory;
+  }
+  const bool into = from.size() > 1 || allDirs != target->IsDirectory;       // (else it is this one that got another name or place)
+  if (into && !target->IsDirectory) return fail("");
+  if ((remote ? target->Info2.Directory : target->Info1.Directory).IsEmpty() || (remote ? target->Info1.FileName : target->Info2.FileName).IsEmpty()) return fail("");
+  if (remote && !remoteConnected()) return fail(T("not connected"));
+  if (remote && !g_terminal->IsCapable[fcRemoteMove]) return fail(T("The server does not support moving files."));
+  try
+  {
+    // where the new one would be made
+    const UnicodeString place = remote ? UnixCombinePaths(target->Info2.Directory, target->Info1.FileName)
+                                       : FromU8(ToU8(target->Info1.Directory) + (ToU8(target->Info1.Directory).back() == '/' ? "" : "/") + ToU8(target->Info2.FileName));
+    TCopyParamType cp; FillCopyParam(cp, g_syncSettings);
+    g_lastTransferError.clear(); g_userDeclined = false;
+    if (into && remote) g_terminal->CreateTargetDirectory(place, faDirectory, &cp);
+    if (into && !remote) { std::error_code ec; std::filesystem::create_directories(ToU8(place), ec); if (ec) return fail(T("Error creating directory '%1'.", ToU8(place)) + "\n\n" + ec.message()); }
+    for (int i : from)
+    {
+      const C::TItem * it = g_checklist->Item[i];
+      if (remote)
+      {
+        const UnicodeString full = UnixExcludeTrailingBackslash(it->GetRemotePath()), now = into ? UnixCombinePaths(place, it->Info2.FileName) : place;
+        if (it->IsDirectory && AS().params.o.protocol == Protocol::S3) return fail(T("Moving or renaming a folder is not supported on S3 (the files in it can be moved)."));
+        TNames names(g_terminal.get(), { full, now }, true);
+        if (g_terminal->FileExists(now)) return fail(T("\"%1\" already exists and was kept.", ToU8(now)));
+        std::unique_ptr<TStrings> files(new TStringList());
+        files->AddObject(full, it->RemoteFile);
+        const bool ok = g_terminal->MoveFiles(files.get(), UnixExtractFileDir(now), DelimitFileNameMask(UnixExtractFileName(now)), false);
+        if (!g_lastTransferError.empty()) return fail(g_lastTransferError);
+        if (g_userDeclined) return fail(T("\"%1\" already exists and was kept.", ToU8(now)));
+        if (!ok) return fail(T("The file could not be moved."));
+      }
+      else
+      {
+        const std::string full = ToU8(it->GetLocalPath()), now = into ? ToU8(place) + "/" + ToU8(it->Info1.FileName) : ToU8(place);
+        const int e = renameToNew(full, now);
+        if (e == EEXIST) return fail(T("\"%1\" already exists and was kept.", now));
+        if (e != 0) return fail(T("The file could not be moved.") + "\n\n" + full + "\n\n" + std::strerror(e));
+      }
+      g_checklist->Update(it, false, it->Action);
+      moved.push_back(i);
+    }
+    if (!into) g_checklist->Update(target, false, target->Action);
+    return true;
+  }
+  catch (Exception & E) { return fail(OpError(E)); }
+  catch (...) { return fail(g_lastTransferError); }
+}
+
 bool synchronizeApply(std::string * error, SyncStatistics * statistics)
 {
   ENGINE_LOCK;
@@ -5301,7 +5370,7 @@ int addDormantSession(const ConnectOptions & o)
   ENGINE_LOCK;
   std::unique_ptr<Sess> s(new Sess());
   s->id = g_nextSessionId++;
-  s->label = o.user + "@" + o.host;
+  s->label = o.protocol == Protocol::Rclone ? o.host : o.user + "@" + o.host;
   s->params.o = o;
   s->params.valid = true;
   s->dormant = true;
@@ -5808,6 +5877,7 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
     case fsFTP:     o.protocol = Protocol::Ftp; break;
     case fsWebDAV:  o.protocol = Protocol::WebDav; break;
     case fsS3:      o.protocol = Protocol::S3; break;
+    case fsRclone:  o.protocol = Protocol::Rclone; break;
     default:        o.protocol = Protocol::Sftp; break;
   }
   const bool ssh = (o.protocol == Protocol::Sftp || o.protocol == Protocol::Scp);

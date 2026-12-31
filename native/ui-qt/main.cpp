@@ -113,6 +113,7 @@
 #include "syncdialog.h"
 #include "uicommon.h"
 #include "logindialog.h"
+#include "cloudstorage.h"
 #include "terminallogic.h"
 #include "transferdialog.h"
 #include "finddialog.h"
@@ -190,6 +191,11 @@ int main(int argc, char ** argv)
       return false;
     }
   };
+#ifdef Q_OS_MACOS
+  // Tests: without a screen Qt asks for "Sans Serif", which a Mac does not have, and looks through all fonts for it - half of the work of a short
+  // run. What it finds in the end is this one.
+  if (QGuiApplication::platformName() == "offscreen") { QFont f = QApplication::font(); f.setFamily(".AppleSystemUIFont"); QApplication::setFont(f); }
+#endif
   auto * plainLabels = new PlainLabels; plainLabels->setParent(&app); app.installEventFilter(plainLabels);
   // The hints name the keys as they are on the keyboard of a Mac, or of the language
   struct Hints : QObject
@@ -215,6 +221,7 @@ int main(int argc, char ** argv)
   const QString startUrl = u8(urllogic::fromArguments(arguments));
   if (!startUrl.isEmpty() && urllogic::problem(s8(startUrl)).empty() && sessionurl::handOver(startUrl)) return 0;
   presets::noteSettingsFile();                // before anything else reads the settings
+  cloudstorage::setup();
   // The language (Preferences > Environment > Languages), before the first text. Scripted runs: English, whatever this computer or the
   // user's settings say. FREESCP_LANG=<code> is for them: that one; "setting": as without a script.
   {
@@ -1369,6 +1376,7 @@ int main(int argc, char ** argv)
     exportsWaiting.erase(std::remove_if(exportsWaiting.begin(), exportsWaiting.end(), [&](const std::shared_ptr<DragExport> & x) { return x->dir == h->dir; }), exportsWaiting.end());
     if (!h->given) dragfiles::discard(s8(h->dir));   // (else it may still be copying them)
   };
+  static int dragWait = 1200;            // ms that the start of a drag may take (scripted runs: "dragwait")
   right->onDragUrls = [&, draggedFiles, exportFile, dropHandover, pollQueue, pumpExports](const QStringList & names) -> QList<QUrl> {
     if (names.isEmpty()) return {};
     QString key = QString::number(engine::shownSessionId()) + "|" + right->path();
@@ -1398,7 +1406,7 @@ int main(int argc, char ** argv)
       }
     }
     QElapsedTimer t; t.start();
-    while (handover && !handover->ready() && size < 50 * 1024 * 1024 && t.elapsed() < 1200)
+    while (handover && !handover->ready() && size < 50 * 1024 * 1024 && t.elapsed() < dragWait)
     {
       // (what the mouse does meanwhile is for the drag)
       QEventLoop l; QTimer::singleShot(40, &l, &QEventLoop::quit); l.exec(QEventLoop::ExcludeUserInputEvents);
@@ -1870,7 +1878,7 @@ int main(int argc, char ** argv)
     t.ownSync = t.sync = o.syncBrowsing;
     tabInfo[id] = t;
     const bool was = tabSwitching; tabSwitching = true;
-    const int i = tabBar->addTab(u8(o.user) + "@" + u8(o.host));
+    const int i = tabBar->addTab(o.protocol == engine::Protocol::Rclone ? u8(o.host) : u8(o.user) + "@" + u8(o.host));
     tabBar->setTabData(i, id);
     tabSwitching = was;
     return i;
@@ -3529,7 +3537,13 @@ int main(int argc, char ** argv)
     if (!err.empty()) { shown(); if (engine::sessionLost()) offerReconnect(u8(err)); else appMessage(&window, T("Synchronize"), u8(err)); return; }
     if (items.empty() || (!rq.preview && std::none_of(items.begin(), items.end(), [](const engine::SyncItem & i) { return i.checked; })))
     { shown(); appInformation(&window, T("Synchronize"), T("The directories are already synchronized. No differences were found.")); return; }
-    if (rq.preview && !showSynchronizeChecklist(&window, items)) { shown(); window.statusBar()->showMessage(T("Synchronize cancelled")); return; }
+    auto move = [&](const std::vector<int> & from, int to, std::vector<int> & moved) {
+      std::string why; bool ok = false;
+      work(T("Move"), [&](const std::function<bool(const QString &)> &) { ok = engine::synchronizeMove(from, to, moved, &why); });
+      for (int m : moved) log("Synchronize: moved " + u8(items[(size_t)m].name) + " to " + u8(items[(size_t)to].name));
+      if (!ok) appMessage(QApplication::activeModalWidget(), T("Synchronize"), u8(why));
+      return ok; };
+    if (rq.preview && !showSynchronizeChecklist(&window, items, move)) { shown(); window.statusBar()->showMessage(T("Synchronize cancelled")); return; }
     engine::SyncStatistics st; bool ok = false; err.clear();
     const bool finished = work(T("Synchronizing"), [&](const std::function<bool(const QString &)> & step) {
       engine::setProgressSink([&](const engine::TransferProgress & tp) { return !step(u8(tp.file) + (tp.total > 0 ? QString("   %1%").arg(tp.transferred * 100 / tp.total) : QString())); });
@@ -4068,7 +4082,7 @@ int main(int argc, char ** argv)
   auto fillFileNames = [&, doCopyNames, doInsertNames](QMenu * m) {
     m->addAction(T("Copy to &Clipboard\tCtrl+Shift+C"), [doCopyNames]{ doCopyNames(false); });
     m->addAction(T("Copy to Clipboard (Include &Paths)\tCtrl+Alt+C"), [doCopyNames]{ doCopyNames(true); });
-    m->addAction(T("Generate File &URL\xE2\x80\xA6"), doFileUrl)->setEnabled(active->isRemote());
+    m->addAction(T("Generate File &URL\xE2\x80\xA6"), doFileUrl)->setEnabled(active->isRemote() && connOpts.protocol != engine::Protocol::Rclone);
     if (!explorer) m->addAction(T("Insert to Command &Line\tCtrl+Enter"), doInsertNames);
   };
   std::function<void(QMenu *, FilePanel *)> fillPlaceMenu;       // the empty part of a list
@@ -4271,7 +4285,7 @@ int main(int argc, char ** argv)
     add("", T("&Save Session as Site\xE2\x80\xA6"), doSaveAsSite, any);
     m->addSeparator();
     add("info", T("Server/Protocol &Information\tCtrl+I"), doSessionInfo, any);
-    add("", T("Generate Session &URL/Code\xE2\x80\xA6"), doSessionUrl, any && !dormant && !engine::sessionLost());
+    add("", T("Generate Session &URL/Code\xE2\x80\xA6"), doSessionUrl, any && !dormant && !engine::sessionLost() && connOpts.protocol != engine::Protocol::Rclone);
     if (!menuBar) return;                       // (WinSCP has the rest in its Tabs menu only)
     const bool open = any && !dormant && engine::engineFree() && engine::remoteConnected();
     add("", T("Chan&ge Password\xE2\x80\xA6"), doChangePassword, open && engine::remoteCapable(engine::Capability::ChangePassword));
@@ -5105,11 +5119,11 @@ int main(int argc, char ** argv)
   static bool leaving = false;      // the end of a scripted run: nobody to ask
   auto * closeGuard = new CloseGuard; closeGuard->setParent(&window);
   closeGuard->canClose = [&]() -> bool {
+    if (leaving) return true;             // (nobody would answer for a changed file in an editor either: the run hung until it was killed)
     left->endRename(false); right->endRename(false);
     const QList<QPointer<EditorWindow>> open = editors;
     for (const QPointer<EditorWindow> & e : open)
       if (e) { e->close(); QApplication::processEvents(); if (e && e->isVisible()) { e->raise(); return false; } }
-    if (leaving) return true;
     if (opwindow::running())
     {
       if (appWarning(&window, T("Confirm"), T("An operation on files is still running. Do you want to stop it and close FreeSCP?"), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) == QMessageBox::Ok)
@@ -5204,7 +5218,7 @@ int main(int argc, char ** argv)
     o.host = s8(p.value(0)); o.port = p.value(1).toInt(); o.user = s8(p.value(2)); o.password = s8(p.value(3));
     QString pr = p.value(4);
     o.protocol = pr=="scp"?engine::Protocol::Scp : pr=="dav"?engine::Protocol::WebDav
-               : pr=="s3"?engine::Protocol::S3 : pr=="ftp"?engine::Protocol::Ftp : engine::Protocol::Sftp;
+               : pr=="s3"?engine::Protocol::S3 : pr=="rclone"?engine::Protocol::Rclone : pr=="ftp"?engine::Protocol::Ftp : engine::Protocol::Sftp;
     o.keyFile = s8(p.value(5));
     QStringList t = qEnvironmentVariable("WINSCP_AC_TUNNEL").split(':', Qt::SkipEmptyParts);
     if (t.size() >= 3) { o.tunnel = true; o.tunnelHost = s8(t[0]); o.tunnelPort = t[1].toInt(); o.tunnelUser = s8(t[2]);
@@ -5272,6 +5286,29 @@ int main(int argc, char ** argv)
   // Arguments are separated by '|'. Each command runs to completion before the next starts.
   static bool uiStop = false;              // see "go"
   uiCmd["wait"] = [&](const QStringList & a) { QEventLoop l; QTimer::singleShot(a.value(0).toInt(), &l, &QEventLoop::quit); l.exec(); };
+  // until|<ms>|<text>[|<text>...] : until the output of this run (a file) contains one of them, however long ago it was said, or the status bar
+  // has said it (each message counts once); <ms> at the most.
+  // Instead of a "wait" that has to be long enough for the slowest computer.
+  auto barSaid = std::make_shared<QStringList>();
+  QObject::connect(window.statusBar(), &QStatusBar::messageChanged, &window, [barSaid](const QString & s) { if (!s.isEmpty()) *barSaid << s; });
+  uiCmd["until"] = [&, barSaid](const QStringList & a) {
+    char path[1024] = "";
+#ifdef __APPLE__
+    if (fcntl(2, F_GETPATH, path) != 0) *path = 0;
+#else
+    if (const ssize_t n = readlink("/proc/self/fd/2", path, sizeof(path) - 1); n > 0) path[n] = 0;
+#endif
+    const auto said = [&] {
+      for (int i = 0; i < barSaid->size(); ++i) for (const QString & x : a.mid(1)) if (barSaid->at(i).contains(x)) { barSaid->erase(barSaid->begin(), barSaid->begin() + i + 1); return true; }
+      QFile f(QString::fromUtf8(path)); if (!f.open(QIODevice::ReadOnly)) return false;
+      for (const QByteArray & line : f.readAll().split('\n')) if (!line.startsWith("[uitest]"))
+        for (const QString & x : a.mid(1)) if (line.contains(x.toUtf8())) return true;
+      return false; };
+    QElapsedTimer t; t.start(); bool there = false;
+    fflush(stdout);
+    while (!(there = said()) && t.elapsed() < a.value(0).toInt()) { QEventLoop l; QTimer::singleShot(30, &l, &QEventLoop::quit); l.exec(); }
+    if (!there) fprintf(stderr, "[until] not said in %s ms\n", a.value(0).toUtf8().constData());
+  };
   uiCmd["waitidle"] = [&](const QStringList &) {   // until the background transfer batch has finished
     QEventLoop l; QTimer tm; QObject::connect(&tm, &QTimer::timeout, [&]{ if (!gTransferRunning.load() && !engine::queueBusy() && batches.isEmpty() && exportsWaiting.isEmpty()) l.quit(); });
     tm.start(50); l.exec();
@@ -5399,7 +5436,7 @@ int main(int argc, char ** argv)
     o.host = s8(p.value(0)); o.port = p.value(1).toInt(); o.user = s8(p.value(2)); o.password = s8(p.value(3));
     QString pr = p.value(4);
     o.protocol = pr=="scp"?engine::Protocol::Scp : pr=="dav"?engine::Protocol::WebDav
-               : pr=="s3"?engine::Protocol::S3 : pr=="ftp"?engine::Protocol::Ftp : engine::Protocol::Sftp;
+               : pr=="s3"?engine::Protocol::S3 : pr=="rclone"?engine::Protocol::Rclone : pr=="ftp"?engine::Protocol::Ftp : engine::Protocol::Sftp;
     if (a.value(1) == "utf8") o.utf8Names = 1;
     if (a.value(1).startsWith("encrypt=")) { o.encryptFiles = true; o.encryptKey = s8(a.value(1).mid(8)); }
     connectWith(o);
@@ -5821,7 +5858,7 @@ int main(int argc, char ** argv)
     o.proxyPassword = s8(a.value(2)); o.tunnelPassword = s8(a.value(3));
     o.keyFile = s8(a.value(4)); o.remoteDir = s8(a.value(5)); o.localDir = s8(a.value(6));
     if (a.value(7) == "scp") o.protocol = engine::Protocol::Scp; else if (a.value(7) == "ftp") o.protocol = engine::Protocol::Ftp;
-    else if (a.value(7) == "dav") o.protocol = engine::Protocol::WebDav; else if (a.value(7) == "s3") o.protocol = engine::Protocol::S3;
+    else if (a.value(7) == "dav") o.protocol = engine::Protocol::WebDav; else if (a.value(7) == "s3") o.protocol = engine::Protocol::S3; else if (a.value(7) == "rclone") o.protocol = engine::Protocol::Rclone;
     const bool ok = saveSite(a.value(0), o);
     fprintf(stdout, "[savesite] %s ok=%d\n", a.value(0).toUtf8().constData(), ok ? 1 : 0); fflush(stdout);
   };
@@ -5959,6 +5996,7 @@ int main(int argc, char ** argv)
   };
   uiCmd["dragstaging"] = [&](const QStringList &) { for (const QString & d : stagings) fprintf(stdout, "[dragstaging] %s\n", d.toUtf8().constData()); fflush(stdout); };
   // dragurls : the local copies a drag would offer now   dragend|inside / outside[|taken] : where it ended
+  uiCmd["dragwait"] = [&](const QStringList & a) { dragWait = a.value(0).toInt(); };
   uiCmd["dragurls"] = [&](const QStringList &) {
     QStringList out; for (const QUrl & u : right->onDragUrls(right->selectedItems())) out << u.toLocalFile();
     fprintf(stdout, "[dragurls] <%s>\n", out.join(" , ").toUtf8().constData()); fflush(stdout);
@@ -5976,10 +6014,17 @@ int main(int argc, char ** argv)
     for (int r = 0; r < queueModel->rowCount(); ++r) out << queueModel->item(r, 0)->text() + "/" + queueModel->item(r, 6)->text();
     fprintf(stdout, "[queuetext] <%s> %s | %s\n", queueDock->windowTitle().toUtf8().constData(), head.join(",").toUtf8().constData(), out.join(" , ").toUtf8().constData()); fflush(stdout);
   };
-  uiCmd["queueprint"] = [&](const QStringList &) {
+  const auto queueText = [&] {
     pollQueue();
     QStringList out;
     for (int r = 0; r < queueModel->rowCount(); ++r) out << queueModel->item(r, 0)->data(QNameRole).toString() + "=" + queueModel->item(r, 0)->data(QStatusRole).toString();
+    return out; };
+  // untilqueue|<ms>|<name>=<status> : until an item is so far (at the most <ms>)
+  uiCmd["untilqueue"] = [&, queueText](const QStringList & a) {
+    QElapsedTimer t; t.start();
+    while (queueText().filter(a.value(1)).isEmpty() && t.elapsed() < a.value(0).toInt()) { QEventLoop l; QTimer::singleShot(20, &l, &QEventLoop::quit); l.exec(); } };
+  uiCmd["queueprint"] = [&, queueText](const QStringList &) {
+    const QStringList out = queueText();
     fprintf(stdout, "[queuelist] %s\n", out.join(" , ").toUtf8().constData()); fflush(stdout);
   };
   uiCmd["closewindow"] = [&](const QStringList &) { const bool closed = window.close(); fprintf(stdout, "[closewindow] %s\n", closed ? "closed" : "stays"); fflush(stdout); };
@@ -6033,12 +6078,12 @@ int main(int argc, char ** argv)
         if (name == "quit") break;
         auto it = uiCmd.find(name);
         if (it == uiCmd.end()) { fprintf(stderr, "[uitest] unknown command: %s\n", name.toUtf8().constData()); continue; }
-        fprintf(stderr, "[uitest] %s\n", step.toUtf8().constData());
+        fprintf(stderr, "[uitest] %s\n", name == "until" ? "until" : step.toUtf8().constData());      // (what it waits for would be found by the test itself)
         it->second(parts);
         QApplication::processEvents();
         if (uiStop) break;
       }
-      leaving = true; app.quit();
+      leaving = true; app.exit(0);           // (quit() asks every window, and an editor with changes says no)
     }, Qt::QueuedConnection);
   // WINSCP_SHOT=path renders the main window to a PNG and quits (UI verification).
   else if (!qEnvironmentVariableIsEmpty("WINSCP_SHOT"))
@@ -6047,7 +6092,7 @@ int main(int argc, char ** argv)
       // Grab after a delay so background transfers (detached worker) complete first.
       QTimer::singleShot(qEnvironmentVariableIsEmpty("WINSCP_AUTOXFER") ? 100 : 3000, [&]{
         window.grab().save(qEnvironmentVariable("WINSCP_SHOT"));
-        leaving = true; app.quit();
+        leaving = true; app.exit(0);           // (quit() asks every window, and an editor with changes says no)
       });
     }, Qt::QueuedConnection);
 
