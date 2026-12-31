@@ -194,7 +194,8 @@ PrefPage panelsPage(QDialog *)
   auto * sizeRow = new QHBoxLayout; sizeRow->addWidget(sizeLabel); sizeRow->addStretch(1); sizeRow->addWidget(size);
   auto * natural = new QCheckBox(T("Use &natural order numerical sorting")); natural->setObjectName("naturalOrder"); natural->setChecked(gUi.naturalOrder);
   auto * dirsByName = new QCheckBox(T("Always sort &directories by name")); dirsByName->setObjectName("dirsByName"); dirsByName->setChecked(gUi.dirsByName);
-  cl->addWidget(hidden); cl->addWidget(alt); cl->addWidget(natural); cl->addWidget(dirsByName); cl->addLayout(sizeRow);
+  auto * whole = new QCheckBox(T("Select &whole name when renaming file")); whole->setObjectName("renameWholeName"); whole->setChecked(gUi.renameWholeName);
+  cl->addWidget(hidden); cl->addWidget(alt); cl->addWidget(whole); cl->addWidget(natural); cl->addWidget(dirsByName); cl->addLayout(sizeRow);
   auto * search = new QComboBox; search->setObjectName("panelSearch"); search->addItems({ T("Beginning of name only"), T("Any part of name"), T("All columns") });
   search->setCurrentIndex(qBound(0, QSettings().value("panel/search", 0).toInt(), 2));
   auto * searchLabel = new QLabel(T("&Incremental search:")); searchLabel->setBuddy(search);
@@ -229,6 +230,7 @@ PrefPage panelsPage(QDialog *)
     s.setValue("panels/sizeFormat", gUi.sizeFormat); s.setValue("panels/fontName", gUi.panelFontName); s.setValue("panels/fontSize", gUi.panelFontSize);
     engine::setPanelSizeFormat(gUi.sizeFormat);
     gUi.naturalOrder = natural->isChecked(); s.setValue("panels/naturalOrder", gUi.naturalOrder);
+    gUi.renameWholeName = whole->isChecked(); s.setValue("panels/renameWholeName", gUi.renameWholeName);
     gUi.dirsByName = dirsByName->isChecked(); s.setValue("panels/dirsByName", gUi.dirsByName);
     gUi.explorerSelection = marks->currentIndex() == 1; s.setValue("panels/explorerSelection", gUi.explorerSelection);
     gUi.doubleClick = action->currentIndex(); gUi.confirmDoubleClickCopy = ask->isChecked();

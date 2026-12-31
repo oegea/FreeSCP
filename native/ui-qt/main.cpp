@@ -109,6 +109,7 @@
 #include "enginebridge.h"
 #include "preferences.h"
 #include "uioptions.h"
+#include "bardock.h"
 #include "toolbars.h"
 #include "syncdialog.h"
 #include "uicommon.h"
@@ -219,7 +220,7 @@ int main(int argc, char ** argv)
   sessionurl::install(&app);
   std::vector<std::string> arguments; for (const QString & a : QCoreApplication::arguments().mid(1)) arguments.push_back(s8(a));
   const QString startUrl = u8(urllogic::fromArguments(arguments));
-  if (!startUrl.isEmpty() && urllogic::problem(s8(startUrl)).empty() && sessionurl::handOver(startUrl)) return 0;
+  if (!startUrl.isEmpty() && urllogic::problem(s8(startUrl)).empty() && QSettings().value("window/urlInExistingWindow", true).toBool() && sessionurl::handOver(startUrl)) return 0;
   presets::noteSettingsFile();                // before anything else reads the settings
   cloudstorage::setup();
   // The language (Preferences > Environment > Languages), before the first text. Scripted runs: English, whatever this computer or the
@@ -281,8 +282,7 @@ int main(int argc, char ** argv)
 
   // Main toolbar, in the order of WinSCP's Commander: session, synchronization, tools, queue,
   // transfer settings. File operations live on each panel's own toolbar (see filepanel.h).
-  auto * tb = explorer ? new QToolBar(&window) : window.addToolBar(T("Main"));       // (the Explorer's are made below, from the same actions)
-  if (explorer) tb->hide();
+  auto * tb = new QToolBar(T("Main"), &window); tb->hide();       // (divided into WinSCP's three below; the Explorer's are made there, too, from the same actions)
   tb->setMovable(false);
   // WinSCP's default: icons, with a text on a few of them only ("selective text labels")
   tb->setToolButtonStyle(Qt::ToolButtonIconOnly);
@@ -361,7 +361,8 @@ int main(int argc, char ** argv)
   tabBar->setExpanding(false);
   tabBar->setDrawBase(false);
   tabBar->setDocumentMode(true);          // left-aligns tabs (macOS centers them otherwise)
-  tabBar->setElideMode(Qt::ElideNone); tabBar->setUsesScrollButtons(true); tabBar->setIconSize(QSize(16, 16));
+  auto applyTabs = [tabBar] { tabBar->setElideMode(gUi.truncateTabs ? Qt::ElideRight : Qt::ElideNone); }; applyTabs();
+  tabBar->setUsesScrollButtons(true); tabBar->setIconSize(QSize(16, 16));
   // icon, name, close button in this order, as in WinSCP: the macOS style centers the name, cuts it off
   // and shows the button under the mouse only
   struct TabStyle : QProxyStyle
@@ -400,9 +401,9 @@ int main(int argc, char ** argv)
   fkLay->setContentsMargins(2, 1, 2, 1);
   fkLay->setSpacing(0);
   fkeys->setObjectName("fkeys");
-  fkeys->setStyleSheet(QString("QWidget#fkeys { border-top:1px solid palette(mid); } ") + kFlatButtons);
+  fkeys->setStyleSheet(kFlatButtons);
   central->setLayout(centralLay);
-  centralLay->addWidget(fkeys);
+  auto * bottomDock = new BarDock("bottom", true); centralLay->addWidget(bottomDock);
   fkeys->hide();                              // WinSCP's "Hot Keys Toolbar", off by default there too (Options > Toolbars)
   window.setCentralWidget(central);
 
@@ -887,6 +888,15 @@ int main(int argc, char ** argv)
     if (engine::insideEngine() || gTransferRunning.load() || reconnecting || QApplication::activeModalWidget() != nullptr) return;
     for (const engine::LostSession & l : engine::idle())
     {
+      if (l.active && gUi.silentDisconnect)
+      {
+        // Preferences > Window: no message. The tab says it; Reconnect Session is in its menu, and what needs the server offers it, too.
+        engine::acknowledgeLost();
+        lostTabs[engine::shownSessionId()] = T("The connection to the server was lost.") + (l.reason.empty() ? QString() : "\n" + u8(l.reason));
+        updateTabs(); readSessionStatus();
+        window.statusBar()->showMessage(T("The connection to the server was lost.")); log("The connection to the server was lost. " + u8(l.reason));
+        continue;
+      }
       if (l.active) { QTimer::singleShot(0, &window, [&, l] { afterEngine(&window, [&, l] { offerReconnect(u8(l.reason)); }); }); continue; }
       if (l.index >= 0 && l.index < tabBar->count())
       {
@@ -1386,6 +1396,17 @@ int main(int argc, char ** argv)
     if (!handover || handover->key != key)
     {
       dropHandover();
+      // WinSCP: with a tenth more than the files need. (How large a folder is, is not known here.)
+      bool asked = false;
+      if (const qint64 left = gUi.warnTempSpace ? tempdirs::bytesFree() : -1; left >= 0 && left < size + size / 10)
+      {
+        asked = true; bool never = false;
+        const auto answer = appMessage(&window, T("Confirm"), T("Too little space on temporary drive!\n\nWhen dragging files from remote directory, files are downloaded first to temporary directory '%1'. There are %2 free on the drive. "
+          "Total size of dragged files is %3.\n\nNote: Temporary directory can be changed from Preferences window.\n\nDo you still want to download files?", tempdirs::root(), u8(engine::formatSize(left)), u8(engine::formatSize(size))),
+          QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes, qEnvironmentVariableIsEmpty("WINSCP_MESSAGE_CANCEL") ? QMessageBox::Yes : QMessageBox::No, QMessageBox::Warning, &never);
+        if (never) { gUi.warnTempSpace = false; QSettings().setValue("dragdrop/warnTempSpace", false); }
+        if (answer != QMessageBox::Yes) return {};
+      }
       const Dragged d = draggedFiles(names);
       if (!d.drag) return {};
       static int number = 0;
@@ -1404,6 +1425,8 @@ int main(int argc, char ** argv)
         };
         if (const int id = exportFile(x)) h->ids << id;
       }
+      // (the mouse button was let go for the answer: there is no drag any more)
+      if (asked) { h->wanted = true; window.statusBar()->showMessage(T("The files are being downloaded. When that is finished, drag them again to drop them.")); return {}; }
     }
     QElapsedTimer t; t.start();
     while (handover && !handover->ready() && size < 50 * 1024 * 1024 && t.elapsed() < dragWait)
@@ -1867,8 +1890,8 @@ int main(int argc, char ** argv)
     left->setTint(tint); right->setTint(tint);
     if (curTab >= 0 && curTab < names.size())     {
       // WinSCP: directory - session - program
-      const QString dir = right->isRemote() ? right->path() : QString();
-      window.setWindowTitle((dir.isEmpty() ? QString() : (dir == "/" ? dir : dir.section('/', -1)) + " \xE2\x80\x93 ") + names[curTab] + " \xE2\x80\x93 FreeSCP");
+      const QString dir = right->isRemote() && gUi.pathInTitle != UiOptions::PathNone ? right->path() : QString();
+      window.setWindowTitle((dir.isEmpty() ? QString() : (dir == "/" || gUi.pathInTitle == UiOptions::PathFull ? dir : dir.section('/', -1)) + " \xE2\x80\x93 ") + names[curTab] + " \xE2\x80\x93 FreeSCP");
     }
   };
   // Adds the tab of a session just opened (or of one not connected yet), the engine's last one.
@@ -2051,6 +2074,7 @@ int main(int argc, char ** argv)
     return appWarning(&window, T("Confirm"), T("There are still some background transfers in queue. Do you want to disconnect anyway?\n\n"
                       "Warning: Pressing 'OK' will terminate all transfers immediately."), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) == QMessageBox::Ok;
   };
+  std::function<void()> noSessionLeft;         // the last tab has been closed (set below)
   auto closeTab = [&](int i) {
     if (busy() || i < 0 || i >= tabBar->count()) return;
     const int id = engine::sessionIdAt(i);
@@ -2073,6 +2097,7 @@ int main(int argc, char ** argv)
       showNoSession();
       actDisconnect->setEnabled(false); window.setWindowTitle("FreeSCP");
       readSessionStatus(); refreshPanelRoles();
+      if (noSessionLeft) QTimer::singleShot(0, &window, noSessionLeft);
     } else {
       int ni = qMin(i, tabBar->count() - 1);
       tabBar->setCurrentIndex(ni); activateTab(ni);
@@ -2418,6 +2443,15 @@ int main(int argc, char ** argv)
     m->addSeparator();
     QAction * a = m->addAction(T("&Default to Remote Tab"), [remoteTabs] { QSettings().setValue("tabs/defaultRemote", !remoteTabs()); }); a->setCheckable(true); a->setChecked(remoteTabs());
   };
+  // WinSCP's NeedSession: the Login dialog; and without a session after it, the end (Preferences > Window)
+  auto needSession = [&, doConnect, remoteTabs](bool startup) {
+    if (gUi.loginWhenNoSession && remoteTabs()) doConnect();         // (who has chosen local tabs is not asked for a server)
+    if ((gUi.loginWhenNoSession || !startup) && !gUi.keepOpen && tabBar->count() == 0) window.close();
+    if (uiScripted()) { fprintf(stderr, "[needsession] %s\n", window.isVisible() ? "stays" : "closed"); fflush(stderr); }
+  };
+  // (scripted runs: only those that are about it)
+  if (!uiScripted() || !qEnvironmentVariableIsEmpty("FREESCP_NEED_SESSION"))
+    noSessionLeft = [&, needSession] { if (tabBar->count() == 0) afterEngine(&window, [&, needSession] { if (tabBar->count() == 0 && window.isVisible()) needSession(false); }); };
   auto doDisconnect = [&] {
     if (busy()) return;
     if (tabBar->count() > 0) { closeTab(tabBar->currentIndex()); window.statusBar()->showMessage(T("Disconnected")); log("Disconnected."); return; }
@@ -3396,7 +3430,7 @@ int main(int argc, char ** argv)
   auto fileForOutside = [&](const QString & f, const QString & what) -> QString {
     if (!active->isRemote()) return active->path() + "/" + f;
     static int openSeq = 0;      // one directory per opened file: same-named files of two directories stay apart
-    QString tmp = privateTempDir(QString("open/%1").arg(++openSeq));
+    QString tmp = tempdirs::forRemoteFile(QString("open/%1").arg(++openSeq), tabName(curTab), active->path());
     std::string err;
     window.statusBar()->showMessage(T("Opening %1…", f));
     QApplication::processEvents();
@@ -3465,7 +3499,7 @@ int main(int argc, char ** argv)
     {
       // one directory per editor: two files of the same name from different directories must not share a copy
       static int editSeq = 0;
-      QString tmp = privateTempDir(QString("edit/%1").arg(++editSeq));
+      QString tmp = tempdirs::forRemoteFile(QString("edit/%1").arg(++editSeq), tabName(curTab), remoteDir);
       std::string err;
       if (!engine::downloadFromRemote(engine::joinPath(s8(remoteDir), s8(f)), s8(tmp), &err, true))
       { appMessage(&window, T("Edit"), T("Could not download: %1", u8(err))); return; }
@@ -4277,6 +4311,7 @@ int main(int argc, char ** argv)
       left->applyOptions(); right->applyOptions();
       for (int r = 0; r < queueModel->rowCount(); ++r) showProgress(queueModel->item(r, 0));
     }
+    applyTabs(); updateTabs();
     if (gUi.queueView != was.queueView)
       queueDock->setVisible(gUi.queueView == UiOptions::QueueShow || (gUi.queueView == UiOptions::QueueHideWhenEmpty && queueModel->rowCount() > 0));
     left->refresh(); right->refresh();
@@ -4403,6 +4438,7 @@ int main(int argc, char ** argv)
   });
   QAction * actPrefs = nullptr;
   std::function<void(QMenu *, FilePanel *)> fillBookmarks;       // the bookmarks, to go to
+  std::function<void(QMenu *, FilePanel *)> fillOpenDirectory;   // what is below the button "Open Directory/Bookmark" (WinSCP: CreateOpenDirMenu)
   QList<std::pair<QKeySequence, std::function<void()>>> shortcutLater;     // of what the menus define
   // Menu bar in WinSCP's Commander order: Local, Mark, Files, Commands, Tabs, Options, Remote, Help.
   // "Local" acts on the left panel and "Remote" on the right one, as in WinSCP.
@@ -4458,6 +4494,15 @@ int main(int argc, char ** argv)
       bm->addAction(T("&Remove current directory"), [&, pn, site]{
         for (const QString & of : { site, QString() }) { QStringList b = locations::bookmarks(of); if (b.removeAll(pn->path()) > 0) locations::setBookmarks(of, b); } })
         ->setEnabled(own.contains(pn->path()) || shared.contains(pn->path()));
+    };
+    fillOpenDirectory = [&, on](QMenu * m, FilePanel * pn) {
+      fillBookmarks(m, pn);
+      if (m->actions().size() == 1 && !m->actions().first()->isEnabled()) m->clear();         // "(no bookmarks)"
+      QAction * before = m->isEmpty() ? nullptr : m->actions().first();
+      auto * open = new QAction(appIcon("opendir"), T("&Open Directory/Bookmark\xE2\x80\xA6\tCtrl+O"), m); QObject::connect(open, &QAction::triggered, on(pn, doOpenDir));
+      m->insertAction(before, open); m->setDefaultAction(open); if (before != nullptr) m->insertSeparator(before);
+      m->addSeparator();
+      m->addAction(appIcon("bookmark"), T("&Add Path to Bookmarks\tCtrl+B"), on(pn, addBookmark));
     };
     auto sideMenu = [&, on, fillGoTo, copyPanelPath, fillSortMenu, fillColumnsMenu, fillBookmarks](const QString & title, FilePanel * pn) {
       auto * m = mb->addMenu(title);
@@ -4885,13 +4930,24 @@ int main(int argc, char ** argv)
   bars.define("custom", T("Custom Co&mmand Buttons"), false);
   if (!explorer)
   {
-    // the main toolbar holds three of WinSCP's
-    bars.addRow(tb);
+    // three of WinSCP's toolbars
+    bars.addRow(tb); QToolBar * t = tb; QString of = "commands";
     const QList<QAction *> a = tb->actions();
     static const char * const what[] = { "commands.CompareDirectories", "commands.Synchronize", "commands.FullSynchronize", "", "commands.Console", "", "commands.SynchronizeBrowsing", "",
                                          "preferences.Preferences", "preferences.Queue", "", "transfer.Label", "transfer.List" };
     Q_ASSERT(a.size() == (qsizetype)(sizeof(what) / sizeof(*what)));
-    for (int i = 0; i < a.size(); ++i) { const QString w(what[i]); bars.add(w.section('.', 0, 0), w.section('.', 1), caption(a[i]), a[i]); }
+    for (int i = 0; i < a.size(); ++i)
+    {
+      const QString w(what[i]), bar = w.section('.', 0, 0);
+      if (!bar.isEmpty() && bar != of) { t = newRow(bar == "transfer" ? T("Transfer Settings") : T("Preferences")); of = bar; }
+      if (t != tb)
+      {
+        const auto * was = qobject_cast<QToolButton *>(tb->widgetForAction(a[i])); const auto style = was != nullptr ? was->toolButtonStyle() : Qt::ToolButtonIconOnly;
+        tb->removeAction(a[i]); t->addAction(a[i]);
+        if (auto * b = qobject_cast<QToolButton *>(t->widgetForAction(a[i]))) b->setToolButtonStyle(style);
+      }
+      bars.add(bar, w.section('.', 1), caption(a[i]), a[i]);
+    }
     sessionBar(); sortBar();
     updateButton(newRow(T("Updates"))); customCommandsBar();
     bars.define("hotkeys", T("&Hot Keys Toolbar"), QSettings().value("view/hotKeys", false).toBool());
@@ -4902,12 +4958,14 @@ int main(int argc, char ** argv)
       const QString side = pn == left ? "left/" : "right/";
       bars.define(side + "history", T("&History Buttons"), true); bars.define(side + "navigation", T("&Navigation Buttons"), true);
       bars.define(side + "file", T("&File Buttons"), true); bars.define(side + "selection", T("Se&lection Buttons"), true);
-      for (QWidget * row : { pn->navigationRow(), pn->fileRow() })
+      bars.addGroups(kFlatButtons);
+      bars.add(side + "path", "Directory", QString(), pn->addressBox());
+      for (const FilePanel::Tool & t : pn->navigationTools() + pn->fileTools())
       {
-        bars.addRow(row);
-        if (row == pn->navigationRow()) bars.add(side + "path", "Directory", QString(), pn->addressBox());
-        for (const FilePanel::Tool & t : row == pn->navigationRow() ? pn->navigationTools() : pn->fileTools())
-          if (!(t.name == "FindFiles" && pn == left)) bars.add(t.bar.isEmpty() ? QString() : side + t.bar, t.name, t.caption, t.widget);         // WinSCP has it on the remote panel only
+        if (t.name == "FindFiles" && pn == left) { t.widget->hide(); continue; }         // WinSCP has it on the remote panel only
+        bars.add(t.bar.isEmpty() ? QString() : side + t.bar, t.name, t.caption, t.widget);
+        // WinSCP: the bookmarks below its button, as in the menus Local and Remote
+        if (t.name == "OpenDirectory") { auto * b = static_cast<QToolButton *>(t.widget); auto * m = new QMenu(b); QObject::connect(m, &QMenu::aboutToShow, m, [&, m, pn] { fillOpenDirectory(m, pn); }); b->setMenu(m); b->setPopupMode(QToolButton::MenuButtonPopup); }
       }
       pn->statusRow()->setVisible(QSettings().value("view/commander/" + side + "statusBar", true).toBool());
     }
@@ -4922,7 +4980,7 @@ int main(int argc, char ** argv)
     auto any = [&] { return !right->isOff() && !right->operandItems().isEmpty(); };
     auto file = [&] { return !right->isOff() && right->operandFiles().size() == 1; };
     auto need = [&](QAction * a, const std::function<bool()> & f) { usable << std::make_pair(a, f); return a; };
-    menuButton(t, need(button(t, "address", "RemoteOpenDir", "opendir", T("Open Directory/Bookmark"), T("Open directory / bookmark (Ctrl+O)"), doOpenDir), panel), [&](QMenu * m) { fillBookmarks(m, right); });
+    menuButton(t, need(button(t, "address", "RemoteOpenDir", "opendir", T("Open Directory/Bookmark"), T("Open directory / bookmark (Ctrl+O)"), doOpenDir), panel), [&](QMenu * m) { fillOpenDirectory(m, right); });
     QAction * filter = need(button(t, "address", "RemoteFilter", "filter", T("Filter"), T("Filter: show only the files matching a mask"), [&] { if (right->filter().isEmpty()) doFilter(); else right->setFilter(QString()); }), panel);
     filter->setCheckable(true); filter->setObjectName("filterButton");
 
@@ -4972,24 +5030,35 @@ int main(int argc, char ** argv)
     auto * treeButton = button(t, "preferences", "RemoteTree", "tree", T("Tree"), T("Directory tree (Ctrl+Alt+T)"), [&] { right->setTreeVisible(!right->treeVisible()); }); treeButton->setCheckable(true); treeButton->setChecked(right->treeVisible());
     const auto stored = right->onTreeVisible;
     right->onTreeVisible = [stored, treeButton](bool on) { stored(on); treeButton->setChecked(on); };
-    separator(t);
+    t = newRow(T("Transfer Settings"));
     bars.add("transfer", "Label", QString(), t->addWidget(xferLabel)); bars.add("transfer", "List", QString(), t->addWidget(xferList));
-    separator(t);
-    updateButton(t);
+    updateButton(newRow(T("Updates")));
     sortBar(); sessionBar(); customCommandsBar();
   }
   fillCustomBar();
   bars.addSized(newTabBtn);
   for (QToolButton * b : queueWidget->findChildren<QToolButton *>()) bars.addSized(b);
+  // The docks: at the top and the bottom of the window, and above each panel. The one at the top is in a toolbar of Qt's, so that it is above the queue and the log, too.
+  auto * topDock = new BarDock("top", true);
+  auto * host = new QToolBar(&window); host->setMovable(false); host->toggleViewAction()->setVisible(false); host->setObjectName("toolbarHost");
+  host->setStyleSheet("QToolBar#toolbarHost { border:none; padding:0px; margin:0px; spacing:0px; }"); host->addWidget(topDock); window.addToolBar(host);
+  bars.addDock(topDock); bars.addDock(bottomDock);
+  if (!explorer) for (FilePanel * pn : { left, right })
+  {
+    auto * d = new BarDock(pn == left ? "left" : "right", false);
+    static_cast<QBoxLayout *>(pn->layout())->insertWidget(0, d); pn->navigationRow()->hide(); pn->fileRow()->hide(); bars.addDock(d);
+  }
+  bars.arrange(explorer ? QString("top=address;standard;selection;preferences,transfer,updates;sort;session;custom|bottom=")
+                        : QString("top=commands,preferences,transfer;session;sort;updates;custom|bottom=hotkeys|left=left/path,left/history,left/navigation;left/file,left/selection|right=right/path,right/history,right/navigation;right/file,right/selection"));
   bars.moreMenu = [&](QMenu * m, QWidget * row) {
-    for (FilePanel * pn : { left, right }) if (!explorer && (row == pn->navigationRow() || row == pn->fileRow())) { m->clear(); fillPanelBars(m, pn); m->addSeparator(); bars.fillMenu(m, {}); bars.fillButtons(m->addMenu(T("&Customize Toolbar")), row); return; }
+    for (FilePanel * pn : { left, right }) if (!explorer && bars.dockOf(row) == (pn == left ? "left" : "right")) { m->clear(); fillPanelBars(m, pn); m->addSeparator(); bars.fillMenu(m, {}); bars.fillButtons(m->addMenu(T("&Customize Toolbar")), row); return; }
     m->addAction(actTabs); m->addAction(actStatusBar);
   };
   bars.onChanged = [&] {
     if (explorer) return;                       // (what does not fit is behind the arrow at the end of a toolbar)
     // every button stays reachable: not in Qt's popup at the end of a toolbar, which is hard to hover
-    int panels = 0; for (FilePanel * pn : { left, right }) panels = qMax(panels, qMax(bars.narrowest(pn->fileRow()), bars.narrowest(pn->navigationRow())));
-    window.setMinimumWidth(qMax(700, qMax(2 * panels + splitter->handleWidth(), qMax(bars.narrowest(), bars.narrowest(fkeys)))));
+    int panels = 0; for (FilePanel * pn : { left, right }) panels = qMax(panels, bars.narrowest(pn == left ? "left" : "right"));
+    window.setMinimumWidth(qMax(700, qMax(2 * panels + splitter->handleWidth(), qMax(bars.narrowest("top"), bars.narrowest("bottom")))));
   };
   bars.apply();
   auto refreshButtons = [&] {
@@ -5408,11 +5477,28 @@ int main(int argc, char ** argv)
   uiCmd["bars"] = [&, refreshButtons](const QStringList &) { refreshButtons(); fprintf(stdout, "[bars] %s\n[barsend]\n", bars.describe().toUtf8().constData()); fflush(stdout); };
   uiCmd["bar"] = [&](const QStringList & a) { bars.setShown(a.value(0), a.value(1) != "0"); };
   uiCmd["barbutton"] = [&](const QStringList & a) { bars.setButtonShown(a.value(0), a.value(1), a.value(2) != "0"); };
+  // bardrag|<toolbar>|before / after / above / below|<toolbar>, |dock|top / bottom, |away, |escape|<toolbar> : with the mouse   barlayout : where they are   barlock|0 / 1
+  uiCmd["bardrag"] = [&](const QStringList & a) { if (!bars.dragScripted(a.value(0), a.value(1), a.value(2))) fprintf(stdout, "[bardrag] %s: no\n", a.join("|").toUtf8().constData()); fflush(stdout); QApplication::processEvents(); };
+  uiCmd["barlayout"] = [&](const QStringList &) { QApplication::processEvents(); fprintf(stdout, "[barlayout] %s\n", bars.describeLayout().toUtf8().constData()); fflush(stdout); };
+  // opendirmenu|left / right[|<entry>] : what is below the button "Open Directory/Bookmark" of that panel   renamefield|<side>|<name> : what is selected in it
+  uiCmd["opendirmenu"] = [&](const QStringList & a) {
+    for (const FilePanel::Tool & t : (a.value(0) == "left" ? left : right)->navigationTools())
+      if (auto * b = qobject_cast<QToolButton *>(t.widget); t.name == "OpenDirectory" && b != nullptr && b->menu() != nullptr)
+      {
+        fprintf(stdout, "[opendirmenu] %s\n", menuText(b->menu()).toUtf8().constData()); fflush(stdout);
+        for (QAction * x : b->menu()->actions()) if (a.size() > 1 && isCalled(x->text(), a[1])) { x->trigger(); return; }
+      }
+  };
+  uiCmd["renamefield"] = [&](const QStringList & a) {
+    FilePanel * p = a.value(0) == "left" ? left : right; p->startRename(a.value(1)); const auto fields = p->findChildren<QLineEdit *>("rename"); const auto * e = fields.isEmpty() ? nullptr : fields.last();
+    fprintf(stdout, "[renamefield] <%s>\n", e != nullptr ? e->selectedText().toUtf8().constData() : "none"); fflush(stdout); p->endRename(false); };
+  uiCmd["tempobsolete"] = [&](const QStringList &) { fprintf(stdout, "[tempobsolete] <%s>\n", tempdirs::obsolete().join(" , ").toUtf8().constData()); fflush(stdout); };
+  uiCmd["barlock"] = [&](const QStringList & a) { bars.setLocked(a.value(0) != "0"); };
   // barmenu|<text of a button> : the context menu of the toolbar it is in
   uiCmd["barmenu"] = [&](const QStringList & a) {
     QWidget * row = nullptr;
     for (QToolBar * t : window.findChildren<QToolBar *>()) for (QAction * x : t->actions()) if (!t->isHidden() && isCalled(x->text(), a.value(0))) row = t;
-    if (a.value(0) == "left" || a.value(0) == "right") row = (a[0] == "left" ? left : right)->fileRow();
+    if (a.value(0) == "left" || a.value(0) == "right") row = bars.widgetOf(a[0] + "/file");
     if (row == nullptr) { fprintf(stdout, "[barmenu] no\n"); fflush(stdout); return; }
     QMenu m; bars.fillContextMenu(&m, row); fprintf(stdout, "[barmenu] %s\n", menuText(&m).toUtf8().constData()); fflush(stdout);
   };
@@ -6196,6 +6282,7 @@ int main(int argc, char ** argv)
       if (!qEnvironmentVariableIsEmpty("WINSCP_WELCOME_SHOT")) { app.quit(); return; }
       QSettings().setValue("ui/welcomeShown", true);
     }
+    tempdirs::cleanup(&window);
     if (qEnvironmentVariableIsEmpty("WINSCP_NO_AUTOLOGIN") && qEnvironmentVariableIsEmpty("WINSCP_UITEST"))
     {
       // the workspace saved when the application was closed the last time, else the Login dialog
@@ -6203,7 +6290,7 @@ int main(int argc, char ** argv)
       const QString w = st.value("workspace/autoName").toString();
       if (!waitingUrl.isEmpty()) takeUrl();          // it was started to open a URL
       else if (st.value("workspace/auto", false).toBool() && st.value("workspace/openAtStart", false).toBool() && !loadWorkspace(w).isEmpty()) openWorkspace(w);
-      else doConnect();
+      else needSession(true);
     }
   }, Qt::QueuedConnection);
 

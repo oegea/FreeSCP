@@ -843,6 +843,14 @@ struct Endurance
   int reopenTimeout = 0;      // ms: keep reconnecting for this long (0 = unlimited)
 };
 void setEndurance(const Endurance & e);
+// Preferences > Network, for the connections made from now on
+struct NetworkOptions
+{
+  std::string externalIp;     // what an FTP server in active mode is told to connect to; "" = the address the system says
+  int portMin = 0, portMax = 0;       // ... and on which ports (0 = any)
+  bool knockFtp = true;       // an SFTP connection to port 22 is refused: look whether there is an FTP server, and say so
+};
+void setNetworkOptions(const NetworkOptions & n);
 // The engine's upkeep of the open sessions (TTerminal::Idle, as WinSCP runs it when the application is
 // idle): keepalives, and noticing a connection the server or the network has closed. Skipped while
 // the engine is busy (a transfer, or this thread inside an engine call). Returns the sessions found

@@ -2356,6 +2356,17 @@ void setEndurance(const Endurance & e)
   Configuration->SessionReopenTimeout = std::max(0, e.reopenTimeout);
 }
 
+void setNetworkOptions(const NetworkOptions & n)
+{
+  ENGINE_LOCK;
+  EnsureEngineInited();
+  const bool limited = n.portMin > 0 && n.portMax >= n.portMin && n.portMax <= 65535;
+  Configuration->ExternalIpAddress = FromU8(n.externalIp);
+  Configuration->LocalPortNumberMin = limited ? n.portMin : 0;
+  Configuration->LocalPortNumberMax = limited ? n.portMax : 0;
+  Configuration->TryFtpWhenSshFails = n.knockFtp;
+}
+
 std::vector<LostSession> idle()
 {
   std::vector<LostSession> lost;
