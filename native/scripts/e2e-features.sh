@@ -797,6 +797,28 @@ if want sync; then
   chk "nothing is overwritten on the server" "ghas 'already exists' && [ \"\$(cat $H/a.bin)\" = mine ] && cmp -s $L/a.bin $H/sub/a.bin"
   other; sg "$D;synchronize.local=1" WINSCP_DIALOG_ACCEPT=synchronize WINSCP_CHECKLIST="select|a.bin|sub/a.bin;run|echo mine > '$L/a.bin';move"
   chk "nor on this computer; it is still in the list" "ghas 'already exists' && [ \"\$(cat $L/a.bin)\" = mine ] && cmp -s $H/a.bin $L/sub/a.bin && ghas '^.checklist. x .*: sub/a.bin'"
+  # Tools > Calculate
+  sizes() { rm -rf "$L" "$H"; mkdir -p "$L/up/in" "$L/up2" "$H/gone/in" "$H/shut/in"; head -c 3000 /dev/zero > "$L/up/a"; head -c 5000 /dev/zero > "$L/up/in/b"; head -c 700 /dev/zero > "$L/up2/c"
+    echo f > "$L/file"; head -c 9000 /dev/zero > "$H/gone/in/d"; echo x > "$H/shut/x"; chmod -R a+rwX "$H"; fresh gone/in/d shut/x; }
+  sizes; sg "synchronize.delete=1" WINSCP_DIALOG_ACCEPT=synchronize WINSCP_CHECKLIST="select|up;size;sizeall"
+  chk "Calculate: the size of the selected directory, then of all, on both sides; it counts in the total" \
+      "[ \"\$(grep -a '^.checklist. size' $GO | sed 's/.*size //' | head -4 | sort | tr '\n' ';')\" = 'gone local=<> remote=<>;shut local=<> remote=<>;up local=<8 KB> remote=<>;up2 local=<> remote=<>;' ] && ghas 'size gone local=<> remote=<9 KB>' && ghas 'size up2 local=<1 KB>' && ghas 'total 5 of 5 (8.50 KB)' && [ -d $H/gone ] && [ ! -e $H/up ]"
+  sizes; chmod 000 "$H/shut/in"; sg "synchronize.delete=1" WINSCP_DIALOG_ACCEPT=synchronize WINSCP_CHECKLIST="run|rm -r '$L/up';sizeall"; chmod 755 "$H/shut/in"
+  chk "...one that is gone, or cannot be read completely, has none, and it is said; the others have theirs" "ghas 'dialog. Synchronize: shut' && ghas '^up\$' && ghas 'size up local=<> ' && ghas 'size shut local=<> remote=<>' && ghas 'size gone local=<> remote=<9 KB>' && ghas 'size up2 local=<1 KB>'"
+  # Commands: for pairs. Two files with one name, and one with a name for a shell
+  EV="q\$(touch pwned)' x.txt"
+  pairs() { rm -rf "$L" "$H" "$W/pairs"; mkdir -p "$L/sub" "$H/sub"; for f in same.txt sub/same.txt "$EV"; do echo "remote $f" > "$H/$f"; echo "local $f" > "$L/$f"; done; echo n > "$L/new.txt"
+    find "$H" -type f -exec touch -t 202601010101 {} +; chmod -R a+rwX "$H"; fresh sub/same.txt same.txt; }
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
+  tmo 60 env WINSCP_UITEST="customadd|Pair|local|cat \"!^!\" ! >> $W/pairs && echo merged >> !;customadd|Names|local,remotefiles|echo !^! ! >> $W/pairs;customadd|One|local|cat !" "$APP" > /dev/null 2>&1
+  if [ "$(tmo 60 env WINSCP_UITEST="customadd|Probe|local,copy|echo ok;custom|left|Probe" "$APP" 2>&1 | grep -c 'fork failure')" != 0 ]; then skip "commands of the checklist (this emulator cannot start processes the way Qt does)"; else
+  pairs; sg "" WINSCP_DIALOG_ACCEPT=synchronize WINSCP_CHECKLIST="commands;select|sub/same.txt|$EV;commands;command|Pair;select|new.txt;commands;select|sub/same.txt|new.txt;commands;command|Pair"
+  chk "Commands: those for a pair of files, and only on files that are on both sides" "[ \"\$(grep -ao 'commands=.*' $GO | tr '\n' ';')\" = 'commands=off <Pair , Names>;commands=on <Pair , Names>;commands=off <Pair , Names>;commands=off <Pair , Names>;' ]"
+  chk "each pair is the right one - not another file of that name -, whatever its name; a copy that was changed goes back to its place" \
+      "[ \"\$(sort $W/pairs)\" = \"\$(printf '%s\n' \"local \$EV\" 'local sub/same.txt' \"remote \$EV\" 'remote sub/same.txt' | sort)\" ] && grep -q merged $H/sub/same.txt && grep -q merged \"\$H/\$EV\" && ! grep -q merged $H/same.txt && [ -z \"\$(find $L $H -name 'pwned*')\" ] && [ ! -e pwned ]"
+  pairs; sg "" WINSCP_DIALOG_ACCEPT=synchronize WINSCP_CHECKLIST="select|sub/same.txt;command|Names;run|rm '$H/same.txt';select|same.txt;command|Pair"
+  chk "the path of the remote file instead of a copy; one that is gone is an error, and the command does not run" "[ \"\$(cat $W/pairs)\" = '$L/sub/same.txt /config/e2e-sg/sub/same.txt' ] && ghas 'dialog. Pair: '"
+  fi
   tree2; rm -rf "$H"; mkdir "$H"; chmod 777 "$H"; cp -Rp "$L/." "$H/"; sleep 1; sg ""; chk "no differences: said so" "ghas 'already synchronized'"
   rm -rf "$L" "$H"; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
 fi

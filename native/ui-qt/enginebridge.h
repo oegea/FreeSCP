@@ -977,6 +977,7 @@ struct SyncItem
   Kind kind = None;
   bool checked = false;
   Side local, remote;
+  bool sizeKnown = true;       // of a directory: only once synchronizeCalculateSize has been there
 };
 // WinSCP's Synchronize dialog.
 struct SyncOptions
@@ -1000,6 +1001,13 @@ SyncItem synchronizeSet(int index, bool checked, bool reverse = false);
 // the same side), what is there moves to where `to` would go - at once. If `to` is a directory and `from` are not one directory, they
 // move into it. Nothing that exists is overwritten. `moved`: those of `from` that were moved, also when it fails half-way.
 bool synchronizeMove(const std::vector<int> & from, int to, std::vector<int> & moved, std::string * error);
+// The sizes of these directories (WinSCP's checklist, "Calculate"), as much of them as would be transferred. `step` is called with each one
+// and polled meanwhile; false stops. False: stopped, or `error` - what could not be read completely has no size then, the others have.
+bool synchronizeCalculateSize(const std::vector<int> & indexes, const std::function<bool(const std::string & name)> & step, std::string * error);
+SyncItem synchronizeItem(int index);                      // as it is now
+// An item that is on both sides, for the custom commands: where it is, and a copy of the remote file in `localDir`
+bool synchronizePaths(int index, std::string & local, std::string & remote);
+bool synchronizeFetch(int index, const std::string & localDir, std::string * error);
 struct SyncStatistics { std::int64_t uploaded = 0, uploadedBytes = 0, downloaded = 0, downloadedBytes = 0, deletedLocal = 0, deletedRemote = 0; };
 // Compare localDir vs remoteDir. mode: 0 = mirror local->remote, 1 = mirror remote->local, 2 = both.
 // `del` includes deletions of extra files on the target. Returns the change list and keeps an internal

@@ -3524,6 +3524,8 @@ int main(int argc, char ** argv)
   };
   auto doQuit = [&] { window.close(); };
 
+  // Custom commands for the pairs of files in the synchronization checklist; set below, where the others are.
+  static std::function<customcommands::List()> pairCommands; static std::function<void(const customcommands::Command &, const std::vector<int> &)> runPairCommand; static std::function<void()> customizePairCommands;
   // Synchronize directories (local panel <-> remote panel) via the engine's TSynchronizeChecklist.
   auto doSync = [&, fileOperation] {
     if (noPanel()) return;
@@ -3561,7 +3563,12 @@ int main(int argc, char ** argv)
       for (int m : moved) log("Synchronize: moved " + u8(items[(size_t)m].name) + " to " + u8(items[(size_t)to].name));
       if (!ok) appMessage(QApplication::activeModalWidget(), T("Synchronize"), u8(why));
       return ok; };
-    if (rq.preview && !showSynchronizeChecklist(&window, items, move)) { shown(); window.statusBar()->showMessage(T("Synchronize cancelled")); return; }
+    SyncTools tools; tools.commands = pairCommands; tools.run = runPairCommand; tools.customize = customizePairCommands;
+    tools.calculateSize = [&](const std::vector<int> & which) {
+      std::string why; bool ok = false;
+      const bool all = work(T("Calculating directory size"), [&](const std::function<bool(const QString &)> & step) { ok = engine::synchronizeCalculateSize(which, [&](const std::string & at) { return step(u8(at)); }, &why); });
+      if (all && !ok) appMessage(QApplication::activeModalWidget(), T("Synchronize"), u8(why)); };
+    if (rq.preview && !showSynchronizeChecklist(&window, items, move, tools)) { shown(); window.statusBar()->showMessage(T("Synchronize cancelled")); return; }
     engine::SyncStatistics st; bool ok = false; err.clear();
     const bool finished = work(T("Synchronizing"), [&](const std::function<bool(const QString &)> & step) {
       engine::setProgressSink([&](const engine::TransferProgress & tp) { return !step(u8(tp.file) + (tp.total > 0 ? QString("   %1%").arg(tp.transferred * 100 / tp.total) : QString())); });
@@ -4021,6 +4028,40 @@ int main(int argc, char ** argv)
     other->setEnabled(list(other, !files) > 0);
     m->addSeparator();
     m->addAction(appIcon("settings"), T("&Customize\xE2\x80\xA6"), [&] { if (customizeCommands) customizeCommands(); });
+  };
+
+  // TCustomScpExplorerForm::BothCustomCommand: once for each pair, with a copy of the remote file (or its path only)
+  pairCommands = [] { customcommands::List r; for (const customcommands::Command & c : gCommands) if (const engine::CommandTraits t = engine::commandTraits(s8(c.command), c.local); c.local && t.error.empty() && t.localFile) r.push_back(c); return r; };
+  customizePairCommands = [] { if (customizeCommands) customizeCommands(); };
+  runPairCommand = [&](const customcommands::Command & c, const std::vector<int> & items) {
+    if (busy()) return;
+    const QString title = QString(c.name).remove('&'), localDir = left->path();
+    auto failed = [&](const QString & e) { if (!e.isEmpty()) appMessage(QApplication::activeModalWidget(), title, e); };
+    const bool list = engine::commandTraits(s8(c.command), c.local).fileList;
+    QString output;
+    for (int item : items)
+    {
+      std::string local, remote, err; QString command, error, out;
+      if (!engine::synchronizePaths(item, local, remote)) return;
+      if (!customcommands::ask(QApplication::activeModalWidget(), c, localDir, command, error)) { failed(error); return; }
+      QTemporaryDir temp;                                   // the copy (0700, removed at the end)
+      if (!temp.isValid()) { failed(T("The files could not be downloaded: %1", temp.errorString())); return; }
+      QString file = u8(remote); QFileInfo before;
+      if (!c.remoteFiles)
+      {
+        if (!engine::synchronizeFetch(item, s8(temp.path()), &err)) { failed(u8(err)); return; }
+        const QStringList there = QDir(temp.path()).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+        if (there.size() != 1) { failed(T("The files could not be downloaded: %1", file)); return; }
+        file = temp.path() + "/" + there[0]; before = QFileInfo(file); before.stat();
+      }
+      const engine::LocalCommandLine line = engine::completeLocalCommand(s8(command), list ? std::string() : s8(file), local, list ? std::vector<std::string>{ s8(file) } : std::vector<std::string>(), s8(localDir), &err);
+      if (error = u8(err); !err.empty() || !customcommands::runLocal(QApplication::activeModalWidget(), title, line, localDir, &out, error)) { failed(error); return; }
+      output += out;
+      // a copy the command has changed goes back to the server
+      if (const QFileInfo now(file); !c.remoteFiles && now.exists() && (now.size() != before.size() || now.lastModified() != before.lastModified())
+          && !engine::uploadToRemote(s8(file), engine::parentDir(remote), &err, true)) { failed(u8(err)); return; }
+    }
+    if (c.copyResults) QApplication::clipboard()->setText(output.endsWith('\n') ? output.chopped(1) : output);
   };
 
   //--- panels: sorting, columns, directories (WinSCP's Local / Remote menus) ---
