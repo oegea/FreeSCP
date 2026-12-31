@@ -2438,8 +2438,8 @@ int main(int argc, char ** argv)
   auto remoteTabs = [explorer] { return explorer || QSettings().value("tabs/defaultRemote", true).toBool(); };
   auto doNewTab = [&, doConnect, newLocalTab, remoteTabs] { if (remoteTabs()) doConnect(); else newLocalTab(); };
   auto fillNewTab = [&, doConnect, newLocalTab, remoteTabs](QMenu * m) {
-    m->addAction(appIcon("folder"), T("&Local Tab") + keys::inMenu(keys::newLocalTab()), newLocalTab)->setToolTip(T("Open new tab with two local panels"));
     m->addAction(appIcon("login"), T("&Remote Tab") + (remoteTabs() ? keys::inMenu(keys::newTab(explorer)) : QString()), doConnect)->setToolTip(T("Open new tab with one local panel and one remote session panel"));
+    m->addAction(appIcon("folder"), T("&Local Tab") + keys::inMenu(keys::newLocalTab()), newLocalTab)->setToolTip(T("Open new tab with two local panels"));
     m->addSeparator();
     QAction * a = m->addAction(T("&Default to Remote Tab"), [remoteTabs] { QSettings().setValue("tabs/defaultRemote", !remoteTabs()); }); a->setCheckable(true); a->setChecked(remoteTabs());
   };
@@ -4885,7 +4885,8 @@ int main(int argc, char ** argv)
   auto hasTab = [&] { return tabBar->count() > 0; };
   auto sessionBar = [&] {
     auto * t = newRow(T("Sessions and Tabs"));
-    button(t, "session", "NewTab", "newtab", T("New Tab"), T("New session (%1)", keys::newTab(explorer)), doNewTab, true);
+    QAction * newTab = button(t, "session", "NewTab", "newtab", T("New Tab"), T("New session (%1)", keys::newTab(explorer)), doNewTab, true);
+    if (!explorer) menuButton(t, newTab, [&, fillNewTab](QMenu * m) { fillNewTab(m); });
     usable << std::make_pair(button(t, "session", "SaveCurrentSession", "save", T("Save Session as Site"), T("Save current session as site"), doSaveAsSite), [&] { return tabBar->count() > 0 && !engine::sessionLocal(); });
     separator(t);
     usable << std::make_pair(button(t, "session", "DuplicateTab", "duplicate", T("Duplicate Tab"), T("Duplicate current tab"), doDuplicateTab), hasTab);

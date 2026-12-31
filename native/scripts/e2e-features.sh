@@ -4515,7 +4515,7 @@ if want toolbars; then
   echo "== toolbars: the menu of a tab"
   gui WINSCP_UITEST="savesite|tb1|127.0.0.1:2223:winscp:winscp123"
   gui WINSCP_UITEST="connectsite|tb1;tabpopup|$SH/tabpopup.png;tabdo|disconnect;tabpopup;menu|Tabs;clashes"
-  chk "WinSCP's, in its order" "ghas 'tabpopup. Close Tab, Duplicate Tab, Rename Tab, Color(.*), Disconnect Session, Save Session as Site, Server/Protocol Information, Generate Session URL/Code, New Tab, Sites(tb1), \\*Tabs\$'"
+  chk "WinSCP's, in its order" "ghas 'tabpopup. Close Tab, Duplicate Tab, Rename Tab, Color(.*), Disconnect Session, Save Session as Site, Server/Protocol Information, Generate Session URL/Code, New Tab, New Local or Remote Tab(Remote Tab, Local Tab, \\*Default to Remote Tab), Sites(tb1), \\*Tabs\$'"
   chk "the Tabs menu has two more of WinSCP's" "ghas 'menu Tabs. .*, -Change Password, -Install Public Key into Server, .*Opened Tabs' && ! ghas 'mnemonics=.*Password\|mnemonics=.*Public Key'"
   chk "...disconnected: Reconnect in its place" "ghas 'Color(.*), Reconnect Session, Save Session as Site, '"
   sclean
@@ -6057,7 +6057,7 @@ if want language; then
     done
   done
   es WINSCP_UITEST="menu|Commands;menu|Help;menu|Files|Properties"
-  chk "menus: the entries, and what they do" "ghas 'Comparar directorios, -Sincronizar, -Mantener actualizado el directorio remoto' && ghas 'Comprobar actualizaciones, Acerca de FreeSCP'"
+  chk "menus: the entries, and what they do" "ghas 'Comparar directorios, Sincronizar, -Mantener actualizado el directorio remoto' && ghas 'Comprobar actualizaciones, Acerca de FreeSCP'"
   es WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="login"; chk "a dialog's drop-downs" "ghas '[field] login.' && ghas 'items=<Sin cifrado'"
   es WINSCP_DIALOG_SET="preferences.search=reconect" WINSCP_UITEST="prefs"; chk "the search box of Preferences finds the texts as they are read" "ghas '[search] <reconect> pages=<Transferencias,Reconexión>'"
   gui FREESCP_LANG=DE WINSCP_UITEST="menu|Files;menu|Options"
