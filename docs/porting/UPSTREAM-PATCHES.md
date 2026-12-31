@@ -351,6 +351,11 @@ All `#ifndef _WIN32`. Section `losses` of `e2e-features.sh`.
   counts as skipped in a move; one that leads back to a directory it is in is skipped. `SinkFile`: a link to a directory that is not
   followed counts as skipped when it is moved, or chosen itself (upstream deletes it). `IsValidFile()`: no NUL in names.
 - **source/filezilla/FtpControlSocket.cpp**, `Send()`: refuses a command with a line break in it.
+- A backslash is a part of a name (files and directories called `c\x.txt` or `..\..\x` on a server):
+  - **source/core/Common.cpp**, `ValidLocalFileName()`: only `/` is refused; upstream refuses both, and such a file could not be downloaded.
+  - **source/filezilla/ServerPath.cpp**, constructor and `SetPath()`: `\` becomes `/` only in a path that does not begin with `/`. In that of a Unix
+    server `/a\b` was taken for `/a/b`: deleting the directory `a\b` over FTP deleted the files in `/a/b`.
+  - **source/filezilla/FtpControlSocket.cpp**, `CheckOverwriteFileAndCreateTarget()`: does not make directories of the parts of a local name.
 
 ## The engine's settings are replaced, not overwritten
 

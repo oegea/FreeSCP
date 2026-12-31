@@ -113,6 +113,9 @@ CServerPath::CServerPath(CString path, int nServerType, bool trim)
       }
       break;
     default:
+#ifndef _WIN32  // WINSCP-NATIVE-PORT: in the path of a Unix server a backslash is a part of a name: "/a\b" was taken for "/a/b"
+      if (path.IsEmpty() || (path[0] != L'/'))
+#endif
       path.Replace( L"\\", L"/" );
       while (path.Replace( L"//", L"/" ));
       path.TrimLeft( L"/" );
@@ -270,6 +273,9 @@ BOOL CServerPath::SetPath(CString &newpath, BOOL bIsFile /*=FALSE*/)
         }
         break;
       default:
+#ifndef _WIN32  // WINSCP-NATIVE-PORT: in the path of a Unix server a backslash is a part of a name: "/a\b" was taken for "/a/b"
+        if (path.IsEmpty() || (path[0] != L'/'))
+#endif
         path.Replace( L"\\", L"/" );
         while(path.Replace( L"//", L"/" ));
         path.TrimLeft( L"/" );

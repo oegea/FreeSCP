@@ -6207,7 +6207,7 @@ if want leaks; then
 fi
 
 if want losses; then
-  # parts: names long two links must local edited
+  # parts: names backslash long two links must local edited
   GO="$W/gui.out"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1; X="${W:?}/loss"; rm -rf "$X"; mkdir -p "$X"
   gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }; ghas() { grep -aq -- "$1" "$GO"; }
   sclean() { if [ "$(uname)" = Darwin ]; then defaults delete "${DOM:?}" >/dev/null 2>&1; else rm -f "${HOME:?}/.config/${ORG:?}/WinSCP.conf"; fi; true; }
@@ -6241,6 +6241,47 @@ if want losses; then
     chk "$p: a line break in a name is no command: refused, the file stays, the others are moved" \
         "[ \"\$(cat $HR/victim.txt)\$(cat $HR/x)\" = \"preciousthe server's\" ] && [ \$(ls $X/l | grep -c DELE) = 1 ] && [ -f $HR/fine.txt ] && [ ! -e $X/l/fine.txt ] && ghas 'failed' && ghas 'contains a line break' && [ \$(find $HR -mindepth 1 -print0 | tr -dc '\\0' | wc -c) = 3 ]"
   done
+  fi
+
+  if part backslash; then
+  echo "== losses: a backslash in a name is a part of the name"
+  # tree <dir> : every file in it with its content, in one line. (The conditions are in single quotes: eval must not see the backslashes.)
+  tree() { (cd "$1" && find . -type f | LC_ALL=C sort | while IFS= read -r f; do printf '%s=%s; ' "$f" "$(cat "$f")"; done); }
+  same() { [ "$(tree "$1")" = "$2" ] || { echo "$1 is now: $(tree "$1")" >> "$OUT"; false; }; }
+  # on the server: such files and directories, and what they would be if "\" divided a path; on this side: the files they would hit then
+  bs() { far $1; mkdir -p "$HR/d/in" "$HR/d\\in" "$HR/..\\up"; echo one > "$HR/c\\x.txt"; echo two > "$HR/..\\..\\evil.txt"; echo three > "$HR/d\\in/f\\g"; echo four > "$HR/..\\up/..\\h"; echo other > "$HR/d/in/other"; chmod -R a+rwX "$HR"
+         here; mkdir -p "$X/l/a/b/c" "$X/l/a/b/up"; for f in evil.txt a/evil.txt a/h a/b/h a/b/c/x.txt; do echo mine > "$X/l/$f"; done; soon; }
+  THERE='./..\..\evil.txt=two; ./..\up/..\h=four; ./c\x.txt=one; ./d/in/other=other; ./d\in/f\g=three; '
+  GOT='./a/b/..\..\evil.txt=two; ./a/b/..\up/..\h=four; ./a/b/c/x.txt=mine; ./a/b/c\x.txt=one; ./a/b/d/in/other=other; ./a/b/d\in/f\g=three; ./a/b/h=mine; ./a/evil.txt=mine; ./a/h=mine; ./evil.txt=mine; '
+  for p in sftp scp ftp dav; do
+    bs $p; AP="WINSCP_AUTOCONNECT=$AR"; NB="hidden|1;nav|left|$X/l/a/b;nav|right|$RR"
+    gui $AP $ACC WINSCP_UITEST="$NB;selectall|right;copy|right;waitidle;queueprint"
+    chk "$p: downloaded under their names, into the directory chosen and nowhere else" 'same "$X/l" "$GOT" && same "$HR" "$THERE"'
+    echo kept > "$X/l/a/b/c\\x.txt"; echo kept > "$X/l/a/b/..\\..\\evil.txt"; KEPT="$(tree "$X/l")"
+    gui $AP $ACC "FREESCP_ASK=No;No" WINSCP_UITEST="$NB;select|right|*x.txt,*evil.txt;copy|right;waitidle"
+    chk "$p: the question names the file itself; No keeps it" 'grep -aqF "c\\x.txt" "$GO" && ghas "already contains file" && same "$X/l" "$KEPT"'
+    rm -rf "$X/l/a/b/d" "$X/l/a/b/c" "$X/l/a/b/h" "$X/l/a/b/up"      # (now the way back, into a directory with such a name)
+    gui $AP $ACC WINSCP_UITEST="hidden|1;nav|left|$X/l/a/b;nav|right|$RR/d\\in;selectall|left;move|left;waitidle;queueprint"
+    chk "$p: moved to the server, into a directory with one in its name" 'same "$HR" "./..\\..\\evil.txt=two; ./..\\up/..\\h=four; ./c\\x.txt=one; ./d/in/other=other; ./d\\in/..\\..\\evil.txt=kept; ./d\\in/..\\up/..\\h=four; ./d\\in/c\\x.txt=kept; ./d\\in/d\\in/f\\g=three; ./d\\in/f\\g=three; " && [ -z "$(ls -A "$X/l/a/b")" ]'
+    case $p in ftp) O="$FTP";; dav) O="$DAV";; *) O="$SSH proto=$p";; esac
+    run $O -- "ls|$RR" 'rm|d\in' 'rename|c\x.txt|n\y'
+    chk "$p: \"d\\in\" deleted: that directory, not \"in\" in \"d\"; another one renamed" '[ $RC -eq 0 ] && same "$HR" "./..\\..\\evil.txt=two; ./..\\up/..\\h=four; ./d/in/other=other; ./n\\y=one; "'
+  done
+  bs sftp; NB="hidden|1;nav|left|$X/l/a/b;nav|right|$R"; MINE="$(tree "$X/l")"
+  gui $AC WINSCP_UITEST="hidden|1;nav|right|$R;select|right|*evil.txt;edit|right;editappend|mine;editsave;waitidle"
+  chk "the editor: saved where it was" 'until_true 5 "grep -q mine \"\$H/..\\\\..\\\\evil.txt\"" && [ $(find "$H" -type f | wc -l) = 5 ] && same "$X/l" "$MINE"'
+  bs sftp; rm -rf "$X/l/a/b/"*
+  gui $AC WINSCP_DIALOG_ACCEPT=synchronize,checklist WINSCP_DIALOG_SET="synchronize.local=1" WINSCP_UITEST="$NB;sync|left"
+  chk "Synchronize: here" 'same "$X/l/a/b" "$THERE"'
+  rm "$X/l/a/b/c\\x.txt"; echo newer > "$X/l/a/b/d\\in/f\\g"; echo add > "$X/l/a/b/..\\up/n\\w"
+  python3 -c 'import os,sys,time; os.utime(sys.argv[1], (time.time() + 60,) * 2)' "$X/l/a/b/d\\in/f\\g"
+  gui $AC WINSCP_DIALOG_ACCEPT=synchronize,checklist WINSCP_DIALOG_SET="synchronize.remote=1;synchronize.delete=1" WINSCP_UITEST="$NB;sync|left"
+  chk "...and there: changed, new, deleted" 'same "$H" "./..\\..\\evil.txt=two; ./..\\up/..\\h=four; ./..\\up/n\\w=add; ./d/in/other=other; ./d\\in/f\\g=newer; "'
+  # interrupted, and continued
+  far sftp; here; mkdir "$X/l/s"; echo mine > "$X/l/big"; echo mine > "$X/l/big.filepart"; BIG='..\big'; head -c 3000000 /dev/urandom > "$H/$BIG"; chmod a+r "$H/$BIG"; soon
+  ( "$C" $SSH -- "set|speed=300" "get|$R/$BIG|$X/l/s" > /dev/null 2>&1 & P=$!; until_true 20 '[ $(sz "$X/l/s/$BIG.filepart") -gt 200000 ]'; kill -9 $P ) 2>/dev/null
+  PART=$(sz "$X/l/s/$BIG.filepart"); rm -f "$LOG"; WINSCP_SESSIONLOG=1 tmo 60 "$C" $SSH -- "get|$R/$BIG|$X/l/s" > "$OUT" 2>&1; RC=$?
+  chk "a download that was interrupted ($PART bytes) goes on" '[ $RC -eq 0 ] && [ $PART -gt 200000 ] && [ $PART -lt 3000000 ] && grep -aq "Resuming file transfer" "$LOG" && cmp -s "$H/$BIG" "$X/l/s/$BIG" && [ "$(cat "$X/l/big" "$X/l/big.filepart" | tr -d "\n")" = minemine ] && [ $(ls -A "$X/l/s" | wc -l) = 1 ]'
   fi
 
   if part long; then
@@ -7500,9 +7541,7 @@ K
       NV9="go|left|$T9;go|right|$rd"; [ "$name" != local ] || NV9="nav|left|$T9;nav|right|$rd"
       # go <copy/move> <files> <what is typed as the target> [VAR=value ...]
       go() { local op="$1" f="$2" t="$3"; shift 3; [ -z "${E9:-}" ] || export WINSCP_MESSAGE_OK=1; gd "$ac2" "$@" "WINSCP_DIALOG_SET=copy.target=$t" WINSCP_UITEST="$NV9;select|$from|$f;$op|$from;waitidle;queueprint"; unset WINSCP_MESSAGE_OK; }
-      # (a "\" is refused for a file here, by the engine: it can only stay)
-      BS=yes; [ $d = up ] || BS=no
-      two; if [ $BS = no ]; then rm "$S/c\\d.txt"; go copy 'a*b?.txt, e:f.txt' "$td/"; W9='a*b?.txt=star e:f.txt=colon '; else go copy 'a*b?.txt, c?d.txt, e:f.txt' "$td/"; W9='a*b?.txt=star c\d.txt=back e:f.txt=colon '; fi
+      two; go copy 'a*b?.txt, c?d.txt, e:f.txt' "$td/"; W9='a*b?.txt=star c\d.txt=back e:f.txt=colon '
       chk "$name, $d: names with * ? \\ : are the same there" "[ \"\$(all $D9)\" = \"\$W9\" ] && [ -f '$S/a*b?.txt' ] && [ -f '$S/e:f.txt' ]"
       go move 'a*b?.txt' "$td/x\\*y\\?.t:t"
       chk "$name, $d: moved to a name with * ? :" "all $D9 | grep -qF 'x*y?.t:t=star ' && [ ! -e '$S/a*b?.txt' ]"

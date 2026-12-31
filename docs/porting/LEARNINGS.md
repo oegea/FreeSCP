@@ -796,6 +796,7 @@ through the application, too.
 
 - **`\\` and `:` are ordinary characters of a name here.** Windows' path functions in rtlcompat divide at "/" only. When upstream code is taken over,
   look for what it takes for impossible in a name: line breaks, NUL, a name that differs only in case.
+  FileZilla's `CServerPath` and `FindFirst` still divided at "\\" until 2026-12-31: over FTP, deleting the directory `a\b` emptied `/a/b`.
 - **A handler that answers "Yes" for the user is a decision.** `RecoverWithYes` deleted protected files, and the prompt handlers gave the stored password to
   whoever asked. `StoredAnswer()` is the only place that gives a secret away without the user; it looks at what is asked, not at the text.
 - A text from a server proves nothing: "Authenticating tunnel through ..." can be written by anybody.

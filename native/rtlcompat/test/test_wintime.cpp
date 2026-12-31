@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <algorithm>
+#include <fstream>
 #include <string>
 #include <vector>
 #include <fcntl.h>
@@ -163,7 +164,8 @@ int main()
     assert(names("?eta.*") == "beta.log,");
     assert(names("gamma.*") == "gamma,");
     assert(names("*.zip") == "");
-    { TSearchRec r; assert(FindFirst(U(d + "\\*"), faAnyFile, r) == 0); FindClose(r); }   // "<dir>\\*" form
+    { TSearchRec r; assert(FindFirst(U(d + "/sub\\..\\alpha.txt"), faAnyFile, r) != 0 && FindFirst(U(d + "\\alpha.txt"), faAnyFile, r) != 0); }     // a "\\" divides nothing
+    { std::ofstream(d + "/a\\b.txt") << "xyz"; TSearchRec r; assert(FindFirst(U(d + "/a\\b.txt"), faAnyFile, r) == 0 && r.Size == 3); FindClose(r); assert(names("*\\*") == "a\\b.txt,"); unlink((d + "/a\\b.txt").c_str()); }
     { TSearchRec r; assert(FindFirst(U(d + "/beta.log"), faAnyFile, r) == 0);
       assert(r.Size == 2 && (r.Attr & faDirectory) == 0); FindClose(r); }
     { TSearchRec r; assert(FindFirst(U(d + "/sub"), faAnyFile, r) == 0); assert((r.Attr & faDirectory) != 0); FindClose(r); }
