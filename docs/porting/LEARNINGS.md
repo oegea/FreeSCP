@@ -862,3 +862,6 @@ A copy is written under a temporary name, so that half a file never has the name
 has an access list with "deny delete" cannot be renamed any more, nor deleted: those come after the rename. FAT sets the date anew when a file is renamed: the date comes last. FAT and
 exFAT keep extended attributes in a second file `._name`, which must not be taken for one of the user's, and say that every file is executable. And if one disk tells "a" from "A" and
 the other does not, one name stands for two files: nothing may be done with them. `twolocal.disks` in e2e-features.sh tries it on real (small) disks.
+
+A style sheet for the buttons of a QToolBar also gets Qt's own button at its end (`qt_toolbar_ext_button`, 12 pixels wide). Padding made the size of its icon negative; AppKit ends the
+program for that, with the plugin of the real screen only: the offscreen tests saw nothing. So a change of a toolbar's style has to be looked at on the screen, in both interfaces, also in a narrow window.

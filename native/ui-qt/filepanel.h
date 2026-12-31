@@ -72,8 +72,20 @@ inline const char * const kFlatButtons =
   "QToolButton:pressed, QToolButton:checked { background:palette(mid); border-color:palette(dark); }"
   "QToolButton::menu-indicator { image:none; width:0px; }";
 
-// Between the buttons of the window's toolbars: a line as in those of the panels (macOS draws dots, as high as the toolbar)
-inline const char * const kBarSeparators = "QToolBar::separator { background:palette(mid); width:1px; margin:6px 3px; }";
+// The window's toolbars, on macOS: a line between the buttons as in those of the panels (it draws dots, as high as the toolbar), and the arrows beside
+// the buttons, not below them
+#ifdef Q_OS_MACOS
+inline const char * const kBarStyle = "QToolBar::separator { background:palette(mid); width:1px; margin:6px 3px; }"
+  "QToolButton { border:1px solid transparent; border-radius:3px; padding:3px 4px; background:transparent; }"
+  "QToolButton:hover { background:palette(midlight); border-color:palette(mid); }"
+  "QToolButton:pressed, QToolButton:checked { background:palette(mid); border-color:palette(dark); }"
+  "QToolButton[popupMode=\"1\"], QToolButton[popupMode=\"2\"] { padding-right:14px; } QToolButton::menu-button { border:none; width:12px; }"
+  "QToolButton::menu-indicator { subcontrol-origin:padding; subcontrol-position:right center; right:3px; width:11px; }"
+  // (Qt's own button at the end of a toolbar that is too narrow is 12 pixels wide: with the room for an arrow its icon got a size below 0, and AppKit ended the program)
+  "QToolButton#qt_toolbar_ext_button { padding:0px; border:none; } QToolButton#qt_toolbar_ext_button::menu-indicator { image:none; width:0px; }";
+#else
+inline const char * const kBarStyle = "";
+#endif
 
 // The list of directories in a panel's toolbar. In a narrow window there is room for the icon or for the name: the name says more.
 struct DirectoryList : QComboBox

@@ -5103,7 +5103,7 @@ int main(int argc, char ** argv)
   // The docks: at the top and the bottom of the window, and above each panel. The one at the top is in a toolbar of Qt's, so that it is above the queue and the log, too.
   auto * topDock = new BarDock("top", true);
   auto * host = new QToolBar(&window); host->setMovable(false); host->toggleViewAction()->setVisible(false); host->setObjectName("toolbarHost");
-  host->setStyleSheet("QToolBar#toolbarHost { border:none; padding:0px; margin:0px; spacing:0px; }" + QString(kBarSeparators)); host->addWidget(topDock); window.addToolBar(host); bottomDock->setStyleSheet(kBarSeparators);
+  host->setStyleSheet("QToolBar#toolbarHost { border:none; padding:0px; margin:0px; spacing:0px; }" + QString(kBarStyle)); host->addWidget(topDock); window.addToolBar(host); bottomDock->setStyleSheet(kBarStyle);
   bars.addDock(topDock); bars.addDock(bottomDock);
   if (!explorer) for (FilePanel * pn : { left, right })
   {
