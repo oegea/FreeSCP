@@ -148,6 +148,7 @@ bool arrived(const QString & c, const QString & a, QWidget * w, QAbstractItemVie
   }
   if (c == "untilrow") return rowOf(list, a) >= 0;
   if (c == "untilnorow") return list != nullptr && rowOf(list, a) < 0;
+  if (c == "untillabel") return w != nullptr && labels(w).contains(a);
   if (c == "untilstatus") return statusBar().contains(a);
   if (c == "untiltext") { auto * t = w == nullptr ? nullptr : w->findChild<QPlainTextEdit *>(); return t != nullptr && t->toPlainText().contains(a); }
   int ended = 0; const QHash<QString, int> q = queueStates();
