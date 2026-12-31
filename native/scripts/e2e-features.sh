@@ -1152,7 +1152,7 @@ fi
 
 #==============================================================================================
 if want panels; then
-  # parts: layout hidden selection navigation properties links rename reconnect keep server
+  # parts: layout hidden selection navigation properties links rename tree reconnect keep server
   SH="$W/shots"; GO="$W/gui.out"; mkdir -p "$SH"
   export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"
@@ -1395,6 +1395,24 @@ if want panels; then
       "ghas 'query.*already exists' && ! ghas 'rename. Rename failed' && [ -f $HP/rn-dir/inside.txt ] && [ -f $HP/rn-src.txt ]"
   gui $AC WINSCP_UITEST="$N;select|right|rn-src.txt;rename|right|rn-new.txt"
   chk "remote: rename to a free name, no question" "! ghas 'query' && [ -f $HP/rn-new.txt ] && [ ! -e $HP/rn-src.txt ]"
+  fi
+
+  if part tree; then
+  echo "== panels: renaming a directory in the tree"
+  TR="$W/tr"; trset() { rm -rf "$TR"; mkdir -p "$TR/one/in/deep" "$TR/three" "$TR/zeta"; echo i > "$TR/one/in/i.txt"; echo z > "$TR/zeta/z.txt"; }
+  T1="tree|left;tree|left|open|$TR;tree|left|open|$TR/one"
+  trset; gui WINSCP_UITEST="nav|right|$TR/one/in;nav|left|$TR/one;press|Ctrl+Alt+T;$T1;tree|left|slowclick|$TR/one;shot|$SH/tree-rename.png;tree|left|type|two;tree|left;paths;nav|left|$TR;up|right;paths"
+  chk "a slow second click on the name: the directory is renamed with what is in it, and both panels go on in it" "[ \"\$(cat $TR/two/in/i.txt)\" = i ] && [ ! -e $TR/one ] && ghas '^.paths. left=.*$TR/two> right=<$TR/two/in>' && ghas '^.paths. .*right=<$TR/two>'"
+  chk "...in the tree at the place of its new name, with what was open in it" "grep -a '^.tree left' $GO | tail -1 | grep -q 'tr+; *three-; *two+\*; *in-; *zeta-'"
+  trset; gui WINSCP_UITEST="nav|left|$TR/one;press|Ctrl+Alt+T;tree|left|click|$TR/one;press|F2;tree|left|escape|x;tree|left|doubleclick|$TR/one;tree|left|slowclick|/;paths"
+  chk "Escape does not rename; a double click and the root have no field" "[ -d $TR/one ] && [ ! -e $TR/x ] && ghas 'tree. doubleclick.*: no' && ghas 'tree. slowclick /: no'"
+  trset; gui WINSCP_MESSAGE_OK=1 WINSCP_UITEST="nav|left|$TR/one;press|Ctrl+Alt+T;tree|left|click|$TR/one;press|F2;tree|left|type|zeta;tree|left|type|a/b;tree|left|type|four;paths"
+  chk "a name that is taken, or with a slash: refused, nothing is replaced, and it can be corrected" "ghas 'already exists' && ghas 'cannot contain' && [ \"\$(cat $TR/zeta/z.txt)\" = z ] && [ -f $TR/four/in/i.txt ] && ghas 'left=<$TR/four>'"
+  trset; chmod 555 "$TR"; gui WINSCP_MESSAGE_OK=1 WINSCP_UITEST="nav|left|$TR/one;press|Ctrl+Alt+T;tree|left|click|$TR/one;press|F2;tree|left|type|five;tree|left|escape;paths"; chmod 755 "$TR"
+  chk "one that may not be renamed: said, and the panel stays" "ghas 'Error renaming' && [ -d $TR/one ] && ghas 'left=<$TR/one>'"
+  gui $AC WINSCP_UITEST="$N;press|Ctrl+Alt+T;tree|right|slowclick|$RP;tree|right"
+  chk "the tree of the server is read-only, as in WinSCP" "ghas 'tree. slowclick $RP: no' && [ -d $HP ]"
+  rm -rf "$TR"
   fi
 
   if part reconnect; then

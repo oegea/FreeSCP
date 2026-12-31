@@ -3048,6 +3048,7 @@ int main(int argc, char ** argv)
   };
   auto doRename = [&, renameFile] {
     if (busy()) return;
+    if (active->treeHasKeyboard() && active->canRenameInTree()) { active->startTreeRename(active->tree()->currentIndex().data(FilePanel::TreePath).toString()); return; }
     const QString name = active->itemToRename();
     if (name.isEmpty()) { window.statusBar()->showMessage(T("Select exactly one item to rename")); return; }
     if (scriptedRename.isEmpty() && active->startRename(name)) return;
@@ -3068,6 +3069,23 @@ int main(int argc, char ** argv)
       });
     };
   }
+  // In the tree of local directories: both panels may be in it, and so may the tabs in the background. As in WinSCP, a name that is
+  // refused can be corrected.
+  for (FilePanel * p : { left, right }) p->onTreeRename = [&, p](const QString & path, const QString & nn) {
+    if (busy()) return;
+    const QString dir = u8(engine::parentDir(s8(path))), name = path.section('/', -1), now = u8(engine::joinPath(s8(dir), s8(nn)));
+    std::string err;
+    if (nn.contains('/') || nn == "." || nn == "..") appMessage(&window, T("Rename"), T("The file name cannot contain \"/\"."));
+    else if (engine::localRename(s8(dir), s8(name), s8(nn), &err))
+    {
+      for (FilePanel * q : { left, right }) q->directoryRenamed(path, now);
+      for (TabInfo & t : tabInfo) if (t.local == path || t.local.startsWith(path + "/")) t.local = now + t.local.mid(path.size());
+      window.statusBar()->showMessage(T("Renamed to %1", nn));
+      return;
+    }
+    else appMessage(&window, T("Rename"), T("Error renaming file '%1' to '%2'.", name, nn) + "\n\n" + u8(err));
+    p->startTreeRename(path, nn);
+  };
   // `alternative` (Shift+Delete, WinSCP): past the remote recycle bin when the site uses it
   auto deleteFiles = [&, fileOperation, reportOperation, namesOf](bool alternative) {
     if (busy()) return;
@@ -5342,7 +5360,7 @@ int main(int argc, char ** argv)
       { fprintf(stdout, "[barpress] %s %s\n", a.value(0).toUtf8().constData(), x->isEnabled() ? "pressed" : "disabled"); fflush(stdout); if (x->isEnabled()) x->trigger(); return; }
     fprintf(stdout, "[barpress] %s not there\n", a.value(0).toUtf8().constData()); fflush(stdout);
   };
-  // tree|<side>[|click / open / close / drop|<directory>]   address[|<typed, with Enter>]
+  // tree|<side>[|click / open / close / drop / slowclick / doubleclick|<directory>][|type / escape|<name>]   address[|<typed, with Enter>]
   uiCmd["tree"] = [&](const QStringList & a) {
     FilePanel * pn = a.value(0) == "left" ? left : right;
     if (a.size() > 1 && !pn->testTree(a.value(1), a.value(2))) fprintf(stdout, "[tree] %s %s: no\n", a.value(1).toUtf8().constData(), a.value(2).toUtf8().constData());

@@ -258,15 +258,94 @@ public:
   // Test hooks: a click on that directory, its arrow, files dropped on it
   bool testTree(const QString & what, const QString & path)
   {
+    if (what == "type" || what == "escape")                 // into the field of a name
+    {
+      if (FTreeEdit == nullptr) return false;
+      FTreeEdit->setText(path); QKeyEvent k(QEvent::KeyPress, what == "type" ? Qt::Key_Return : Qt::Key_Escape, Qt::NoModifier); QApplication::sendEvent(FTreeEdit, &k);
+      for (int i = 0; i < 5; ++i) QApplication::processEvents();
+      return true;
+    }
     QStandardItem * it = treeNode(path);
     if (it == nullptr) return false;
     if (what == "click") { FTree->setFocus(); FTree->setCurrentIndex(it->index()); emit FTree->clicked(it->index()); }
     else if (what == "open") { FTree->collapse(it->index()); FTree->expand(it->index()); }
     else if (what == "close") FTree->collapse(it->index());
+    else if (what == "slowclick" || what == "doubleclick")        // on the name, long after the tree got the keyboard
+    {
+      FTree->setFocus(); QElapsedTimer t; t.start(); while (FTreeFocusedFor.elapsed() <= 750 && t.elapsed() < 2000) QApplication::processEvents(QEventLoop::AllEvents, 50);
+      const QPointF at(treeNameLeft(it->index()) + 4, FTree->visualRect(it->index()).center().y());
+      const QPointF global(FTree->viewport()->mapToGlobal(at.toPoint()));
+      auto mouse = [&](QEvent::Type type, Qt::MouseButtons down) { QMouseEvent e(type, at, global, Qt::LeftButton, down, Qt::NoModifier); QApplication::sendEvent(FTree->viewport(), &e); };
+      mouse(QEvent::MouseButtonPress, Qt::LeftButton); mouse(QEvent::MouseButtonRelease, Qt::NoButton);
+      if (what == "doubleclick") { mouse(QEvent::MouseButtonDblClick, Qt::LeftButton); mouse(QEvent::MouseButtonRelease, Qt::NoButton); }
+      const int wait = QGuiApplication::styleHints()->mouseDoubleClickInterval() + 200;
+      for (t.restart(); t.elapsed() < wait && FTreeEdit == nullptr; ) QApplication::processEvents(QEventLoop::AllEvents, 50);
+      return FTreeEdit != nullptr;
+    }
     else if (what == "drop") { s_dragSource = this; const QString to = treeDropTarget(it->index()); s_dragSource = nullptr; if (to.isEmpty()) return false; if (onDropFiles) onDropFiles(this, selectedItems(), to); }
     return true;
   }
   QTreeView * tree() const { return FTree; }
+
+  //--- renaming in the tree ---
+  // As in WinSCP, that of local directories: a second click on the name (its remote tree is read-only). Or F2.
+  std::function<void(const QString & path, const QString & newName)> onTreeRename;
+  bool canRenameInTree() const { return !FRemote && !FStandIn && !FOff && FTree->isVisible() && FTree->currentIndex().parent().isValid(); }
+  bool treeHasKeyboard() const { return window()->focusWidget() == FTree; }
+  // `text`: what is in the field, if not the name.
+  bool startTreeRename(const QString & path, const QString & text = QString())
+  {
+    QStandardItem * node = treeNode(path);
+    if (node == nullptr || node->parent() == nullptr || FRemote || !FTree->isVisible()) return false;
+    if (FTreeEdit != nullptr) FTreeEdit->end(false, false);
+    FTreeEditing = node->index(); FTreeEditPath = path;
+    FTree->scrollTo(FTreeEditing);
+    auto * edit = FTreeEdit = new NameEdit(FTree->viewport());
+    edit->setObjectName("treerename"); edit->setFont(FTree->font()); edit->setFrame(false); edit->setPalette(FTree->palette());
+    edit->setStyleSheet("QLineEdit { border: 1px solid palette(highlight); padding: 0px; }");
+    edit->setText(text.isEmpty() ? node->text() : text);
+    QObject::connect(edit, &QLineEdit::textChanged, this, [this] { placeTreeRename(); });
+    edit->onEnd = [this, edit, path, name = node->text()](bool take, bool) {
+      const QString typed = edit->text();
+      if (FTreeEdit == edit) FTreeEdit = nullptr;
+      const bool had = edit->hasFocus();
+      edit->hide(); edit->deleteLater();
+      if (had) FTree->setFocus();
+      if (take && !typed.isEmpty() && typed != name) QTimer::singleShot(0, this, [this, path, typed] { if (onTreeRename && !FRemote) onTreeRename(path, typed); });
+    };
+    placeTreeRename();
+    if (FTreeEdit == nullptr) return true;
+    edit->show(); edit->setFocus(); edit->selectAll();
+    QTimer::singleShot(0, edit, [edit] { if (!edit->hasFocus()) edit->setFocus(); });
+    return true;
+  }
+  // That local directory has another name now: whatever of it, or in it, this panel shows or remembers.
+  void directoryRenamed(const QString & from, const QString & to)
+  {
+    if (FRemote || FStandIn) return;
+    auto now = [&](const QString & p) { return p == from || p.startsWith(from + "/") ? to + p.mid(from.size()) : p; };
+    for (QString & h : FHistory) h = now(h);
+    if (QStandardItem * node = treeNode(from); node != nullptr && node->parent() != nullptr)
+    {
+      FTreePopulating = true;
+      QStringList open;
+      std::function<void(QStandardItem *)> walk = [&](QStandardItem * it) {
+        if (FTree->isExpanded(it->index())) open << now(it->data(TreePath).toString());
+        if (const QString p = it->data(TreePath).toString(); !p.isEmpty()) it->setData(now(p), TreePath);
+        for (int i = 0; i < it->rowCount(); ++i) walk(it->child(i));
+      };
+      walk(node);
+      QStandardItem * parent = node->parent();
+      const QList<QStandardItem *> taken = parent->takeRow(node->row());
+      node->setText(to.section('/', -1));
+      int row = 0; while (row < parent->rowCount() && nameorder::compare(parent->child(row)->text(), node->text(), gUi.naturalOrder) < 0) ++row;
+      parent->insertRow(row, taken);
+      for (const QString & p : open) if (QStandardItem * it = treeNode(p)) FTree->expand(it->index());
+      FTreePopulating = false;
+    }
+    if (const QString p = now(FPath); p != FPath) { FNav = true; navigate(p); FNav = false; }
+    else if (FPath == u8(engine::parentDir(s8(from)))) refresh();
+  }
   QStandardItem * treeNode(const QString & path) const
   {
     QStandardItem * node = FTreeModel->rowCount() > 0 ? FTreeModel->item(0) : nullptr;
@@ -449,6 +528,15 @@ public:
       activateSelf();
       if (!p.isEmpty() && p != FPath) { navigate(p); if (FPath != p) syncTree(); }
     });
+    FTreeNameTimer.setSingleShot(true);
+    QObject::connect(&FTreeNameTimer, &QTimer::timeout, this, [this] {
+      if (FTree->hasFocus() && canRenameInTree() && FTree->currentIndex() == FTreePressed && FTreePressed.data(TreePath).toString() == FPath) startTreeRename(FPath); });
+    for (QScrollBar * b : { FTree->verticalScrollBar(), FTree->horizontalScrollBar() }) QObject::connect(b, &QScrollBar::valueChanged, this, [this] { placeTreeRename(); });
+    // (the tree has changed under the field: once it is as it will be)
+    for (auto signal : { &QTreeView::expanded, &QTreeView::collapsed }) QObject::connect(FTree, signal, this, [this] { QTimer::singleShot(0, this, [this] { placeTreeRename(); }); });
+    QObject::connect(FTreeModel, &QAbstractItemModel::rowsInserted, this, [this] { if (FTreeEdit != nullptr) QTimer::singleShot(0, this, [this] { placeTreeRename(); }); });
+    QObject::connect(FTreeModel, &QAbstractItemModel::rowsRemoved, this, [this] { if (FTreeEdit != nullptr) QTimer::singleShot(0, this, [this] { placeTreeRename(); }); });
+    QObject::connect(FTreeModel, &QAbstractItemModel::modelReset, this, [this] { if (FTreeEdit != nullptr) QTimer::singleShot(0, this, [this] { placeTreeRename(); }); });
     auto * split = FSplit = new QSplitter(Qt::Horizontal);
     split->addWidget(FTree); split->addWidget(FView);
     split->setStretchFactor(0, 0); split->setStretchFactor(1, 1);
@@ -1254,11 +1342,13 @@ protected:
     if (ev->type() == QEvent::FocusIn && onActivated) onActivated();
     if (FTree != nullptr && obj == FTree)
     {
+      if (ev->type() == QEvent::FocusIn) FTreeFocusedFor.start();
+      else if (ev->type() == QEvent::FocusOut || ev->type() == QEvent::KeyPress) FTreeNameTimer.stop();
       if (ev->type() == QEvent::KeyPress)
         if (const int k = static_cast<QKeyEvent *>(ev)->key(); (k == Qt::Key_Return || k == Qt::Key_Enter) && FTree->currentIndex().isValid()) { emit FTree->clicked(FTree->currentIndex()); return true; }
       return false;
     }
-    if (FTree != nullptr && obj == FTree->viewport()) return treeDrag(ev);
+    if (FTree != nullptr && obj == FTree->viewport()) { treeClick(ev); return treeDrag(ev); }
     if (ev->type() == QEvent::FocusOut) endSearch();
     // Escape and Tab are the search's while it goes on, and the numeric keypad selects (WinSCP's Num +, Num -, Num *)
     if (ev->type() == QEvent::ShortcutOverride && FSearching)
@@ -1366,6 +1456,39 @@ private:
   }
   NameEdit * FNameEdit = nullptr;
   QString FNameOf, FNameDir, FNameLabel; bool FNameRemote = false; int FNameSession = 0;
+
+  // A second click, not a double one, on the name of the directory shown (as filelist.h does it in the list)
+  void treeClick(QEvent * ev)
+  {
+    if (ev->type() == QEvent::Resize) QTimer::singleShot(0, this, [this] { placeTreeRename(); });
+    if (ev->type() == QEvent::MouseButtonPress || ev->type() == QEvent::MouseButtonDblClick || ev->type() == QEvent::Wheel) { FTreeNameTimer.stop(); if (FTreeEdit != nullptr) FTreeEdit->end(true, false); }
+    if (ev->type() == QEvent::MouseButtonPress || ev->type() == QEvent::MouseButtonDblClick) FTreePressed = QPersistentModelIndex();
+    if (ev->type() != QEvent::MouseButtonPress && ev->type() != QEvent::MouseButtonRelease) return;
+    auto * me = static_cast<QMouseEvent *>(ev);
+    const QModelIndex ix = FTree->indexAt(me->position().toPoint());
+    if (me->button() != Qt::LeftButton || me->modifiers() != Qt::NoModifier || !ix.isValid()) return;
+    const int left = treeNameLeft(ix), x = (int)me->position().x();
+    if (ev->type() == QEvent::MouseButtonPress)
+    {
+      if (canRenameInTree() && FTree->hasFocus() && FTreeFocusedFor.elapsed() > 750 && ix == FTree->currentIndex() && ix.data(TreePath).toString() == FPath
+          && x >= left && x <= left + FTree->fontMetrics().horizontalAdvance(ix.data().toString()) + 4) FTreePressed = ix;
+    }
+    else if (FTreePressed.isValid() && FTreePressed == ix) FTreeNameTimer.start(QGuiApplication::styleHints()->mouseDoubleClickInterval());
+  }
+  int treeNameLeft(const QModelIndex & ix) const { return FTree->visualRect(ix).left() + (FTree->iconSize().isValid() ? FTree->iconSize().width() : FTree->style()->pixelMetric(QStyle::PM_SmallIconSize, nullptr, FTree)) + 5; }
+  void placeTreeRename()
+  {
+    if (FTreeEdit == nullptr) return;
+    const QRect r = FTreeEditing.isValid() && FTreeEditing.data(TreePath).toString() == FTreeEditPath ? FTree->visualRect(FTreeEditing) : QRect();
+    if (r.isEmpty()) { FTreeEdit->end(false, false); return; }        // another directory, or it is not seen anymore
+    // as wide as the name, within what is seen; deep in the tree its name is beyond that, and the field begins before it
+    const int width = FTree->viewport()->width(), wanted = qMin(width, FTreeEdit->fontMetrics().horizontalAdvance(FTreeEdit->text()) + 24);
+    FTreeEdit->setGeometry(qMax(0, qMin(treeNameLeft(FTreeEditing), width - qMin(wanted, 120))), r.top(), 0, 0);
+    FTreeEdit->resize(qMin(qMax(60, wanted), width - FTreeEdit->x()), r.height());
+  }
+  NameEdit * FTreeEdit = nullptr;
+  QPersistentModelIndex FTreeEditing, FTreePressed; QString FTreeEditPath;
+  QTimer FTreeNameTimer; QElapsedTimer FTreeFocusedFor;
 
   // Files dropped on a directory of the tree: they are moved (from this panel) or transferred (from elsewhere) into it.
   QString treeDropTarget(const QModelIndex & ix) const
