@@ -6429,7 +6429,7 @@ if want tls; then
     run port=$PORT $o "x.tlsCert=$X/ca.key" -- ls;                                chk "$pn: a key without a certificate" "[ $RC -eq 1 ] && has 'ca.key' && [ ! -s $X/$n.log ]"
   done
   # A wrong passphrase looks right to OpenSSL once in 256 times: a key for which "falsch" does
-  for i in $(seq 6000); do openssl pkcs8 -topk8 -v2 aes-256-cbc -iter 1 -in "$X/c.key" -passout "pass:$PASS" -out "$X/odd.key" 2>/dev/null; case "$(openssl pkey -in "$X/odd.key" -passin pass:falsch -noout 2>&1)" in *'bad decrypt'*) ;; *) break;; esac; done
+  ( cd "$X" && for i in $(seq 3000); do openssl pkcs8 -topk8 -v2 aes-256-cbc -iter 1 -in c.key -passout "pass:$PASS" -out odd.key; case "$(openssl pkey -in odd.key -passin pass:falsch -noout 2>&1 < /dev/null)" in *unsupported*) exit 0;; esac; done; exit 1 ) > /dev/null 2>&1 || bad "no such key was made"
   cp "$X/c.crt" "$X/odd.crt"; run port=$P_cert $F "x.tlsCert=$X/odd.key" "answers=falsch|$PASS" -- ls
   chk "a wrong passphrase that only makes the key unreadable: asked for again, too" "[ $RC -eq 0 ] && [ \$(grep -ac '^PROMPT .*Client certificate passphrase' $OUT) = 2 ] && has 'Wrong passphrase'"
   run $DAV "x.tlsCert=$X/none.pem" -- ls; chk "without TLS the certificate is not looked at" "[ $RC -eq 0 ]"
@@ -6833,7 +6833,7 @@ keyboard() {
   there() { login; printf '%s\n' "until @127.0.0.1 –"; goto right "$R"; printf '%s\n' "until ${R##*/} "; }
 }
 if want keys; then
-  # parts: question marked 20 deleting local place find keys defaults properties synchronize encrypted
+  # parts: question marked 20 deleting changing meanwhile local place find keys defaults properties synchronize encrypted
   keyboard keys
   # the server's key is known: the question about it is what `hostkey` is for
   run $SSH -- ls; [ "${E2E_HAVE_KBDINT:-0}" = 1 ] && run port=2231 user=twofa pass=pw-secret "answers=pw-secret|246810" -- ls
@@ -7057,7 +7057,7 @@ K
   fi
 
   if part deleting; then
-  echo "== keys: deleting, moving and properties with a progress window"
+  echo "== keys: deleting with a progress window"
   far; N=1500; [ "$(uname)" = Darwin ] || N=9000; many "$H/big" $N; H0=$R; R=$R/big
   { there | sed '$d'; cat; } <<K > "$X/del"
 untilrow $N.txt
@@ -7139,6 +7139,10 @@ list
 K
   chk "what cannot be deleted is named, with the reason, and stays marked" "kend && has '1 of 3 item(s) could not be deleted: ro.n' && has 'ermission denied' && [ -f $H/ro/inside.txt ] && [ ! -e $H/rw ] && [ ! -e $H/file1.txt ] && has '^.list. .., docs, [*]*>*ro, web, >*file2.txt' && has '[*]>*ro'"
   chmod 777 "$H/ro"
+  fi
+
+  if part changing; then
+  echo "== keys: properties and moving with a progress window"
   far; many "$H/tree/a" 700; many "$H/tree/b" 700; chmod -R 755 "$H/tree"
   { there; cat; } <<K > "$X/props"
 clickrow tree
@@ -7200,6 +7204,9 @@ key Return
 K
   chk "Yes for one, then Cancel: that one has been replaced, nothing else touched" "kend && has '1 of 6 item(s) were moved' && [ \"\$(state)\" = 'file 2,file 3,file 4,file 5,file 6,-,file 1,there 2,there 3,there 4,there 5,' ]"
 
+  fi
+
+  if part meanwhile; then
   # a file saved in another program meanwhile: the window lives on, Cancel works, and the file is uploaded afterwards
   far; N=1500; [ "$(uname)" = Darwin ] || N=9000; many "$H/big" $N; echo v1 > "$H/zz.txt"; kset panels/doubleClick 0; rm -rf "$X/tmp"; mkdir -p "$X/tmp"
   ( for _ in $(seq 600); do F="$(find "$X/tmp" "$KH" -path '*open*' -name zz.txt 2>/dev/null | head -1)"; [ -n "$F" ] && [ "$(ls "$H/big" 2>/dev/null | wc -l)" -lt $((N - 20)) ] && break; sleep 0.1; done; [ -z "$F" ] || echo v2 > "$F" ) & SAVES=$!
