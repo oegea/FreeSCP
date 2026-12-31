@@ -113,6 +113,7 @@ void NavPages::arrange(const QStringList & order)
   {
     QTreeWidgetItem * it = by.value(path.section('/', 1)), * up = nullptr;        // (a page may have a '/' in its name: "SCP/Shell")
     if (it != nullptr) up = by.value(path.section('/', 0, 0)); else it = by.value(path);
+    if (it == nullptr) continue;               // a page that there is on another platform only
     if (up) up->addChild(it); else FTree->addTopLevelItem(it);
   }
   FTree->expandAll();

@@ -3739,7 +3739,7 @@ if want answers; then
 fi
 
 if want prefs; then
-  # parts: search logging logging-levels logging-page interface double synchronization colors
+  # parts: search logging logging-levels logging-page interface window network storage double synchronization colors
   export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   GO="$W/prefs.out"; PD="$W/prefs"; mkdir -p "$PD/shots"
   CONF="$HOME/.config/${ORG:?}/WinSCP.conf"        # the settings of this test run only
@@ -3901,6 +3901,87 @@ if want prefs; then
   gui WINSCP_UITEST="$EF;editlook;editappend|señal;editsave"; chk "... and after a restart; the default encoding is what a plain text gets" "ghas ' 17 text=#102030 background=#fffff0 tab=3 wrap=1' && LC_ALL=C grep -q \$'se\\xf1al' $PL/t.txt"
   printf 'ma\xc3\xb1ana\n' > "$PL/t.txt"; gui WINSCP_UITEST="$EF;editinfo"; chk "... a file that is UTF-8 stays UTF-8" "ghas 'encoding=UTF-8 '"
   setprefs "editorTextColor=default;editorBackground=#101010" "$EF;editlook"; chk "a dark background alone: the text is light" "ghas 'text=#ffffff background=#101010'"
+  fi
+
+  if part window; then
+  echo "== prefs: window - title, the last session, tabs, a lost session, renaming"
+  TITLE() { sed -n 's/.* title=<\(.*\)> terminal=.*/\1/p' "$GO" | sed -n "${1}p"; }
+  sclean; NT="nav|right|/config/logs;tabnames"
+  gui $AC WINSCP_DIALOG_SET="preferences.pathFull=1" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="$NT;prefs;tabnames"
+  chk "the path in the title: short, as before; the full one at once" "[ \"\$(TITLE 1)\" = 'logs – winscp@127.0.0.1 – FreeSCP' ] && [ \"\$(TITLE 2)\" = '/config/logs – winscp@127.0.0.1 – FreeSCP' ]"
+  setprefs "pathNone=1" ""; gui $AC WINSCP_UITEST="$NT"; chk "... or none, also after a restart" "[ \"\$(TITLE 1)\" = 'winscp@127.0.0.1 – FreeSCP' ]"
+  gui WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="prefs"; chk "at first: WinSCP's defaults" "ghas 'preferences.keepOpen=<1>' && ghas 'preferences.loginWhenNoSession=<1>' && ghas 'preferences.truncateTabs=<1>' && ghas 'preferences.silentDisconnect=<0>'"
+  # (the Login dialog that comes is rendered and closed)
+  last() { rm -f "$PD/shots/login.png"; gui $AC FREESCP_NEED_SESSION=1 WINSCP_DIALOG_SHOTS="$PD/shots" WINSCP_UITEST="closetab|0;until|9000|[needsession];tabs"; }
+  last; chk "the last session closed: the Login dialog, and the window stays" "[ -s $PD/shots/login.png ] && ghas '^.needsession. stays'"
+  setprefs "loginWhenNoSession=0" ""; last; chk "... or no dialog" "[ ! -e $PD/shots/login.png ] && ghas '^.needsession. stays'"
+  setprefs "keepOpen=0" ""; last; chk "... or the end of the application" "[ $RC -eq 0 ] && [ ! -e $PD/shots/login.png ] && ghas '^.needsession. closed'"
+  setprefs "loginWhenNoSession=1" ""; last; chk "... after the dialog has been closed without a login" "[ $RC -eq 0 ] && [ -s $PD/shots/login.png ] && ghas '^.needsession. closed'"
+  sclean; LO="until|9000|The connection to the server was lost"
+  gui $AC WINSCP_IDLE_MS=100 WINSCP_QUERY_ANSWER=OK WINSCP_UITEST="dropsession;until|9000|[query];tabs"; chk "an idle session is lost: the message, as before" "ghas '^.query. The connection to the server was lost'"
+  setprefs "silentDisconnect=1" ""; gui $AC WINSCP_IDLE_MS=100 WINSCP_UITEST="nav|right|/config/logs;dropsession;$LO;tabs;tabdo|reconnect;until|9000|Reconnected;tabs;tabnames"
+  chk "... or without one: the tab is marked, Reconnect Session brings it back" "! ghas '^.query' && ghas '^.tabs. count=1 .* lost=<0>' && [ \"\$(grep -a '^.tabs' $GO | tail -1 | grep -c 'lost=<>')\" = 1 ]"
+  mkdir -p "$PD/rn"; echo x > "$PD/rn/file.tar.gz"; sclean
+  gui WINSCP_DIALOG_SET="preferences.renameWholeName=1" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="nav|left|$PD/rn;renamefield|left|file.tar.gz;prefs;renamefield|left|file.tar.gz"
+  chk "renaming selects the name without the extension, as before, or all of it" "[ \"\$(sed -n 's/^.renamefield. //p' $GO | tr '\\n' ' ')\" = '<file.tar> <file.tar.gz> ' ]"
+  sclean; setprefs "workspaceAuto=1;workspaceDefault=e2e/ws" ""; chk "a workspace name that is none is refused" "ghas 'cannot contain' && [ -z \"\$(prefis workspace/autoName 2>/dev/null)\" ]"
+  setprefs "workspaceAuto=1;workspaceDefault=e2e-ws" ""; gui $AC WINSCP_UITEST="closewindow"; gui WINSCP_UITEST="workspace|open|e2e-ws;tabs"
+  chk "the default workspace name: under it the tabs are saved" "ghas '^.tabs. count=1'"
+  sclean
+  fi
+
+  if part network; then
+  echo "== prefs: network - active mode, the FTP port"
+  PA=$(freeport); PB=$((PA+20))        # (some of them may be in use: the next one is taken)
+  run $FTP passive=0 localports=$PA-$PB log="$LD/act.log" loglevel=1 -- ls
+  chk "listening ports limited: the one told to the server is in the range, and it works" "[ $RC -eq 0 ] && python3 -c 'import re,sys; p=re.findall(r\"PORT \\d+,\\d+,\\d+,\\d+,(\\d+),(\\d+)\", open(sys.argv[1]).read()); assert p and all(int(sys.argv[2]) <= int(a)*256+int(b) <= int(sys.argv[3]) for a, b in p)' $LD/act.log $PA $PB"
+  run $FTP passive=0 externalip=192.0.2.7 log="$LD/ext.log" loglevel=1 timeout=5 -- ls
+  chk "another external address: that is what the server is told" "grep -q 'PORT 192,0,2,7,' $LD/ext.log && ! grep -q 'PORT 192,0,2,7,' $LD/act.log"
+  sclean; setprefs "ipOwn=1;externalIp=192.0.2.8;portLimit=1;portMin=42000;portMax=42020;knockFtp=0;logEnabled=1;logFile=$LD/net/!S.log" ""; mkdir -p "$LD/net"
+  gui WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp WINSCP_AC_PASSIVE=0 WINSCP_UITEST="tabs"; chk "set in Preferences, used after a restart" "grep -q '192.0.2.8:42000-42020' $LD/net/*.log"
+  setprefs "portMin=43000;portMax=42500" ""; chk "a range that ends before it begins is refused" "ghas 'larger than the last one' && [ \"\$(prefis network/portMin)\" = 42000 ]"
+  for a in "300.1.1.1" "1.2.3" "a b" "x;y" "-a"; do setprefs "externalIp=${a%%;*}" ""; [ "$a" = "x;y" ] || chk "no address: $a" "ghas 'is not an IP address' && [ \"\$(prefis network/externalIp)\" = 192.0.2.8 ]"; setprefs "externalIp=192.0.2.8" ""; done
+  setprefs "ipSystem=1;portLimit=0" ""; rm -f "$LD/net/"*.log; gui WINSCP_AUTOCONNECT=127.0.0.1:21:winscp:winscp123:ftp WINSCP_AC_PASSIVE=0 WINSCP_UITEST="tabs"; chk "... and off again" "[ -n \"\$(ls $LD/net)\" ] && ! grep -q '192.0.2.8' $LD/net/*.log"
+  if (exec 3<>/dev/tcp/127.0.0.1/22) 2>/dev/null; then skip "knocking the FTP port: this computer has an SSH server on port 22"; else
+    run host=127.0.0.1 port=22 user=u pass=p log="$LD/kn1.log" loglevel=1 -- ls; run host=127.0.0.1 port=22 user=u pass=p knock=0 log="$LD/kn0.log" loglevel=1 -- ls
+    chk "SFTP refused: the FTP port is looked at, unless it is turned off" "grep -q 'Knocking FTP port' $LD/kn1.log && [ -s $LD/kn0.log ] && ! grep -q 'Knocking FTP port' $LD/kn0.log"
+  fi
+  sclean
+  fi
+
+  if part storage; then
+  echo "== prefs: storage - the temporary directory"
+  sclean; TD="$PD/tmp dir"; rm -rf "${TD:?}" "${R:?}"; mkdir -p "$TD" "$R/a/b"; echo one > "$R/a/b/one.txt"
+  OF="nav|right|/config/e2e-prefs/a/b;dblclick|right|one.txt"; opened() { sed -n 's/^\[open\] //p' "$GO" | sed -n "${1}p"; }
+  setprefs "doubleClick=Open" ""; setprefs "tempOwn=1;tempDirectory=$PD/none" ""; chk "a directory that does not exist is refused" "ghas \"The directory '$PD/none' does not exist\" && [ -z \"\$(prefis storage/tempDirectory 2>/dev/null)\" ]"
+  gui $AC WINSCP_DIALOG_SET="preferences.tempOwn=1;preferences.tempDirectory=$TD" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="$OF;prefs;$OF;tempobsolete"
+  chk "one's own directory: used at once, by copies made from then on" "! opened 1 | grep -q '^$TD/' && opened 2 | grep -Eq '^$TD/freescp-[A-Za-z0-9]{6}/open/[0-9]+/one.txt\$'"
+  chk "... the one in use is no old one; both are removed at the end" "ghas '^.tempobsolete. <>' && [ -z \"\$(ls -A '$TD')\" ] && [ ! -e \"\$(opened 1)\" ]"
+  setprefs "tempAppendSession=1;tempAppendPath=1" ""; gui $AC WINSCP_UITEST="$OF"
+  chk "with the session's name and the remote path in it" "opened 1 | grep -Eq '/open/1/winscp@127.0.0.1/config/e2e-prefs/a/b/one.txt\$'"
+  # What a killed one leaves behind: found, asked about, deleted. Not what is still in use, nor what looks like it.
+  # (not through tmo: that would be the process that is killed, and not the application)
+  env $AC WINSCP_UITEST="$OF;until|60000|killed before" "$APP" > "$PD/holder.out" 2>&1 & HOLD=$!
+  until_true 30 "grep -aq '^.open. ' '$PD/holder.out'"; HELD="$(ls "$TD")"
+  mkdir -m 700 "$TD/freescp-abcdef"; echo precious > "$TD/freescp-abcdef/mine"; mkdir "$TD/freescp-notes"; ln -s "$R" "$TD/freescp-ghijkl"
+  gui FREESCP_TEMP_CLEANUP=yes WINSCP_UITEST="barlayout;tempobsolete"; chk "one that is in use, or was not made by this version: neither offered nor touched" "! ghas 'past temporary folders' && [ -n '$HELD' ] && [ -e '$TD/$HELD/.in-use' ] && [ -s '$TD/freescp-abcdef/mine' ]"
+  kill -9 $HOLD; wait $HOLD 2>/dev/null; until_true 5 "! kill -0 $HOLD 2>/dev/null"
+  gui FREESCP_TEMP_CLEANUP=no WINSCP_UITEST="until|9000|past temporary folders"; chk "left behind by a crash: asked about; No keeps it" "ghas 'Do you want to delete past temporary folders' && ghas '$HELD' && [ -d '$TD/$HELD' ]"
+  setprefs "tempCleanup=0" ""; gui FREESCP_TEMP_CLEANUP=yes WINSCP_UITEST="barlayout;tempobsolete"; chk "... nothing, if that is not wanted" "! ghas 'past temporary folders' && [ -d '$TD/$HELD' ]"
+  setprefs "tempCleanup=1" ""; gui FREESCP_TEMP_CLEANUP=yes WINSCP_UITEST="until|9000|past temporary folders;tempobsolete"
+  chk "... Yes deletes it, and only it" "ghas '^.tempobsolete. <>' && [ ! -e '$TD/$HELD' ] && [ -s '$TD/freescp-abcdef/mine' ] && [ -d '$TD/freescp-notes' ] && [ -s $R/a/b/one.txt ]"
+  # the chosen directory is gone (a disk that is not connected): said, and nothing is put elsewhere
+  rm -rf "${TD:?}"; gui $AC WINSCP_UITEST="$OF;until|5000|Cannot create temporary"; chk "the directory is gone: said so" "ghas \"Cannot create temporary directory '$TD'\" && [ -z \"\$(opened 1)\" ]"
+  gui WINSCP_DIALOG_SET="preferences.theme=Light" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs;look"; chk "... other preferences can be changed all the same" "[ \"\$(prefis interface/theme)\" = 1 ] || [ \"\$(prefis interface/theme)\" = true ]"
+  sclean
+  echo "== prefs: drag & drop - space for the copies (Linux)"
+  DU="nav|right|/config/e2e-prefs/a/b;select|right|one.txt;dragwait|9000;dragurls"
+  gui $AC WINSCP_UITEST="$DU"; chk "enough: no question" "! ghas 'Too little space' && ghas '^.dragurls. </.*one.txt>'"
+  gui $AC FREESCP_TEMP_FREE=3 WINSCP_UITEST="$DU;waitidle;dragurls"; chk "too little: asked; Yes downloads, to be dragged again" "ghas 'Too little space on temporary drive' && ghas '^.dragurls. <>' && ghas '^.dragurls. </.*one.txt>'"
+  gui $AC FREESCP_TEMP_FREE=3 WINSCP_MESSAGE_CANCEL=1 WINSCP_UITEST="$DU;queueprint"; chk "... No downloads nothing" "ghas 'Too little space' && ! ghas 'one.txt=' && ! ghas '^.dragurls. </'"
+  gui FREESCP_DRAG_COPIES=1 WINSCP_DIALOG_SET="preferences.warnTempSpace=0" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs"
+  gui $AC FREESCP_TEMP_FREE=3 WINSCP_UITEST="$DU"; chk "... or never asked" "! ghas 'Too little space' && ghas '^.dragurls. </.*one.txt>'"
+  sclean; rm -rf "${R:?}"
   fi
 
   if part double; then

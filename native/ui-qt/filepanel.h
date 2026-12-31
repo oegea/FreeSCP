@@ -1066,7 +1066,7 @@ public:
     edit->show(); edit->setFocus();
     QTimer::singleShot(0, edit, [edit] { if (!edit->hasFocus()) edit->setFocus(); });      // (a menu gives the focus back when it has closed)
     const int dot = edit->text().lastIndexOf('.');
-    if (FEntries[(size_t)row].isDir || dot <= 0) edit->selectAll(); else edit->setSelection(0, dot);      // (WinSCP: without the extension)
+    if (gUi.renameWholeName || FEntries[(size_t)row].isDir || dot <= 0) edit->selectAll(); else edit->setSelection(0, dot);      // (WinSCP: without the extension, unless Preferences > Panels say otherwise)
     return true;
   }
   void endRename(bool take) { if (FNameEdit != nullptr) FNameEdit->end(take, false); }

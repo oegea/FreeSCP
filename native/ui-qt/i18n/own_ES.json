@@ -1269,6 +1269,15 @@
 "Files are encrypted before they leave this computer. Choose a storage you have set up, and a directory in it. Without the password nobody can read the files again, not even you: write it down.": "Los ficheros se cifran antes de salir de este ordenador. Elija un almacenamiento ya configurado y un directorio dentro de él. Sin la contraseña nadie podrá volver a leer los ficheros, tampoco usted: apúntela.",
 "Error creating directory '%1'.": "Error al crear el directorio '%1'.",
 "Go to the next file that seems to have been only moved: new in one place, and to be deleted in another": "Ir al siguiente archivo que parece que solo se ha movido: nuevo en un sitio y por eliminar en otro",
-"Move it on that side now, instead of deleting it and transferring it again": "Moverlo ahora en ese lado, en lugar de eliminarlo y transferirlo otra vez"
+"Move it on that side now, instead of deleting it and transferring it again": "Moverlo ahora en ese lado, en lugar de eliminarlo y transferirlo otra vez",
+"Show Login dialog on startup and when the last session is closed": "&Mostrar el diálogo de inicio de sesión al arrancar y al cerrar la última sesión",
+"Enter a name for the workspace.": "Introduzca un nombre para el área de trabajo.",
+"Files dragged to another application are downloaded to a temporary directory first, from where they are delivered to the destination.": "Los archivos arrastrados a otra aplicación se descargan primero a un directorio temporal, desde donde se entregan a su destino.",
+"If there is an FTP server on that computer, the message about the failed connection says so.": "Si en ese equipo hay un servidor FTP, el mensaje sobre la conexión fallida lo dice.",
+"'%1' is not an IP address.": "'%1' no es una dirección IP.",
+"The first port of the range is larger than the last one.": "El primer puerto del intervalo es mayor que el último.",
+"The directory '%1' does not exist.": "El directorio '%1' no existe.",
+"Nothing can be written into the directory '%1'.": "No se puede escribir en el directorio '%1'.",
+"Do you want to delete past temporary folders?\n\nFreeSCP has found %1 temporary folders, which it has probably created in past. These folders may contain files previously edited or downloaded.\n\nYou may also open the folders to review their content and to delete them yourself.": "¿Desea eliminar las carpetas temporales anteriores?\n\nFreeSCP ha encontrado %1 carpetas temporales que probablemente creó en el pasado. Pueden contener archivos editados o descargados anteriormente.\n\nTambién puede abrir las carpetas para revisar su contenido y eliminarlas usted mismo."
 }
 }

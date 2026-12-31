@@ -1138,6 +1138,15 @@
 "Try to get full timestamp": "Prova d'aconseguir la marca horària &completa",
 "Error creating directory '%1'.": "Error en crear el directori '%1'.",
 "Go to the next file that seems to have been only moved: new in one place, and to be deleted in another": "Ves al següent fitxer que sembla que només s'ha mogut: nou en un lloc i per suprimir en un altre",
-"Move it on that side now, instead of deleting it and transferring it again": "Mou-lo ara en aquest costat, en lloc de suprimir-lo i transferir-lo una altra vegada"
+"Move it on that side now, instead of deleting it and transferring it again": "Mou-lo ara en aquest costat, en lloc de suprimir-lo i transferir-lo una altra vegada",
+"Show Login dialog on startup and when the last session is closed": "&Mostra el diàleg d'inici de sessió en arrencar i en tancar l'última sessió",
+"Enter a name for the workspace.": "Introduïu un nom per a l'àrea de treball.",
+"Files dragged to another application are downloaded to a temporary directory first, from where they are delivered to the destination.": "Els fitxers arrossegats a una altra aplicació es baixen primer a un directori temporal, des d'on es lliuren a la destinació.",
+"If there is an FTP server on that computer, the message about the failed connection says so.": "Si en aquell ordinador hi ha un servidor FTP, el missatge sobre la connexió fallida ho diu.",
+"'%1' is not an IP address.": "'%1' no és una adreça IP.",
+"The first port of the range is larger than the last one.": "El primer port de l'interval és més gran que l'últim.",
+"The directory '%1' does not exist.": "El directori '%1' no existeix.",
+"Nothing can be written into the directory '%1'.": "No es pot escriure al directori '%1'.",
+"Do you want to delete past temporary folders?\n\nFreeSCP has found %1 temporary folders, which it has probably created in past. These folders may contain files previously edited or downloaded.\n\nYou may also open the folders to review their content and to delete them yourself.": "Voleu suprimir les carpetes temporals anteriors?\n\nFreeSCP ha trobat %1 carpetes temporals que probablement va crear en el passat. Poden contenir fitxers editats o baixats anteriorment.\n\nTambé podeu obrir les carpetes per revisar-ne el contingut i suprimir-les vosaltres mateixos."
 }
 }

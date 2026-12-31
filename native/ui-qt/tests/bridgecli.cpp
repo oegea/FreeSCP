@@ -13,6 +13,7 @@
 //           answers=a|b|c   (queue of answers for authentication prompts; unset = no prompt callback)
 //           log=<file> loglevel= logsensitive= logappend= logmax= logkeep= logxml=   (Preferences > Logging)
 //           reopen=<ms>     (Preferences > Endurance: keep reconnecting for; default unlimited)
+//           externalip=<address> localports=<first>-<last> knock=0   (Preferences > Network)
 //           stall=<ms>      (the same: a server that has gone silent is given up after this; default a minute)
 // Commands: see the dispatch table in main().
 // Exit code: 0 = every command succeeded, 1 = connect failed, 2 = a command failed, 3 = usage.
@@ -102,6 +103,12 @@ int main(int argc, char ** argv)
     if (opt.count("reopen")) e.reopenTimeout = std::atoi(opt["reopen"].c_str());
     if (opt.count("stall")) e.reopenAutoStall = std::atoi(opt["stall"].c_str());
     engine::setEndurance(e);
+  }
+  if (opt.count("externalip") || opt.count("localports") || opt.count("knock"))
+  {
+    engine::NetworkOptions n; n.externalIp = opt["externalip"]; n.knockFtp = opt["knock"] != "0";
+    if (opt.count("localports")) { auto p = split(opt["localports"], '-'); n.portMin = std::atoi(arg(p, 0).c_str()); n.portMax = std::atoi(arg(p, 1).c_str()); }
+    engine::setNetworkOptions(n);
   }
   if (opt.count("ping"))                                                // ping=<type>:<interval> (SSH and FTP alike)
   {

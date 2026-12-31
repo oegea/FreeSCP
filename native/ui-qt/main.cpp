@@ -219,7 +219,7 @@ int main(int argc, char ** argv)
   sessionurl::install(&app);
   std::vector<std::string> arguments; for (const QString & a : QCoreApplication::arguments().mid(1)) arguments.push_back(s8(a));
   const QString startUrl = u8(urllogic::fromArguments(arguments));
-  if (!startUrl.isEmpty() && urllogic::problem(s8(startUrl)).empty() && sessionurl::handOver(startUrl)) return 0;
+  if (!startUrl.isEmpty() && urllogic::problem(s8(startUrl)).empty() && QSettings().value("window/urlInExistingWindow", true).toBool() && sessionurl::handOver(startUrl)) return 0;
   presets::noteSettingsFile();                // before anything else reads the settings
   cloudstorage::setup();
   // The language (Preferences > Environment > Languages), before the first text. Scripted runs: English, whatever this computer or the
@@ -361,7 +361,8 @@ int main(int argc, char ** argv)
   tabBar->setExpanding(false);
   tabBar->setDrawBase(false);
   tabBar->setDocumentMode(true);          // left-aligns tabs (macOS centers them otherwise)
-  tabBar->setElideMode(Qt::ElideNone); tabBar->setUsesScrollButtons(true); tabBar->setIconSize(QSize(16, 16));
+  auto applyTabs = [tabBar] { tabBar->setElideMode(gUi.truncateTabs ? Qt::ElideRight : Qt::ElideNone); }; applyTabs();
+  tabBar->setUsesScrollButtons(true); tabBar->setIconSize(QSize(16, 16));
   // icon, name, close button in this order, as in WinSCP: the macOS style centers the name, cuts it off
   // and shows the button under the mouse only
   struct TabStyle : QProxyStyle
@@ -887,6 +888,15 @@ int main(int argc, char ** argv)
     if (engine::insideEngine() || gTransferRunning.load() || reconnecting || QApplication::activeModalWidget() != nullptr) return;
     for (const engine::LostSession & l : engine::idle())
     {
+      if (l.active && gUi.silentDisconnect)
+      {
+        // Preferences > Window: no message. The tab says it; Reconnect Session is in its menu, and what needs the server offers it, too.
+        engine::acknowledgeLost();
+        lostTabs[engine::shownSessionId()] = T("The connection to the server was lost.") + (l.reason.empty() ? QString() : "\n" + u8(l.reason));
+        updateTabs(); readSessionStatus();
+        window.statusBar()->showMessage(T("The connection to the server was lost.")); log("The connection to the server was lost. " + u8(l.reason));
+        continue;
+      }
       if (l.active) { QTimer::singleShot(0, &window, [&, l] { afterEngine(&window, [&, l] { offerReconnect(u8(l.reason)); }); }); continue; }
       if (l.index >= 0 && l.index < tabBar->count())
       {
@@ -1386,6 +1396,17 @@ int main(int argc, char ** argv)
     if (!handover || handover->key != key)
     {
       dropHandover();
+      // WinSCP: with a tenth more than the files need. (How large a folder is, is not known here.)
+      bool asked = false;
+      if (const qint64 left = gUi.warnTempSpace ? tempdirs::bytesFree() : -1; left >= 0 && left < size + size / 10)
+      {
+        asked = true; bool never = false;
+        const auto answer = appMessage(&window, T("Confirm"), T("Too little space on temporary drive!\n\nWhen dragging files from remote directory, files are downloaded first to temporary directory '%1'. There are %2 free on the drive. "
+          "Total size of dragged files is %3.\n\nNote: Temporary directory can be changed from Preferences window.\n\nDo you still want to download files?", tempdirs::root(), u8(engine::formatSize(left)), u8(engine::formatSize(size))),
+          QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes, qEnvironmentVariableIsEmpty("WINSCP_MESSAGE_CANCEL") ? QMessageBox::Yes : QMessageBox::No, QMessageBox::Warning, &never);
+        if (never) { gUi.warnTempSpace = false; QSettings().setValue("dragdrop/warnTempSpace", false); }
+        if (answer != QMessageBox::Yes) return {};
+      }
       const Dragged d = draggedFiles(names);
       if (!d.drag) return {};
       static int number = 0;
@@ -1404,6 +1425,8 @@ int main(int argc, char ** argv)
         };
         if (const int id = exportFile(x)) h->ids << id;
       }
+      // (the mouse button was let go for the answer: there is no drag any more)
+      if (asked) { h->wanted = true; window.statusBar()->showMessage(T("The files are being downloaded. When that is finished, drag them again to drop them.")); return {}; }
     }
     QElapsedTimer t; t.start();
     while (handover && !handover->ready() && size < 50 * 1024 * 1024 && t.elapsed() < dragWait)
@@ -1866,8 +1889,8 @@ int main(int argc, char ** argv)
     left->setTint(tint); right->setTint(tint);
     if (curTab >= 0 && curTab < names.size())     {
       // WinSCP: directory - session - program
-      const QString dir = right->isRemote() ? right->path() : QString();
-      window.setWindowTitle((dir.isEmpty() ? QString() : (dir == "/" ? dir : dir.section('/', -1)) + " \xE2\x80\x93 ") + names[curTab] + " \xE2\x80\x93 FreeSCP");
+      const QString dir = right->isRemote() && gUi.pathInTitle != UiOptions::PathNone ? right->path() : QString();
+      window.setWindowTitle((dir.isEmpty() ? QString() : (dir == "/" || gUi.pathInTitle == UiOptions::PathFull ? dir : dir.section('/', -1)) + " \xE2\x80\x93 ") + names[curTab] + " \xE2\x80\x93 FreeSCP");
     }
   };
   // Adds the tab of a session just opened (or of one not connected yet), the engine's last one.
@@ -2036,6 +2059,7 @@ int main(int argc, char ** argv)
     return appWarning(&window, T("Confirm"), T("There are still some background transfers in queue. Do you want to disconnect anyway?\n\n"
                       "Warning: Pressing 'OK' will terminate all transfers immediately."), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok, QMessageBox::Cancel) == QMessageBox::Ok;
   };
+  std::function<void()> noSessionLeft;         // the last tab has been closed (set below)
   auto closeTab = [&](int i) {
     if (busy() || i < 0 || i >= tabBar->count()) return;
     const int id = engine::sessionIdAt(i);
@@ -2058,6 +2082,7 @@ int main(int argc, char ** argv)
       showNoSession();
       actDisconnect->setEnabled(false); window.setWindowTitle("FreeSCP");
       readSessionStatus(); refreshPanelRoles();
+      if (noSessionLeft) QTimer::singleShot(0, &window, noSessionLeft);
     } else {
       int ni = qMin(i, tabBar->count() - 1);
       tabBar->setCurrentIndex(ni); activateTab(ni);
@@ -2380,6 +2405,15 @@ int main(int argc, char ** argv)
       typed.reset(lp.o.siteName.empty() ? new engine::ConnectOptions(lp.o) : nullptr);
     }
   };
+  // WinSCP's NeedSession: the Login dialog; and without a session after it, the end (Preferences > Window)
+  auto needSession = [&](bool startup) {
+    if (gUi.loginWhenNoSession) doConnect();
+    if ((gUi.loginWhenNoSession || !startup) && !gUi.keepOpen && tabBar->count() == 0) window.close();
+    if (uiScripted()) { fprintf(stderr, "[needsession] %s\n", window.isVisible() ? "stays" : "closed"); fflush(stderr); }
+  };
+  // (scripted runs: only those that are about it)
+  if (!uiScripted() || !qEnvironmentVariableIsEmpty("FREESCP_NEED_SESSION"))
+    noSessionLeft = [&, needSession] { if (tabBar->count() == 0) afterEngine(&window, [&, needSession] { if (tabBar->count() == 0 && window.isVisible()) needSession(false); }); };
   auto doDisconnect = [&] {
     if (busy()) return;
     if (tabBar->count() > 0) { closeTab(tabBar->currentIndex()); window.statusBar()->showMessage(T("Disconnected")); log("Disconnected."); return; }
@@ -3332,7 +3366,7 @@ int main(int argc, char ** argv)
   auto fileForOutside = [&](const QString & f, const QString & what) -> QString {
     if (!active->isRemote()) return active->path() + "/" + f;
     static int openSeq = 0;      // one directory per opened file: same-named files of two directories stay apart
-    QString tmp = privateTempDir(QString("open/%1").arg(++openSeq));
+    QString tmp = tempdirs::forRemoteFile(QString("open/%1").arg(++openSeq), tabName(curTab), active->path());
     std::string err;
     window.statusBar()->showMessage(T("Opening %1…", f));
     QApplication::processEvents();
@@ -3401,7 +3435,7 @@ int main(int argc, char ** argv)
     {
       // one directory per editor: two files of the same name from different directories must not share a copy
       static int editSeq = 0;
-      QString tmp = privateTempDir(QString("edit/%1").arg(++editSeq));
+      QString tmp = tempdirs::forRemoteFile(QString("edit/%1").arg(++editSeq), tabName(curTab), remoteDir);
       std::string err;
       if (!engine::downloadFromRemote(engine::joinPath(s8(remoteDir), s8(f)), s8(tmp), &err, true))
       { appMessage(&window, T("Edit"), T("Could not download: %1", u8(err))); return; }
@@ -4203,6 +4237,7 @@ int main(int argc, char ** argv)
       left->applyOptions(); right->applyOptions();
       for (int r = 0; r < queueModel->rowCount(); ++r) showProgress(queueModel->item(r, 0));
     }
+    applyTabs(); updateTabs();
     if (gUi.queueView != was.queueView)
       queueDock->setVisible(gUi.queueView == UiOptions::QueueShow || (gUi.queueView == UiOptions::QueueHideWhenEmpty && queueModel->rowCount() > 0));
     left->refresh(); right->refresh();
@@ -6120,7 +6155,7 @@ int main(int argc, char ** argv)
       const QString w = st.value("workspace/autoName").toString();
       if (!waitingUrl.isEmpty()) takeUrl();          // it was started to open a URL
       else if (st.value("workspace/auto", false).toBool() && st.value("workspace/openAtStart", false).toBool() && !loadWorkspace(w).isEmpty()) openWorkspace(w);
-      else doConnect();
+      else needSession(true);
     }
   }, Qt::QueuedConnection);
 
@@ -6140,3 +6175,4 @@ int main(int argc, char ** argv)
   if (!ended) { fflush(nullptr); std::_Exit(rc); }
   return rc;
 }
+    tempdirs::cleanup(&window);
