@@ -2735,7 +2735,8 @@ if want queue; then
   echo "== queue: the speed limit of an item while it runs, waits or is suspended"
   pc() { grep -a "^Q $1 " "$OUT" | sed -n "$2p" | sed 's/^Q [0-9]* [a-z]* [a-z]* \([0-9]*\)%.*/\1/' | grep -xE '[0-9]+' || echo 0; }       # pc 1 2 : how far item 1 was at the second qlist
   for e in "${PROTOS[@]}"; do
-    IFS='|' read -r name opts base hd <<< "$e"; R="$base/e2e-qu"; QL="$W/ql"; rm -rf "$QL"; mkdir -p "$QL"
+    IFS='|' read -r name opts base hd <<< "$e"; R="$base/e2e-qu"; H="$hd/e2e-qu"; QL="$W/ql"; rm -rf "$QL"; mkdir -p "$QL"
+    [ $name = s3 ] || { rm -rf "$H"; mkdir -p "$H"; chmod 777 "$H"; }       # (it was that of another part, if one had been there before on this server)
     TMO=100 run $opts timeout=60 "log=$W/speed-$name.log" -- "set|speed=800" "qput|$QS/big|$R" "qsleep|1200" "qspeed|1" "qspeed|1|200" "qsleep|3000" qlist "qsleep|3000" qlist "qspeed|1|0" "qwait|20" "ls|$R" "set|speed=0" \
       "qlimit|1" "qget|big|$QL" "qspeed|2|800" "qsleep|1500" "qspeed|2|200" "qsleep|3000" qlist "qsleep|3000" qlist "qspeed|2|0" "qwait|20" "qspeed|2"
     # (dav failed on a computer so busy that the server did not answer for 15 s, the default: what the log says if it happens again)
