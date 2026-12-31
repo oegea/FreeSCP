@@ -58,7 +58,7 @@ else()
   set(DESKTOP_SOURCES dragout.cpp desktopstatus.cpp)
 endif()
 add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp preferences.cpp prefpages.cpp toolbars.cpp colorbutton.cpp theme.cpp navpages.cpp translate.cpp mnemonics.cpp textcheck.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp cloudstorage.cpp siteadvanced.cpp keytools.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp opwindow.cpp finddialog.cpp diffview.cpp
-  icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp fileclipboard.cpp remotetransfer.cpp sessionurl.cpp editwith.cpp editmask.cpp overwrite.cpp generateurl.cpp power.cpp locations.cpp localnetwork.cpp customcommands.cpp console.cpp queuespeed.cpp resources.qrc ${WINSCP_ICNS})
+  icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp fileclipboard.cpp remotetransfer.cpp sessionurl.cpp editwith.cpp editmask.cpp overwrite.cpp generateurl.cpp power.cpp locations.cpp localnetwork.cpp systemproxy.cpp customcommands.cpp console.cpp queuespeed.cpp resources.qrc ${WINSCP_ICNS})
 target_compile_definitions(winscp-qt PRIVATE FREESCP_VERSION="${FREESCP_VERSION}")
 if(APPLE)
   set_source_files_properties(${WINSCP_ICNS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
@@ -91,6 +91,7 @@ if(APPLE)
   target_sources(winscp-qt PRIVATE keychain.cpp)
   target_link_libraries(winscp-qt PRIVATE "-framework Security" "-framework CoreFoundation"   # keychain.cpp
     "-framework Network"   # localnetwork.cpp
+    "-framework SystemConfiguration"   # systemproxy.cpp
     "-framework CoreServices"   # fileclipboard.cpp
     "-framework AppKit" "-framework UniformTypeIdentifiers" "-framework UserNotifications")   # *_mac.mm
 else()

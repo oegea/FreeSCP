@@ -168,7 +168,7 @@ QString routeSummary(const engine::ConnectOptions & o)
   else if (o.proxyMethod != 0 && !o.proxyHost.empty())
   {
     static const char * names[] = { "", "SOCKS4", "SOCKS5", "HTTP", TN("Telnet") };
-    parts << T("%1 proxy %2:%3", names[qBound(0, o.proxyMethod, 4)], u8(o.proxyHost), o.proxyPort);
+    parts << T("%1 proxy %2:%3", engine::isFtpProxy(o.proxyMethod) ? "FTP" : names[qBound(0, o.proxyMethod, 4)], u8(o.proxyHost), o.proxyPort);
   }
   if (o.protocol == engine::Protocol::Ftp && !o.ftpPassive) parts << T("active mode");
   if (o.utf8Names == 1) parts << T("UTF-8 names");

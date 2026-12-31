@@ -325,8 +325,8 @@
 "The private key file \"%1\" does not exist on this computer.": "El fitxer de clau privada «%1» no existeix en aquest ordinador.",
 "Its encryption key is protected by a master password or damaged and was not imported. You are asked for it when you connect.": "La seva clau de xifratge està protegida amb una contrasenya mestra o està malmesa i no s'ha importat. Se us demanarà quan us connecteu.",
 "Its proxy type is not supported: the proxy was not imported.": "El seu tipus de servidor intermediari no és compatible: no s'ha importat el servidor intermediari.",
-"Its FTP proxy type is not supported: the proxy was not imported.": "El seu tipus de servidor intermediari FTP no és compatible: no s'ha importat el servidor intermediari.",
 "Its role ARN is not supported and was not imported.": "El seu ARN de rol no és compatible i no s'ha importat.",
+"Its FTP proxy type is not supported: the proxy was not imported.": "El seu tipus de servidor intermediari FTP no és compatible: no s'ha importat el servidor intermediari.",
 "The certificate file \"%1\" does not exist on this computer.": "El fitxer de certificat «%1» no existeix en aquest ordinador.",
 "No PuTTY sessions found.\n(%1)": "No s'ha trobat cap sessió del PuTTY.\n(%1)",
 "FileZilla site manager file was not found.\n(%1)": "No s'ha trobat el fitxer del gestor de llocs del FileZilla.\n(%1)",
@@ -1138,6 +1138,10 @@
 "Try to get full timestamp": "Prova d'aconseguir la marca horària &completa",
 "Error creating directory '%1'.": "Error en crear el directori '%1'.",
 "Go to the next file that seems to have been only moved: new in one place, and to be deleted in another": "Ves al següent fitxer que sembla que només s'ha mogut: nou en un lloc i per suprimir en un altre",
-"Move it on that side now, instead of deleting it and transferring it again": "Mou-lo ara en aquest costat, en lloc de suprimir-lo i transferir-lo una altra vegada"
+"Move it on that side now, instead of deleting it and transferring it again": "Mou-lo ara en aquest costat, en lloc de suprimir-lo i transferir-lo una altra vegada",
+"FTP proxies are supported for FTP only.": "Els servidors intermediaris FTP només s'admeten amb FTP.",
+"An FTP proxy cannot be reached through an SSH tunnel.": "A un servidor intermediari FTP no s'hi pot arribar a través d'un túnel SSH.",
+"Takes over the HTTP proxy of the system's settings": "Pren el servidor intermediari HTTP de la configuració del sistema",
+"No HTTP proxy was found in the settings of the system.": "No s'ha trobat cap servidor intermediari HTTP a la configuració del sistema."
 }
 }

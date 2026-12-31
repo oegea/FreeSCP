@@ -362,3 +362,10 @@ All `#ifndef _WIN32`. Section `losses` of `e2e-features.sh`.
 
 - **source/core/Terminal.cpp**, `#ifdef __APPLE__`: `TSynchronizeData::MatchLeftFile()` finds a local file also under another spelling of its name (composed or
   not, upper or lower case where the disk does not distinguish them; `winscp_local_key`, rtlcompat `LocalKey.cpp`), and calls it as the server does.
+
+## FTP proxies
+
+`#ifndef _WIN32`. Section `proxy.ftp` of `e2e-features.sh`.
+
+- **source/core/FtpFileSystem.cpp / .h**, `HandleStatus()`, `HandleReplyStatus()`: when an FTP proxy refuses its own password, the session ends and says so.
+  Upstream takes every refused `PASS` for the server's: it asked for a password again and again, and what the user typed (the proxy's) went to the server.

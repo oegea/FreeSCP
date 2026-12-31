@@ -1079,7 +1079,8 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
   }
   if (o.proxyMethod != 0 && (!o.proxyHost.empty() || o.proxyMethod == 5))
   {
-    d->ProxyMethod = (o.proxyMethod == 1) ? pmSocks4 : (o.proxyMethod == 2) ? pmSocks5 : (o.proxyMethod == 4) ? pmTelnet : (o.proxyMethod == 5) ? pmCmd : pmHTTP;
+    if (engine::isFtpProxy(o.proxyMethod)) d->FtpProxyLogonType = o.proxyMethod - engine::kFtpProxy;       // (connect() has seen to it that it is FTP)
+    else d->ProxyMethod = (o.proxyMethod == 1) ? pmSocks4 : (o.proxyMethod == 2) ? pmSocks5 : (o.proxyMethod == 4) ? pmTelnet : (o.proxyMethod == 5) ? pmCmd : pmHTTP;
     d->ProxyHost = FromU8(o.proxyHost);
     d->ProxyPort = o.proxyPort;
     d->ProxyUsername = FromU8(o.proxyUser);
@@ -1736,7 +1737,9 @@ ConnectResult connect(const ConnectOptions & requested)
   if (o.proxyMethod != 0 && o.proxyMethod != 5 && o.proxyHost.empty()) { r.error = T("Proxy host name is empty."); return r; }
   if (o.proxyMethod == 5 && o.proxyLocalCommand.empty()) { r.error = T("The local proxy command is empty."); return r; }
   // (never past the proxy because it cannot be used)
-  if (o.proxyMethod > 3 && !o.tunnel && o.protocol != Protocol::Sftp && o.protocol != Protocol::Scp)
+  if (isFtpProxy(o.proxyMethod) && o.protocol != Protocol::Ftp) { r.error = T("FTP proxies are supported for FTP only."); return r; }
+  if (isFtpProxy(o.proxyMethod) && o.tunnel) { r.error = T("An FTP proxy cannot be reached through an SSH tunnel."); return r; }
+  if (o.proxyMethod > 3 && !isFtpProxy(o.proxyMethod) && !o.tunnel && o.protocol != Protocol::Sftp && o.protocol != Protocol::Scp)
   { r.error = T("Telnet and local proxies are supported for SFTP and SCP only."); return r; }
   if (!ConfirmCommands(o, r)) return r;
   if (!AskEncryptKey(o, r)) return r;
@@ -5927,7 +5930,23 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
       o.proxyPassword = secret([&] { return d->ProxyPassword; }, o.proxyUser + o.proxyHost);
     }
   }
-  if (d->FtpProxyLogonType != 0) warn(T("Its FTP proxy type is not supported: the proxy was not imported."));
+  // (as in WinSCP's dialog: it counts for FTP only, and there more than the other type)
+  if (o.protocol == Protocol::Ftp && d->FtpProxyLogonType != 0)
+  {
+    if (!isFtpProxy(kFtpProxy + d->FtpProxyLogonType)) warn(T("Its FTP proxy type is not supported: the proxy was not imported."));
+    else
+    {
+      o.proxyMethod = kFtpProxy + d->FtpProxyLogonType;
+      o.proxyHost = ToU8(d->ProxyHost); o.proxyPort = d->ProxyPort; o.proxyUser = ToU8(d->ProxyUsername);
+      o.proxyPassword = secret([&] { return d->ProxyPassword; }, o.proxyUser + o.proxyHost);
+      if (!winScp)        // FileZilla has the port in the name, WinSCP's import does not look at it
+      {
+        const size_t colon = o.proxyHost.rfind(':'); o.proxyPort = 21;
+        if (colon != std::string::npos && o.proxyHost.find(':') == colon && atoi(o.proxyHost.c_str() + colon + 1) > 0)
+        { o.proxyPort = atoi(o.proxyHost.c_str() + colon + 1); o.proxyHost.erase(colon); }
+      }
+    }
+  }
   o.remoteDir = ToU8(d->RemoteDirectory);
   // a Windows path means nothing here
   if (const std::string l = ToU8(d->LocalDirectory); !l.empty() && l[0] == '/') o.localDir = l;

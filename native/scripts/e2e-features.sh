@@ -480,6 +480,8 @@ fi
 
 #==============================================================================================
 if want proxy; then
+  # parts: general ftp
+  if part general; then
   echo "== proxy"
   if [ -z "$IP" ]; then skip "no non-localhost address of this machine (SFTP/SCP never proxy localhost)"; else
     B="host=$IP port=2223 user=winscp pass=winscp123"
@@ -508,6 +510,57 @@ if want proxy; then
   proxylog httpauth; run $DAV proxy=http:127.0.0.1:13129:puser:ppass -- ls; chk "WebDAV via HTTP proxy with auth" "[ $RC -eq 0 ] && inlog httpauth 'auth=puser'"
   proxylog socks; run $S3 proxy=socks5:127.0.0.1:11080 -- "ls|/testbucket"; chk "S3 via SOCKS5" "[ $RC -eq 0 ] && inlog socks ':9101'"
   proxylog http;  run $S3 proxy=http:127.0.0.1:13128 -- "ls|/testbucket";   chk "S3 via HTTP proxy" "[ $RC -eq 0 ] && inlog http ':9101'"
+  fi
+
+  if part ftp; then
+  echo "== proxy: FTP proxies"
+  PXD="$(cd "$(dirname "$0")" && pwd)/e2e"; X="$W/ftpproxy"; mkdir -p "$X/pub" "$X/dl"; PXPIDS=""; trap 'kill $PXPIDS 2>/dev/null' EXIT
+  head -c 300000 /dev/urandom > "$X/up.bin"; echo hello > "$X/pub/f.txt"
+  FP="${FTP#port=}"; FP="${FP%% *}"; FO="${FTP#* }"      # the real server: its port, and the rest
+  # fpx <type> <log> [options] : a proxy of that type, in front of the real server; its port is in $PP
+  fpx() { PP=$(freeport); : > "$2"; python3 "$PXD/ftpproxy.py" $PP "$2" "$1" pu ppw ftp.example:2100 "$FP" ${3:-} >/dev/null 2>&1 & PXPIDS="$PXPIDS $!"; until_true 10 "grep -q ready '$2'"; }
+  # what each of them has to be told, and nothing else, until the server is connected (its own login follows)
+  want1='USER pu|PASS ppw|SITE ftp.example:2100|* connected|USER winscp|PASS winscp123|'
+  want2='USER pu|PASS ppw|USER winscp@ftp.example:2100|* connected|PASS winscp123|'
+  want3='OPEN ftp.example:2100|* connected|USER winscp|PASS winscp123|'
+  want4='USER pu|PASS ppw|* connected|USER winscp|PASS winscp123|'
+  want5='USER winscp@ftp.example:2100|* connected|PASS winscp123|'
+  want6='USER pu@ftp.example:2100|PASS ppw|* connected|USER winscp|PASS winscp123|'
+  want7='USER winscp@ftp.example:2100 pu|* connected|PASS winscp123|ACCT ppw|'
+  want8='USER winscp@pu@ftp.example:2100|* connected|PASS winscp123@ppw|'
+  FX="host=ftp.example port=2100 $FO"
+  for n in 1 2 3 4 5 6 7 8; do
+    fpx $n "$X/p$n.log"; eval "expect=\$want$n"; rm -f "$X/dl/"*
+    run $FX proxy=ftp$n:127.0.0.1:$PP:pu:ppw log="$X/s$n.log" loglevel=2 -- "put|$X/up.bin|/home/winscp" "get|/home/winscp/up.bin|$X/dl" "rm|up.bin"
+    said="$(sed -n '2,$p' "$X/p$n.log" | sed '/^SYST/,$d' | tr '\n' '|')"
+    chk "FTP proxy type $n: told what it has to be, in this order; a file there and back" "[ $RC -eq 0 ] && [ \"\$said\" = '$expect' ] && cmp -s $X/up.bin $X/dl/up.bin && grep -q '^\* data' $X/p$n.log"
+    chk "  ... and no password in the session log" "[ -s $X/s$n.log ] && ! grep -aq 'ppw\|winscp123' $X/s$n.log"
+  done
+  fpx 6 "$X/q.log"; echo q > "$X/q.txt"; run $FX proxy=ftp6:127.0.0.1:$PP:pu:ppw -- "ls|/home/winscp" "qput|$X/q.txt|/home/winscp" qwait "ls|/home/winscp" "rm|q.txt"
+  chk "the queue's connection goes through the proxy, too" "[ $RC -eq 0 ] && has ' q.txt ' && [ \$(grep -c '^USER pu@ftp.example:2100' $X/q.log) = 2 ]"
+  fpx 5 "$X/n.log"; run host=ftp.example port=2100 user=winscp proto=ftp proxy=ftp5:127.0.0.1:$PP "answers=winscp123" -- ls
+  chk "no password stored: asked for, once" "[ $RC -eq 0 ] && [ \$(grep -c 'PROMPT kind' $OUT) = 1 ]"
+  fpx 8 "$X/p8.log"
+  TMO=60 run $FX "proxy=ftp2:127.0.0.1:$PP:pu:ppw" -- ls; chk "another type than the proxy's is refused, with what it says" "[ $RC -eq 1 ] && has '530 USER user@proxyuser@host\|USER user@proxyuser@host'"
+  # the proxy's password is wrong: nobody is asked for the server's, and the server's is not given to the proxy
+  for n in 1 2 4 6; do
+    fpx $n "$X/w$n.log"
+    run $FX proxy=ftp$n:127.0.0.1:$PP:pu:wrong "answers=typed1|typed2" -- ls
+    chk "type $n, wrong proxy password: said so, no other password asked for or sent, tried once" "[ $RC -eq 1 ] && has 'Proxy authentication failed' && ! has PROMPT && ! grep -q 'winscp123\|typed' $X/w$n.log && [ \$(grep -c '^PASS' $X/w$n.log) = 1 ]"
+  done
+  for n in 7; do fpx $n "$X/w$n.log"; run $FX proxy=ftp$n:127.0.0.1:$PP:pu:wrong "answers=typed1" -- ls; chk "type $n, wrong proxy password: refused" "[ $RC -eq 1 ] && has 'Proxy login incorrect' && ! grep -q typed $X/w$n.log"; done
+  fpx 1 "$X/u.log"; run host=ftp.example port=2100 user=pu pass=ppw proto=ftp proxy=ftp1:127.0.0.1:$PP:pu:ppw "answers=ppw2" -- ls
+  chk "a user of the server with the proxy's name: the server's password is the one asked for" "[ $RC -eq 1 ] && [ \$(grep -c 'PROMPT kind' $OUT) -ge 1 ] && ! has 'Proxy authentication failed' && [ \$(grep -c '^PASS ppw\$' $X/u.log) -ge 3 ]"
+  fpx 2 "$X/s.log"; run host=ftp.example port=2100 user=winscp pass=bad proto=ftp proxy=ftp2:127.0.0.1:$PP:pu:ppw "answers=winscp123" -- ls
+  chk "the server's password is wrong: that one is asked for, and it goes on" "[ $RC -eq 0 ] && [ \$(grep -c 'PROMPT kind' $OUT) = 1 ] && ! has 'Proxy authentication failed'"
+  fpx 3 "$X/r.log" refuse; run $FX proxy=ftp3:127.0.0.1:$PP -- ls; chk "the proxy does not go there: its reason, no login sent" "[ $RC -eq 1 ] && has 'Not to ftp.example' && ! grep -q 'USER\|PASS' $X/r.log"
+  run $FX proxy=ftp1:127.0.0.1:$(freeport):pu:ppw -- ls; chk "the proxy is down: an error, not past it" "[ $RC -eq 1 ]"
+  fpx 5 "$X/x.log"
+  run host=127.0.0.1 $SSH proxy=ftp5:127.0.0.1:$PP -- ls; chk "SFTP with an FTP proxy: refused, not past it" "[ $RC -eq 1 ] && has 'supported for FTP only' && ! grep -q USER $X/x.log"
+  run $FX proxy=ftp5:127.0.0.1:$PP "tunnel=127.0.0.1:2224:jumper:jump456" -- ls; chk "a tunnel and an FTP proxy: refused" "[ $RC -eq 1 ] && has 'through an SSH tunnel' && ! grep -q USER $X/x.log"
+  run $FX tls=1 proxy=ftp5:127.0.0.1:$PP -- ls; chk "TLS and a proxy without it: no password in the clear" "[ $RC -eq 1 ] && ! grep -q '^USER\|^PASS' $X/x.log && grep -q '^AUTH' $X/x.log"
+  kill $PXPIDS 2>/dev/null; trap - EXIT
+  fi
 fi
 
 #==============================================================================================
@@ -4269,7 +4322,7 @@ if want toolbars; then
 fi
 
 if want advanced; then
-  # parts: recycle recycle-bin daylight dialog directories directories-symbolic directories-interface connection ftp proxies commands dialog-connection ssh sftp scp dialog-ssh s3
+  # parts: recycle recycle-bin daylight dialog directories directories-symbolic directories-interface connection ftp proxies commands dialog-connection ssh sftp scp dialog-ssh s3 ftp-proxy
   # Every option is checked by what it does, not only by being stored: a line of the bridge can override it unseen.
   # Files are never removed from this side and made again under the same name: Docker's shared directory is
   # a second behind, and the server then sees the former one.
@@ -4712,6 +4765,47 @@ PY
   gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="master|remove|mm"
   : > "$L/s3.log"; gui $FS WINSCP_LOGIN_SELECT_SITE=z0 WINSCP_LOGIN_ACTIONS="edit" WINSCP_DIALOG_SET="login.s3Env=1;login.s3Profile=work" WINSCP_LOGIN_SAVE_AS=z2 WINSCP_UITEST="login;siteinfo|z2;siteopts|z2;connectsite|z2;nav|right|/bucket1;tabnames"
   chk "Login: \"Credentials from AWS environment\" and a profile; the key is not stored" "ghas 'z2 ok=1 user= pass=<>' && ghas 'z2 ok=1 s3Env=true s3Profile=work\$' && s3told 'Credential=WORKKEY/'"
+  fi
+  if part ftp-proxy; then
+  echo "== advanced: FTP proxies and Autodetect on the page Proxy"
+  P=$(freeport); MP=$(freeport); helper "$L/mf.log" "$E2E/miniftp.py" $MP "$L/mf.log" "$L/froot"; ready "$L/mf.log"
+  helper "$L/fp.log" "$E2E/ftpproxy.py" $P "$L/fp.log" 2 pu ppw ftp.example:2100 $MP; ready "$L/fp.log"
+  gui WINSCP_UITEST="savesite|f0|ftp.example:2100:u:p||||||ftp;savesite|s0|127.0.0.1:2223:winscp:winscp123"
+  USE="WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_ADVANCED_TAB=1 WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST=login"
+  gui WINSCP_LOGIN_SELECT_SITE=f0 $USE
+  chk "FTP: WinSCP's list" "ghas '^\[field\] advanced.proxyType=<None> items=<None|SOCKS4|SOCKS5|HTTP|SITE %host|USER %proxyuser, USER %user@%host|OPEN %host|USER %proxyuser, USER %user|USER %user@%host|USER %proxyuser@%host|USER %user@%host %proxyuser|USER %user@%proxyuser@%host>'"
+  gui WINSCP_LOGIN_SELECT_SITE=s0 $USE; chk "SFTP: none of them" "ghas 'advanced.proxyType=<None> items=<None|SOCKS4|SOCKS5|HTTP|Telnet|Local>'"
+  setpx() { gui WINSCP_LOGIN_SELECT_SITE="$2" WINSCP_LOGIN_OPEN_ADVANCED=1 WINSCP_DIALOG_SET="$3" WINSCP_DIALOG_ACCEPT=advanced WINSCP_LOGIN_SAVE_AS="$1" WINSCP_UITEST="login;siteinfo|$1${4:-}"; }
+  setpx f1 f0 "advanced.proxyType=5;advanced.proxyHost=127.0.0.1;advanced.proxyPort=$P;advanced.proxyUser=pu;advanced.proxyPassword=ppw" ";connectsite|f1;print|right"
+  chk "chosen, stored, and connected through" "ghas '^\[site\] f1 ok=1 .*proxypass=<ppw> .* proxy=12 ' && ghas pub && grep -q '^USER u@ftp.example:2100' $L/fp.log"
+  gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="master|set|mm;siteinfo|f1"; CONF="$(defaults read "$DOM" 2>/dev/null; cat "$HOME/.config/$ORG"/*.conf 2>/dev/null)"
+  chk "its password is kept as the others are (master password)" "ghas 'proxypass=<ppw>' && ! printf '%s' \"\$CONF\" | grep -q ppw"; gui WINSCP_MASTER_PASSWORD=mm WINSCP_UITEST="master|remove|mm"
+  for lang in EN ES CA; do gui FREESCP_LANG=$lang WINSCP_LOGIN_SELECT_SITE=f1 $USE; mv "$SH/advanced.png" "$SH/advanced-ftpproxy-$lang.png" 2>/dev/null
+    chk "the page in $lang: nothing cut off, no mnemonic twice" "ghas 'advanced.proxyType=<USER %proxyuser, USER %user@%host>' && ghas '^\[cutoff\] advanced <>\$'"; done
+  setpx f2 f1 "advanced.proxyType=6"; chk "another type: the rest stays" "ghas '\] f2 ok=1 .*proxypass=<ppw> .* proxy=13 '"
+  setpx f3 f0 "advanced.proxyType=4"; chk "without a host: refused" "ghas 'enter the proxy host name' && ghas '\] f3 .* proxy=0 '"
+  setpx f4 f1 "advanced.tunnel=1;advanced.proxyType=5"; chk "with a tunnel: refused" "ghas 'through an SSH tunnel'"
+  setpx a1 s0 "advanced.proxyAutodetect=1"; chk "Autodetect without a proxy in the system: said, nothing changed" "ghas 'No HTTP proxy was found' && ghas '\] a1 .* proxy=0 '"
+  export FREESCP_SYSTEM_PROXY="http://me:secret@127.0.0.1:13128"; proxylog http
+  setpx a2 s0 "advanced.proxyAutodetect=1;advanced.proxyLocalhost=1" ";connectsite|a2;tabnames"
+  chk "Autodetect: the system's HTTP proxy, without the login in it; the site connects through it" "ghas '\] a2 ok=1 .*proxypass=<> .* proxy=3 ' && inlog http ':2223' && ! grep -aq secret $GO"
+  setpx a3 f1 "advanced.proxyAutodetect=1"; chk "the login of the proxy that was there is not taken to another one" "ghas '\] a3 ok=1 .*proxypass=<> .* proxy=3 '"
+  unset FREESCP_SYSTEM_PROXY
+  if [ "$(uname)" != Darwin ]; then
+    mkdir -p "$L/bin"; printf '#!/bin/sh\ncase "$2 $3" in "org.gnome.system.proxy mode") echo "'"'manual'"'";; *http\\ host) echo "'"'gnome.example'"'";; *http\\ port) echo 8123;; *) echo "'"''"'";; esac\n' > "$L/bin/gsettings"; chmod +x "$L/bin/gsettings"
+    gui PATH="$L/bin:$PATH" FREESCP_SYSTEM_PROXY=system WINSCP_LOGIN_SELECT_SITE=s0 WINSCP_DIALOG_SET="advanced.proxyAutodetect=1" $USE; chk "GNOME's settings" "ghas 'advanced.proxyHost=<gnome.example>'"
+    printf '#!/bin/sh\nexit 1\n' > "$L/bin/gsettings"
+    gui PATH="$L/bin:$PATH" http_proxy=http://env.example:3128 FREESCP_SYSTEM_PROXY=system WINSCP_LOGIN_SELECT_SITE=s0 WINSCP_DIALOG_SET="advanced.proxyAutodetect=1" $USE; chk "http_proxy, without GNOME" "ghas 'advanced.proxyHost=<env.example>'"
+  fi
+  python3 "$E2E/importdata.py" "$L/imp"      # (for the way WinSCP writes a password)
+  { printf '[Sessions\\fi]\r\nHostName=h\r\nUserName=u\r\nFSProtocol=5\r\nFtpProxyLogonType=8\r\nProxyHost=px\r\nProxyPort=2121\r\nProxyUsername=pu\r\n'; sed -n 's/^ProxyPasswordEnc=.*/&/p' "$L/imp/WinSCP.ini"
+    printf '[Sessions\\fj]\r\nHostName=h\r\nUserName=u\r\nFSProtocol=5\r\nFtpProxyLogonType=9\r\nProxyHost=px\r\n'; } > "$L/WinSCP.ini"
+  gui WINSCP_DIALOG_ACCEPT=importsites WINSCP_DIALOG_SET="importsites.importSource=WinSCP INI file;importsites.importFile=$L/WinSCP.ini" WINSCP_LOGIN_ACTIONS="import" WINSCP_UITEST="login;siteinfo|fi;siteinfo|fj"
+  chk "imported from WinSCP.ini, with its password; a type nobody knows is not" "ghas '\] fi ok=1 .*proxypass=<ppw> .* proxy=18 ' && ghas '\] fj ok=1 .* proxy=0 '"
+  mkdir -p "$L/fz"; printf '<?xml version="1.0"?><FileZilla3><Settings><Setting name="FTP Proxy type">1</Setting><Setting name="FTP Proxy host">127.0.0.1:%s</Setting><Setting name="FTP Proxy user">pu</Setting><Setting name="FTP Proxy password">ppw</Setting></Settings></FileZilla3>' $P > "$L/fz/filezilla.xml"
+  printf '<?xml version="1.0"?><FileZilla3><Servers><Server><Host>ftp.example</Host><Port>2100</Port><Protocol>0</Protocol><Logontype>1</Logontype><User>u</User><Pass>p</Pass><Name>fz1</Name></Server></Servers></FileZilla3>' > "$L/fz/sitemanager.xml"
+  : > "$L/fp.log"; gui WINSCP_DIALOG_ACCEPT=importsites WINSCP_DIALOG_SET="importsites.importSource=FileZilla;importsites.importFile=$L/fz/sitemanager.xml" WINSCP_LOGIN_ACTIONS="import" WINSCP_UITEST="login;siteinfo|fz1;connectsite|fz1;print|right"
+  chk "imported from FileZilla: the port that is part of the proxy's name; it connects" "ghas '\] fz1 ok=1 .*proxypass=<ppw> .* proxy=12 ' && ghas pub && grep -q '^USER u@ftp.example:2100' $L/fp.log"
   fi
   kill $ADVPIDS 2>/dev/null; ADVPIDS=""; trap - EXIT; unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN WINSCP_SESSIONLOG
 fi

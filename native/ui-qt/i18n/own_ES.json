@@ -1269,6 +1269,10 @@
 "Files are encrypted before they leave this computer. Choose a storage you have set up, and a directory in it. Without the password nobody can read the files again, not even you: write it down.": "Los ficheros se cifran antes de salir de este ordenador. Elija un almacenamiento ya configurado y un directorio dentro de él. Sin la contraseña nadie podrá volver a leer los ficheros, tampoco usted: apúntela.",
 "Error creating directory '%1'.": "Error al crear el directorio '%1'.",
 "Go to the next file that seems to have been only moved: new in one place, and to be deleted in another": "Ir al siguiente archivo que parece que solo se ha movido: nuevo en un sitio y por eliminar en otro",
-"Move it on that side now, instead of deleting it and transferring it again": "Moverlo ahora en ese lado, en lugar de eliminarlo y transferirlo otra vez"
+"Move it on that side now, instead of deleting it and transferring it again": "Moverlo ahora en ese lado, en lugar de eliminarlo y transferirlo otra vez",
+"FTP proxies are supported for FTP only.": "Los proxies FTP solo se admiten con FTP.",
+"An FTP proxy cannot be reached through an SSH tunnel.": "A un proxy FTP no se puede llegar a través de un túnel SSH.",
+"Takes over the HTTP proxy of the system's settings": "Toma el proxy HTTP de los ajustes del sistema",
+"No HTTP proxy was found in the settings of the system.": "No se ha encontrado ningún proxy HTTP en los ajustes del sistema."
 }
 }

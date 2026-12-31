@@ -266,6 +266,12 @@ extern const char * const kDefaultRecyclePath;   // "/tmp"
 std::string generateEncryptKey();
 bool validateEncryptKey(const std::string & key, std::string * error);
 
+// The types of FTP proxies, WinSCP's list: what they are told when the session logs in (LogOnToServer in FtpControlSocket.cpp).
+// ConnectOptions::proxyMethod is kFtpProxy + 1 for the first one (WinSCP's FtpProxyLogonType + kFtpProxy).
+constexpr int kFtpProxy = 10, kFtpProxyCount = 8;
+extern const char * const kFtpProxyTypes[kFtpProxyCount];
+inline bool isFtpProxy(int proxyMethod) { return proxyMethod > kFtpProxy && proxyMethod <= kFtpProxy + kFtpProxyCount; }
+
 // Everything the Login dialog can configure for one connection.
 struct ConnectOptions : SiteOptions
 {
@@ -292,7 +298,7 @@ struct ConnectOptions : SiteOptions
   std::string tunnelHost; int tunnelPort = 22;
   std::string tunnelUser, tunnelPassword, tunnelKeyFile;   // tunnelPassword = key passphrase if a key is set
   // Proxy. method: 0 = none, 1 = SOCKS4, 2 = SOCKS5, 3 = HTTP (CONNECT); for SSH connections (SFTP, SCP and
-  // the tunnel) also 4 = Telnet, 5 = a local command.
+  // the tunnel) also 4 = Telnet, 5 = a local command; for FTP also kFtpProxy + 1...8, an FTP proxy: kFtpProxyTypes.
   int proxyMethod = 0;
   std::string proxyHost; int proxyPort = 0;
   std::string proxyUser, proxyPassword;

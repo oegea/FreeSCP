@@ -8,7 +8,7 @@
 //
 // Options:  host= port= user= pass= proto=sftp|scp|ftp|dav|s3  key=<file>  tls=0|1|implicit
 //           passive=0|1  tunnel=host:port:user:pass  tunnelkey=<file>
-//           proxy=socks4|socks5|http|telnet|local:host:port[:user:pass]
+//           proxy=socks4|socks5|http|telnet|local|ftp1...ftp8:host:port[:user:pass]
 //           x.<key>=<value>   (an option of Advanced Site Settings: engine::eachSiteOption)
 //           answers=a|b|c   (queue of answers for authentication prompts; unset = no prompt callback)
 //           log=<file> loglevel= logsensitive= logappend= logmax= logkeep= logxml=   (Preferences > Logging)
@@ -136,7 +136,7 @@ int main(int argc, char ** argv)
   if (opt.count("proxy"))
   {
     auto p = split(opt["proxy"], ':');
-    o.proxyMethod = arg(p, 0) == "socks4" ? 1 : arg(p, 0) == "socks5" ? 2 : arg(p, 0) == "telnet" ? 4 : arg(p, 0) == "local" ? 5 : 3;
+    o.proxyMethod = arg(p, 0).compare(0, 3, "ftp") == 0 ? engine::kFtpProxy + std::atoi(arg(p, 0).c_str() + 3) : arg(p, 0) == "socks4" ? 1 : arg(p, 0) == "socks5" ? 2 : arg(p, 0) == "telnet" ? 4 : arg(p, 0) == "local" ? 5 : 3;
     o.proxyHost = arg(p, 1); o.proxyPort = std::atoi(arg(p, 2, "0").c_str());
     o.proxyUser = arg(p, 3); o.proxyPassword = arg(p, 4);
   }
