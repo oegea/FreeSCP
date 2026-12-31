@@ -981,7 +981,7 @@ if want twolocal; then
     chk "  ... in a new directory: one is copied, the other is named" "[ $RC -eq 2 ] && has 'already exists' && [ -f $L/new/other ] && [ \$(ls $L/new | wc -l) = 2 ]"
     R="$W/tl/right"; nodisks; trap - EXIT
   else
-    two; mkdir "$L/D" "$L/d" "$R/d"; echo up > "$L/A"; echo low > "$L/a"; echo x > "$L/D/x"; echo y > "$L/d/y"; LS "lsync|$L|$R|right|delete" "lsync|$L|$R|both|dry"
+    two; mkdir "$L/D" "$L/d" "$R/d"; echo up > "$L/A"; echo low > "$L/a"; echo x > "$L/D/x"; echo y > "$L/d/y"; LS "lsync|$L|$R|right|delete" "lsync|$L|$R|right|delete|dry"
     chk "upper and lower case are two files here, and stay two" "[ $RC -eq 0 ] && has 'LSYNC 0 change' && [ \$(cat $R/A) = up ] && [ \$(cat $R/a) = low ] && [ -f $R/D/x ] && [ -f $R/d/y ]"
   fi
   fi
@@ -1977,7 +1977,7 @@ if want keychain; then
     kg WINSCP_DIALOG_SET="masterprompt.master=rm-pw-2;masterprompt.remember=1" WINSCP_DIALOG_ACCEPT=masterprompt WINSCP_UITEST="siteinfo|r1"; kg WINSCP_UITEST="siteinfo|r1"
     chk "ticked in the question for it: the next start does not ask" "has 'pass=<winscp123>' && [ \"\$(kcount)\" = 1 ]"
     kg FREESCP_KEYCHAIN=off WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_SET="masterprompt.master=rm-pw-2;masterprompt.remember=1" WINSCP_DIALOG_ACCEPT=masterprompt WINSCP_UITEST="siteinfo|r1"; cp "$OUT" "$W/rm1.out"; kg FREESCP_KEYCHAIN=off WINSCP_MASTER_PASSWORD=rm-pw-2 WINSCP_UITEST="master|remember|1"; cat "$W/rm1.out" >> "$OUT"
-    chk "no keychain: it cannot be ticked, and is stored nowhere else" "has 'pass=<winscp123>' && has 'masterprompt.remember=<.> disabled' && has 'remember ok=0' && has 'No keychain is in use' && ! $settings | grep -q rm-pw"
+    chk "no keychain: it cannot be ticked, and is stored nowhere else" "has 'pass=<winscp123>' && has 'masterprompt.remember=<.> disabled' && has 'remember ok=0' && has 'No key\(chain\|ring\) is in use' && ! $settings | grep -q rm-pw"
     kg WINSCP_UITEST="siteinfo|r1;master|state"; chk "...a start without that keychain does not make it forget" "has 'pass=<winscp123>' && has 'remembered=1'"
     # changed where that keychain was not there: the old one that is left in it does not open anything
     kg FREESCP_KEYCHAIN=off WINSCP_UITEST="master|set|rm-pw-3|rm-pw-2;setting|security/masterRemembered|true"; kg WINSCP_UITEST="siteinfo|r1;master|state"

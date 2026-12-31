@@ -187,9 +187,16 @@ KBD=0
 if [ ! -x "$D/venv/bin/python" ]; then "$PY" -m venv "$D/venv" >/dev/null 2>&1 && "$D/venv/bin/pip" install -q asyncssh >/dev/null 2>&1; fi
 if "$D/venv/bin/python" -c "import asyncssh" >/dev/null 2>&1; then
   echo "hello 2fa" > "$D/kbroot/hello.txt"
-  nohup "$D/venv/bin/python" "$HERE/kbdint_sshd.py" $(port 2231) "$D/kbroot" twostep > "$D/run/kbd-2231.out" 2>&1 & echo $! > "$D/run/kbd-2231.pid"
-  nohup "$D/venv/bin/python" "$HERE/kbdint_sshd.py" $(port 2232) "$D/kbroot" rounds  > "$D/run/kbd-2232.out" 2>&1 & echo $! > "$D/run/kbd-2232.pid"
-  nohup "$D/venv/bin/python" "$HERE/kbdint_sshd.py" $(port 2233) "$D/kbroot" otponly > "$D/run/kbd-2233.out" 2>&1 & echo $! > "$D/run/kbd-2233.pid"
+  # (once, on a runner of CI, nothing answered there, and only the tests that need them said so, much later)
+  kbd() {   # kbd <port> <kind>
+    nohup "$D/venv/bin/python" "$HERE/kbdint_sshd.py" $(port $1) "$D/kbroot" $2 > "$D/run/kbd-$1.out" 2>&1 & echo $! > "$D/run/kbd-$1.pid"; }
+  kbd_answers() { local i; for i in $(seq 100); do (exec 3<>/dev/tcp/127.0.0.1/$(port $1)) 2>/dev/null && return 0; kill -0 "$(cat "$D/run/kbd-$1.pid")" 2>/dev/null || break; sleep 0.2; done; return 1; }
+  kbd 2231 twostep; kbd 2232 rounds; kbd 2233 otponly
+  for e in "2231 twostep" "2232 rounds" "2233 otponly"; do
+    set -- $e; kbd_answers $1 && continue
+    echo "the server for $2 does not answer; what it says:"; cat "$D/run/kbd-$1.out"
+    kill "$(cat "$D/run/kbd-$1.pid")" 2>/dev/null; sleep 1; kbd $1 $2; kbd_answers $1 || { echo "nor when it is started again"; cat "$D/run/kbd-$1.out"; exit 1; }
+  done
   KBD=1
 fi
 

@@ -259,6 +259,7 @@ jobs:
         run: |
           docker ps -a --format '{{.Names}}  {{.Status}}'
           for c in $(docker ps -a --format '{{.Names}}' | grep '^freescp-e2e'); do echo "--- $c"; docker logs --tail 25 "$c" 2>&1; done
+          tail -n 25 "$RUNNER_TEMP"/e2e-data/run/*.out 2>/dev/null || true
           tail -80 /tmp/freescp-e2e/logs/freescp.log /tmp/freescp-adv/logs/freescp.log 2>/dev/null || true
 
   release:
