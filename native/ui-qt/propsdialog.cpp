@@ -115,7 +115,7 @@ PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & rq)
     }
     else if (!value.isEmpty())
     {
-      auto * view = new QLineEdit(value); view->setObjectName(objName + "View"); view->setReadOnly(true); view->setFrame(false);
+      auto * view = new QLineEdit(value); view->setObjectName(objName + "View"); view->setReadOnly(true); view->setFrame(false); view->setCursorPosition(0);      // (S3: a long one)
       { QPalette pal = view->palette(); pal.setColor(QPalette::Base, Qt::transparent); view->setPalette(pal); }
       og->addRow(label, view);
     }
@@ -152,6 +152,31 @@ PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & rq)
   g->addWidget(cbAddX, 4, 0, 1, 5);
   grp->setEnabled(rq.canChangeRights);
   lay->addWidget(grp);
+  // S3: the ACL (source/forms/Rights.cpp, DisplayAsAcl)
+  QCheckBox * acl[9] = {}; int aclBit[9] = {}; Qt::CheckState aclWas[9] = {};
+  if (rq.acl)
+  {
+    auto * box = new QGroupBox(T("ACL")); auto * ag = new QGridLayout(box); ag->setColumnStretch(4, 1);
+    static const char * const who[3] = { TN("Owner"), TN("Users"), TN("Everyone") }, * const names[3] = { "aclOwner", "aclUsers", "aclEveryone" };
+    static const char * const what[3] = { "R", TN("R ACL"), TN("W ACL") };
+    const QString hints[3] = { T("Read"), T("Read ACL"), T("Write ACL") };
+    for (int row = 0; row < 3; ++row)
+    {
+      ag->addWidget(new QLabel(T(who[row])), row, 0);
+      for (int col = 0; col < 3; ++col)
+      {
+        const int i = row * 3 + col;
+        aclBit[i] = col == 0 ? 0400 >> (3 * row) : col == 1 ? 0100 >> (3 * row) : 04000 >> row;
+        acl[i] = new QCheckBox(T(what[col])); acl[i]->setObjectName(QString(names[row]) + (col == 0 ? "Read" : col == 1 ? "ReadAcl" : "WriteAcl")); acl[i]->setToolTip(hints[col]);
+        aclWas[i] = (rq.aclMixed & aclBit[i]) ? Qt::PartiallyChecked : (rq.rights & aclBit[i]) ? Qt::Checked : Qt::Unchecked;
+        acl[i]->setTristate(!single); acl[i]->setCheckState(aclWas[i]);        // (partly = each file keeps what it has)
+        ag->addWidget(acl[i], row, col + 1);
+      }
+    }
+    lay->addWidget(box);
+  }
+  // (not permissions that nobody knows, as if they were these)
+  grp->setVisible(!rq.acl && (rq.canChangeRights || rq.rights >= 0));
 
   const int initial = (rq.rights >= 0) ? rq.rights : 0644;
   bool guard = false;
@@ -231,6 +256,13 @@ PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & rq)
   // Several files, or a recursive change: the permissions shown are only the first file's, so an
   // untouched grid must not be applied to everything. They are sent when edited or when asked for
   // recursively with "add X".
+  if (rq.acl)
+  {
+    for (int i = 0; i < 9; ++i)
+      if (acl[i]->checkState() != aclWas[i] && acl[i]->checkState() != Qt::PartiallyChecked) (acl[i]->isChecked() ? res.aclSet : res.aclUnset) |= aclBit[i];
+    res.rightsChanged = res.aclSet != 0 || res.aclUnset != 0;
+    return res;
+  }
   res.rightsChanged = rq.canChangeRights && (res.octal != initialOctal || (res.recursive && res.addXToDirs));
   // An empty field means "leave it as it is" (WinSCP: the token is not set), and so does the text shown.
   res.owner = (ownerBox != nullptr) ? ownerBox->currentText().trimmed() : QString();

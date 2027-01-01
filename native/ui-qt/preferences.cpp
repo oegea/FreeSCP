@@ -163,7 +163,7 @@ void load()
   gEndurance.reopenTimeout = gReopenTimeoutMs;
   engine::setEndurance(gEndurance);
   gEditors = loadEditors();
-  loadLogging(s); loadInterface(s);
+  loadLogging(s); loadInterface(s); loadWindow(s);
 }
 
 bool show(Context & context)
@@ -185,8 +185,6 @@ bool show(Context & context)
   auto * updHint = new QLabel(T("Asks GitHub for the latest version number, at most once a day. Nothing about you "
                               "or this computer is sent. A new version is only downloaded and installed when you say so."));
   updHint->setWordWrap(true); updHint->setStyleSheet("color: gray; margin-left: 22px;");
-  auto * cbWork = new QCheckBox(T("Automatically save &workspace when closing, and open it at startup")); cbWork->setObjectName("workspaceAuto");
-  cbWork->setChecked(QSettings().value("workspace/auto", false).toBool());
   auto * confBox = new QGroupBox(T("Confirmations")); auto * confLay = new QVBoxLayout(confBox);
   confLay->addWidget(cbTrf); confLay->addWidget(cbOvr); confLay->addWidget(cbDel);
   auto confirm = [&](const QString & text, const char * name, bool on) { auto * c = new QCheckBox(text); c->setObjectName(name); c->setChecked(on); confLay->addWidget(c); return c; };
@@ -203,7 +201,6 @@ bool show(Context & context)
   QObject::connect(cbBeep, &QCheckBox::toggled, spBeep, &QWidget::setEnabled);
   auto * beepRow = new QHBoxLayout; beepRow->addWidget(cbBeep); beepRow->addWidget(spBeep); beepRow->addStretch(1); noteLay->addLayout(beepRow);
   noteLay->addWidget(cbNote); envLay->addWidget(noteBox);
-  auto * workBox = new QGroupBox(T("Workspace")); auto * workLay = new QVBoxLayout(workBox); workLay->addWidget(cbWork); envLay->addWidget(workBox);
   envLay->addStretch(1);
   tabs->addPage(envTab, TN("Environment"));
 
@@ -334,12 +331,19 @@ bool show(Context & context)
 #endif
     ); secKeychain->setObjectName("useKeychain");
   secKeychain->setVisible(secrets::keychainSupported());
-  auto refreshSec = [secState, secBtn, secKeychain] {
+  // the master password itself, if the user does not want to type it at every start
+  auto * secRemember = new QCheckBox(secrets::keychainSupported() ? T("&Remember the master password in %1", secrets::keychainName()) : T("&Remember the master password")); secRemember->setObjectName("rememberMaster");
+  secRemember->setToolTip(T("It is then not asked for anymore. Your saved passwords are protected as well as the keychain is, not better."));
+  auto * secNoKeychain = new QLabel; secNoKeychain->setWordWrap(true); secNoKeychain->setStyleSheet("color: gray;");
+  auto refreshSec = [=] {
     const bool on = secrets::masterEnabled();
     secState->setText(secrets::stateText());
     secBtn->setText(on ? T("Change or remove the &master password\xE2\x80\xA6") : T("Set a &master password\xE2\x80\xA6"));
     const QSignalBlocker block(secKeychain);
     secKeychain->setChecked(secrets::keychainWanted());
+    const QSignalBlocker blockToo(secRemember); QString why; const bool can = secrets::canRememberMaster(&why);
+    secRemember->setVisible(on); secRemember->setChecked(secrets::masterRemembered()); secRemember->setEnabled(can || secrets::masterRemembered());
+    secNoKeychain->setVisible(on && !can); secNoKeychain->setText(T("It would have to be kept in a keychain. %1", why));
     secKeychain->setEnabled(!on && (secrets::keychainAvailable() || secrets::keychainWanted()));
   };
   refreshSec();
@@ -355,8 +359,14 @@ bool show(Context & context)
     }
     refreshSec();
   });
+  QObject::connect(secRemember, &QCheckBox::toggled, &d, [&d, refreshSec](bool on) {
+    QString error;
+    if (!secrets::setMasterRemembered(on, &d, &error) && !error.isEmpty())
+      appMessage(&d, T("Preferences"), T("The master password could not be stored. It is not remembered: you will be asked for it again at the next start.\n\n%1", error));
+    refreshSec();
+  });
   auto * secBtnRow = new QHBoxLayout; secBtnRow->addWidget(secBtn); secBtnRow->addStretch(1);
-  secLay->addWidget(secState); secLay->addWidget(secKeychain); secLay->addLayout(secBtnRow); secLay->addSpacing(8); secLay->addWidget(secHint);
+  secLay->addWidget(secState); secLay->addWidget(secKeychain); secLay->addLayout(secBtnRow); secLay->addWidget(secRemember); secLay->addWidget(secNoKeychain); secLay->addSpacing(8); secLay->addWidget(secHint);
   // SSH agent: which socket. Empty = the environment's SSH_AUTH_SOCK, which is right almost always.
   auto * agBox = new QGroupBox(T("SSH agent"));
   auto * agLay = new QVBoxLayout(agBox);
@@ -386,7 +396,14 @@ bool show(Context & context)
   addPage(backgroundPage());
   addPage(loggingPage(&d)); addPage(interfacePage()); addPage(internalEditorPage(&d)); addPage(remotePanelPage()); addPage(fileColorsPage(&d)); addPage(integrationPage());
   addPage(languagesPage()); addPage(localPanelPage());        // (new ones last: the numbers of the others are used by scripts)
-  tabs->arrange({ "Environment", "Environment/Interface", "Environment/Languages", "Panels", "Panels/File colors", "Panels/Remote", "Panels/Local", "Editors", "Editors/Internal editor", "Transfer", "Transfer/Background", "Transfer/Endurance", "Security", "Logging", "Integration", "Commands", "Updates" });
+  addPage(windowPage()); addPage(networkPage()); addPage(storagePage(&d));
+#ifdef Q_OS_MACOS
+  const bool dragCopies = uiScripted() && !qEnvironmentVariableIsEmpty("FREESCP_DRAG_COPIES");        // (there is nothing on it for macOS: the Finder says where the files go)
+#else
+  const bool dragCopies = true;
+#endif
+  if (dragCopies) addPage(dragDropPage());
+  tabs->arrange({ "Environment", "Environment/Interface", "Environment/Window", "Environment/Languages", "Panels", "Panels/File colors", "Panels/Remote", "Panels/Local", "Editors", "Editors/Internal editor", "Transfer", "Transfer/Drag & Drop", "Transfer/Background", "Transfer/Endurance", "Network", "Security", "Logging", "Integration", "Commands", "Storage", "Updates" });
   tabs->setCurrentIndex(context.page == Page::Commands ? commandsPage : context.page == Page::Transfer ? transferPage : context.page == Page::Editors ? editorsPage : 0);
   { bool okIdx = false; const int forced = qEnvironmentVariable("WINSCP_PREFS_TAB").toInt(&okIdx);   // dev: render a given page
     if (okIdx && forced >= 0 && forced < tabs->count()) tabs->setCurrentIndex(forced); }
@@ -417,7 +434,6 @@ bool show(Context & context)
   gConfirmResume = cbResume->isChecked(); s.setValue("prefs/confirmResume", gConfirmResume);
   engine::setConfirmations(gConfirmOverwrite, gConfirmResume);
   gNotifications = cbNote->isChecked(); s.setValue("prefs/notifications", gNotifications);
-  s.setValue("workspace/auto", cbWork->isChecked());
   gEditors = *edItems; saveEditors(gEditors);
   *context.commands = *ccItems; customcommands::save(*context.commands);
   gEndurance.reopenAuto = cbXfer->isChecked() ? spXfer->value() * 1000 : 0;

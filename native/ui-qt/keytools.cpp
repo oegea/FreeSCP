@@ -2,10 +2,12 @@
 // keytools.cpp — see keytools.h. Wording: source/resource/TextsWin1.rc (LOGIN_...), TextsCore1.rc (PUBLIC_KEY_...).
 //---------------------------------------------------------------------------
 #include "keytools.h"
+#include "opwindow.h"
 #include "uicommon.h"
 
 #include <QApplication>
 #include <QClipboard>
+#include <QCryptographicHash>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
@@ -17,9 +19,11 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QPushButton>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QSysInfo>
 #include <QToolButton>
+#include <QTreeWidget>
 #include <QVBoxLayout>
 
 namespace {
@@ -118,6 +122,50 @@ QString generateKeyPair(QWidget * parent)
   if (execDialog(d, "generatekey") != QDialog::Accepted) return QString();
   if (uiScripted()) fprintf(stderr, "[generatekey] %s\n", made.toUtf8().constData());
   return made;
+}
+
+QString chooseAgentKey(QWidget * parent, const QString & current)
+{
+  const QString title = T("Keys of the Agent");
+  std::vector<agentkeys::Key> keys; bool answered = false;
+  const opwindow::Outcome o = opwindow::run(parent, title, "lock", 0, [&](const opwindow::Step & step) { step(u8(engine::agentSocket()), 0); answered = engine::agentIdentities(keys); });
+  if (o.cancelled) return QString();
+  if (!answered) { appMessage(parent, title, T("The SSH agent does not answer.")); return QString(); }
+  if (keys.empty()) { appMessage(parent, title, T("The SSH agent has no keys. If it belongs to a password manager, that may have to be unlocked first.")); return QString(); }
+  auto line = [](const agentkeys::Key & k) { return u8(k.algorithm) + " " + QString::fromLatin1(QByteArray::fromStdString(k.blob).toBase64()); };
+  auto hash = [](const agentkeys::Key & k) { return QCryptographicHash::hash(QByteArray::fromStdString(k.blob), QCryptographicHash::Sha256); };
+
+  QDialog d(parent); d.setWindowTitle(title); d.resize(720, 300);
+  auto * lay = new QVBoxLayout(&d);
+  auto * label = new QLabel(T("&Key to log in with:")); lay->addWidget(label);
+  auto * list = new QTreeWidget; list->setObjectName("agentKeys"); label->setBuddy(list); lay->addWidget(list, 1);
+  list->setRootIsDecorated(false); list->setUniformRowHeights(true); list->setHeaderLabels({ T("Comment"), T("Type"), T("Fingerprint") });
+  QString now; if (QFile f(current); !current.isEmpty() && f.size() < 100000 && f.open(QIODevice::ReadOnly)) now = QString::fromUtf8(f.readAll());
+  for (const agentkeys::Key & k : keys)
+  {
+    auto * it = new QTreeWidgetItem(list, { u8(k.comment), u8(k.algorithm), "SHA256:" + QString::fromLatin1(hash(k).toBase64(QByteArray::OmitTrailingEquals)) });
+    if (now.contains(line(k)) || list->currentItem() == nullptr) list->setCurrentItem(it);
+  }
+  for (int c = 0; c < 3; ++c) list->resizeColumnToContents(c);
+  list->setColumnWidth(0, qBound(120, list->columnWidth(0) + 12, 260)); list->setColumnWidth(1, list->columnWidth(1) + 12);
+  auto * hint = new QLabel(T("Only this key is then requested from the agent, where the private key stays. The site gets a file with the public key."));
+  hint->setWordWrap(true); hint->setStyleSheet("color: gray;"); lay->addWidget(hint);
+  auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel); lay->addWidget(bb);
+  QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept); QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+  QObject::connect(list, &QTreeWidget::itemDoubleClicked, &d, &QDialog::accept);
+  if (uiScripted()) for (int i = 0; i < list->topLevelItemCount(); ++i) fprintf(stdout, "[agentkey] <%s> %s %s\n", list->topLevelItem(i)->text(0).toUtf8().constData(), list->topLevelItem(i)->text(1).toUtf8().constData(), list->topLevelItem(i)->text(2).toUtf8().constData());
+  if (execDialog(d, "agentkeys") != QDialog::Accepted || list->currentItem() == nullptr) return QString();
+  const agentkeys::Key & k = keys[(size_t)list->indexOfTopLevelItem(list->currentItem())];
+  if (now.contains(line(k))) return current;                        // (a file of the user's own)
+
+  const QString dir = QFileInfo(u8(engine::engineIniFile())).absolutePath() + "/freescp-agent-keys", file = dir + "/" + u8(agentkeys::fileName(k, hash(k).toHex().left(12).toStdString()));
+  const QByteArray text = (line(k) + " " + u8(k.comment)).trimmed().toUtf8() + "\n";
+  if (QFile f(file); f.open(QIODevice::ReadOnly) && f.readAll() == text) return file;
+  QSaveFile f(file);
+  if ((!QFileInfo(dir).isDir() && (!QDir().mkpath(dir) || !QFile::setPermissions(dir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner)))
+      || !f.open(QIODevice::WriteOnly) || f.write(text) != text.size() || !f.commit())
+  { appMessage(parent, title, T("The file \"%1\" could not be written.", file)); return QString(); }
+  return file;
 }
 
 void displayPublicKey(QWidget * parent, const QString & keyFile)

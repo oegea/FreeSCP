@@ -97,6 +97,8 @@ rm -f $D/sshhome/adv/c.bin*
 ( sleep 4; docker restart -t 0 freescp-e2e-sshd >/dev/null 2>&1 ) &
 T0=$(date +%s); TMO=60 run $SSH -- "set|speed=200" "put|$W/c.bin|$R"; T1=$(date +%s); wait
 chk "sftp upload: rc=$RC after $((T1-T0)) s, reconnected and complete" "[ $RC -eq 0 ] && [ $((T1-T0)) -lt 60 ] && cmp -s $W/c.bin $D/sshhome/adv/c.bin"
+# (servers.sh had started a second one in it, for root: it ended with the container, and the checks of e2e-features.sh on owners failed ever after)
+docker exec -d freescp-e2e-sshd /config/root-sshd.sh
 sleep 6
 rm -f $D/ftphome/adv/c.bin*
 ( sleep 4; docker restart -t 0 freescp-e2e-ftp >/dev/null 2>&1 ) &

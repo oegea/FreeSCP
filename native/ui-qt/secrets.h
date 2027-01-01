@@ -19,6 +19,8 @@
 //   "keychain:"      in the keychain item of this site and field
 //   "plain:<text>"   plain text that itself starts with "enc:", "keychain:" or "plain:"
 //   anything else    plain text
+// The master password itself is never in the settings. If the user wants it remembered ("security/masterRemembered"), it is an item of the
+// keychain: service "FreeSCP master password".
 // A password is never stored as plain text because the master password was not given or the
 // keychain could not be written: the site is then not saved.
 //---------------------------------------------------------------------------
@@ -89,6 +91,12 @@ void forgetSite(const QString & site, QWidget * parent);
 // to the keychain when that is wanted, otherwise back to plain text.
 bool setMaster(const QString & current, const QString & newPassword, QString * error);
 bool removeMaster(const QString & current, QString * error);
+
+// Remembering the master password, so that it is not asked for at every start: in the keychain and nowhere else, only if the user wants it
+// (off by default). It protects the passwords then as well as the keychain does, not better.
+bool canRememberMaster(QString * why = nullptr);        // is there a keychain to keep it in?
+bool masterRemembered();
+bool setMasterRemembered(bool on, QWidget * parent, QString * error);        // on: asks for it if it was not given yet. Off: deleted
 
 // The dialog of Preferences > Security: set / change / remove. Returns true if something changed.
 bool showMasterPasswordDialog(QWidget * parent);

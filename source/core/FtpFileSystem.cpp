@@ -528,6 +528,9 @@ void __fastcall TFTPFileSystem::Open()
     }
 
     FPasswordFailed = false;
+#ifndef _WIN32
+    FProxyLogin = false;
+#endif
 
     FActive = FFileZillaIntf->Connect(
       HostName.c_str(), Data->PortNumber, UserName.c_str(),
@@ -3588,6 +3591,16 @@ void __fastcall TFTPFileSystem::HandleReplyStatus(UnicodeString Response)
       if ((FLastCode == 530) ||
           (FLastCode == 501))
       {
+#ifndef _WIN32
+        // The password of the FTP proxy was refused: a new password for the server, which is what would be asked for,
+        // does not help, and what is typed there (the proxy's) would be given to the server.
+        if (FProxyLogin)
+        {
+          FProxyLogin = false;
+          FLastError->Add(LoadStr(PROXY_AUTHENTICATION_FAILED));
+        }
+        else
+#endif
         FPasswordFailed = true;
       }
     }
@@ -3773,6 +3786,32 @@ bool __fastcall TFTPFileSystem::HandleStatus(const wchar_t * AStatus, int Type)
       {
         FLastCommand = PASS;
       }
+#ifndef _WIN32
+      else if (!FLoggedIn && (Status.SubString(1, 5) == L"USER "))
+      {
+        // see LogOnToServer in FtpControlSocket.cpp
+        TSessionData * Data = FTerminal->SessionData;
+        UnicodeString User = Status.SubString(6, Status.Length() - 5);
+        FLastCommand = CMD_UNKNOWN;
+        switch (Data->FtpProxyLogonType)
+        {
+          case 1: // SITE %host
+          case 2: // USER %proxyuser, USER %user@%host
+          case 4: // USER %proxyuser, USER %user
+            // (the user of the server can have the same name, it is the second one)
+            FProxyLogin = !FProxyLogin && (User == Data->ProxyUsername);
+            break;
+
+          case 6: // USER %proxyuser@%host
+            FProxyLogin = !FProxyLogin && StartsStr(Data->ProxyUsername + L"@", User);
+            break;
+
+          default:
+            FProxyLogin = false;
+            break;
+        }
+      }
+#endif
       else
       {
         FLastCommand = CMD_UNKNOWN;

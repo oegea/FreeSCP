@@ -14,12 +14,14 @@ cut into parts ("part <name>" in e2e-features.sh); parts of one section have the
 set of servers together. How long each piece took is remembered: the longest ones begin. A piece that hangs is ended and counts as failed;
 when this program ends, however it ends, everything it has started ends too.
 """
-import argparse, atexit, json, os, re, signal, subprocess, sys, threading, time
+import argparse, atexit, json, os, re, signal, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SUITE, SERVERS = os.path.join(HERE, "e2e-features.sh"), os.path.join(HERE, "e2e", "servers.sh")
 ROOT = os.path.dirname(os.path.dirname(HERE))
 FIRST_ONLY = {"kerberos"}          # needs a server that only the first set has
+# What bash says when it gives up a command - the whole "if want ..." - and goes on behind it. The same in .github/workflows/linux.yml
+BROKEN = re.compile(r"^.*\.sh: line \d+: .*(syntax error|error token|unbound variable|bad substitution|command not found|division by 0).*$", re.M)
 LONG = 120                         # s: a piece that takes longer has to be made faster or cut (e2e/budget.json lists the ones of before)
 
 # What a changed file can affect (--changed). The first line that matches counts; "quick": every piece known to be short, and SMOKE;
@@ -38,29 +40,32 @@ AFFECTS = [
     (r"native/ui-qt/(sites|sitelogic|logindialog|connectwindow)", "sites security keychain leaks daily.site gui urls authtools endurance"),
     (r"native/ui-qt/siteadvanced", "advanced tls agent.the encrypt.the kerberos.application authtools"),
     (r"native/ui-qt/(secrets|keychain|keyring)", "security keychain leaks advanced.s3 tls.dialog encrypt.the"),
-    (r"native/ui-qt/(keytools|keys)", "authtools terminal conn"),
+    (r"native/ui-qt/agentkeys", "agent.the"),
+    (r"native/ui-qt/(keytools|keys)", "authtools terminal conn agent.the"),
     (r"native/ui-qt/customcommands", "custom"),
     (r"native/ui-qt/(drag|desktopstatus)", "dragout"),
     (r"native/ui-qt/(queue|transferdialog|remotetransfer|opwindow)", "queue presets answers between commands.queue xfer"),
     (r"native/ui-qt/overwrite", "answers queue between"),
-    (r"native/ui-qt/(syncdialog|panelcompare)", "sync gui explorer.synchronize keys.synchronize"),
+    (r"native/ui-qt/(syncdialog|panelcompare)", "sync twolocal gui explorer.synchronize keys.synchronize"),
+    (r"native/ui-qt/help(pages|button)", "daily.message language gui"),
     (r"native/ui-qt/finddialog", "find gui keys.find"),
-    (r"native/ui-qt/(preferences|prefpages|navpages|uioptions|colorbutton|theme)", "prefs presets editors endurance toolbars"),
-    (r"native/ui-qt/(toolbars|icons)", "toolbars explorer commands"),
+    (r"native/ui-qt/(preferences|prefpages|prefwindow|navpages|uioptions|colorbutton|theme)", "prefs presets editors endurance toolbars"),
+    (r"native/ui-qt/(toolbars|bardock|barlayout|icons)", "toolbars explorer commands"),
     (r"native/ui-qt/(filepanel|filelist|panellogic|editmask|nameedit|history|keeplogic|locations)", "panels selection commands keys daily explorer"),
     (r"native/ui-qt/keepuptodate", "panels.keep review"),
-    (r"native/ui-qt/propsdialog", "panels.properties ops keys.properties leaks.names"),
+    (r"native/ui-qt/propsdialog", "panels.properties ops keys.properties leaks.names advanced.s3-acl"),
+    (r"native/ui-qt/(systemproxy|proxylogic)", "advanced.ftp-proxy"),
     (r"native/ui-qt/(update|versioncmp)", "update"),
     (r"native/ui-qt/(sessionurl|urllogic|generateurl)", "urls tls.import"),
     (r"native/ui-qt/(translate|mnemonics|i18n|textcheck|messagetext)", "language"),
     (r"native/ui-qt/(diffview|textdiff)", "gui"),
-    (r"native/ui-qt/(localops|fileclipboard)", "commands gui losses"),
+    (r"native/ui-qt/(localops|tempdirs|fileclipboard)", "twolocal commands gui losses prefs.storage"),
     (r"native/ui-qt/(localnetwork|power)", "conn queue.the"),
     (r"source/core/Sftp", "conn xfer resume ops sync advanced encrypt losses queue between queue.speed"),
     (r"source/core/Scp", "conn xfer ops custom advanced.scp losses queue"),
-    (r"source/core/Ftp|native/filezilla|source/filezilla", "conn ftps xfer resume ops advanced.ftp tls losses queue proxy console"),
-    (r"source/core/(WebDAV|Neon)|native/neon", "conn xfer ops tls proxy tunnel queue answers"),
-    (r"source/core/S3|native/libs3", "conn xfer ops advanced.s3 queue answers"),
+    (r"source/core/Ftp|native/filezilla|source/filezilla", "conn ftps xfer resume ops advanced.ftp tls losses queue proxy advanced.ftp-proxy console"),
+    (r"source/core/(WebDAV|Neon)|native/neon", "conn xfer ops tls proxy tunnel queue answers advanced.s3-role"),
+    (r"source/core/S3|native/libs3|libs/libs3", "conn xfer ops advanced.s3 advanced.s3-acl advanced.s3-role queue answers"),
     (r"source/core/(SecureShell|Putty)|native/putty|source/putty", "conn auth agent tunnel proxy hostkey endurance kerberos tls advanced.ssh advanced.proxies"),
     (r"source/core/(Cryptography|Security)", "encrypt security keychain"),
     (r"native/scripts/e2e/keys\.cpp", "keys daily"),
@@ -137,6 +142,21 @@ def answers(stack):
     return len(n) >= (9 if stack == 0 else 8)
 
 
+def starts(build, run):
+    """What is wrong if the program does not even start (a library that is not found), or None. Without this every piece waited until its
+    limit: macOS can keep a process that broke off so for ever, which is why nothing here waits for its end."""
+    cmd = run.split() + [os.path.join(build, "ui-qt", "freescp-bridge-cli")]
+    with tempfile.TemporaryFile("w+") as f:
+        try: p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
+        except OSError as e: return str(e)
+        end, code, text = time.time() + 60, None, ""
+        while code is None and time.time() < end and "Library not loaded" not in text:
+            time.sleep(0.05); code = p.poll(); text = os.pread(f.fileno(), 4000, 0).decode(errors="replace")
+        if code is None: p.kill()
+    if code is None or code < 0 or code > 125:
+        return "%s: %s\n%s" % (" ".join(cmd), "does not end" if code is None else "ended with %d" % code, text[:800])
+
+
 def start(stack, root, log):
     data = os.path.join(root, str(stack))
     if os.path.exists(os.path.join(data, "env.sh")) and answers(stack):
@@ -206,6 +226,8 @@ def main():
     if not o.build:
         a.error("which build directory?")
     if not os.path.isdir(o.build): sys.exit("no such directory: " + o.build)
+    wrong = starts(os.path.abspath(o.build), o.run)
+    if wrong: sys.exit("the program does not start, nothing was tested: " + wrong)
     o.build = os.path.abspath(o.build); found, where = read_suite()
     known_file = os.path.join(o.root, "times.json")
     try: known = json.load(open(known_file))
@@ -243,6 +265,9 @@ def main():
         text = open(path, errors="replace").read()
         if not done: text += "\nended after %d s: it hangs\n" % (time.time() - t)
         m = re.search(r"^passed (\d+), failed (\d+), skipped (\d+)", text, re.M)
+        broken = BROKEN.search(text)
+        if broken:                       # the rest of the section was not run, and the suite says "ALL OK"
+            text += "\n  FAIL  the suite itself broke off: %s\n" % broken.group(0); m = None
         took = time.time() - t
         with changed:
             results[u] = (tuple(map(int, m.groups())) if m else None, took, text)

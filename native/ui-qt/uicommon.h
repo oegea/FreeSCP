@@ -31,6 +31,7 @@
 #include <QLayout>
 #include <QTabBar>
 
+#include "helpbutton.h"
 #include "messagetext.h"
 #include "mnemonics.h"
 #include "textcheck.h"
@@ -301,6 +302,7 @@ inline int columnFor(const QWidget * view, const QString & title, int width)
 
 inline int execDialog(QDialog & d, const QString & name)
 {
+  helpbutton::attach(d, name);
   keepTextsVisible(d);
   const QString dir = qEnvironmentVariable("WINSCP_DIALOG_SHOTS");
   if (!dir.isEmpty() || uiScripted())      // scripted without a shots directory: just do not wait for a human
@@ -349,6 +351,13 @@ inline int execDialog(QDialog & d, const QString & name)
     }); });
   }
   return d.exec();
+}
+
+// The name of a tab with two local panels (WinSCP: GetLocalBrowserSessionTitle)
+inline QString localTabName(const QString & left, const QString & right)
+{
+  auto last = [](QString d) { while (d.size() > 1 && d.endsWith('/')) d.chop(1); return d == "/" || d.isEmpty() ? QString("/") : d.section('/', -1); };
+  return last(left) + " \xE2\x80\x93 " + last(right);
 }
 
 #endif

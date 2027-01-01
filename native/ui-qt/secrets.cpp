@@ -8,7 +8,6 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
-#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -34,6 +33,7 @@ bool gKeychainLost = false;    // a password could not be read in this run (unti
 const char * const kVerifierKey = "security/masterVerifier";
 const char * const kUseKeychainKey = "security/useKeychain";
 const char * const kKeychainUsedKey = "security/keychainUsed";   // a password was put in it: see secrets.h
+const char * const kRememberedKey = "security/masterRemembered";     // ...by the keychain, as the user wants it
 const char * const kKeychainMarker = "keychain:";
 const QStringList kPasswordKeys = { "pass", "proxyPass", "tunnelPass", "s3Token", "encryptKey", "ftpAccount", "certPass" };
 
@@ -55,6 +55,15 @@ QString keychainService(const QString & key)
   const QString org = QCoreApplication::organizationName();
   if (org != "WinSCP-native-port") service += " [" + org + "]";
   return service;
+}
+
+keychain::Item masterItem()
+{
+  keychain::Item item;
+  item.service = "FreeSCP master password";
+  if (const QString org = QCoreApplication::organizationName(); org != "WinSCP-native-port") item.service += " [" + org + "]";
+  item.account = "master password"; item.label = "FreeSCP: master password"; item.description = "FreeSCP master password";
+  return item;
 }
 
 keychain::Item keychainItem(const QString & site, const QString & key, const QString & who)
@@ -246,9 +255,86 @@ bool anyStoredAs(Form form)
   return false;
 }
 
+bool rememberMaster(const QString & master, QString * error)
+{
+  QString why;
+  if (!keychain::available(&why)) { if (error) *error = sentence(why); return false; }
+  QByteArray back;
+  bool ok = keychain::write(masterItem(), master.toUtf8(), &why);
+  if (ok && (keychain::read(masterItem(), back, &why) != keychain::Result::Found || back != master.toUtf8())) { ok = false; if (why.isEmpty()) why = T("it does not come back as it was stored"); }
+  if (!ok) { keychain::remove(masterItem(), nullptr); if (error) *error = sentence(why); }
+  QSettings s; if (ok) s.setValue(kRememberedKey, true); else s.remove(kRememberedKey);
+  s.sync();
+  return ok;
+}
+void forgetMaster(QWidget * parent)
+{
+  QSettings s;
+  if (!s.contains(kRememberedKey)) return;
+  s.remove(kRememberedKey); s.sync();
+  if (keychain::configured()) removeItem(masterItem(), parent);
+}
+// The remembered one, if there is one and it is right. `why`: it could not be read.
+bool recallMaster(const QString & verifier, QWidget * parent, QString * why)
+{
+  if (!QSettings().value(kRememberedKey, false).toBool()) return false;
+  QByteArray secret; QString error;
+  const keychain::Result r = keychain::read(masterItem(), secret, &error);
+  if (r == keychain::Result::Found)
+  {
+    const QString master = QString::fromUtf8(secret);
+    if (engine::masterVerify(s8(master), s8(verifier))) { gMaster = master; gHaveMaster = true; return true; }
+    fprintf(stderr, "[master] the remembered master password is not the present one: deleted\n");
+    forgetMaster(parent);
+  }
+  else if (r == keychain::Result::Failed || !error.isEmpty()) { *why = sentence(error); fprintf(stderr, "[master] the remembered master password could not be read: %s\n", error.toUtf8().constData()); }
+  else forgetMaster(parent);                 // (deleted by somebody else)
+  return false;
+}
+
+// Asks for it. False: cancelled.
+bool askMaster(QWidget * parent, const QString & text, QString & given, bool & remember)
+{
+  QDialog d(parent); d.setWindowTitle(T("Master password"));
+  auto * lay = new QVBoxLayout(&d);
+  auto * label = new QLabel(text); label->setTextFormat(Qt::PlainText); label->setWordWrap(true); label->setMinimumWidth(380); lay->addWidget(label);
+  auto * edit = new QLineEdit; edit->setEchoMode(QLineEdit::Password); edit->setObjectName("master"); label->setBuddy(edit); lay->addWidget(edit);
+  QString why; const bool can = secrets::canRememberMaster(&why);
+  auto * keep = new QCheckBox(can ? T("&Remember it in %1", keychain::describe()) : T("&Remember it")); keep->setObjectName("remember"); keep->setChecked(can && remember); keep->setEnabled(can);
+  lay->addWidget(keep);
+  if (!can)
+  {
+    auto * hint = new QLabel(T("It would have to be kept in a keychain. %1", why));
+    hint->setWordWrap(true); hint->setStyleSheet("color: gray;"); lay->addWidget(hint);
+  }
+  auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel); lay->addWidget(bb);
+  QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept); QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+  edit->setFocus();
+  if (execDialog(d, "masterprompt") != QDialog::Accepted) return false;
+  given = edit->text(); if (can) remember = keep->isChecked();       // (a keychain that is missing now: it stays as the user wanted it)
+  return true;
+}
+
 } // namespace
 
 namespace secrets {
+
+bool canRememberMaster(QString * why)
+{
+  QString said;
+  const bool can = keychain::available(&said);
+  if (!can && why) *why = sentence(said);
+  return can;
+}
+bool masterRemembered() { return masterEnabled() && QSettings().value(kRememberedKey, false).toBool(); }
+bool setMasterRemembered(bool on, QWidget * parent, QString * error)
+{
+  if (!on) { askAgain(); forgetMaster(parent); return true; }
+  if (!masterEnabled() || !canRememberMaster(error)) return false;
+  askAgain();
+  if (!unlock(parent)) return false;
+  return masterRemembered() || rememberMaster(gMaster, error);
+}
 
 bool masterEnabled() { return !verifier().isEmpty(); }
 bool keychainSupported() { return keychain::configured(); }
@@ -321,17 +407,26 @@ bool unlock(QWidget * parent)
     fprintf(stderr, "[master] the master password given is wrong\n");
     return false;
   }
-  if (uiScripted()) { fprintf(stderr, "[master] the master password is needed and was not given\n"); return false; }
   if (gDeclined) return false;
+  QString lost;
+  if (recallMaster(v, parent, &lost)) return true;
+  if (uiScripted() && !qEnvironmentVariable("WINSCP_DIALOG_ACCEPT").split(',').contains("masterprompt")) { fprintf(stderr, "[master] the master password is needed and was not given\n"); return false; }
+  if (!lost.isEmpty()) lost = T("The remembered master password could not be read from %1. %2", keychain::describe(), lost) + "\n\n";
+  const bool was = masterRemembered(); bool remember = was;
   for (int attempt = 0; attempt < 3; ++attempt)
   {
-    bool okIn = false;
-    const QString given = QInputDialog::getText(parent, T("Master password"),
-      attempt == 0 ? T("The passwords of the saved sites are protected.\n\n&Master password:")
-                   : T("That is not the master password.\n\n&Master password:"),
-      QLineEdit::Password, QString(), &okIn);
+    QString given;
+    const bool okIn = askMaster(parent,
+      attempt == 0 ? lost + T("The passwords of the saved sites are protected.\n\n&Master password:")
+                   : T("That is not the master password.\n\n&Master password:"), given, remember);
     if (!okIn) { gDeclined = true; return false; }
-    if (engine::masterVerify(s8(given), s8(v))) { gMaster = given; gHaveMaster = true; return true; }
+    if (!engine::masterVerify(s8(given), s8(v))) continue;
+    gMaster = given; gHaveMaster = true;
+    QString error;
+    if (remember && (!was || canRememberMaster()) && !rememberMaster(given, &error))
+      appWarning(parent, T("Master password"), T("The master password could not be stored in %1. It is not remembered: you will be asked for it again at the next start.\n\n%2", keychain::describe(), error));
+    else if (!remember && was) forgetMaster(parent);
+    return true;
   }
   appMessage(parent, T("Master password"), T("The master password was wrong three times."));
   gDeclined = true;
@@ -438,6 +533,11 @@ bool setMaster(const QString & current, const QString & newPassword, QString * e
   if (!recodeAll(Form::Master, newPassword, had, current, true, error)) return false;
   QSettings s; s.setValue(kVerifierKey, u8(engine::masterVerifier(s8(newPassword)))); s.sync();
   gMaster = newPassword; gHaveMaster = true;
+  if (QString why; s.value(kRememberedKey, false).toBool() && !rememberMaster(newPassword, &why))
+  {
+    fprintf(stderr, "[master] the new master password is not remembered: %s\n", why.toUtf8().constData());
+    if (!uiScripted()) appWarning(QApplication::activeWindow(), T("Master password"), T("The master password could not be stored in %1. It is not remembered: you will be asked for it again at the next start.\n\n%2", keychain::describe(), why));
+  }
   return true;
 }
 
@@ -447,6 +547,7 @@ bool removeMaster(const QString & current, QString * error)
   if (!engine::masterVerify(s8(current), s8(verifier()))) { if (error) *error = T("The current master password is wrong."); return false; }
   if (!recodeAll(keychainWanted() ? Form::Keychain : Form::Plain, QString(), true, current, true, error)) return false;
   QSettings s; s.remove(kVerifierKey); s.sync();
+  forgetMaster(QApplication::activeWindow());
   lock();
   return true;
 }

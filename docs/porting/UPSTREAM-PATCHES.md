@@ -351,6 +351,11 @@ All `#ifndef _WIN32`. Section `losses` of `e2e-features.sh`.
   counts as skipped in a move; one that leads back to a directory it is in is skipped. `SinkFile`: a link to a directory that is not
   followed counts as skipped when it is moved, or chosen itself (upstream deletes it). `IsValidFile()`: no NUL in names.
 - **source/filezilla/FtpControlSocket.cpp**, `Send()`: refuses a command with a line break in it.
+- A backslash is a part of a name (files and directories called `c\x.txt` or `..\..\x` on a server):
+  - **source/core/Common.cpp**, `ValidLocalFileName()`: only `/` is refused; upstream refuses both, and such a file could not be downloaded.
+  - **source/filezilla/ServerPath.cpp**, constructor and `SetPath()`: `\` becomes `/` only in a path that does not begin with `/`. In that of a Unix
+    server `/a\b` was taken for `/a/b`: deleting the directory `a\b` over FTP deleted the files in `/a/b`.
+  - **source/filezilla/FtpControlSocket.cpp**, `CheckOverwriteFileAndCreateTarget()`: does not make directories of the parts of a local name.
 
 ## The engine's settings are replaced, not overwritten
 
@@ -362,3 +367,28 @@ All `#ifndef _WIN32`. Section `losses` of `e2e-features.sh`.
 
 - **source/core/Terminal.cpp**, `#ifdef __APPLE__`: `TSynchronizeData::MatchLeftFile()` finds a local file also under another spelling of its name (composed or
   not, upper or lower case where the disk does not distinguish them; `winscp_local_key`, rtlcompat `LocalKey.cpp`), and calls it as the server does.
+
+## Two local directories
+
+- **source/core/Terminal.cpp**, under `#ifndef _WIN32`: `GetSupportedChecksumAlgs()` gives none when the terminal was never opened. Two local directories are
+  compared by such a terminal, and *Checksum* called a file system that is not there.
+- **source/core/Terminal.cpp**, under `#ifndef _WIN32`: `DoAllowLocalFileTransfer()` asks `WinscpLeaveOutLocalFile`, which is set only while two local directories are
+  compared: links, pipes, macOS' `._` files, and names that are one for the other disk (class `LeaveOut` in enginebridge.cpp).
+
+## FTP proxies and roles on S3
+
+All `#ifndef _WIN32`, but the last. Sections `proxy.ftp` and `advanced.s3-role` of `e2e-features.sh`.
+
+- **source/core/FtpFileSystem.cpp / .h**, `HandleStatus()`, `HandleReplyStatus()`: when an FTP proxy refuses its own password, the session ends and says so.
+  Upstream takes every refused `PASS` for the server's: it asked for a password again and again, and what the user typed (the proxy's) went to the server.
+- **source/core/S3FileSystem.cpp**, `AssumeRole()`, and **NeonIntf.cpp / .h**, `NeonHideBody`: the answer of AWS STS has the secret key and the session token of the
+  role in it, and was written to the session log, on the usual level too. It is logged only if passwords are.
+- **source/core/S3FileSystem.cpp / .h**, `GetUserName()`: with a role it was the temporary access key; background transfers took it as their user name, together with
+  the user's own secret key, and failed with "Authentication failed".
+- **libs/libs3/src/request.c**, `compose_auth_header()`, in its `__APPLE__` branch (Windows does not compile it): requests were signed for the service "s3" whatever the service was, so on
+  a Mac STS refused every one of them.
+
+## A wrong passphrase of a client certificate
+
+- **source/core/Common.cpp**, `ParseCertificate()`, under `#ifndef _WIN32`: a wrong passphrase gives a valid padding by chance, once in 256 times, and OpenSSL calls the key
+  "unsupported" then. An encrypted key that cannot be read with the passphrase that was typed is one with a wrong passphrase: it is asked for again.
