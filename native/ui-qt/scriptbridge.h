@@ -12,6 +12,8 @@ namespace scriptbridge
 void init();                 // the engine, as for the interface: the same known hosts
 // A session's settings as the interface makes them. `temps`: files to be deleted after the session.
 void configure(TSessionData * d, const engine::ConnectOptions & o, std::vector<std::string> & temps);
+// ...and back. Its secrets are left out.
+engine::ConnectOptions options(TSessionData * d);
 // A private key PuTTY's code can read, see PrepareKey
 UnicodeString prepareKey(const std::string & file, UnicodeString & passphrase, std::vector<std::string> & temps);
 void removeKeys(std::vector<std::string> & temps);

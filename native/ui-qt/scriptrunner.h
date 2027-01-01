@@ -17,8 +17,10 @@ struct Host
   std::vector<std::string> sites;                   // names of the saved sites
   // `secrets`: with the passwords, too (that may ask for the master password)
   std::function<bool(const std::string & name, bool secrets, engine::ConnectOptions & o)> site;
+  // Stores what differs between the two in that site. 0: nothing does, 1: done, -1: it could not be written
+  std::function<int(const std::string & name, const engine::ConnectOptions & before, const engine::ConnectOptions & after)> change;
 };
-// Is this a call for the console: /script, /command, /console, /help, /info, /copyid? (With "-" or "/", as WinSCP.)
+// Is this a call for the console: /script, /command, /console, /help, /info, /copyid, /batchsettings...? (With "-" or "/", as WinSCP.)
 bool wanted(const std::vector<std::string> & arguments);
 // The exit code: 0, or 1 if anything went wrong
 int run(const std::vector<std::string> & arguments, const Host & host);

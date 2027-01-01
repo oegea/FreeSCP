@@ -1347,6 +1347,11 @@
 "Files can be encrypted with the SFTP protocol only.": "Solo se pueden cifrar archivos con el protocolo SFTP.",
 "There is a name with a line break in it. It cannot be written into a script.": "Hay un nombre con un salto de línea. No se puede escribir en un script.",
 "The workspace was not renamed: its passwords could not be moved in the keychain.": "No se ha cambiado el nombre del espacio de trabajo: no se han podido mover sus contraseñas en el llavero.",
-"The name \"%1\" would be taken for a mask in a script.": "El nombre «%1» se tomaría por una máscara en un script."
+"The name \"%1\" would be taken for a mask in a script.": "El nombre «%1» se tomaría por una máscara en un script.",
+"This is not a setting with a value (name=value)": "Esto no es un ajuste con un valor (nombre=valor)",
+"Passwords and keys cannot be changed this way": "Las contraseñas y las claves no se pueden cambiar de esta forma",
+"The settings of FreeSCP cannot be written.": "No se pueden guardar los ajustes de FreeSCP.",
+"The site cannot keep this setting, or it does not count for it.": "El sitio no puede guardar este ajuste, o no le afecta.",
+"-batchsettings changes the saved sites of FreeSCP: it cannot be combined with -ini.": "-batchsettings cambia los sitios guardados de FreeSCP: no se puede combinar con -ini."
 }
 }

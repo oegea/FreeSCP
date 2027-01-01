@@ -1217,6 +1217,11 @@
 "Files can be encrypted with the SFTP protocol only.": "Només es poden xifrar fitxers amb el protocol SFTP.",
 "There is a name with a line break in it. It cannot be written into a script.": "Hi ha un nom amb un salt de línia. No es pot escriure en un script.",
 "The workspace was not renamed: its passwords could not be moved in the keychain.": "No s'ha canviat el nom de l'espai de treball: no s'han pogut moure les seves contrasenyes al clauer.",
-"The name \"%1\" would be taken for a mask in a script.": "El nom «%1» es prendria per una màscara en un script."
+"The name \"%1\" would be taken for a mask in a script.": "El nom «%1» es prendria per una màscara en un script.",
+"This is not a setting with a value (name=value)": "Això no és un paràmetre amb un valor (nom=valor)",
+"Passwords and keys cannot be changed this way": "Les contrasenyes i les claus no es poden canviar d'aquesta manera",
+"The settings of FreeSCP cannot be written.": "No es poden desar els paràmetres de FreeSCP.",
+"The site cannot keep this setting, or it does not count for it.": "El lloc no pot desar aquest paràmetre, o no l'afecta.",
+"-batchsettings changes the saved sites of FreeSCP: it cannot be combined with -ini.": "-batchsettings canvia els llocs desats de FreeSCP: no es pot combinar amb -ini."
 }
 }

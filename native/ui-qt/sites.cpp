@@ -12,6 +12,7 @@
 #include <QSet>
 #include <algorithm>
 #include <QSettings>
+#include <QTemporaryDir>
 #include <QVariant>
 
 namespace {
@@ -175,6 +176,22 @@ void writeFields(QSettings & s, const engine::ConnectOptions & o)
 }
 bool g_notWritten = false;           // why the last saveSite failed
 } // namespace
+
+SiteUpdate updateSite(const QString & name, const engine::ConnectOptions & before, const engine::ConnectOptions & after)
+{
+  // as they would be stored
+  QTemporaryDir dir; if (!dir.isValid()) return SiteUpdate::Failed;
+  auto fields = [&](const char * file, const engine::ConnectOptions & o) {
+    QSettings f(dir.filePath(file), QSettings::IniFormat); writeFields(f, o);
+    QMap<QString, QVariant> m; for (const QString & k : f.allKeys()) m[k] = f.value(k); return m; };
+  const QMap<QString, QVariant> from = fields("a.ini", before), to = fields("b.ini", after);
+  if (from == to) return SiteUpdate::Same;
+  QSettings s; s.beginGroup("sites/" + siteKey(name));
+  for (auto i = from.constBegin(); i != from.constEnd(); ++i) if (!to.contains(i.key())) s.remove(i.key());
+  for (auto i = to.constBegin(); i != to.constEnd(); ++i) if (from.value(i.key()) != i.value()) s.setValue(i.key(), i.value());
+  s.endGroup(); s.sync();
+  return s.status() == QSettings::NoError ? SiteUpdate::Changed : SiteUpdate::Failed;
+}
 
 QString siteNotSaved()
 {

@@ -113,7 +113,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ✅ Columns: chosen, moved, widths and sort order remembered per side. Numbers in names by their value, directories always by name (Preferences > Panels).
 
 ## Scripting
-- 🟡 `winscp.com`'s console and scripts ([scripting.md](../scripting.md)): WinSCP's `Script.cpp` and its `TConsoleRunner`, compiled as they are. Not there: `/batchsettings`, the transfer settings of Preferences (a script starts with the factory's), cloud storages, the .NET assembly. *Generate Code...* makes a script file, command-line arguments or a
+- 🟡 `winscp.com`'s console and scripts ([scripting.md](../scripting.md)): WinSCP's `Script.cpp` and its `TConsoleRunner`, compiled as they are. `-batchsettings` changes the sites of FreeSCP. Not there: the transfer settings of Preferences (a script starts with the factory's), cloud storages, the .NET assembly. *Generate Code...* makes a script file, command-line arguments or a
   shell script (WinSCP: batch file, PowerShell).
 
 ## Operations

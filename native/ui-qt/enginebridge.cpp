@@ -6857,6 +6857,12 @@ namespace scriptbridge
 {
 void init() { EnsureEngineInited(); }
 void configure(TSessionData * d, const engine::ConnectOptions & o, std::vector<std::string> & temps) { ConfigureSessionData(d, o, temps); }
+engine::ConnectOptions options(TSessionData * d)
+{
+  engine::ConnectOptions o = engine::SiteOf(d, true).o;
+  for (std::string * secret : { &o.password, &o.proxyPassword, &o.tunnelPassword, &o.s3Token, &o.encryptKey, &o.certPass, &o.ftpAccount }) secret->clear();
+  return o;
+}
 UnicodeString prepareKey(const std::string & file, UnicodeString & passphrase, std::vector<std::string> & temps) { return PrepareKey(file, passphrase, temps); }
 void removeKeys(std::vector<std::string> & temps) { RemoveTempKeys(temps); }
 std::string text(const char * english) { return T(english); }

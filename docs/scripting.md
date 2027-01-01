@@ -35,6 +35,9 @@ freescp -fingerprintscan sftp://example.com
 freescp -keygen ~/.ssh/id_ed25519 -output=key.ppk
 freescp -keygen key.ppk -changepassphrase
 
+# settings of many saved sites at once: a mask of their names, and WinSCP's names of the settings (see "Raw settings" on winscp.net)
+freescp -batchsettings "Work/*" Compression=1 ProxyMethod=2 ProxyHost=proxy.example.com ProxyPort=1080
+
 # typed commands; "help" lists them
 freescp -console
 ```
@@ -49,6 +52,7 @@ the script of what you would do in the window.
 - **Switches** may start with `-` or, as in WinSCP, with `/`. What starts with `/` and is none of them is a path.
 - **Host keys**: the servers you have accepted in FreeSCP are known to scripts, too. An unknown one is refused when nobody is there to answer. Give its fingerprint:
   `open sftp://user@host/ -hostkey="ssh-ed25519 255 ..."`.
+- **`-batchsettings`** neither reads nor changes passwords, and refuses them as a setting. A site keeps its password also if its host is changed: it is sent to the new one.
 - **Saved sites** have their passwords. Only those of the site that is opened are read. With a master password it is asked for at the terminal; elsewhere it comes from the variable
   `WINSCP_MASTER_PASSWORD`, or from the keychain if you let FreeSCP remember it. On Linux without a desktop there is no keyring: use a key, or `-passwordsfromfiles`.
 - **A password on the command line** can be seen by the other users of the computer (`ps`), and stays in the history of the shell. Better: a key, a saved site, or `-passwordsfromfiles`.

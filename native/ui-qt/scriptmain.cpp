@@ -48,6 +48,9 @@ int run(int argc, char ** argv)
   host.program = s8(QFileInfo(qEnvironmentVariableIsEmpty("APPIMAGE") ? QString::fromLocal8Bit(argv[0]) : qEnvironmentVariable("APPIMAGE")).fileName());
   for (const QString & name : savedSiteNames()) host.sites.push_back(s8(name));
   host.site = [](const std::string & name, bool withSecrets, engine::ConnectOptions & o) { return loadSite(u8(name), o, withSecrets); };
+  host.change = [](const std::string & name, const engine::ConnectOptions & before, const engine::ConnectOptions & after) {
+    const SiteUpdate u = updateSite(u8(name), before, after);
+    return u == SiteUpdate::Same ? 0 : u == SiteUpdate::Changed ? 1 : -1; };
   return scriptrunner::run(arguments, host);
 }
 }

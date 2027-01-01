@@ -1007,7 +1007,19 @@ K
   SC enc -command "put in2.txt" exit >/dev/null; echo "plain text" > "$X/enc.txt"; SC enc -command "put enc.txt" "get enc.txt enc.back" exit
   chk "a site that encrypts files: they go up encrypted, and come back" "[ $RC -eq 0 ] && cmp -s $X/enc.txt $X/enc.back && ! grep -rqs 'plain text' $DATA/sshhome/sct-work && ls $DATA/sshhome/sct-work | grep -q 'aesctr.enc'"
   rm -rf "$DATA/sshhome/sct-work"
+  # many sites at once: what is set is stored, and nothing else of a site changes, above all not its password
+  opts() { gui WINSCP_UITEST="siteopts|$1"; cat "$W/gui.out" >> "$OUT"; }
+  SC -batchsettings "Work/*" SendBuf=0 Compression=1 PingIntervalSecs=45 PingType=1; chk "-batchsettings: the sites of a mask, and how many" "[ $RC -eq 0 ] && has '^Work/web . Changed' && has 'Found 1 sites, Changed 1 sites' && ! has '^Work '"
+  SC -batchsettings "Work/*" Compression=1; chk "...once more: nothing to change" "[ $RC -eq 0 ] && has '^Work/web . Not changed' && has 'Changed 0 sites'"
+  opts Work/web; chk "...stored with the site" "has 'compression=' && grep -aq 'bufferOpt=false' $OUT"
+  SC -batchsettings "Work/web" RemoteDirectory=/tmp; SC Work/web -command pwd exit; chk "...and it connects, with its password, to where the change says" "[ $RC -eq 0 ] && has '^/tmp'"
+  SC -batchsettings "k" LocalDirectory=/tmp; SC -command "open k" pwd exit; chk "a site with a key and its passphrase has both afterwards" "[ $RC -eq 0 ] && has '^/config'"
+  SC -batchsettings "enc" Compression=1; SC enc -command "ls" exit; chk "a site that encrypts still has its key" "[ $RC -eq 0 ] || has 'sct-work'"
+  for BAD in "Password=x" "TunnelPasswordPlain=x" "EncryptKey=00" "FtpAccount=x"; do SC -batchsettings "*" Compression=0 "$BAD"; chk "a secret (${BAD%%=*}) is refused, and no site is changed" "[ $RC -eq 1 ] && grep -q 'cannot be changed this way' $X/err && ! has 'hanged'"; done
+  SC -batchsettings "*" nonsense; R1=$RC; SC -batchsettings "*"; R2=$RC; SC -batchsettings; R3=$RC; SC -ini=nul -batchsettings "*" Compression=1; chk "without a value, settings or a mask, or with -ini: an error" "[ $R1$R2$R3$RC = 1111 ]"
+  SC -batchsettings "nosuch*" Compression=1; chk "a mask that matches nothing" "[ $RC -eq 0 ] && has 'Found 0 sites'"
   gui WINSCP_UITEST="master|set|m1"
+  SC -batchsettings "Work/web" RemoteDirectory=/config/.ssh; chk "with a master password: it is not needed for this" "[ $RC -eq 0 ] && has 'Changed 1 sites' && [ ! -s $X/err ]"
   WINSCP_MASTER_PASSWORD=m1 SC Work/web -command pwd exit; chk "protected by the master password, which comes from the environment" "[ $RC -eq 0 ] && has '^/config/.ssh'"
   TMO=30 SC Work/web -command pwd exit; chk "...that nobody gives: said, and no login" "[ $RC -eq 1 ] && grep -q 'aster password is needed' $X/err"
   SC -command "echo fine" exit; chk "...and is not asked for when no site is opened" "[ $RC -eq 0 ] && [ ! -s $X/err ]"

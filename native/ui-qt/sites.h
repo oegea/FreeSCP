@@ -26,6 +26,9 @@ bool loadSite(const QString & name, engine::ConnectOptions & o, bool passwords =
 // `ask` = false: one of many (import): a keychain that refused, or a master password that was not given,
 // is not asked for again for each.
 bool saveSite(const QString & name, const engine::ConnectOptions & o, const QString & carryFrom = QString(), bool ask = true);
+// Writes what differs between the two, and nothing else, into the stored site (-batchsettings). Its passwords are neither read nor touched.
+enum class SiteUpdate { Same, Changed, Failed };
+SiteUpdate updateSite(const QString & name, const engine::ConnectOptions & before, const engine::ConnectOptions & after);
 QString siteNotSaved();              // ...and why it was not, as a sentence
 void deleteSite(const QString & name);
 // Save under `to`, then delete `from` (Login > Manage > Rename). False: nothing was changed.

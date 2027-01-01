@@ -266,7 +266,7 @@ private:
 // WinSCP's switches start with "/" or "-". A path starts with "/" here, so that is a switch only if it is one of these.
 const char * const kSwitches[] = { "script", "command", "parameter", "console", "log", "loglevel", "logsize", "xmllog", "xmlgroups", "xmllogrequired", "ini", "rawconfig",
   "stdout", "stdin", "nointeractiveinput", "help", "info", "copyid", "identity", "privatekey", "hostkey", "username", "password", "passphrase", "newpassword",
-  "keygen", "output", "comment", "changepassphrase", "fingerprintscan", "passwordsfromfiles", "clientcert", "certificate", "passive", "implicit", "explicit", "timeout", "rawsettings", "sessionname", "filezilla", "rawtransfersettings" };
+  "keygen", "output", "comment", "changepassphrase", "fingerprintscan", "passwordsfromfiles", "clientcert", "certificate", "passive", "implicit", "explicit", "timeout", "rawsettings", "sessionname", "filezilla", "rawtransfersettings", "batchsettings" };
 std::string SwitchName(const std::string & Argument)
 {
   size_t Start = 0;
@@ -310,6 +310,7 @@ void Help(TConsole * Console)
   Console->PrintLine(P + L" -copyid -identity=<file> <site | URL>");
   Console->PrintLine(P + L" -keygen <file> [-output=<file>] [-changepassphrase] [-comment=<text>] [-certificate=<file>]");
   Console->PrintLine(P + L" -fingerprintscan <site | URL>");
+  Console->PrintLine(P + L" -batchsettings <site mask> <setting1=value1> <setting2=value2> ...");
   Console->PrintLine(P + L" -info");
   Console->PrintLine();
   const std::pair<const wchar_t *, int> Switches[] = {
@@ -568,6 +569,49 @@ static int __fastcall HandleException(TConsole * Console, Exception & E)
 #undef TManagementScript
 #undef ExpandEnvironmentVariables
 
+// WinSCP's BatchSettings (ConsoleRunner.cpp), for our saved sites: its settings are applied to a session made of the site, and what they
+// have changed there is stored. Passwords are never read for it.
+int BatchSettings(TConsole * Console, TStrings * Arguments)
+{
+  if (Arguments->Count < 1) throw Exception(LoadStr(BATCH_SET_NO_MASK));
+  if (Arguments->Count < 2) throw Exception(LoadStr(BATCH_SET_NO_SETTINGS));
+  TFileMasks Mask(Arguments->Strings[0]);
+  Arguments->Delete(0);
+  for (int i = 0; i < Arguments->Count; i++)
+  {
+    const UnicodeString Name = Arguments->Names[i].LowerCase();
+    if (Name.IsEmpty()) throw Exception(FromU8(T("This is not a setting with a value (name=value):")) + L" " + Arguments->Strings[i]);
+    // (they are kept in the keychain or encrypted, and a command line is seen by others)
+    if (Name != L"authkipassword" && (Name.Pos(L"password") > 0 || Name.Pos(L"passphrase") > 0 || Name.Pos(L"encryptkey") > 0 || Name.Pos(L"sessiontoken") > 0 || Name == L"ftpaccount"))
+      throw Exception(FromU8(T("Passwords and keys cannot be changed this way:")) + L" " + Arguments->Names[i]);
+  }
+  std::unique_ptr<TOptionsStorage> Storage(new TOptionsStorage(Arguments, false));
+  int Matches = 0, Changes = 0, Result = RESULT_SUCCESS;
+  for (const std::string & Site : g_host->sites)
+  {
+    engine::ConnectOptions Stored;
+    if (!Mask.Matches(FromU8(Site), false, false) || !g_host->site(Site, false, Stored)) continue;
+    Matches++;
+    std::unique_ptr<TSessionData> Data(new TSessionData(L""));
+    // (the keys are not prepared for a login: their files stay as they are written)
+    const std::string Key = Stored.keyFile, TunnelKey = Stored.tunnelKeyFile; Stored.keyFile.clear(); Stored.tunnelKeyFile.clear();
+    scriptbridge::configure(Data.get(), Stored, g_keys);
+    Data->PublicKeyFile = FromU8(Key); Data->TunnelPublicKeyFile = FromU8(TunnelKey);
+    std::unique_ptr<TSessionData> Original(new TSessionData(L"")); Original->CopyData(Data.get());
+    const engine::ConnectOptions Before = scriptbridge::options(Data.get());
+    bool Unsafe;
+    Data->ApplyRawSettings(Storage.get(), false, true, Unsafe);
+    const int Done = g_host->change(Site, Before, scriptbridge::options(Data.get()));
+    if (Done < 0) throw Exception(FromU8(T("The settings of FreeSCP cannot be written.")));
+    if (Done > 0) Changes++;
+    Console->PrintLine(FromU8(Site) + L" \u2013 " + LoadStr(Done > 0 ? BATCH_SET_CHANGED : BATCH_SET_NOT_CHANGED));
+    // (the engine knows it, but a site of ours does not keep it: "Not changed" alone would sound as if it had been so before)
+    if (Done == 0 && !Original->IsSame(Data.get(), false)) { Console->PrintLine(L"  " + FromU8(T("The site cannot keep this setting, or it does not count for it."))); Result = RESULT_ANY_ERROR; }
+  }
+  Console->PrintLine(FMTLOAD(BATCH_SET_SUMMARY, (Matches, Changes)));
+  return Result;
+}
+
 namespace scriptrunner
 {
 bool wanted(const std::vector<std::string> & arguments)
@@ -575,7 +619,7 @@ bool wanted(const std::vector<std::string> & arguments)
   for (const std::string & A : arguments)
   {
     const std::string Name = SwitchName(A);
-    for (const char * Mode : { "script", "command", "console", "help", "info", "copyid", "keygen", "fingerprintscan" }) if (Name == Mode) return true;
+    for (const char * Mode : { "script", "command", "console", "help", "info", "copyid", "keygen", "fingerprintscan", "batchsettings" }) if (Name == Mode) return true;
   }
   return false;
 }
@@ -616,6 +660,12 @@ int run(const std::vector<std::string> & arguments, const Host & host)
     if (Params.FindSwitch(L"info")) { Info(Console.get()); return RESULT_SUCCESS; }
 
     if (Params.FindSwitch(KEYGEN_SWITCH)) { umask(077); return KeyGen(Console.get(), &Params); }      // (a private key is for the user alone; ssh refuses others)
+
+    if (std::unique_ptr<TStrings> Arguments(new TStringList()); Params.FindSwitch(L"batchsettings", Arguments.get()))
+    {
+      if (Params.FindSwitch(L"ini")) throw Exception(FromU8(T("-batchsettings changes the saved sites of FreeSCP: it cannot be combined with -ini.")));
+      Result = BatchSettings(Console.get(), Arguments.get()); scriptbridge::removeKeys(g_keys); return Result;
+    }
 
     // "nul": nothing is read and nothing remembered, no saved sites and no known servers
     bool Sites = true;
