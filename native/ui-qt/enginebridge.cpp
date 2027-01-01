@@ -626,7 +626,13 @@ unsigned int ConsoleAnswer(ConsoleRun * c, const UnicodeString & Query, TStrings
       Params->TimerEvent(R);
       if (R != 0) return R;
       // Stopped from in here it would be a fatal error, which takes the session along (see StopCommand): back to waiting, where it is stopped at once
-      if (c->custom && !c->stopped && (Answers & qaRetry)) { if (*c->cancelled && (*c->cancelled)()) return qaRetry; }
+      if (c->custom && !c->stopped && (Answers & qaRetry)) { 
+        if (*c->cancelled && (*c->cancelled)())
+        {
+          if (c->runs()) return qaRetry;
+          c->stopped = true; return GiveUp;        // it is the session's own connection that has been silent for a whole timeout: that one is given up
+        }
+      }
       else if (c->stopped || c->wanted()) return GiveUp;
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }

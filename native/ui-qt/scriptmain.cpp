@@ -56,7 +56,7 @@ int run(int argc, char ** argv)
     return presets::settingsOf(s, QString()); };
   host.change = [](const std::string & name, const engine::ConnectOptions & before, const engine::ConnectOptions & after) {
     const SiteUpdate u = updateSite(u8(name), before, after);
-    return u == SiteUpdate::Same ? 0 : u == SiteUpdate::Changed ? 1 : -1; };
+    return u == SiteUpdate::Same ? 0 : u == SiteUpdate::Changed ? 1 : u == SiteUpdate::WouldMix ? -2 : -1; };
   return scriptrunner::run(arguments, host);
 }
 }

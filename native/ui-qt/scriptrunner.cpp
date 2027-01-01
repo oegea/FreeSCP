@@ -601,6 +601,12 @@ int BatchSettings(TConsole * Console, TStrings * Arguments)
     // (the engine takes "automatic" from the offset if it is not told, whatever it was)
     if (!Storage->ValueExists(L"TimeDifference") && !Storage->ValueExists(L"TimeDifferenceAuto")) Data->TimeDifferenceAuto = Original->TimeDifferenceAuto;
     const int Done = g_host->change(Site, Before, scriptbridge::options(Data.get()));
+    if (Done == -2)
+    {
+      Console->PrintLine(FromU8(Site) + L" \u2013 " + LoadStr(BATCH_SET_NOT_CHANGED));
+      Console->PrintLine(L"  " + FromU8(T("The stored passphrase of its key would be sent to the server as a password, or the other way round. Change this site in FreeSCP.")));
+      Result = RESULT_ANY_ERROR; continue;
+    }
     if (Done < 0) throw Exception(FromU8(T("The settings of FreeSCP cannot be written.")));
     if (Done > 0) Changes++;
     Console->PrintLine(FromU8(Site) + L" \u2013 " + LoadStr(Done > 0 ? BATCH_SET_CHANGED : BATCH_SET_NOT_CHANGED));

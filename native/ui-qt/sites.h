@@ -27,7 +27,9 @@ bool loadSite(const QString & name, engine::ConnectOptions & o, bool passwords =
 // is not asked for again for each.
 bool saveSite(const QString & name, const engine::ConnectOptions & o, const QString & carryFrom = QString(), bool ask = true);
 // Writes what differs between the two, and nothing else, into the stored site (-batchsettings). Its passwords are neither read nor touched.
-enum class SiteUpdate { Same, Changed, Failed };
+// WouldMix: nothing was written. What is stored is the passphrase of a key and would be sent as the password of the account from then on, or the
+// other way round (there is one field for both).
+enum class SiteUpdate { Same, Changed, Failed, WouldMix };
 SiteUpdate updateSite(const QString & name, const engine::ConnectOptions & before, const engine::ConnectOptions & after);
 QString siteNotSaved();              // ...and why it was not, as a sentence
 void deleteSite(const QString & name);

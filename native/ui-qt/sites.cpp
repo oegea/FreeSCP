@@ -187,6 +187,11 @@ SiteUpdate updateSite(const QString & name, const engine::ConnectOptions & befor
   const QMap<QString, QVariant> from = fields("a.ini", before), to = fields("b.ini", after);
   if (from == to) return SiteUpdate::Same;
   QSettings s; s.beginGroup("sites/" + siteKey(name));
+  const auto key = [](const engine::ConnectOptions & o) { return (o.protocol == engine::Protocol::Sftp || o.protocol == engine::Protocol::Scp) && !o.keyFile.empty(); };
+  if ((key(before) != key(after) && !s.value("pass").toString().isEmpty()) || (before.tunnelKeyFile.empty() != after.tunnelKeyFile.empty() && !s.value("tunnelPass").toString().isEmpty()))
+    return SiteUpdate::WouldMix;
+  // (a site saved before 0.3: readFields takes it from the port, which may be what is changed)
+  if (!s.contains("tls")) s.setValue("tls", after.tls);
   for (auto i = from.constBegin(); i != from.constEnd(); ++i) if (!to.contains(i.key())) s.remove(i.key());
   for (auto i = to.constBegin(); i != to.constEnd(); ++i) if (from.value(i.key()) != i.value()) s.setValue(i.key(), i.value());
   s.endGroup(); s.sync();

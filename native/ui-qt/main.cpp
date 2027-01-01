@@ -2901,7 +2901,9 @@ int main(int argc, char ** argv)
     for (int i = 0; i < tabBar->count() && engine::shownSessionId() != session; ++i) if (tabId(i) == session) tabBar->setCurrentIndex(i);
     // (never to another server than the one of that tab)
     if (engine::shownSessionId() != session || curId != session || !engine::sessionReady(session) || !right->isRemote()) return;
-    engine::TransferSettings xfer = engine::transferSettings(); QString target = right->path();
+    QString target = right->path();
+    // (without the dialog nobody sees a preset that was selected by its rule: "Default", as WinSCP's Upload)
+    engine::TransferSettings xfer = ask == Ask::Never ? presets::settingsOf(presets::store(), QString()) : engine::transferSettings();
     if (ask == Ask::Always || (ask == Ask::Setting && gUi.confirmDrop))
     {
       QStringList names; for (const QString & p : paths) names << QFileInfo(p).fileName();
@@ -3750,7 +3752,15 @@ int main(int argc, char ** argv)
       { const QString p = QDir::cleanPath(QDir::current().absoluteFilePath(u8(f))); const QFileInfo i(p); (i.exists() || i.isSymLink() ? paths : none) << p; }
       // (all of them or nothing: who sees the window open takes it for done)
       if (!none.isEmpty()) { appMessage(&window, T("Upload"), T("Nothing was uploaded. These files do not exist:\n\n%1", none.mid(0, 10).join("\n") + (none.size() > 10 ? "\n\xE2\x80\xA6" : ""))); return; }
-      localOnTab(paths, engine::shownSessionId(), start.defaults ? Ask::Never : Ask::Always);
+      // Without a question only to where the command line says: the directory may be gone, and in the Login dialog another site can be chosen
+      engine::ConnectOptions asked; std::string last; bool there = true;
+      if (urllogic::isSessionUrl(start.session))
+        there = engine::parseSessionUrl(start.session, asked, &last) && QString::compare(u8(asked.host), u8(connOpts.host), Qt::CaseInsensitive) == 0 && asked.port == connOpts.port && asked.protocol == connOpts.protocol
+                && (asked.user.empty() || asked.user == connOpts.user);
+      else there = loadSite(name, asked, false);
+      const std::string dir = last.empty() ? asked.remoteDir : engine::joinPath(asked.remoteDir, last);
+      if (!dir.empty() && right->path() != resolveTarget(right, u8(dir))) there = false;
+      localOnTab(paths, engine::shownSessionId(), start.defaults && there ? Ask::Never : Ask::Always);
       return;
     }
     if (start.parameters.size() > 0)
@@ -5957,14 +5967,14 @@ int main(int argc, char ** argv)
     FilePanel * to = (a.value(1) == "right" ? right : left);
     to->testDrop(a.value(0) == "right" ? right : left, a.value(2));
   };
-  uiCmd["stopwindow"] = [&](const QStringList &) {  // Cancel in the progress window of the next operation, as soon as it is there
+  uiCmd["stopwindow"] = [&](const QStringList & a) {  // stopwindow[|<ms>] : after that time, Cancel in the progress window of the next operation, as soon as it is there
     auto * t = new QTimer(&window);
     QObject::connect(t, &QTimer::timeout, &window, [t] {
       for (QWidget * w : QApplication::topLevelWidgets())
         if (auto * b = w->findChild<QPushButton *>("operationCancel"); b != nullptr && b->isVisible())
         { t->stop(); t->deleteLater(); fprintf(stdout, "[stopwindow] %s\n", w->windowTitle().toUtf8().constData()); fflush(stdout); b->click(); return; }
     });
-    t->start(50);
+    QTimer::singleShot(a.value(0).toInt(), t, [t] { t->start(50); });
   };
   uiCmd["untilname"] = [&](const QStringList & a) {   // untilname|<side>|<name>|<ms> : until the panel shows it by itself
     QElapsedTimer t; t.start(); FilePanel * p = a.value(0) == "right" ? right : left; bool there = false;
@@ -6306,6 +6316,7 @@ int main(int argc, char ** argv)
   };
   uiCmd["siteplaces"] = [&](const QStringList & a) {    // siteplaces|<name> : its stored proxy and tunnel, also when they are switched off
     engine::ConnectOptions o; loadSite(a.value(0), o, false);
+    fprintf(stdout, "[sitetls] %d port=%d\n", o.tls ? 1 : 0, o.port);
     fprintf(stdout, "[siteplaces] proxy=%d %s:%d tunnel=%d %s@%s:%d\n", o.proxyMethod, o.proxyHost.c_str(), o.proxyPort, o.tunnel ? 1 : 0, o.tunnelUser.c_str(), o.tunnelHost.c_str(), o.tunnelPort); fflush(stdout); };
   uiCmd["siteopts"] = [&](const QStringList & a) {    // siteopts|<name>[|key=value...] : what of Advanced Site Settings differs from the defaults (first set some)
     engine::ConnectOptions o; bool ok = loadSite(a.value(0), o);
@@ -6481,6 +6492,16 @@ int main(int argc, char ** argv)
   uiCmd["untilqueue"] = [&, queueText](const QStringList & a) {
     QElapsedTimer t; t.start();
     while (queueText().filter(a.value(1)).isEmpty() && t.elapsed() < a.value(0).toInt()) { QEventLoop l; QTimer::singleShot(20, &l, &QEventLoop::quit); l.exec(); } };
+  // untilpercent|<ms>|<name>|<percent> : until so much of an item has been transferred (from one server to another: half of it is the download)
+  uiCmd["untilpercent"] = [&](const QStringList & a) {
+    QElapsedTimer t; t.start(); int at = -1;
+    for (;;)
+    {
+      for (const engine::QueueItem & i : engine::queueItems()) if (u8(i.source).endsWith("/" + a.value(1))) at = i.percent;
+      if (at >= a.value(2).toInt() || t.elapsed() >= a.value(0).toInt()) break;
+      QEventLoop l; QTimer::singleShot(20, &l, &QEventLoop::quit); l.exec();
+    }
+    fprintf(stdout, "[untilpercent] %d\n", at); fflush(stdout); };
   uiCmd["queueprint"] = [&, queueText](const QStringList &) {
     const QStringList out = queueText();
     fprintf(stdout, "[queuelist] %s\n", out.join(" , ").toUtf8().constData()); fflush(stdout);
@@ -6562,7 +6583,9 @@ int main(int argc, char ** argv)
 
   if (!startUrl.isEmpty() && start.command == startlogic::None) waitingUrl = startUrl;
   sessionurl::setHandler(urlArrived);
-  sessionurl::setRefresh([&](const QString & session, const QString & path) { afterEngine(&window, [&, session, path] {
+  // (kept until the engine is free: asked for now, it would answer at the end of what it does, and the window with its Cancel would stop until then)
+  static QList<QPair<QString, QString>> refreshes;
+  auto refreshNow = [&](const QString & session, const QString & path) {
     engine::ConnectOptions wanted; const std::string spec = s8(session);
     if (!session.isEmpty() && !(urllogic::isSessionUrl(spec) ? engine::parseSessionUrl(spec, wanted) : savedSiteNames().contains(session) && loadSite(session, wanted, false))) return;
     // (the path is the switch's, not one of the address)
@@ -6571,13 +6594,20 @@ int main(int argc, char ** argv)
     {
       if (engine::sessionLocal(i)) continue;
       const engine::ConnectOptions o = engine::sessionOptions(i);
-      if (!session.isEmpty() && (o.host != wanted.host || o.port != wanted.port || o.protocol != wanted.protocol || (!wanted.user.empty() && o.user != wanted.user))) continue;
+      if (!session.isEmpty() && (QString::compare(u8(o.host), u8(wanted.host), Qt::CaseInsensitive) != 0 || o.port != wanted.port || o.protocol != wanted.protocol || (!wanted.user.empty() && o.user != wanted.user))) continue;
       engine::clearCachesOf(i); shown = shown || i == curTab;           // (the other tabs are read when they are shown)
     }
-    if (!shown || !right->isRemote() || gTransferRunning.load() || reconnecting || engine::sessionDormant() || engine::sessionLost() || QApplication::activeModalWidget() != nullptr) return;
+    if (!shown || !right->isRemote() || engine::sessionDormant() || engine::sessionLost()) return;
     const QString of = QString(path).remove(QRegularExpression("/+$"));
     if (path.isEmpty() || right->path() == (of.isEmpty() ? QString("/") : of) || right->path().startsWith(of + "/")) right->refresh();
-  }); });
+  };
+  auto * refreshTimer = new QTimer(&window); refreshTimer->setInterval(200);
+  QObject::connect(refreshTimer, &QTimer::timeout, &window, [&, refreshNow, refreshTimer] {
+    if (gTransferRunning.load() || reconnecting || engine::insideEngine() || !engine::engineFree() || QApplication::activeModalWidget() != nullptr || QApplication::activePopupWidget() != nullptr) return;
+    refreshTimer->stop();
+    const auto todo = refreshes; refreshes.clear();
+    for (const auto & r : todo) refreshNow(r.first, r.second); });
+  sessionurl::setRefresh([refreshTimer](const QString & session, const QString & path) { if (!refreshes.contains(qMakePair(session, path))) refreshes << qMakePair(session, path); refreshTimer->start(); });
   sessionurl::listen();
   // Offer the Login dialog on startup (like WinSCP), unless launched headless for a smoke test.
   QMetaObject::invokeMethod(&window, [&, welcomeDue]{

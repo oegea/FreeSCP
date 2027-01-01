@@ -1038,6 +1038,12 @@ K
   SC -batchsettings "bad" ProxyMethod=0 Tunnel=0; places bad; chk "...and kept when they are switched off again" "has '^.siteplaces. proxy=0 px.corp:1080 tunnel=0 me@tun.corp:2200'"
   SC -batchsettings "bad" Note=hello Color=255; chk "what it is already: not changed" "has 'Changed 0 sites'"
   SC -batchsettings "bad" Note= Color=0; chk "a setting can be emptied" "has 'Changed 1 sites'"; SC -batchsettings "bad" Note= Color=0; chk "...for good" "has 'Changed 0 sites'"
+  SC -batchsettings "k*" PublicKeyFile=; chk "the passphrase of a key does not become a password: refused, the others go on" "[ $RC -eq 1 ] && has 'passphrase of its key' && has 'Changed 0 sites'"
+  SC -batchsettings "k" FSProtocol=5; SC -command "open k" pwd exit; chk "...nor by changing the protocol; the site works as before" "[ $RC -eq 0 ] && has '^/config'"
+  gui WINSCP_UITEST="savesite|old|127.0.0.1:443:winscp:winscp123||||||dav"
+  if [ "$(uname)" = Darwin ]; then defaults delete "$DOM" sites.old.tls; else sed -i 's/^old\\tls=.*$//' "$HOME/.config/$ORG/WinSCP.conf"; fi
+  places old; WAS="$(grep -a '^.sitetls' "$W/gui.out")"; SC -batchsettings "old" PortNumber=8443; places old
+  chk "a site of an old version, which is encrypted because of its port, stays so with another port" "[ \"$WAS\" = '[sitetls] 1 port=443' ] && has '^.sitetls. 1 port=8443'"; gui WINSCP_UITEST="deletesite|old"
   for BAD in "Password=x" "TunnelPasswordPlain=x" "EncryptKey=00" "FtpAccount=x"; do SC -batchsettings "*" Compression=0 "$BAD"; chk "a secret (${BAD%%=*}) is refused, and no site is changed" "[ $RC -eq 1 ] && grep -q 'cannot be changed this way' $X/err && ! has 'hanged'"; done
   SC -batchsettings "*" nonsense; R1=$RC; SC -batchsettings "*"; R2=$RC; SC -batchsettings; R3=$RC; SC -ini=nul -batchsettings "*" Compression=1; chk "without a value, settings or a mask, or with -ini: an error" "[ $R1$R2$R3$RC = 1111 ]"
   SC -batchsettings "nosuch*" Compression=1; chk "a mask that matches nothing" "[ $RC -eq 0 ] && has 'Found 0 sites'"
@@ -4754,6 +4760,7 @@ if want explorer; then
 
   if part keyboard; then
   echo "== explorer: with the keyboard in the tree"
+  gui $AC WINSCP_UITEST="$N;menu|View"; chk "the speed limit is in the Queue menu, gray while nothing is transferred" "ghas 'Queue(.*-Speed'"
   gui $AC WINSCP_MESSAGE_OK=1 WINSCP_UITEST="$N;tree|right|click|$R/sub;press|Del;say;press|F2;wait|300;print|right"
   chk "Delete in the tree does not delete the file the list stands on" "[ -f $H/sub/s.txt ] && [ -d $H/sub ] && ghas 'say. No files selected' && ! ghas '^.dialog. Delete'"
   fi
@@ -6146,12 +6153,12 @@ if want between; then
 
   # a connection that is cut: through a forwarder, when the application has said that it is there
   head -c 2500000 /dev/urandom > "$X/f/slow.bin"
-  for what in "source 2500 dropped" "source 2500 back" "target 7500 dropped" "target 7500 back"; do
+  for what in "source 10 dropped" "source 10 back" "target 60 dropped" "target 60 back"; do        # cut at so many percent
     set -- $what; PAIR sftp jump; : > "$GO"
     if [ $1 = source ]; then fwdto $FP 127.0.0.1:2223; O="go|right|$T;connect|127.0.0.1:$FP:winscp:winscp123:sftp;go|right|$F"; else fwdto $((FP+1)) 127.0.0.1:2224; O="go|right|$T;connect|$FAC;go|right|$F"; E="WINSCP_AUTOCONNECT=127.0.0.1:$((FP+1)):jumper:jump456:sftp"; fi
     TARGET="$(cat "$FC")"
     if [ $3 = back ]; then after 'uitest. printxfer' "echo drop > $FC; sleep 2; echo $TARGET > $FC"; else after 'uitest. printxfer' "echo drop > $FC"; fi
-    gui $E $EC WINSCP_UITEST="endurance|500|0|0|$([ $3 = back ] && echo 30000 || echo 4000);$SLOW;$O;$COPY;wait|$2;printxfer;waitidle;queueprint"
+    gui $E $EC WINSCP_UITEST="endurance|500|0|0|$([ $3 = back ] && echo 30000 || echo 4000);$SLOW;$O;$COPY;untilpercent|40000|slow.bin|$2;printxfer;waitidle;queueprint"
     wait $AFTER 2>/dev/null; kill $FPID 2>/dev/null; wait $FPID 2>/dev/null
     if [ $3 = back ]; then chk "the connection to the $1 is lost for a moment: it goes on, both sides are complete" "ghas 'slow.bin=done' && side jump && cmp -s $X/f/slow.bin \$HD/dst/slow.bin && untouched sftp && clean"
     else chk "the connection to the $1 is lost for good: an error, the source is untouched, no file that looks complete" "ghas 'slow.bin=failed: ' && side jump && { [ ! -e \$HD/dst/slow.bin ] || cmp -s $X/f/slow.bin \$HD/dst/slow.bin; } && untouched sftp && clean"; fi
@@ -6288,6 +6295,11 @@ if want urls; then
   ustart Work/web -upload "$CL/a b.txt" "$CL/none.txt" -defaults; chk "...one that is not there: said, and nothing is uploaded" "ghas 'Nothing was uploaded' && [ ! -e '$CH/a b.txt' ]"
   ustart Work/web -upload "$CL/a b.txt" -defaults; chk "...-defaults: without the dialog" "cmp -s '$CL/a b.txt' '$CH/a b.txt'"
   echo theirs > "$CH/a b.txt"; chmod 666 "$CH/a b.txt"; EXTRA=("FREESCP_ASK=No"); ustart Work/web -upload "$CL/a b.txt" -defaults; chk "...a file that is there is asked about all the same" "ghas '^.ask. ' && [ \"\$(cat '$CH/a b.txt')\" = theirs ]"
+  # -defaults: without a question only to where the command line says
+  gui WINSCP_UITEST="savesite|Work/gone|127.0.0.1:2223:winscp:winscp123||||/config/e2e-cl/gone"; rm -rf "$CH"/*
+  ustart Work/gone -upload "$CL/a b.txt" -defaults; chk "...a site whose directory is gone: the dialog is shown after all, nothing goes elsewhere" "ghas 'Transfer cancelled' && [ ! -e '$DATA/sshhome/a b.txt' ] && [ ! -e '$CH/a b.txt' ]"
+  EXTRA=(WINSCP_DIALOG_ACCEPT=login); ustart "sftp://winscp:winscp123@127.0.0.1:2223/config/e2e-cl/gone" -upload "$CL/a b.txt" -defaults; chk "...an address, the same" "[ ! -e '$DATA/sshhome/a b.txt' ] && [ ! -e '$CH/a b.txt' ]"
+  EXTRA=(WINSCP_DIALOG_ACCEPT=login); ustart "sftp://winscp:winscp123@127.0.0.1:2223/config/e2e-cl/" -upload "$CL/a b.txt" -defaults; chk "...one that is there" "cmp -s '$CL/a b.txt' '$CH/a b.txt'"
   # -refresh: the window that is open
   RS="$(mktemp -d /tmp/fseru.XXXXXX)"; rm -rf "$CH"/*
   env FREESCP_URL_SOCKET="$RS" WINSCP_UITEST="connect|127.0.0.1:2223:winscp:winscp123:sftp;nav|right|/config/e2e-cl;untilname|right|new.txt|15000;print|right" "$APP" > "$X/rf.out" 2>&1 & RW=$!
@@ -6295,6 +6307,10 @@ if want urls; then
   tmo 20 env FREESCP_URL_SOCKET="$RS" "$APP" nosuchsite -refresh; tmo 20 env FREESCP_URL_SOCKET="$RS" "$APP" -refresh /etc; grep -aq 'untilname. found' "$X/rf.out"; R1=$?
   tmo 20 env FREESCP_URL_SOCKET="$RS" "$APP" Work/web -refresh /config/e2e-cl; R2=$?; wait $RW; cp "$X/rf.out" "$OUT"
   chk "-refresh: the open window reads the directory again; not for another one or another site" "[ $R1$R2 = 10 ] && has 'untilname. found' && has ' new.txt'"
+  # while the session works for something that only its Cancel ends
+  env FREESCP_URL_SOCKET="$RS" WINSCP_MESSAGE_OK=1 WINSCP_UITEST="customadd|Forever||timeout 40 tail -f /dev/null;connect|127.0.0.1:2223:winscp:winscp123:sftp;nav|right|/config/e2e-cl;stopwindow|4000;custom|right|Forever;untilname|right|later.txt|9000" "$APP" > "$X/rf.out" 2>&1 & RW=$!
+  until_true 20 "grep -q 'uitest. custom|right|Forever' $X/rf.out"; T0=$SECONDS; echo n > "$CH/later.txt"; for i in 1 2 3; do tmo 20 env FREESCP_URL_SOCKET="$RS" "$APP" -refresh; done
+  wait $RW; T1=$((SECONDS-T0)); cp "$X/rf.out" "$OUT"; chk "-refresh during a command that does not end: its Cancel works, and then it is read again ($T1 s)" "[ $T1 -lt 25 ] && has '^.stopwindow. ' && has 'untilname. found'"
   tmo 20 env FREESCP_URL_SOCKET="$RS" "$APP" -refresh; chk "...and without a window: nothing, no error" "[ $? -eq 0 ]"; rm -rf "$RS"
   rm -rf "$CL" "$CH"; defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null; unset FREESCP_KEYCHAIN
   fi
