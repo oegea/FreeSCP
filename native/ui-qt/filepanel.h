@@ -609,8 +609,8 @@ public:
     FView->onName = [this](const QPoint & at) {
       const QModelIndex ix = FView->indexAt(at); const int column = columnIndex(ColName);
       if (!ix.isValid() || column < 0 || ix.column() != column) return false;
-      const int left = FView->visualRect(ix).left() + FView->iconSize().width() + 5;
-      return at.x() >= left && at.x() <= left + FView->fontMetrics().horizontalAdvance(ix.data().toString()) + 4; };
+      const QRect name = FView->nameRect(ix);
+      return name.contains(at) && (FView->look() == FileList::LargeIcons || at.x() <= name.left() + FView->fontMetrics().horizontalAdvance(ix.data().toString()) + 4); };
     FView->onNameClicked = [this](int) { if (onRenameWanted) onRenameWanted(); };
     for (QScrollBar * b : { FView->verticalScrollBar(), FView->horizontalScrollBar() }) QObject::connect(b, &QScrollBar::valueChanged, this, [this] { placeRename(); });
     QObject::connect(FView->horizontalHeader(), &QHeaderView::geometriesChanged, this, [this] { placeRename(); });
@@ -695,6 +695,9 @@ public:
     FSplit->setSizes({ 180, 700 });
     const bool was = FRemote; FRemote = !was; if (was) setRemote(FLabel); else setLocal();      // the columns of this interface
   }
+  // The Explorer's views: as icons, as a list, or the details (WinSCP: View > Large Icons ...)
+  FileList::Look look() const { return FView->look(); }
+  void setLook(FileList::Look l) { endRename(false); FView->setLook(l); }
   QComboBox * addressBox() const { return FDirCombo; }
   QSplitter * splitter() const { return FSplit; }
   QString addressText() const { return gUi.explorerFullPath || FPath == "/" ? FPath : FPath.section('/', -1); }
@@ -1034,6 +1037,7 @@ public:
       FModel->appendRow(row);
     }
     FView->setParentRow(!FEntries.empty() && FEntries[0].isParent);
+    FView->contentsChanged();
     if (FModel->rowCount() > 0) FView->startAt(0);
     if (FNameEdit != nullptr) QTimer::singleShot(0, this, [this] { placeRename(); });      // (first the place in the list is taken up again)
   }
@@ -1463,8 +1467,9 @@ private:
     if (FNameEdit == nullptr) return;
     const int row = rowOf(FNameOf), column = columnIndex(ColName);
     if (!sameListing(FNameDir, FNameLabel, FNameRemote, FNameSession) || row < 0 || column < 0 || row >= FModel->rowCount()) { endRename(false); return; }
-    QRect r = FView->visualRect(FModel->index(row, column));
-    const int left = r.left() + FView->iconSize().width() + 5, wanted = FNameEdit->fontMetrics().horizontalAdvance(FNameEdit->text()) + 24;
+    QRect r = FView->nameRect(FModel->index(row, column));
+    if (FView->look() == FileList::LargeIcons) r.setHeight(FView->fontMetrics().height() + 4);
+    const int left = r.left(), wanted = FNameEdit->fontMetrics().horizontalAdvance(FNameEdit->text()) + 24;
     // as wide as the name, but within what is seen
     const int right = qMin(FView->viewport()->width(), qMax(r.right(), left + wanted));
     FNameEdit->setGeometry(left, r.top(), qMax(60, right - left), r.height());
@@ -1569,7 +1574,7 @@ private:
   QString nameAt(int row) const { return FEntries[(size_t)row].isParent ? QString("..") : u8(FEntries[(size_t)row].name); }
   QString dropFolder(const QPoint & at) const
   {
-    const int row = FView->rowAt(at.y());
+    const int row = FView->rowAtPoint(at);
     if (row < 0 || row >= (int)FEntries.size() || !FEntries[(size_t)row].isDir) return QString();
     const QString n = nameAt(row);
     return (s_dragSource == this && selectedItems().contains(n)) ? QString() : n;
@@ -1583,7 +1588,7 @@ private:
     FDropMark->hide();
     for (int r = 0; !name.isEmpty() && r < (int)FEntries.size(); ++r)
       if (nameAt(r) == name)
-      { QRect rc = FView->visualRect(FModel->index(r, 0)); rc.setLeft(0); rc.setRight(FView->viewport()->width() - 1); FDropMark->setGeometry(rc); FDropMark->show(); }
+      { QRect rc = FView->visualRect(FModel->index(r, 0)); if (FView->look() == FileList::Details) { rc.setLeft(0); rc.setRight(FView->viewport()->width() - 1); } FDropMark->setGeometry(rc); FDropMark->show(); }
   }
   QRubberBand * FDropMark = nullptr;
   QString FDropFolder;
@@ -1658,6 +1663,7 @@ private:
       if (w == englishWidth(FColumns[i])) w = defaultWidth(FColumns[i]);        // never touched, and stored in English
       FView->setColumnWidth(i, qBound(30, w, 1200));
     }
+    FView->setNameColumn(qMax(0, columnIndex(ColName)));
     FConfiguring = false;
   }
 

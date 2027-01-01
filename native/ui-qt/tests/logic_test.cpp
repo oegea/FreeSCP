@@ -14,6 +14,7 @@
 #include "../keeplogic.h"
 #include "../scriptcode.h"
 #include "../startlogic.h"
+#include "../tilelayout.h"
 #include "../editorlogic.h"
 #include "../terminallogic.h"
 #include "../sitelogic.h"
@@ -168,6 +169,22 @@ static void testPanelLogic()
   std::printf("panel logic: ok\n");
 }
 
+
+static void testTileLayout()
+{
+  TileLayout t; t.width = 100; t.height = 50; t.viewWidth = 350; t.viewHeight = 120; t.count = 8;      // 0 1 2 / 3 4 5 / 6 7
+  assert(t.perLine() == 3 && t.lines() == 3 && t.contentHeight() == 150 && t.contentWidth() == 0);
+  assert(t.place(4).x == 100 && t.place(4).y == 50 && t.at(150, 60) == 4 && t.at(320, 60) == -1 && t.at(250, 110) == -1 && t.at(-1, 0) == -1);
+  assert(t.moved(4, 0, -1) == 1 && t.moved(4, 0, 1) == 7 && t.moved(5, 0, 1) == 5 && t.moved(0, -1, 0) == 0 && t.moved(2, 1, 0) == 3);
+  assert(t.upTo(320, 10) == 2 && t.upTo(10, 999) == 7 && t.upTo(10, -5) == -1 && t.upTo(-5, 60) == 3);
+  t.downwards = true;                                                                                   // 0 2 4 6 / 1 3 5 7
+  assert(t.perLine() == 2 && t.lines() == 4 && t.contentWidth() == 400 && t.contentHeight() == 0);
+  assert(t.place(5).x == 200 && t.place(5).y == 50 && t.at(210, 60) == 5 && t.at(210, 110) == -1);
+  assert(t.moved(5, -1, 0) == 3 && t.moved(5, 1, 0) == 7 && t.moved(5, 0, -1) == 4 && t.moved(7, 1, 0) == 7);
+  for (int n : { 0, 1, 100000 }) { t.count = n; for (int i = 0; i < n; i += 997) { const TileLayout::Point p = t.place(i); assert(t.at(p.x, p.y) == i); } }
+  t.viewWidth = t.viewHeight = 1; assert(t.perLine() == 1 && t.page() == 1);
+  std::printf("tiles: ok\n");
+}
 
 static void testStartLogic()
 {
@@ -472,6 +489,7 @@ int main()
   testKeepLogic();
   testScriptCode();
   testStartLogic();
+  testTileLayout();
   testEditorLogic();
   testTerminalLogic();
   if (versionTests() != 0) return 1;

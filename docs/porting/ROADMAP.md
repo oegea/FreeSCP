@@ -107,8 +107,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   WinSCP (which does not move files between servers either). Not there: local files dropped on a tab, the drop-down history of the target path.
 
 ## Navigation / panels
-- 🟡 **Explorer interface** (one panel + tree): done (Preferences > Environment > Interface). Not there: the icon and list views (always
-  *Details*, as is the Commander), *Open in PuTTY*, a speed limit in its Queue menu.
+- 🟡 **Explorer interface** (one panel + tree): done (Preferences > Environment > Interface). Large and small icons, list, details. Not there: thumbnails, *Open in PuTTY*, a speed limit in its Queue menu.
 - ✅ Workspaces, with passwords and *Connect all sessions* (one after the other, each shown while it connects; WinSCP connects them in the background). Not there: a desktop shortcut.
 - 🟡 Bookmarks: of the site and shared ones, Open Directory dialog (Ctrl+O) and the Local / Remote > Bookmarks menus, the list below the button *Open Directory/Bookmark* (WinSCP has no toolbar for them).
 - ✅ Marks and focus as in WinSCP's lists (`filelist.h`), "Explorer-style selection" with two of its three choices ("Never" is not there).

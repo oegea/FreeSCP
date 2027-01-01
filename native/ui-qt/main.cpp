@@ -48,6 +48,7 @@
 #include <QTabBar>
 #include <QSplitter>
 #include <QRegularExpression>
+#include <QActionGroup>
 #include <QFileSystemWatcher>
 #include <QProcess>
 #include <QStandardPaths>
@@ -334,6 +335,7 @@ int main(int argc, char ** argv)
   left->setFindButton(false);
   left->view()->setAlternatingRowColors(gAltColors); right->view()->setAlternatingRowColors(gAltColors);
   if (explorer) { left->setParent(&window); left->setStandIn(); right->setExplorer(); }
+  if (explorer) right->setLook(static_cast<FileList::Look>(qBound(0, QSettings().value("explorer/look", 3).toInt(), 3)));
   else splitter->addWidget(left);
   splitter->addWidget(right);
   if (explorer)
@@ -4960,10 +4962,15 @@ int main(int argc, char ** argv)
       auto * filter = v->addAction(appIcon("filter"), T("&Filter\xE2\x80\xA6\tCtrl+Alt+F"), doFilter); filter->setCheckable(true);
       v->addAction(actHidden);
       v->addSeparator();
+      static const char * const looks[] = { TN("&Large Icons"), TN("&Small Icons"), TN("Lis&t"), TN("&Details") };
+      auto * lookGroup = new QActionGroup(v); QList<QAction *> lookActions;
+      for (int i = 0; i < 4; ++i)
+      { auto * a = v->addAction(T(looks[i]), [&, i] { right->setLook(static_cast<FileList::Look>(i)); QSettings().setValue("explorer/look", i); }); a->setCheckable(true); lookGroup->addAction(a); lookActions << a; }
+      v->addSeparator();
       logMenu(v);
       v->addSeparator();
       actPrefs = v->addAction(appIcon("settings"), T("&Preferences\xE2\x80\xA6\tCtrl+Alt+P"), showPreferences);
-      auto showView = [&, tree, refresh, filter] { tree->setChecked(right->treeVisible()); refresh->setEnabled(!right->isOff()); filter->setEnabled(!right->isOff()); filter->setChecked(!right->filter().isEmpty()); };
+      auto showView = [&, tree, refresh, filter, lookActions] { lookActions[(int)right->look()]->setChecked(true); tree->setChecked(right->treeVisible()); refresh->setEnabled(!right->isOff()); filter->setEnabled(!right->isOff()); filter->setChecked(!right->filter().isEmpty()); };
       showView(); QObject::connect(v, &QMenu::aboutToShow, showView);
       helpMenu();
     };
@@ -5732,6 +5739,22 @@ int main(int argc, char ** argv)
     if (editEditorDialog(&window, e, true)) { gEditors.insert(gEditors.begin(), e); saveEditors(gEditors); }
   };
   uiCmd["pumpcount"] = [&](const QStringList &) { fprintf(stdout, "[pump] %ld\n", engine::pumpCount()); fflush(stdout); };
+  // tiles|key|<key>|... : pressed in the list
+  // tiles : how the files stand, the focused one and the marks; tiles|click|<name>[|<name>] : with the mouse, one or from one to the other
+  uiCmd["tiles"] = [&](const QStringList & a) {
+    auto * v = static_cast<FileList *>(right->view());
+    const auto rectOf = [&](const QString & n) { for (int i = 0; i < v->model()->rowCount(); ++i) if (v->model()->index(i, 0).data().toString() == n) return v->visualRect(v->model()->index(i, 0)); return QRect(); };
+    if (a.value(0) == "click")
+    {
+      const QPoint from = a.size() > 2 ? QPoint(v->viewport()->width() - 2, rectOf(a[1]).center().y()) : rectOf(a[1]).center(), to = rectOf(a.last()).center();
+      const auto send = [&](QEvent::Type t, const QPoint & at, Qt::MouseButton b, Qt::MouseButtons bs) { QMouseEvent e(t, at, v->viewport()->mapToGlobal(at), b, bs, Qt::NoModifier); QApplication::sendEvent(v->viewport(), &e); };
+      send(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton); if (a.size() > 2) send(QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton); send(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+    }
+    if (a.value(0) == "key") for (const QString & k : a.mid(1)) { QKeyEvent e(QEvent::KeyPress, QKeySequence(k)[0].key(), QKeySequence(k)[0].keyboardModifiers()); QApplication::sendEvent(v, &e); }
+    QSet<int> xs, ys; for (int i = 0; i < v->model()->rowCount(); ++i) { const QRect r = v->visualRect(v->model()->index(i, 0)); xs << r.left(); ys << r.top(); }
+    fprintf(stdout, "[tiles] %d columns=%d lines=%d focused=<%s> marked=<%s> scroll=%d,%d\n", (int)right->look(), (int)xs.size(), (int)ys.size(), right->focusedName().toUtf8().constData(), right->selectedItems().join(",").toUtf8().constData(),
+            v->horizontalScrollBar()->maximum(), v->verticalScrollBar()->maximum()); fflush(stdout);
+  };
   uiCmd["startargs"] = [&](const QStringList &) { runStart(); };      // what the command line says
   // openurl[|<url>] : the URL of the command line, or one from the system (macOS's event); waits until it has been dealt with
   uiCmd["openurl"] = [&](const QStringList & a) {
