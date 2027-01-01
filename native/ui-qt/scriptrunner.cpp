@@ -22,6 +22,7 @@
 #include <mutex>
 #include <poll.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -247,7 +248,7 @@ private:
 // WinSCP's switches start with "/" or "-". A path starts with "/" here, so that is a switch only if it is one of these.
 const char * const kSwitches[] = { "script", "command", "parameter", "console", "log", "loglevel", "logsize", "xmllog", "xmlgroups", "xmllogrequired", "ini", "rawconfig",
   "stdout", "stdin", "nointeractiveinput", "help", "info", "copyid", "identity", "privatekey", "hostkey", "username", "password", "passphrase", "newpassword",
-  "passwordsfromfiles", "clientcert", "certificate", "passive", "implicit", "explicit", "timeout", "rawsettings", "sessionname", "filezilla", "rawtransfersettings" };
+  "keygen", "output", "comment", "changepassphrase", "fingerprintscan", "passwordsfromfiles", "clientcert", "certificate", "passive", "implicit", "explicit", "timeout", "rawsettings", "sessionname", "filezilla", "rawtransfersettings" };
 std::string SwitchName(const std::string & Argument)
 {
   size_t Start = 0;
@@ -287,6 +288,8 @@ void Help(TConsole * Console)
   Console->PrintLine(P + L" [site | URL] -script=<file> [-parameter // param1 ...]");
   Console->PrintLine(P + L" [site | URL] -command \"cmd1\" \"cmd2\" ...");
   Console->PrintLine(P + L" -copyid -identity=<file> <site | URL>");
+  Console->PrintLine(P + L" -keygen <file> [-output=<file>] [-changepassphrase] [-comment=<text>] [-certificate=<file>]");
+  Console->PrintLine(P + L" -fingerprintscan <site | URL>");
   Console->PrintLine(P + L" -info");
   Console->PrintLine();
   const std::pair<const wchar_t *, int> Switches[] = {
@@ -489,6 +492,23 @@ void __fastcall TFreeScpScript::ConnectTerminal(TTerminal * ATerminal)
 #define TManagementScript TFreeScpScript
 #define AnswerNameAndCaption ScriptAnswerCaption
 #include "ConsoleRunnerPart.cpp"
+static int __fastcall HandleException(TConsole * Console, Exception & E)
+{
+  UnicodeString Message;
+  if (ExceptionFullMessage(&E, Message)) Console->PrintLine(Message.TrimRight(), true);
+  return RESULT_ANY_ERROR;
+}
+#define TProgramParams TScriptParams
+#define KEYGEN_SWITCH L"KeyGen"              // WinInterface.h
+#define KEYGEN_OUTPUT_SWITCH L"Output"
+#define KEYGEN_COMMENT_SWITCH L"Comment"
+#define KEYGEN_CHANGE_PASSPHRASE_SWITCH L"ChangePassphrase"
+#define KEYGEN_CERTIFICATE_SWITCH L"Certificate"
+#define FINGERPRINTSCAN_SWITCH L"FingerprintScan"
+#define CheckLogParam(P) Logging(*P)
+#include "KeyGenPart.cpp"
+#undef CheckLogParam
+#undef TProgramParams
 #undef AnswerNameAndCaption
 #undef TManagementScript
 
@@ -499,7 +519,7 @@ bool wanted(const std::vector<std::string> & arguments)
   for (const std::string & A : arguments)
   {
     const std::string Name = SwitchName(A);
-    for (const char * Mode : { "script", "command", "console", "help", "info", "copyid" }) if (Name == Mode) return true;
+    for (const char * Mode : { "script", "command", "console", "help", "info", "copyid", "keygen", "fingerprintscan" }) if (Name == Mode) return true;
   }
   return false;
 }
@@ -539,6 +559,8 @@ int run(const std::vector<std::string> & arguments, const Host & host)
     if (Params.FindSwitch(L"help")) { Help(Console.get()); return RESULT_SUCCESS; }
     if (Params.FindSwitch(L"info")) { Info(Console.get()); return RESULT_SUCCESS; }
 
+    if (Params.FindSwitch(KEYGEN_SWITCH)) { umask(077); return KeyGen(Console.get(), &Params); }      // (a private key is for the user alone; ssh refuses others)
+
     // "nul": nothing is read and nothing remembered, no saved sites and no known servers
     bool Sites = true;
     if (Params.FindSwitch(L"ini", Value) && !Value.IsEmpty())
@@ -562,6 +584,7 @@ int run(const std::vector<std::string> & arguments, const Host & host)
       Configuration->Load(Storage.get());
     }
     if (Sites) LoadSites();
+    if (Params.FindSwitch(FINGERPRINTSCAN_SWITCH)) { Result = FingerprintScan(Console.get(), &Params); scriptbridge::removeKeys(g_keys); return Result; }
     g_guiConfiguration.reset(new TScriptGUIConfiguration()); GUIConfiguration = g_guiConfiguration.get();
 
     std::unique_ptr<TStrings> Commands(new TStringList()), ScriptParameters(new TStringList());

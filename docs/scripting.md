@@ -28,6 +28,13 @@ freescp "Work/web" -script=deploy.txt -parameter // v2.1
 # through a pipe
 freescp -stdout "Work/web" -command "get /srv/db.sql.gz -" "exit" | gunzip | less
 
+# the fingerprint of a server, for -hostkey (compare it with what its administrator says)
+freescp -fingerprintscan sftp://example.com
+
+# an OpenSSH key as a .ppk file, or a new passphrase for one
+freescp -keygen ~/.ssh/id_ed25519 -output=key.ppk
+freescp -keygen key.ppk -changepassphrase
+
 # typed commands; "help" lists them
 freescp -console
 ```
@@ -64,4 +71,4 @@ freescp "Work/web" -edit /etc/hosts
 
 ## What is not there
 
-The .NET assembly, `/keygen`, `/batchsettings`, and `/fingerprintscan`.
+The .NET assembly and `/batchsettings`.

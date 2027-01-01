@@ -39,17 +39,21 @@ add_custom_command(OUTPUT ${GEN_WIN_DIR}/ConsoleRunnerPart.cpp
   COMMAND ${Python3_EXECUTABLE} ${GENPROPS} ${WIN_DIR}/ConsoleRunner.cpp ${GEN_WIN_DIR}/ConsoleRunnerPart.cpp
           "static UnicodeString __fastcall GetExeBaseName" "static UnicodeString TimestampVarName"
   DEPENDS ${WIN_DIR}/ConsoleRunner.cpp ${GENPROPS} COMMENT "genprops ConsoleRunner.cpp (TConsoleRunner)" VERBATIM)
+add_custom_command(OUTPUT ${GEN_WIN_DIR}/KeyGenPart.cpp          # /keygen, /fingerprintscan
+  COMMAND ${Python3_EXECUTABLE} ${GENPROPS} ${WIN_DIR}/ConsoleRunner.cpp ${GEN_WIN_DIR}/KeyGenPart.cpp
+          "int __fastcall DumpCallstack" "bool FindNixCompatibleSwitch"
+  DEPENDS ${WIN_DIR}/ConsoleRunner.cpp ${GENPROPS} COMMENT "genprops ConsoleRunner.cpp (KeyGen, FingerprintScan)" VERBATIM)
 foreach(name SynchronizeController.h SynchronizeController.cpp)
   add_custom_command(OUTPUT ${GEN_WIN_DIR}/${name}
     COMMAND ${Python3_EXECUTABLE} ${GENPROPS} ${WIN_DIR}/${name} ${GEN_WIN_DIR}/${name}
     DEPENDS ${WIN_DIR}/${name} ${GENPROPS} COMMENT "genprops ${name}" VERBATIM)
 endforeach()
 set_source_files_properties(${GEN_WIN_DIR}/SynchronizeController.cpp PROPERTIES COMPILE_OPTIONS "-include;ScriptShim.h")
-set_source_files_properties(scriptrunner.cpp PROPERTIES OBJECT_DEPENDS "${GEN_WIN_DIR}/ConsoleRunnerPart.cpp;${GEN_WIN_DIR}/SynchronizeController.h")
+set_source_files_properties(scriptrunner.cpp PROPERTIES OBJECT_DEPENDS "${GEN_WIN_DIR}/ConsoleRunnerPart.cpp;${GEN_WIN_DIR}/KeyGenPart.cpp;${GEN_WIN_DIR}/SynchronizeController.h")
 
-add_library(enginebridge STATIC enginebridge.cpp scriptrunner.cpp ${GEN_WIN_DIR}/SynchronizeController.cpp ${GEN_WIN_DIR}/SynchronizeController.h ${GEN_WIN_DIR}/ConsoleRunnerPart.cpp rclonefs.cpp ../rclone/rclonedaemon.cpp ${GEN_WIN_DIR}/CopyParamPresets.cpp ${GEN_WIN_DIR}/GUIConfiguration.h)
+add_library(enginebridge STATIC enginebridge.cpp scriptrunner.cpp ${GEN_WIN_DIR}/SynchronizeController.cpp ${GEN_WIN_DIR}/SynchronizeController.h ${GEN_WIN_DIR}/ConsoleRunnerPart.cpp ${GEN_WIN_DIR}/KeyGenPart.cpp rclonefs.cpp ../rclone/rclonedaemon.cpp ${GEN_WIN_DIR}/CopyParamPresets.cpp ${GEN_WIN_DIR}/GUIConfiguration.h)
 add_dependencies(enginebridge winscpcore_genheaders)
-set_source_files_properties(${GEN_WIN_DIR}/ConsoleRunnerPart.cpp PROPERTIES HEADER_FILE_ONLY ON)      # (included)
+set_source_files_properties(${GEN_WIN_DIR}/ConsoleRunnerPart.cpp ${GEN_WIN_DIR}/KeyGenPart.cpp PROPERTIES HEADER_FILE_ONLY ON)      # (included)
 target_include_directories(enginebridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/winpch ${GEN_WIN_DIR})
 target_link_libraries(enginebridge PRIVATE winscpcore_flags)
 target_compile_definitions(enginebridge PRIVATE WINSCP)

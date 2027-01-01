@@ -900,7 +900,7 @@ fi
 
 #==============================================================================================
 if want script; then
-  # parts: protocols commands hostkey sites terminal
+  # parts: protocols commands keygen hostkey sites terminal
   X="$W/script"; rm -rf "$X"; mkdir -p "$X"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   U="sftp://winscp:winscp123@127.0.0.1:2223"; P21="$(echo "$FTP" | sed 's/^port=\([0-9]*\).*/\1/')"
   # without a screen, as on a server or from cron
@@ -956,6 +956,20 @@ K
   HOME="$X" SC -command "open sftp://winscp@127.0.0.1:2223 -privatekey=~/id" pwd exit; chk "...named from the home directory, in quotes" "[ $RC -eq 0 ] && has '^/config'"
   SC "sftp://winscp@127.0.0.1:2223" -privatekey="$K/k_enc" -passphrase=keypass -command pwd exit; chk "...with a passphrase" "[ $RC -eq 0 ] && has '^/config' && ! ls -A $FREESCP_LOG_DIR | grep -q '^\.key-'"
   rm -rf "$H"/sct-*
+  fi
+
+  if part keygen; then
+  echo "== script: converting keys, and the fingerprints of a server"
+  U0="sftp://winscp@127.0.0.1:2223"; PX="$(echo "$FTP" | sed 's/^port=\([0-9]*\).*/\1/')"
+  ( umask 022; SC -keygen "$K/k_plain" -output=plain.ppk -comment="a comment"; exit $RC ); RC=$?; chk "an OpenSSH key as .ppk, for the user alone" "[ $RC -eq 0 ] && grep -q '^PuTTY-User-Key-File' $X/plain.ppk && grep -qx 'Comment: a comment' $X/plain.ppk && [ \$(perm $X/plain.ppk) = 600 ]"
+  SC "$U0" -privatekey=plain.ppk -command pwd exit; chk "...it opens the server" "[ $RC -eq 0 ] && has '^/config'"
+  SC -keygen "$K/k_enc" -output=enc.ppk -passphrase=keypass; chk "an encrypted one stays encrypted" "[ $RC -eq 0 ] && grep -q '^Encryption: aes' $X/enc.ppk && ! has keypass"
+  cp "$X/enc.ppk" "$X/was.ppk"; SC -keygen enc.ppk -passphrase=wrong -changepassphrase=new; chk "the wrong passphrase: refused, the file stays as it is" "[ $RC -eq 1 ] && cmp -s $X/enc.ppk $X/was.ppk"
+  SC -keygen enc.ppk -passphrase=keypass -changepassphrase=new; SC "$U0" -privatekey=enc.ppk -passphrase=new -command pwd exit; chk "another passphrase" "[ $RC -eq 0 ] && has '^/config'"
+  SC -keygen "$K/k_plain.pub" -output=x.ppk; chk "a public key is none" "[ $RC -eq 1 ] && [ ! -e $X/x.ppk ]"
+  FP="$(ssh-keyscan -t ed25519 -p 2223 127.0.0.1 2>/dev/null | ssh-keygen -lf - | sed 's/.*SHA256:\([^ ]*\).*/\1/')"
+  WINSCP_INI="$X/scan.ini" SC -fingerprintscan "$U0"; chk "the fingerprint of an SSH server, as ssh-keyscan has it; nothing is accepted by looking" "[ $RC -eq 0 ] && [ -n '$FP' ] && has 'SHA-256: .*$FP' && ! grep -aqs 127.0.0.1 $X/scan.ini"
+  SC -fingerprintscan "ftp://winscp@127.0.0.1:$PX"; chk "...of one without encryption: there is none" "[ $RC -eq 1 ]"
   fi
 
   if part hostkey; then
