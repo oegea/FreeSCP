@@ -57,7 +57,7 @@ AFFECTS = [
     (r"native/ui-qt/propsdialog", "panels.properties ops keys.properties leaks.names advanced.s3-acl"),
     (r"native/ui-qt/(systemproxy|proxylogic)", "advanced.ftp-proxy"),
     (r"native/ui-qt/(update|versioncmp)", "update"),
-    (r"native/ui-qt/(sessionurl|urllogic|generateurl)", "urls tls.import"),
+    (r"native/ui-qt/(sessionurl|urllogic|startlogic|generateurl)", "urls tls.import"),
     (r"native/ui-qt/(translate|mnemonics|i18n|textcheck|messagetext)", "language"),
     (r"native/ui-qt/(diffview|textdiff)", "gui"),
     (r"native/ui-qt/(localops|tempdirs|fileclipboard)", "twolocal commands gui losses prefs.storage"),

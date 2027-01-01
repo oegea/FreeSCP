@@ -8,6 +8,7 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 ### Added
 - **WinSCP's scripting**: `open`, `get`, `put`, `synchronize`, `keepuptodate` and the other commands from a script file, the command line, a pipe or typed at a terminal, without a window
   and without a screen. With the saved sites, WinSCP's exit codes, `-log`, `-xmllog`, `-stdin` and `-stdout`, and *Install Public Key* (`-copyid`). See [docs/scripting.md](docs/scripting.md).
+- **Command line of the window**, as WinSCP's: a saved site, a site folder or a workspace by its name, `-synchronize [local] [remote]`, `-keepuptodate`, `-edit <file>`, `-newinstance`.
 - **Generate Code** of an upload or download (*Transfer settings* > the small button with the list), and of a session: as a script file, command-line arguments or a shell script.
 - *Keep Remote Directory up to Date*: **Selected files only**, **Continue on error**, and *Use same options next time*.
 - Workspaces: **Save passwords** of sessions that are not saved sites, kept as those of sites are (keychain or master password); **Connect all sessions of opened workspace or site

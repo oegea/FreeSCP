@@ -1337,6 +1337,7 @@
 "Sessions that are not saved sites ask for their passwords if these are not saved.": "Las sesiones que no son sitios guardados piden sus contraseñas si estas no se guardan.",
 "The passwords of the workspace could not be stored in %1. You are asked for them when you connect.\n\n%2": "Las contraseñas del espacio de trabajo no se han podido guardar en %1. Se le pedirán al conectar.\n\n%2",
 "Shell script": "Script de shell",
-"The same with FreeSCP from a terminal or a script, without a window. Without the password it is asked for, or the script fails where nobody can answer: a private key is better there.": "Lo mismo con FreeSCP desde una terminal o un script, sin ventana. Sin la contraseña se pregunta por ella, o el script falla donde nadie puede responder: ahí es mejor una clave privada."
+"The same with FreeSCP from a terminal or a script, without a window. Without the password it is asked for, or the script fails where nobody can answer: a private key is better there.": "Lo mismo con FreeSCP desde una terminal o un script, sin ventana. Sin la contraseña se pregunta por ella, o el script falla donde nadie puede responder: ahí es mejor una clave privada.",
+"There is no saved site '%1'.": "No hay ningún sitio guardado «%1»."
 }
 }

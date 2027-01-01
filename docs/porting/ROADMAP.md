@@ -159,8 +159,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   Messages of the engine: 1225 to 1245 in each.
   Another complete language needs a file `native/ui-qt/i18n/own_<CODE>.json` with the texts `checktexts.py --list` prints.
 
-- 🟡 Session URLs from outside (2026-12-29): command line, macOS URL events, the desktop file on Linux; Preferences > Integration. Not there: `ssh://` (WinSCP
-  opens PuTTY), saved sites' names and WinSCP's other switches on the command line. A path without a slash at the end that is a directory is
+- 🟡 Session URLs from outside (2026-12-29): command line, macOS URL events, the desktop file on Linux; Preferences > Integration. Saved sites' names, `-synchronize`, `-keepuptodate`, `-edit`, `-newinstance`. Not there: `ssh://` (WinSCP
+  opens PuTTY), `/defaults`, `/refresh`, `/upload`, `/explore`. A path without a slash at the end that is a directory is
   opened; WinSCP offers its download.
 
 ## Out of scope (for now)

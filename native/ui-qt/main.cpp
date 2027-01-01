@@ -150,6 +150,7 @@
 #include "remotetransfer.h"
 #include "scriptmain.h"
 #include "sessionurl.h"
+#include "startlogic.h"
 #include "urllogic.h"
 #include "editor.h"
 #include "secrets.h"
@@ -222,7 +223,8 @@ int main(int argc, char ** argv)
   sessionurl::install(&app);
   std::vector<std::string> arguments; for (const QString & a : QCoreApplication::arguments().mid(1)) arguments.push_back(s8(a));
   const QString startUrl = u8(urllogic::fromArguments(arguments));
-  if (!startUrl.isEmpty() && urllogic::problem(s8(startUrl)).empty() && QSettings().value("window/urlInExistingWindow", true).toBool() && sessionurl::handOver(startUrl)) return 0;
+  const startlogic::Start start = startlogic::parse(arguments);
+  if (!startUrl.isEmpty() && start.command == startlogic::None && !start.newInstance && urllogic::problem(s8(startUrl)).empty() && QSettings().value("window/urlInExistingWindow", true).toBool() && sessionurl::handOver(startUrl)) return 0;
   presets::noteSettingsFile();                // before anything else reads the settings
   cloudstorage::setup();
   // The language (Preferences > Environment > Languages), before the first text. Scripted runs: English, whatever this computer or the
@@ -3669,6 +3671,40 @@ int main(int argc, char ** argv)
     m->addAction(T("&Configure\xE2\x80\xA6"), [] { if (configureEditors) configureEditors(); });
   };
   auto doQuit = [&] { window.close(); };
+  static std::function<void()> syncNow, keepNow;         // (set below)
+  // FreeSCP "Work/web" -synchronize <local> <remote>: WinSCP's command line (startlogic.h)
+  auto runStart = [&, openSessionUrl] {
+    const QString name = u8(start.session);
+    if (name.isEmpty()) doConnect();
+    else if (urllogic::isSessionUrl(start.session)) openSessionUrl(name, false);
+    else if (savedSiteNames().contains(name)) { engine::ConnectOptions o; if (!loadSite(name, o) || !connectWith(o)) return; }
+    else if (start.command == startlogic::None && siteFolders().contains(name)) { openSiteFolder(name); return; }
+    else if (start.command == startlogic::None && workspaceNames().contains(name)) { openWorkspace(name); return; }
+    else { appMessage(&window, "FreeSCP", T("There is no saved site '%1'.", name)); needSession(true); return; }
+    if (start.command == startlogic::None || !right->isRemote() || curTab < 0 || engine::sessionDormant() || engine::sessionLost()) return;
+    if (start.command == startlogic::Edit)
+    {
+      const QString path = u8(panellogic::normalizePath(engine::joinPath(s8(right->path()), start.parameters[0]))), file = path.section('/', -1);
+      right->onActivated(); right->navigate(path.section('/', 0, -2).isEmpty() ? QString("/") : path.section('/', 0, -2)); right->clearSelection();
+      if (!right->focusName(file)) { appMessage(&window, T("Edit"), T("The file \"%1\" does not exist.", path)); return; }
+      editFile(nullptr);
+      return;
+    }
+    if (start.parameters.size() > 0)
+    {
+      const QString local = QDir::cleanPath(QDir::current().absoluteFilePath(u8(start.parameters[0])));
+      if (!QFileInfo(local).isDir()) { appMessage(&window, T("Synchronize"), T("The local directory \"%1\" does not exist.", local)); return; }
+      left->navigate(local);
+    }
+    if (start.parameters.size() > 1)
+    {
+      const QString remote = resolveTarget(right, u8(start.parameters[1]));
+      right->navigate(remote);
+      if (right->path() != remote) return;           // (it has been said)
+    }
+    left->onActivated();                       // from here to there
+    (start.command == startlogic::Synchronize ? syncNow : keepNow)();
+  };
 
   // Custom commands for the pairs of files in the synchronization checklist; set below, where the others are.
   static std::function<customcommands::List()> pairCommands; static std::function<void(const customcommands::Command &, const std::vector<int> &)> runPairCommand; static std::function<void()> customizePairCommands;
@@ -3761,6 +3797,8 @@ int main(int argc, char ** argv)
     showKeepUpToDateDialog(&window, ctx);
     lp->refresh(); rp->refresh();
   };
+
+  syncNow = doSync; keepNow = doKeepUpToDate;
 
   //--- Find Files --------------------------------------------------------------
   auto doFind = [&](const QString & autoMask) {
@@ -5685,6 +5723,7 @@ int main(int argc, char ** argv)
     if (editEditorDialog(&window, e, true)) { gEditors.insert(gEditors.begin(), e); saveEditors(gEditors); }
   };
   uiCmd["pumpcount"] = [&](const QStringList &) { fprintf(stdout, "[pump] %ld\n", engine::pumpCount()); fflush(stdout); };
+  uiCmd["startargs"] = [&](const QStringList &) { runStart(); };      // what the command line says
   // openurl[|<url>] : the URL of the command line, or one from the system (macOS's event); waits until it has been dealt with
   uiCmd["openurl"] = [&](const QStringList & a) {
     if (a.isEmpty()) takeUrl();
@@ -6398,7 +6437,7 @@ int main(int argc, char ** argv)
   const bool welcomeDue = !qEnvironmentVariableIsEmpty("WINSCP_WELCOME_SHOT")
                           || (!scripted && !QSettings().value("ui/welcomeShown", false).toBool());
 
-  if (!startUrl.isEmpty()) waitingUrl = startUrl;
+  if (!startUrl.isEmpty() && start.command == startlogic::None) waitingUrl = startUrl;
   sessionurl::setHandler(urlArrived);
   sessionurl::listen();
   // Offer the Login dialog on startup (like WinSCP), unless launched headless for a smoke test.
@@ -6415,7 +6454,8 @@ int main(int argc, char ** argv)
       // the workspace saved when the application was closed the last time, else the Login dialog
       QSettings st;
       const QString w = st.value("workspace/autoName").toString();
-      if (!waitingUrl.isEmpty()) takeUrl();          // it was started to open a URL
+      if (!start.session.empty() && waitingUrl.isEmpty() || start.command != startlogic::None) runStart();
+      else if (!waitingUrl.isEmpty()) takeUrl();          // it was started to open a URL
       else if (st.value("workspace/auto", false).toBool() && st.value("workspace/openAtStart", false).toBool() && !loadWorkspace(w, false).isEmpty()) openWorkspace(w);
       else needSession(true);
     }

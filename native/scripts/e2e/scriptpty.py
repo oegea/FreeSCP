@@ -53,7 +53,7 @@ def send(text):
     os.write(fd, text.encode())
 
 
-def ended(code):
+def ended(*codes):
     status = []
 
     def the_end():
@@ -62,8 +62,8 @@ def ended(code):
             status.append(os.waitstatus_to_exitcode(s))
         return p != 0
     until(the_end)
-    if status != [code]:
-        print(out.decode("utf-8", "replace")[-1500:]); print("NO code", code, "but", status); sys.exit(1)
+    if status[0] not in codes:
+        print(out.decode("utf-8", "replace")[-1500:]); print("NO code", codes, "but", status); sys.exit(1)
 
 
 def file(name, content=None):
@@ -117,7 +117,8 @@ elif case == "keep":         # keepuptodate
     until("in 3 directories"); write("k/new/d", "d"); until(file("sct-keep/new/d", "d"))
     write("k/b", "changed"); until(file("sct-keep/b", "changed"))
     os.remove(os.path.join(work, "k/b")); until(gone("sct-keep/b"))
-    send("\x03"); until("erminated by user"); ended(0)
+    # (0 while it only watches, 1 if something was still being done - the deletion may not have been over - as with WinSCP)
+    send("\x03"); until("erminated by user"); ended(0, 1)
 elif case == "master":       # the master password, typed
     start("-command", "open " + url, "pwd", "exit")
     until("aster password:"); clear(); send("wrong\n"); until("not the master password"); clear(); send("m1\n"); until("/config")

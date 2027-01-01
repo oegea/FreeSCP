@@ -51,6 +51,17 @@ the script of what you would do in the window.
 - `-ini=nul`: no saved sites, no known servers, and nothing is stored.
 - Cloud storages (Google Drive, Dropbox ...) are not for scripts yet: use `rclone` itself.
 
+## With a window
+
+The same program opens the window when none of the switches above is given:
+
+```sh
+freescp "Work/web"                                   # a saved site, a site folder or a workspace
+freescp "Work/web" -synchronize ~/web /srv/web       # opens the Synchronize dialog with these directories
+freescp "Work/web" -keepuptodate ~/web /srv/web
+freescp "Work/web" -edit /etc/hosts
+```
+
 ## What is not there
 
 The .NET assembly, `/keygen`, `/batchsettings`, and `/fingerprintscan`.

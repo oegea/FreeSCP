@@ -13,6 +13,7 @@
 #include "../panellogic.h"
 #include "../keeplogic.h"
 #include "../scriptcode.h"
+#include "../startlogic.h"
 #include "../editorlogic.h"
 #include "../terminallogic.h"
 #include "../sitelogic.h"
@@ -167,6 +168,23 @@ static void testPanelLogic()
   std::printf("panel logic: ok\n");
 }
 
+
+static void testStartLogic()
+{
+  using namespace startlogic;
+  typedef std::vector<std::string> V;
+  Start s = parse({ "Work/web", "-synchronize", "/home/me/web", "/srv/web" });
+  assert(s.session == "Work/web" && s.command == Synchronize && s.parameters == (V{ "/home/me/web", "/srv/web" }) && !s.newInstance);
+  s = parse({ "/KeepUpToDate", "dir", "-newinstance", "Work/web" });
+  assert(s.session == "Work/web" && s.command == KeepUpToDate && s.parameters == V{ "dir" } && s.newInstance);
+  s = parse({ "sftp://u@h/", "--edit", "/edit" });                 // (the second one is a switch again, so there is nothing to edit)
+  assert(s.session == "sftp://u@h/" && s.command == None);
+  s = parse({ "x", "-edit", "/etc/hosts" }); assert(s.command == Edit && s.parameters == V{ "/etc/hosts" });
+  s = parse({ "-psn_0_1234", "-AppleLanguages", "(es)" }); assert(s.command == None && s.session.empty());
+  s = parse({}); assert(s.session.empty() && s.command == None);
+  s = parse({ "a", "-synchronize", "l", "r", "more" }); assert(s.parameters.size() == 2 && s.session == "a");
+  std::printf("command line: ok\n");
+}
 
 // "Generate Code": what the shell makes of it. The program is one that prints its arguments.
 static void testScriptCode()
@@ -453,6 +471,7 @@ int main()
   testPanelLogic();
   testKeepLogic();
   testScriptCode();
+  testStartLogic();
   testEditorLogic();
   testTerminalLogic();
   if (versionTests() != 0) return 1;

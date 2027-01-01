@@ -1207,6 +1207,7 @@
 "Sessions that are not saved sites ask for their passwords if these are not saved.": "Les sessions que no són llocs desats demanen les contrasenyes si aquestes no es desen.",
 "The passwords of the workspace could not be stored in %1. You are asked for them when you connect.\n\n%2": "Les contrasenyes de l'espai de treball no s'han pogut desar a %1. Se us demanaran en connectar.\n\n%2",
 "Shell script": "Script de shell",
-"The same with FreeSCP from a terminal or a script, without a window. Without the password it is asked for, or the script fails where nobody can answer: a private key is better there.": "El mateix amb el FreeSCP des d'un terminal o un script, sense finestra. Sense la contrasenya es demana, o l'script falla on ningú pot respondre: allà és millor una clau privada."
+"The same with FreeSCP from a terminal or a script, without a window. Without the password it is asked for, or the script fails where nobody can answer: a private key is better there.": "El mateix amb el FreeSCP des d'un terminal o un script, sense finestra. Sense la contrasenya es demana, o l'script falla on ningú pot respondre: allà és millor una clau privada.",
+"There is no saved site '%1'.": "No hi ha cap lloc desat «%1»."
 }
 }

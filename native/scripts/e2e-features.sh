@@ -6065,7 +6065,7 @@ fi
 
 #==============================================================================================
 if want urls; then
-  # parts: opened system hostile registration
+  # parts: commandline opened system hostile registration
   GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   gui() { tmo 60 env "$@" "$APP" ${ARGS[@]+"${ARGS[@]}"} > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
   ghas() { grep -aq -- "$1" "$GO"; }
@@ -6078,6 +6078,24 @@ if want urls; then
   OKL="WINSCP_DIALOG_ACCEPT=login WINSCP_QUERY_ANSWER=Accept"; H=127.0.0.1:2223
 
   what() { T="openurl;siteinfo|u;siteopts|u"; url "$1" WINSCP_LOGIN_SAVE_AS=u; T=""; }
+  if part commandline; then
+  echo "== urls: saved sites and what to do with them, on the command line"
+  cstart() { ARGS=("$@"); gui ${EXTRA[@]+"${EXTRA[@]}"} WINSCP_DIALOG_SET="synchronize.preview=0" WINSCP_DIALOG_ACCEPT=synchronize WINSCP_UITEST="startargs;tabsdone|20000;tabnames;print|right;editinfo"; ARGS=(); EXTRA=(); }
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null; export FREESCP_KEYCHAIN=off; EXTRA=()
+  CL="$W/cl"; CH="$DATA/sshhome/e2e-cl"; rm -rf "$CL" "$CH"; mkdir -p "$CL/sub" "$CH"; echo one > "$CL/1.txt"; echo two > "$CL/sub/2.txt"; echo edit > "$CH/e.txt"; chmod -R 777 "$CH"; settle
+  gui WINSCP_UITEST="savesite|Work/web|127.0.0.1:2223:winscp:winscp123||||/config/e2e-cl;savesite|Work/two|127.0.0.1:2223:winscp:winscp123"
+  cstart Work/web; chk "a saved site" "[ $RC -eq 0 ] && ghas 'tabnames. \*Work/web#0' && ghas 'panel right. /config/e2e-cl\$'"
+  cstart Work; chk "a folder of sites: a tab each" "ghas 'tabnames. .*two.*web'"
+  cstart nosuch; chk "a name that is none is said" "ghas \"no saved site 'nosuch'\""
+  cstart Work/web -edit e.txt; chk "-edit: the file in the editor" "ghas '^.editor. encoding=UTF-8 eol=LF lines=2'"
+  cstart Work/web -edit /config/e2e-cl/none.txt; chk "...one that is not there" "ghas 'none.txt. does not exist' && ghas '^.editor. none'"
+  cstart Work/web -synchronize "$CL" /config/e2e-cl; settle; chk "-synchronize, with both directories" "cmp -s $CL/1.txt $CH/1.txt && cmp -s $CL/sub/2.txt $CH/sub/2.txt"
+  cstart Work/web /Synchronize "$CL/none"; chk "...a directory that is not there: nothing is done" "ghas 'does not exist'"
+  echo late > "$CL/late.txt"; EXTRA=(WINSCP_KEEP_UNTIL="late.txt" WINSCP_KEEP_MS=20000); ARGS=(Work/web -keepuptodate "$CL" /config/e2e-cl)
+  gui "${EXTRA[@]}" WINSCP_DIALOG_SET="keepuptodate.initial=1" WINSCP_UITEST="startargs"; ARGS=(); EXTRA=(); settle; chk "-keepuptodate" "cmp -s $CL/late.txt $CH/late.txt"
+  rm -rf "$CL" "$CH"; defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null; unset FREESCP_KEYCHAIN
+  fi
+
   if part opened; then
   echo "== urls: what is opened"
   rm -f "$SH/login.png"; url "sftp://winscp:winscp123@$H/config/e2e-urls/"
