@@ -1280,33 +1280,8 @@ public:
   QStringList recentDirs() const { return FRecent; }
   QStringList dirComboItems() const { QStringList out; for (int i = 0; i < FDirCombo->count(); ++i) out << FDirCombo->itemData(i).toString(); return out; }
 
-  static QIcon folderIcon() {
-    static QIcon ic = [] { QIcon i = QFileIconProvider().icon(QFileIconProvider::Folder); return usable(i) ? i : appIcon("folder"); }();
-    return ic;
-  }
-  static bool usable(const QIcon & ic) { return !ic.isNull() && !ic.pixmap(16, 16).isNull(); }
-  // Icon for an entry: folder for dirs, folder-with-arrow for "..", file-type icon (by extension) for
-  // files, with a link mark for symbolic links. Cached per extension so listing stays fast. The
-  // platform's icons are used where it has them (some Linux themes have none: own icons then).
-  QIcon iconFor(const engine::DirEntry & e) const {
-    static QFileIconProvider prov;
-    static QIcon upIcon = appIcon("folderup");
-    static QIcon genericFile = [] { QIcon i = prov.icon(QFileIconProvider::File); return usable(i) ? i : appIcon("file"); }();
-    static QHash<QString, QIcon> byExt;
-    static QIcon folderLink = linkOverlayIcon(folderIcon()), fileLink = linkOverlayIcon(genericFile);
-    if (e.isParent) return upIcon;
-    if (e.isDir) return e.isLink ? folderLink : folderIcon();
-    if (e.isLink) return fileLink;
-    QString n = u8(e.name); int dot = n.lastIndexOf('.');
-    QString ext = (dot > 0) ? n.mid(dot + 1).toLower() : QString();
-    if (ext.isEmpty()) return genericFile;
-    auto it = byExt.find(ext);
-    if (it != byExt.end()) return it.value();
-    QIcon ic = prov.icon(QFileInfo("x." + ext));   // type icon by extension
-    if (!usable(ic)) ic = genericFile;
-    byExt.insert(ext, ic);
-    return ic;
-  }
+  static QIcon folderIcon() { return entryIcon(QString(), true); }
+  static QIcon iconFor(const engine::DirEntry & e) { static QIcon upIcon = appIcon("folderup"); return e.isParent ? upIcon : entryIcon(u8(e.name), e.isDir, e.isLink); }
   QIcon lockedIconFor(const engine::DirEntry & e) const
   {
     static QHash<QString, QIcon> byKind;

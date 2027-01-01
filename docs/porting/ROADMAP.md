@@ -65,7 +65,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ✅ **Synchronize two local directories** (new in WinSCP 6.6). What differs: names are compared as the disks do it; links are compared as links,
   and what is not clear (names that differ only in case, if one disk does not tell them apart) is left out and named; a directory and one inside it are refused; what was changed after the comparison is kept; a file gets its name when it is complete.
 - 🟡 **Keep remote directory up to date**: done (delete files, subdirectories, synchronize on start).
-  Existing files only, too. Not there: minimising to the tray.
+  Existing files only, selected files only, continue on error, too. Not there: minimising to the tray, starting in a new window.
 
 ## Auth / connection (fidelity gaps)
 - ✅ Time zone offset / DST mode per site.
@@ -87,7 +87,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   VMS options. Left out on purpose:
   PuTTY terminal settings.
 - 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Window, network, storage and drag & drop
-  (Linux), too. Not there: system tray, tips, passwords of workspaces, connecting all tabs of a workspace at once, random seed file. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
+  (Linux), too. Not there: system tray, tips, random seed file. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
   directories. Not there: *Generate Code...*, the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
 - ✅ **Synchronize**: selected files only, moved files, size calculation and custom commands (for pairs of files) in the checklist.
@@ -109,7 +109,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 ## Navigation / panels
 - 🟡 **Explorer interface** (one panel + tree): done (Preferences > Environment > Interface). Not there: the icon and list views (always
   *Details*, as is the Commander), *Open in PuTTY*, a speed limit in its Queue menu.
-- 🟡 Workspaces: done; not there: "Save passwords" for sessions that are not saved sites, connecting all tabs at once.
+- ✅ Workspaces, with passwords and *Connect all sessions* (one after the other, each shown while it connects; WinSCP connects them in the background). Not there: a desktop shortcut.
 - 🟡 Bookmarks: of the site and shared ones, Open Directory dialog (Ctrl+O) and the Local / Remote > Bookmarks menus, the list below the button *Open Directory/Bookmark* (WinSCP has no toolbar for them).
 - ✅ Marks and focus as in WinSCP's lists (`filelist.h`), "Explorer-style selection" with two of its three choices ("Never" is not there).
 - ✅ Columns: chosen, moved, widths and sort order remembered per side. Numbers in names by their value, directories always by name (Preferences > Panels).

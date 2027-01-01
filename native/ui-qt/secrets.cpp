@@ -39,6 +39,22 @@ const char * const kRememberedKey = "security/masterRemembered";     // ...by th
 const char * const kKeychainMarker = "keychain:";
 const QStringList kPasswordKeys = { "pass", "proxyPass", "tunnelPass", "s3Token", "encryptKey", "ftpAccount", "certPass" };
 
+// Who has passwords: a saved site (by its key, which has no "/"), or a tab of a workspace that is no saved site ("workspaces/<name>/<number>").
+QString groupOf(const QString & owner) { return owner.contains('/') ? owner : "sites/" + owner; }
+bool isSite(const QString & owner) { return !owner.contains('/'); }
+QStringList owners(QSettings & s)
+{
+  s.beginGroup("sites"); QStringList all = s.childGroups(); s.endGroup();
+  s.beginGroup("workspaces"); const QStringList names = s.childGroups(); s.endGroup();
+  for (const QString & w : names)
+  {
+    const QString group = "workspaces/" + w;
+    s.beginGroup(group); const QStringList tabs = s.childGroups(); s.endGroup();
+    for (const QString & t : tabs) all << group + "/" + t;
+  }
+  return all;
+}
+
 QString verifier() { return QSettings().value(kVerifierKey).toString(); }
 
 //--- keychain items ------------------------------------------------------------
@@ -157,17 +173,16 @@ bool recodeAll(Form to, const QString & newMaster, bool haveOld, const QString &
 {
   struct Change { QString site, key, path, plain, who; Form from; };
   QSettings s;
-  s.beginGroup("sites");
   QList<Change> changes;
-  for (const QString & site : s.childGroups())
+  for (const QString & site : owners(s))
     for (const QString & key : kPasswordKeys)
     {
-      const QString path = site + "/" + key;
+      const QString path = groupOf(site) + "/" + key;
       const QString stored = s.value(path).toString();
       if (stored.isEmpty()) continue;
       const Form from = formOf(stored);
       if ((from == to) && !all) continue;
-      Change c{ site, key, path, QString(), storedWho(s, site, key), from };
+      Change c{ site, key, path, QString(), storedWho(s, groupOf(site), key), from };
       if (from == Form::Plain) c.plain = unescapePlain(stored);
       else if (from == Form::Master)
       {
@@ -231,7 +246,6 @@ bool recodeAll(Form to, const QString & newMaster, bool haveOld, const QString &
   {
     if (v.second.isEmpty()) s.remove(v.first); else s.setValue(v.first, v.second);
   }
-  s.endGroup();
   s.sync();
   if (s.status() != QSettings::NoError)      // the keychain may hold the only copy
   {
@@ -247,11 +261,10 @@ bool recodeAll(Form to, const QString & newMaster, bool haveOld, const QString &
 bool anyStoredAs(Form form)
 {
   QSettings s;
-  s.beginGroup("sites");
-  for (const QString & site : s.childGroups())
+  for (const QString & site : owners(s))
     for (const QString & key : kPasswordKeys)
     {
-      const QString stored = s.value(site + "/" + key).toString();
+      const QString stored = s.value(groupOf(site) + "/" + key).toString();
       if (!stored.isEmpty() && formOf(stored) == form) return true;
     }
   return false;
@@ -463,7 +476,7 @@ QString toStored(const QString & site, const QString & key, const QString & plai
   {
     const keychain::Item item = keychainItem(site, key, who);
     QString error;
-    const bool had = isInKeychain(QSettings().value("sites/" + site + "/" + key).toString());
+    const bool had = isInKeychain(QSettings().value(groupOf(site) + "/" + key).toString());
     if (plain.isEmpty() && !had) return QString();        // nothing to store or delete: the keychain is not needed
     const bool refused = gKeychainFailed || gKeychainRefusedWrite;
     QByteArray old;
@@ -478,7 +491,7 @@ QString toStored(const QString & site, const QString & key, const QString & plai
     // never as plain text because the keychain refused: the site is not saved
     fprintf(stderr, "[keychain] %s\n", error.toUtf8().constData());
     if (!uiScripted())
-      appMessage(parent, T("Saved passwords"), T("The password could not be stored in %1, so the site was not saved.\n\n%2\n\nTo store passwords without it, turn it off in Preferences > Security.", keychain::describe(), sentence(error)));
+      appMessage(parent, T("Saved passwords"), !isSite(site) ? T("The passwords of the workspace could not be stored in %1. You are asked for them when you connect.\n\n%2", keychain::describe(), sentence(error)) : T("The password could not be stored in %1, so the site was not saved.\n\n%2\n\nTo store passwords without it, turn it off in Preferences > Security.", keychain::describe(), sentence(error)));
     if (ok) *ok = false;
     return QString();
   }
@@ -536,7 +549,7 @@ void forgetSite(const QString & site, QWidget * parent)
   if (!keychain::configured()) return;
   QSettings s;
   for (const QString & key : kPasswordKeys)
-    if (isInKeychain(s.value("sites/" + site + "/" + key).toString()))
+    if (isInKeychain(s.value(groupOf(site) + "/" + key).toString()))
       removeItem(keychainItem(site, key, QString()), parent);
 }
 

@@ -1680,6 +1680,7 @@ int main(int argc, char ** argv)
   };
   left->onDropExternal = importFiles; right->onDropExternal = importFiles;
 
+  std::function<void(bool)> dormantDone;       // ...and then, true: it did not go wrong by the user's wish ("Connect all sessions", set below)
   std::function<void()> openDormant;         // connects the tab shown, which is not connected (set below)
   // A remote directory that cannot be opened is an error the user sees (WinSCP does the same),
   // not an empty panel.
@@ -1953,6 +1954,7 @@ int main(int argc, char ** argv)
   right->onDirectoryLoaded = [&, autoSelectPreset] { autoSelectPreset(); };
   // while the panels are changed to another session
   struct PresetHold { std::function<void()> then; explicit PresetHold(const std::function<void()> & f) : then(f) { ++presetHold; } ~PresetHold() { if (--presetHold == 0) then(); } };
+  QList<int> connectAll;                       // ids of the tabs still to be connected, and the one to go back to
   openDormant = [&] {
     static bool opening = false;
     if (opening) return;
@@ -1972,6 +1974,7 @@ int main(int argc, char ** argv)
         window.statusBar()->showMessage(r.cancelled ? T("Not connected") : T("Connection failed"));
         if (!r.cancelled) appMessage(&window, T("Login"), u8(r.error));
         updateTabs();
+        if (dormantDone) dormantDone(!r.cancelled);
         return;
       }
       homes[engine::shownSessionId()] = u8(r.currentDir);
@@ -1981,6 +1984,7 @@ int main(int argc, char ** argv)
       if (!remote.isEmpty() && remote != right->path()) right->navigate(remote);
       window.statusBar()->clearMessage();
       readSessionStatus(); refreshPanelRoles(); updateTabs();
+      if (dormantDone) dormantDone(true);
     }); });
   };
   // the local directory of a session: of the local panel, if there is one
@@ -2048,9 +2052,29 @@ int main(int argc, char ** argv)
       window.statusBar()->showMessage(T("Transfer in progress\xE2\x80\xA6 the tab can be changed when it has finished"));
       return;
     }
+    connectAll.clear();                       // the user wants to see this one
     keepPaths();
     tabSwitching = true; activateTab(i); tabSwitching = false;
   });
+  // Preferences > Window > "Connect all sessions of opened workspace or site folder": one after the other, each shown while it connects - it may have
+  // something to ask - and the first one again in the end. Who cancels one, or goes to another tab, stops it.
+  dormantDone = [&](bool goOn) {
+    if (!goOn) connectAll.clear();
+    if (connectAll.isEmpty()) return;
+    QTimer::singleShot(0, &window, [&] { afterEngine(&window, [&] {
+      while (!connectAll.isEmpty())
+      {
+        const int id = connectAll.takeFirst(); int at = -1;
+        for (int i = 0; i < tabBar->count(); ++i) if (tabId(i) == id) at = i;
+        if (at < 0 || at == curTab) continue;
+        if (!connectAll.isEmpty() && !engine::sessionDormant(at)) continue;
+        if (gTransferRunning.load() || reconnecting) { connectAll.clear(); return; }
+        keepPaths();
+        tabSwitching = true; tabBar->setCurrentIndex(at); activateTab(at); tabSwitching = false;
+        return;
+      }
+    }); });
+  };
   // Dragging a tab to another place (WinSCP): the engine's sessions are kept in the order of the tabs.
   // Not while a batch runs - it holds the engine.
   struct TabMouse : QObject
@@ -2169,17 +2193,21 @@ int main(int argc, char ** argv)
   auto openTabs = [&](const QList<WorkspaceTab> & tabs) {
     if (tabs.isEmpty() || busy()) return;
     keepPaths();
-    int first = -1;
+    int first = -1; QList<int> rest;
     for (const WorkspaceTab & t : tabs)
     {
       if (t.local && explorer) continue;                    // (it has one panel)
       if (t.local) engine::addLocalSession(); else engine::addDormantSession(t.o);
       const int i = addTab(t.o, t.title);
-      if (first < 0) first = i;
+      if (first < 0) first = i; else if (!t.local) rest << tabId(i);
     }
     if (first < 0) return;
+    connectAll.clear();
+    if (!rest.isEmpty() && QSettings().value("workspace/connectAll", false).toBool()) connectAll = rest << tabId(first);
+    const bool waits = !connectAll.isEmpty() && engine::sessionLocal(first);
     tabSwitching = true; tabBar->setCurrentIndex(first); activateTab(first); tabSwitching = false;
     updateTabs(); right->onActivated();
+    if (waits) dormantDone(true);              // (nothing to connect in the first one)
   };
   auto openSiteFolder = [&](const QString & folder) {
     secrets::askAgain();
@@ -2194,7 +2222,7 @@ int main(int argc, char ** argv)
     QSettings().setValue("workspace/last", name);
     openTabs(tabs);
   };
-  auto storeWorkspace = [&](const QString & name) {
+  auto storeWorkspace = [&](const QString & name, bool passwords) {
     keepPaths();
     QList<WorkspaceTab> tabs;
     for (int i = 0; i < tabBar->count(); ++i)
@@ -2205,7 +2233,7 @@ int main(int argc, char ** argv)
       w.o.color = t.color; w.o.remoteDir = s8(t.remote); w.o.localDir = s8(t.local);
       tabs << w;
     }
-    saveWorkspace(name, tabs);
+    saveWorkspace(name, tabs, passwords);
     QSettings().setValue("workspace/last", name);
   };
   auto workspaceName = [] {                   // WinSCP: the last one, the automatic one, "My Workspace"
@@ -2222,23 +2250,32 @@ int main(int argc, char ** argv)
     auto * l = new QLabel(T("&Save workspace as:")); l->setBuddy(name);
     auto * automatic = new QCheckBox(T("Enable &automatic saving of this workspace")); automatic->setObjectName("workspaceAuto");
     automatic->setChecked(enableAutomatic || QSettings().value("workspace/auto", false).toBool());
-    auto * hint = new QLabel(T("The passwords of sessions that are not saved sites are not stored: they are asked for."));
+    // of the sessions that are no saved sites; suggested if they are protected
+    bool any = false;
+    for (int i = 0; i < tabBar->count(); ++i)
+    { const engine::ConnectOptions o = engine::sessionOptions(i); any = any || (!engine::sessionLocal(i) && o.siteName.empty() && !(o.password + o.proxyPassword + o.tunnelPassword + o.s3Token + o.ftpAccount + o.certPass + o.encryptKey).empty()); }
+    const bool isProtected = secrets::masterEnabled() || secrets::keychainEnabled();
+    auto * passwords = new QCheckBox(secrets::masterEnabled() ? T("Save &passwords (protected by master password)") : isProtected ? T("Save &passwords") : T("Save &passwords (not recommended)"));
+    passwords->setObjectName("workspacePasswords"); passwords->setEnabled(any); passwords->setChecked(any && isProtected);
+    auto * hint = new QLabel(T("Sessions that are not saved sites ask for their passwords if these are not saved."));
     hint->setWordWrap(true); hint->setStyleSheet("color: gray;");
     auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     bb->button(QDialogButtonBox::Ok)->setObjectName("dialogOk");
-    lay->addWidget(l); lay->addWidget(name); lay->addWidget(automatic); lay->addWidget(hint); lay->addWidget(bb);
+    lay->addWidget(l); lay->addWidget(name); lay->addWidget(passwords); lay->addWidget(hint); lay->addWidget(automatic); lay->addWidget(bb);
     QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
     QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
       const QString n = name->currentText().trimmed();
       if (n.isEmpty()) return;
       if (n.contains('/')) { appMessage(&d, T("Workspace"), T("A workspace name cannot contain '/'.")); return; }
       if (siteFolders().contains(n)) { appMessage(&d, T("Workspace"), T("'%1' is site folder, not workspace.", n)); return; }
+      if (passwords->isChecked()) { secrets::askAgain(); if (!secrets::unlock(&d)) return; }
       d.accept();
     });
     if (execDialog(d, "workspace") != QDialog::Accepted) return false;
     const QString n = name->currentText().trimmed();
-    storeWorkspace(n);
+    storeWorkspace(n, passwords->isChecked());
     QSettings st; st.setValue("workspace/auto", automatic->isChecked());
+    if (automatic->isChecked() && any) st.setValue("workspace/autoPasswords", passwords->isChecked());
     if (automatic->isChecked()) st.setValue("workspace/autoName", n);
     window.statusBar()->showMessage(T("Workspace saved: %1", n));
     return true;
@@ -3708,6 +3745,7 @@ int main(int argc, char ** argv)
     if (busy()) return;
     KeepUpToDateContext ctx;
     ctx.localDir = lp->path(); ctx.remoteDir = rp->path();
+    for (FilePanel * p : { lp, rp }) for (const QString & n : p->selectedItems()) ctx.selected.push_back(s8(n));      // (of both panels, WinSCP)
     ctx.acquire = [&]() -> bool { if (gTransferRunning.load()) return false; gTransferRunning = true; return true; };
     ctx.release = [&] { gTransferRunning = false; };
     ctx.log = [&](const QString & l) { log(l); };
@@ -5380,7 +5418,7 @@ int main(int argc, char ** argv)
     // WinSCP: the automatic workspace, unless no tab is open
     QSettings st;
     const bool automatic = st.value("workspace/auto", false).toBool() && tabBar->count() > 0 && !gTransferRunning.load();
-    if (automatic) { st.setValue("workspace/autoName", workspaceName()); storeWorkspace(workspaceName()); }
+    if (automatic) { st.setValue("workspace/autoName", workspaceName()); storeWorkspace(workspaceName(), st.value("workspace/autoPasswords", false).toBool()); }
     st.setValue("workspace/openAtStart", automatic);
     keepPaths();
     for (int i = 0; i < tabBar->count(); ++i) rememberDirs(i);
@@ -6161,6 +6199,14 @@ int main(int argc, char ** argv)
   uiCmd["workspace"] = [&](const QStringList & a) {   // workspace|save  workspace|open|<name>  workspace|folder|<site folder>
     if (a.value(0) == "save") doSaveWorkspace(); else if (a.value(0) == "open") openWorkspace(a.value(1)); else openSiteFolder(a.value(1));
   };
+  uiCmd["tabsdone"] = [&](const QStringList & a) {    // tabsdone|<ms> : until no tab is being connected, nor waits for it
+    QElapsedTimer t, calm; t.start(); calm.start();
+    while (t.elapsed() < a.value(0).toInt() && calm.elapsed() < 250)
+    {
+      QEventLoop l; QTimer::singleShot(20, &l, &QEventLoop::quit); l.exec();
+      if (!connectAll.isEmpty() || reconnecting || engine::insideEngine()) calm.start();
+    }
+  };
   uiCmd["sitesmenu"] = [&](const QStringList &) {
     QMenu m; fillSitesMenu(&m, QString());
     std::function<QString(QMenu *)> show = [&](QMenu * x) { QStringList o; for (QAction * i : x->actions()) if (!i->isSeparator()) o << (i->menu() ? i->text() + "(" + show(i->menu()) + ")" : i->text()); return o.join(","); };
@@ -6362,7 +6408,7 @@ int main(int argc, char ** argv)
       QSettings st;
       const QString w = st.value("workspace/autoName").toString();
       if (!waitingUrl.isEmpty()) takeUrl();          // it was started to open a URL
-      else if (st.value("workspace/auto", false).toBool() && st.value("workspace/openAtStart", false).toBool() && !loadWorkspace(w).isEmpty()) openWorkspace(w);
+      else if (st.value("workspace/auto", false).toBool() && st.value("workspace/openAtStart", false).toBool() && !loadWorkspace(w, false).isEmpty()) openWorkspace(w);
       else needSession(true);
     }
   }, Qt::QueuedConnection);

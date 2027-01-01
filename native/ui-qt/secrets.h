@@ -69,6 +69,7 @@ void lock();
 // site until this is called - at the start of an action the user asked for.
 void askAgain();
 
+// `site`: the key of a saved site, or "workspaces/<name>/<number>" for a tab of a workspace that is none.
 // The password of `site`'s field `key` ("pass", "proxyPass", "tunnelPass", "s3Token", "encryptKey", "ftpAccount", "certPass") in the form it is to be
 // stored in; with the keychain enabled this writes the item (and an empty password deletes it).
 // `who` ("user@host") is shown in Keychain Access. `ok` = false (and an empty result) if it cannot

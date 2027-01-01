@@ -786,7 +786,6 @@
 "Synchronize a local directory with the remote one (Ctrl+S)": "Sincronizar un directorio local con el remoto (Ctrl+S)",
 "Synchronize cancelled": "Sincronización cancelada",
 "Synchronize the local directory with the remote one (Ctrl+S)": "Sincronizar el directorio local con el remoto (Ctrl+S)",
-"Synchronize the whole directory when starting": "Sincronizar todo el directorio al &iniciar",
 "Synchronized browsing: changing directory in one panel does the same in the other": "Navegación sincronizada: al cambiar de directorio en un panel se cambia también en el otro",
 "TLS/SSL Implicit encryption": "Cifrado TLS/SSL implícito",
 "Target remote path": "Ruta remota de &destino:",
@@ -911,7 +910,6 @@
 "The password was not changed.\n\n%1": "La contraseña no se ha cambiado.\n\n%1",
 "The password was not changed: the server did not accept the current password.": "La contraseña no se ha cambiado: el servidor no aceptó la contraseña actual.",
 "The password, or the passphrase of the private key": "La contraseña, o la frase de contraseña de la clave privada",
-"The passwords of sessions that are not saved sites are not stored: they are asked for.": "Las contraseñas de las sesiones que no son sitios guardados no se guardan: se pedirán.",
 "The passwords of the saved sites are protected.\n\nMaster password": "Las contraseñas de los sitios guardados están protegidas.\n\nContraseña &maestra:",
 "The passwords of the saved sites could not be moved to %1, they are stored as before.\n\n%2": "Las contraseñas de los sitios guardados no se pudieron pasar a %1; siguen guardadas como antes.\n\n%2",
 "The passwords of your saved sites (also tunnel and proxy passwords) will be stored encrypted with AES-256, with a key made from this master password. You are asked for it once each time FreeSCP starts and a saved password is needed.\n\nThere is no way to recover the saved passwords if you forget it.": "Las contraseñas de sus sitios guardados (también las de túneles y proxys) se guardarán cifradas con AES-256, con una clave creada a partir de esta contraseña maestra. Se le pedirá una vez cada vez que FreeSCP se inicie y haga falta una contraseña guardada.\n\nSi la olvida, no hay forma de recuperar las contraseñas guardadas.",
@@ -1334,6 +1332,10 @@
 "This site was imported, and its settings have commands that are run on this computer or on the server. Open it in FreeSCP first, where you can see and confirm them.": "Este sitio se importó y su configuración tiene comandos que se ejecutan en este equipo o en el servidor. Ábralo primero en FreeSCP, donde puede verlos y confirmarlos.",
 "That is not the master password.": "Esa no es la contraseña maestra.",
 "The master password is needed for the passwords of the saved sites, and was not given.": "Hace falta la contraseña maestra para las contraseñas de los sitios guardados, y no se ha indicado.",
-"Cloud storages cannot be used in scripts yet.": "Los almacenamientos en la nube aún no se pueden usar en scripts."
+"Cloud storages cannot be used in scripts yet.": "Los almacenamientos en la nube aún no se pueden usar en scripts.",
+"After an error, go on watching and try again. Otherwise it stops and tells you.": "Tras un error, sigue vigilando y lo vuelve a intentar. Si no, se detiene y se lo dice.",
+"Watching has stopped because of an error:\n\n%1": "La vigilancia se ha detenido por un error:\n\n%1",
+"Sessions that are not saved sites ask for their passwords if these are not saved.": "Las sesiones que no son sitios guardados piden sus contraseñas si estas no se guardan.",
+"The passwords of the workspace could not be stored in %1. You are asked for them when you connect.\n\n%2": "Las contraseñas del espacio de trabajo no se han podido guardar en %1. Se le pedirán al conectar.\n\n%2"
 }
 }

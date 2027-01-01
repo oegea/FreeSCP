@@ -592,7 +592,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
       if (kind == NodeFolder)
         for (const QString & n : sitesIn(pathOf(cur))) lines << n.mid(pathOf(cur).size() + 1);
       else
-        for (const WorkspaceTab & t : loadWorkspace(pathOf(cur))) lines << (!t.title.isEmpty() ? t.title : t.local ? localTabName(u8(t.o.localDir), u8(t.o.remoteDir)) : !t.o.siteName.empty() ? u8(t.o.siteName) : u8(t.o.user) + "@" + u8(t.o.host));
+        for (const WorkspaceTab & t : loadWorkspace(pathOf(cur), false)) lines << (!t.title.isEmpty() ? t.title : t.local ? localTabName(u8(t.o.localDir), u8(t.o.remoteDir)) : !t.o.siteName.empty() ? u8(t.o.siteName) : u8(t.o.user) + "@" + u8(t.o.host));
       contents->setTitle(kind == NodeFolder ? T("Site Folder") : T("Workspace"));
       contentsName->setText(pathOf(cur));
       contentsText->setPlainText(lines.join("\n"));
@@ -643,7 +643,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     if (kind == NodeSite) { moveSite(old, to); return; }
     if (!folderNameFree(to)) return;
     QStringList open = openFolders();
-    if (kind == NodeWorkspace) { const QList<WorkspaceTab> tabs = loadWorkspace(old); saveWorkspace(to, tabs); deleteWorkspace(old); }
+    if (kind == NodeWorkspace) { const QList<WorkspaceTab> tabs = loadWorkspace(old); saveWorkspace(to, tabs, workspaceHasPasswords(old)); deleteWorkspace(old); }
     else
     {
       QString error;
@@ -660,7 +660,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     const QStringList in = (kind == NodeFolder) ? sitesIn(path) : QStringList();
     QString question = (kind == NodeSite) ? T("Are you sure you want to delete site '%1'?", path)
       : (kind == NodeFolder) ? T("Are you sure you want to delete site folder '%1' with %2 site(s)?", path, in.size())
-      : T("Are you sure you want to delete workspace '%1' with %2 session(s)?", path, loadWorkspace(path).size());
+      : T("Are you sure you want to delete workspace '%1' with %2 session(s)?", path, loadWorkspace(path, false).size());
     // The key is nowhere else, unless the user has kept it
     int keys = 0; for (const QString & n : kind == NodeSite ? QStringList(path) : in) keys += siteEncrypts(n) ? 1 : 0;
     if (keys > 0)

@@ -22,5 +22,8 @@ QStringList appIconNames();
 // `base` with a small "link" arrow in the lower-left corner (symbolic links in the file panels).
 QIcon linkOverlayIcon(const QIcon & base);
 QIcon lockOverlayIcon(const QIcon & base);     // an encrypted file (WinSCP)
+// What stands beside a file in a list: a folder, or the icon of its type, known by its extension; with a link mark for a symbolic link. The platform's
+// icons are used where it has them (some Linux themes have none: own ones then). One per extension is kept, so that long lists stay fast.
+QIcon entryIcon(const QString & name, bool isDir, bool isLink = false);
 
 #endif

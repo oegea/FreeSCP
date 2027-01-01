@@ -171,6 +171,10 @@ static void testPanelLogic()
 static void testKeepLogic()
 {
   using namespace keeplogic;
+  {
+    const std::vector<std::string> names = { "a.txt", "dir" };       // "Selected files only"
+    assert(among(names, "a.txt") && among(names, "dir") && among(names, "dir/sub/x") && !among(names, "a.txt2") && !among(names, "other/a.txt") && !among(names, "di"));
+  }
   auto file = [](std::int64_t size, std::int64_t t) { Stamp s; s.size = size; s.mtimeMs = t; return s; };
   auto dir = [](std::int64_t t = 0) { Stamp s; s.isDir = true; s.mtimeMs = t; return s; };
   typedef std::vector<std::string> V;

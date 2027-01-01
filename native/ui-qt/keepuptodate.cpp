@@ -38,7 +38,8 @@
 
 namespace {
 
-keeplogic::Snapshot takeSnapshot(const QString & root, bool subdirs, int * entries)
+// `only`: of the directory itself, these names and what is in them (null: everything)
+keeplogic::Snapshot takeSnapshot(const QString & root, bool subdirs, int * entries, const std::vector<std::string> * only)
 {
   keeplogic::Snapshot snap;
   const QDir base(root);
@@ -52,7 +53,8 @@ keeplogic::Snapshot takeSnapshot(const QString & root, bool subdirs, int * entri
     st.isDir = fi.isDir() && !fi.isSymLink();
     st.size = st.isDir ? 0 : fi.size();
     st.mtimeMs = fi.lastModified().toMSecsSinceEpoch();
-    snap[s8(base.relativeFilePath(fi.filePath()))] = st;
+    const std::string rel = s8(base.relativeFilePath(fi.filePath()));
+    if (only == nullptr || keeplogic::among(*only, rel)) snap[rel] = st;
   }
   if (entries) *entries = static_cast<int>(snap.size());
   return snap;
@@ -84,15 +86,19 @@ public:
     auto * opts = new QGroupBox(T("Synchronize options"));
     auto * ol = new QGridLayout(opts);
     QSettings s;
-    FDelete = new QCheckBox(T("&Delete files")); FDelete->setObjectName("delete"); FDelete->setToolTip(T("Delete files (a file removed locally is removed on the server)"));
-    FDelete->setChecked(s.value("keepuptodate/delete", false).toBool());
-    FExisting = new QCheckBox(T("&Existing files only")); FExisting->setObjectName("existing");
-    FExisting->setChecked(s.value("keepuptodate/existingOnly", false).toBool());
-    FSubdirs = new QCheckBox(T("Update &subdirectories")); FSubdirs->setObjectName("subdirs");
-    FSubdirs->setChecked(s.value("keepuptodate/subdirs", true).toBool());
-    FInitial = new QCheckBox(T("Synchronize the whole directory when &starting")); FInitial->setObjectName("initial");
-    FInitial->setChecked(s.value("keepuptodate/initial", false).toBool());
-    ol->addWidget(FDelete, 0, 0); ol->addWidget(FSubdirs, 1, 0); ol->addWidget(FExisting, 0, 1); ol->addWidget(FInitial, 1, 1);        // (WinSCP's places)
+    auto check = [&](const QString & text, const char * name, bool on, int row, int column) { auto * c = new QCheckBox(text); c->setObjectName(name); c->setChecked(on); ol->addWidget(c, row, column); return c; };
+    // (WinSCP's places)
+    FDelete = check(T("&Delete files"), "delete", s.value("keepuptodate/delete", false).toBool(), 0, 0);
+    FDelete->setToolTip(T("Delete files (a file removed locally is removed on the server)"));
+    FExisting = check(T("&Existing files only"), "existing", s.value("keepuptodate/existingOnly", false).toBool(), 0, 1);
+    FSubdirs = check(T("Update s&ubdirectories"), "subdirs", s.value("keepuptodate/subdirs", true).toBool(), 1, 0);
+    // (only for the directories it is selected in, and never kept: what is selected the next time is something else)
+    FSelected = check(T("Selected files o&nly"), "selected", false, 1, 1);
+    // Earlier versions always went on: who has used one is not stopped by an error all of a sudden
+    FContinue = check(T("Continue on &error"), "continue", s.value("keepuptodate/continueOnError", s.contains("keepuptodate/subdirs")).toBool(), 2, 0);
+    FContinue->setToolTip(T("After an error, go on watching and try again. Otherwise it stops and tells you."));
+    FInitial = check(T("Synchronize on s&tart"), "initial", s.value("keepuptodate/initial", false).toBool(), 2, 1);
+    FSame = check(T("Use same &options next time"), "same", false, 3, 0);
     lay->addWidget(opts);
     // TSynchronizeDialog::ActualCopyParamAttrs
     const int limits = engine::transferLimits(engine::TransferSide::Upload) | engine::tlNoTime | engine::tlNoNewerOnly;
@@ -115,6 +121,8 @@ public:
     lay->addLayout(btns);
 
     FTimer = new QTimer(this);
+    for (QLineEdit * e : { FLocal, FRemote }) connect(e, &QLineEdit::textChanged, this, [this] { selectable(); });
+    selectable();
     connect(FTimer, &QTimer::timeout, this, [this] { poll(); });
     connect(FStart, &QPushButton::clicked, this, [this] { start(); });
     connect(FStop, &QPushButton::clicked, this, [this] { stop(); });
@@ -142,16 +150,21 @@ public:
     if (FCtx.release) FCtx.release();
     if (!err.empty()) { appMessage(this, windowTitle(), T("The remote directory \"%1\" cannot be opened:\n\n%2", FRemoteRoot, u8(err))); return; }
 
-    QSettings s;
-    s.setValue("keepuptodate/delete", FDelete->isChecked()); s.setValue("keepuptodate/subdirs", FSubdirs->isChecked());
-    s.setValue("keepuptodate/initial", FInitial->isChecked()); s.setValue("keepuptodate/existingOnly", FExisting->isChecked());
+    if (FSame->isChecked())
+    {
+      QSettings s;
+      s.setValue("keepuptodate/delete", FDelete->isChecked()); s.setValue("keepuptodate/subdirs", FSubdirs->isChecked());
+      s.setValue("keepuptodate/initial", FInitial->isChecked()); s.setValue("keepuptodate/existingOnly", FExisting->isChecked());
+      s.setValue("keepuptodate/continueOnError", FContinue->isChecked());
+    }
+    FOnly = FSelected->isChecked() ? FCtx.selected : std::vector<std::string>();
     FWatching = true; FStopping = false;
     if (FCtx.started) FCtx.started(FRoot);
     history::remember(history::LocalDirectory, FLocal->text()); history::remember(history::RemoteDirectory, FRemote->text());
-    for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FExisting, FSubdirs, FInitial, FStart, FTransfer->box(), FTransfer->buttons()[0], FTransfer->buttons()[1] }) w->setEnabled(false);
+    enable(false);
     FStop->setEnabled(true);
     int n = 0;
-    FSnapshot = takeSnapshot(FRoot, FSubdirs->isChecked(), &n);
+    FSnapshot = takeSnapshot(FRoot, FSubdirs->isChecked(), &n, only());
     line(said("Watching %1 (%2 entries) -> %3", FRoot, n, FRemoteRoot));
     setStatus();
     FTimer->start(1000);
@@ -164,7 +177,7 @@ public:
     FTimer->stop();
     if (FBusy) { FStopping = true; FStatus->setText(T("Stopping after the current synchronization\xE2\x80\xA6")); FStop->setEnabled(false); return; }
     FWatching = false; FStopping = false;
-    for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FExisting, FSubdirs, FInitial, FStart, FTransfer->box(), FTransfer->buttons()[0], FTransfer->buttons()[1] }) w->setEnabled(true);
+    enable(true);
     FStop->setEnabled(false);
     line(said("Stopped."));
     setStatus();
@@ -190,9 +203,9 @@ protected:
 
 private:
   // in the window in the user's language, in the log in English
-  struct Line { QString shown, logged; };
+  struct Line { QString shown, logged; bool isError = false; };
   template <class... A> static Line said(const char * english, const A &... args)
-  { return { T(english, args...), filled(english, args...) }; }
+  { return { T(english, args...), filled(english, args...), english[0] == 'E' && english[1] == 'r' }; }      // ("Error in %1: %2")
   void line(const Line & text)
   {
     const QString l = QDateTime::currentDateTime().toString("HH:mm:ss") + "  " + text.shown;
@@ -200,18 +213,30 @@ private:
     while (FLog->count() > 2000) delete FLog->takeItem(0);
     if (FCtx.log) FCtx.log("[keep up to date] " + text.logged);
   }
+  void enable(bool on)
+  {
+    for (QWidget * w : std::initializer_list<QWidget *>{ FLocal, FRemote, FDelete, FExisting, FSubdirs, FSelected, FContinue, FInitial, FSame, FStart, FTransfer->box(), FTransfer->buttons()[0], FTransfer->buttons()[1] }) w->setEnabled(on);
+    if (on) selectable();
+  }
+  void selectable()
+  {
+    const bool here = !FCtx.selected.empty() && FLocal->text().trimmed() == FCtx.localDir && FRemote->text().trimmed() == FCtx.remoteDir;
+    FSelected->setEnabled(here); if (!here) FSelected->setChecked(false);
+  }
   void setStatus()
   {
     FStatus->setText(!FWatching ? T("Not watching.")
                      : T("Watching for changes\xE2\x80\xA6  %1 change(s) synchronized, %2 error(s).", FDone, FErrors));
   }
 
+  const std::vector<std::string> * only() const { return FOnly.empty() ? nullptr : &FOnly; }
+
   void poll()
   {
     if (!FWatching || FBusy) return;
     if (!QFileInfo(FRoot).isDir()) { line(said("The local directory is gone.")); ++FErrors; stop(); return; }
     QElapsedTimer t; t.start();
-    keeplogic::Snapshot now = takeSnapshot(FRoot, FSubdirs->isChecked(), nullptr);
+    keeplogic::Snapshot now = takeSnapshot(FRoot, FSubdirs->isChecked(), nullptr, only());
     FTimer->setInterval(qBound(1000, int(t.elapsed()) * 20, 30000));     // a big tree is scanned less often
     std::vector<std::string> roots = keeplogic::changedRoots(FSnapshot, now);
     if (!roots.empty())
@@ -255,11 +280,12 @@ private:
     FStatus->setText(T("Synchronizing\xE2\x80\xA6"));
     const std::string local = s8(FRoot), remote = s8(FRemoteRoot);
     const bool del = FDelete->isChecked(), subdirs = FSubdirs->isChecked(), existing = FExisting->isChecked();
+    const std::vector<std::string> selected = FOnly;
     // TSynchronizeDialog::GetCopyParams: files that do not keep their time would look changed for ever
     engine::TransferSettings xfer = FTransfer->settings(); xfer.preserveTime = true; xfer.newerOnly = false;
     struct Result { QList<Line> lines; int done = 0, errors = 0; std::vector<std::string> failed; };
     auto result = std::make_shared<Result>();
-    std::thread([this, roots, local, remote, del, subdirs, existing, xfer, result] {
+    std::thread([this, roots, local, remote, del, subdirs, existing, selected, xfer, result] {
       for (const std::string & rel : roots)
       {
         const std::string l = rel.empty() ? local : local + "/" + rel;
@@ -301,14 +327,14 @@ private:
             continue;
           }
         }
-        const std::vector<engine::SyncItem> items = engine::synchronizeCollect(l, r, 0, del, &err, subdirs, &xfer, existing);
+        const std::vector<engine::SyncItem> items = engine::synchronizeCollect(l, r, 0, del, &err, subdirs, &xfer, existing, rel.empty() ? selected : std::vector<std::string>());
         if (!err.empty()) { result->lines << said(where.isEmpty() ? TN("Error in the directory: %2") : TN("Error in %1: %2"), where, u8(err).section('\n', 0, 0)); ++result->errors; result->failed.push_back(rel); engine::synchronizeRelease(); continue; }
         if (!items.empty())
         {
           std::string applyErr;
           const bool ok = engine::synchronizeApply(&applyErr);
-          for (const engine::SyncItem & it : items)
-            
+          // (not if it failed: which of them were done before is not known, and what was not is tried again)
+          if (ok) for (const engine::SyncItem & it : items)
             {
               const QString at = "  " + where + u8(it.name) + (it.isDir ? "/" : "");
               result->lines << Line{ T(u8(it.action)) + at, u8(it.action) + at };
@@ -325,7 +351,13 @@ private:
         FBusy = false;
         if (!result->failed.empty()) { FRetry = result->failed; FRetryTimer.start(); }
         setStatus();
-        if (FStopping) stop();
+        if (FStopping) { stop(); return; }
+        if (result->errors > 0 && !FContinue->isChecked())
+        {
+          QString why; for (const Line & l : result->lines) if (l.isError) why = l.shown;
+          FRetry.clear(); stop();
+          appMessage(this, windowTitle(), T("Watching has stopped because of an error:\n\n%1", why));
+        }
       }, Qt::QueuedConnection);
     }).detach();
   }
@@ -333,7 +365,8 @@ private:
   KeepUpToDateContext FCtx;
   TransferChoice * FTransfer;
   QLineEdit * FLocal, * FRemote;
-  QCheckBox * FDelete, * FExisting, * FSubdirs, * FInitial;
+  QCheckBox * FDelete, * FExisting, * FSubdirs, * FSelected, * FContinue, * FInitial, * FSame;
+  std::vector<std::string> FOnly;       // "Selected files only": their names
   QListWidget * FLog;
   QLabel * FStatus;
   QPushButton * FStart, * FStop, * FClose;

@@ -58,6 +58,7 @@
 #   twolocal two directories of this computer: Synchronize, and the tab with two local panels
 #   script   WinSCP's scripting: commands from the command line, a file and a terminal; every protocol, exit codes, saved sites and their
 #            passwords, what a batch does when something fails, standard input and output, logs, keepuptodate
+#   workspaces the passwords kept in a workspace, connecting all of its sessions
 #   dragout  remote files and directories dragged to other applications (what the drop writes, without a mouse),
 #            the Dock icon / launcher entry and the notification when the queue is empty (none is really shown)
 #   advanced the options of Advanced Site Settings, each by its effect: recycle bin, times (DST, zone offset), ...
@@ -110,7 +111,7 @@ if [ -s "${2:-}/ports.sed" ] && [ -z "${E2E_SCRIPT:-}" ]; then
   export E2E_SCRIPT; bash "$E2E_SCRIPT" "$@"; R=$?; rm -f "$E2E_SCRIPT"; exit $R
 fi
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync twolocal script gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses language keys daily console tls}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync twolocal script gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites workspaces advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses language keys daily console tls}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -899,7 +900,7 @@ fi
 
 #==============================================================================================
 if want script; then
-  # parts: protocols commands sites terminal
+  # parts: protocols commands hostkey sites terminal
   X="$W/script"; rm -rf "$X"; mkdir -p "$X"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   U="sftp://winscp:winscp123@127.0.0.1:2223"; P21="$(echo "$FTP" | sed 's/^port=\([0-9]*\).*/\1/')"
   # without a screen, as on a server or from cron
@@ -945,11 +946,6 @@ K
   SC "$U" -command "ls sct-c/*.none" "get sct-c/none*" exit; chk "nothing that matches is no error" "[ $RC -eq 0 ] && [ \$(grep -c 'No file matching' $OUT) = 2 ]"
   SC "$U" -command "option failonnomatch on" "get sct-c/none*" exit; chk "...unless it is to be one" "[ $RC -eq 1 ]"
   SC -command "open sftp://winscp:wrong@127.0.0.1:2223" exit; chk "a wrong password ends at once, and is not shown" "[ $RC -eq 1 ] && ! has ':wrong@'"
-  cp "$WINSCP_INI" "$X/known.ini"
-  TMO=30; WINSCP_INI="$X/new.ini" SC -command "open $U" "mkdir sct-unknown" exit; chk "an unknown host key is refused when nobody is there" "[ $RC -eq 1 ] && has 'hostkey' && [ ! -e $H/sct-unknown ] && ! grep -aq 127.0.0.1 $X/new.ini 2>/dev/null"
-  FP="$(grep -a -o 'ssh-[a-z0-9]* [0-9]* [A-Za-z0-9+/=]*' "$OUT" | head -1)"
-  WINSCP_INI="$X/new.ini" SC -ini=nul -command "open $U -hostkey=\"$FP\"" pwd exit; chk "...accepted by its fingerprint ($FP), and with -ini=nul nothing is stored" "[ -n \"$FP\" ] && [ $RC -eq 0 ] && has '^/config' && ! grep -aq 127.0.0.1 $X/new.ini 2>/dev/null"
-  WINSCP_INI="$X/new.ini" SC -command "open $U -hostkey=\"ssh-ed25519 255 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"" exit; chk "...another fingerprint: refused" "[ $RC -eq 1 ] && ! has 'Session started'"; TMO=
   printf 'lls /etc/host*\nhelp put\nexit' > "$X/in"; IN="$X/in" SC -console; chk "commands from a pipe; the last line needs no end; the helps are there" "[ $RC -eq 0 ] && has 'hosts' && has 'Uploads one or more' && ! has 'str#'"
   SC -help; chk "-help" "[ $RC -eq 0 ] && has '-script=' && ! has 'str#\|winscp.com\|%APP%'"; SC -info; chk "-info" "[ $RC -eq 0 ] && has 'chacha20\|aes256' && has TLS_"
   SC "$U" -command "put in /config/sct-c/x y z/"; chk "(a command line that makes no sense is an error)" "[ $RC -eq 1 ]"
@@ -958,6 +954,15 @@ K
   HOME="$X" SC -command "open sftp://winscp@127.0.0.1:2223 -privatekey=~/id" pwd exit; chk "...named from the home directory, in quotes" "[ $RC -eq 0 ] && has '^/config'"
   SC "sftp://winscp@127.0.0.1:2223" -privatekey="$K/k_enc" -passphrase=keypass -command pwd exit; chk "...with a passphrase" "[ $RC -eq 0 ] && has '^/config' && ! ls -A $FREESCP_LOG_DIR | grep -q '^\.key-'"
   rm -rf "$H"/sct-*
+  fi
+
+  if part hostkey; then
+  echo "== script: a server that is not known"
+  H="$DATA/sshhome"; rm -rf "$H/sct-unknown"
+  TMO=30; WINSCP_INI="$X/new.ini" SC -command "open $U" "mkdir sct-unknown" exit; chk "an unknown host key is refused when nobody is there" "[ $RC -eq 1 ] && has 'hostkey' && [ ! -e $H/sct-unknown ] && ! grep -aq 127.0.0.1 $X/new.ini 2>/dev/null"
+  FP="$(grep -a -o 'ssh-[a-z0-9]* [0-9]* [A-Za-z0-9+/=]*' "$OUT" | head -1)"
+  WINSCP_INI="$X/new.ini" SC -ini=nul -command "open $U -hostkey=\"$FP\"" pwd exit; chk "...accepted by its fingerprint ($FP), and with -ini=nul nothing is stored" "[ -n \"$FP\" ] && [ $RC -eq 0 ] && has '^/config' && ! grep -aq 127.0.0.1 $X/new.ini 2>/dev/null"
+  WINSCP_INI="$X/new.ini" SC -command "open $U -hostkey=\"ssh-ed25519 255 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"" exit; chk "...another fingerprint: refused" "[ $RC -eq 1 ] && ! has 'Session started'"; TMO=
   fi
 
   if part sites; then
@@ -1467,7 +1472,7 @@ fi
 
 #==============================================================================================
 if want panels; then
-  # parts: layout hidden selection navigation properties links rename tree reconnect keep server
+  # parts: layout hidden selection navigation properties links rename tree reconnect keep keep-options server
   SH="$W/shots"; GO="$W/gui.out"; mkdir -p "$SH"
   export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"
@@ -1752,6 +1757,26 @@ if want panels; then
   else skip "connection dropped by the server (docker exec not available)"; fi
   fi
 
+  if part keep-options; then
+  echo "== panels: the options of keep remote directory up to date"
+  KL="$W/keepo"; KR=/config/e2e-keepo; HK="$DATA/sshhome/e2e-keepo"; KN="nav|left|$KL;nav|right|$KR"
+  ksetup() { chmod -R a+rwX "$HK" 2>/dev/null; rm -rf "$KL" "$HK"; mkdir -p "$KL/sub" "$HK"; for f in a.txt b.txt c.txt sub/s.txt; do echo "$f" > "$KL/$f"; done; cp -R "$KL/." "$HK/"; chmod -R a+rwX "$HK"
+    find "$KL" "$HK" -type f -exec touch -t 202601021530 {} +; }       # (a change within the second of the copy is none: only times are compared)
+  watching() { until_true 30 "grep -aqs '^.keep.*Watching' $GO"; }
+  ksetup; : > "$GO"; ( watching; echo new >> "$KL/a.txt"; echo new >> "$KL/b.txt"; rm "$KL/c.txt"; echo new > "$KL/d.txt" ) &
+  gui $AC WINSCP_KEEP_UNTIL="Upload  a.txt" WINSCP_KEEP_MS=30000 WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="keepuptodate.selected=1;keepuptodate.delete=1;keepuptodate.same=1" WINSCP_UITEST="$KN;select|left|a.txt;keepuptodate"; wait
+  chk "'Selected files only': nothing else is uploaded, or deleted" "[ $RC -eq 0 ] && cmp -s $KL/a.txt $HK/a.txt && [ \"\$(cat $HK/b.txt)\" = b.txt ] && [ -f $HK/c.txt ] && [ ! -e $HK/d.txt ]"
+  ksetup; chmod 555 "$HK"; settle; : > "$GO"; ( watching; echo new > "$KL/new.txt" ) &
+  gui $AC WINSCP_KEEP_UNTIL="Stopped" WINSCP_KEEP_MS=20000 WINSCP_DIALOG_SET="keepuptodate.continue=0" WINSCP_UITEST="$KN;keepuptodate"; wait
+  chk "an error stops it, and is said" "[ $RC -eq 0 ] && ghas '^.keep.*Error' && ghas 'Watching has stopped because of an error' && [ \$(grep -ac '^.keep.*Error' $GO) = 1 ]"
+  : > "$GO"; rm -f "$KL/new.txt"; ( watching; echo new > "$KL/new.txt"; until_true 20 "grep -aqs '^.keep.*Error' $GO"; chmod 777 "$HK" ) &
+  gui $AC WINSCP_KEEP_UNTIL="Upload  new.txt" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.continue=1" WINSCP_UITEST="$KN;keepuptodate"; wait
+  chk "'Continue on error': it goes on, and tries again" "[ $RC -eq 0 ] && ghas '^.keep.*Error' && ! ghas 'has stopped because' && [ -f $HK/new.txt ]"
+  # (the first run has ticked "Use same options next time", the others have not)
+  gui WINSCP_UITEST="showsetting|keepuptodate/delete;showsetting|keepuptodate/continueOnError"; chk "only what is to be kept is kept" "[ \$(grep -ac true $GO) = 1 ]"
+  rm -rf "$KL"; chmod -R a+rwX "$HK"; rm -rf "$HK"
+  fi
+
   if part keep; then
   echo "== panels: keep remote directory up to date"
   KL="$W/keep"; KR=/config/e2e-keep; HK="$DATA/sshhome/e2e-keep"
@@ -1786,14 +1811,14 @@ if want panels; then
   keepsetup; mkdir "$HK/empty"; mkdir -p "$KL/empty" "$KL/there/in"; chmod 777 "$HK/empty"
   find "$KL" "$HK" -type f -exec touch -t 202601021530 {} +       # (a change within the second of the copy is none: only times are compared)
   : > "$GO"; ( until_true 30 "grep -aqs '^.keep.*Watching' $GO"; echo new > "$KL/new.txt"; echo new > "$KL/empty/e.txt"; echo new > "$KL/there/in/x.txt"; mkdir "$KL/nd"; echo y > "$KL/nd/y.txt"; echo changed >> "$KL/sub/s.txt"; rm "$KL/gone.txt" ) &
-  gui $AC WINSCP_KEEP_UNTIL="Upload  sub/s.txt|Delete remote  gone.txt" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.existing=1;keepuptodate.delete=1;keepuptodate.initial=0" WINSCP_UITEST="$KN"
+  gui $AC WINSCP_KEEP_UNTIL="Upload  sub/s.txt|Delete remote  gone.txt" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.existing=1;keepuptodate.delete=1;keepuptodate.initial=0;keepuptodate.same=1" WINSCP_UITEST="$KN"
   wait
   chk "'Existing files only': what is on the server is updated and deleted, no file and no directory is made" \
       "grep -q changed $HK/sub/s.txt && [ ! -e $HK/gone.txt ] && [ ! -e $HK/new.txt ] && [ ! -e $HK/nd ] && [ ! -e $HK/there ] && [ -z \"\$(ls $HK/empty)\" ] && ! ghas 'keep.*Error'"
   : > "$GO"; ( until_true 30 "grep -aqs '^.keep.*Watching' $GO"; echo more > "$KL/there/in/x.txt"; echo again >> "$KL/a.txt" ) &
   gui $AC WINSCP_KEEP_UNTIL="Upload  a.txt" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.initial=0" WINSCP_UITEST="$KN"
   wait
-  chk "...it is remembered; a change in a directory the server does not have is no error" "grep -q again $HK/a.txt && [ ! -e $HK/there ] && ! ghas 'keep.*Error'"
+  chk "...it is remembered, as 'Use same options next time' says; a change in a directory the server does not have is no error" "grep -q again $HK/a.txt && [ ! -e $HK/there ] && ! ghas 'keep.*Error'"
   keepsetup
   gui $AC WINSCP_KEEP_MS=4000 WINSCP_DIALOG_SET="keepuptodate.remote=/config/e2e-keep-nope;keepuptodate.delete=1;keepuptodate.initial=1" WINSCP_UITEST="$KN"
   chk "a remote directory that cannot be opened: refused, nothing is watched or uploaded" "ghas 'cannot be opened' && ! ghas 'Watching' && [ ! -e $DATA/sshhome/e2e-keep-nope ]"
@@ -3208,6 +3233,40 @@ fi
 
 #==============================================================================================
 # Site folders, workspaces, session tabs, Import Sites
+if want workspaces; then
+  # parts: passwords all
+  GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  gui() { tmo 60 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  CONF="$HOME/.config/$ORG/WinSCP.conf"; wclean() { defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null; }; wclean
+  wdump() { if [ "$(uname)" = Darwin ]; then defaults read "$DOM" 2>/dev/null; else cat "$CONF" 2>/dev/null; fi; }
+  A1="connect|127.0.0.1:2223:winscp:winscp123:sftp"; export FREESCP_KEYCHAIN=off
+
+  if part passwords; then
+  echo "== workspaces: the passwords of sessions that are no saved sites"
+  gui WINSCP_DIALOG_SET="workspace.workspaceName=w0" WINSCP_DIALOG_ACCEPT=workspace WINSCP_UITEST="$A1;workspace|save"
+  chk "nothing protects them: they are not stored unless it is ticked" "[ $RC -eq 0 ] && ! wdump | grep -q winscp123"
+  gui WINSCP_DIALOG_SET="workspace.workspaceName=w1;workspace.workspacePasswords=1" WINSCP_DIALOG_ACCEPT=workspace WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="$A1;workspace|save"
+  gui WINSCP_PROMPT_ANSWERS=wrong WINSCP_UITEST="workspace|open|w1;tabsdone|20000;mainstatus"
+  chk "ticked: the workspace opens without a question" "ghas \"protocol='SFTP\" && ! ghas '^.prompt'"
+  gui WINSCP_UITEST="master|set|m1"; chk "a master password encrypts them, too" "! wdump | grep -q winscp123 && [ \$(wdump | grep -c 'enc:') -ge 1 ]"
+  gui WINSCP_MASTER_PASSWORD=m1 WINSCP_UITEST="workspace|open|w1;tabsdone|20000;mainstatus"; chk "...with it the workspace opens as before" "ghas \"protocol='SFTP\""
+  gui WINSCP_UITEST="login" WINSCP_LOGIN_ACTIONS="workspace|w1;tree"; chk "the Login dialog shows a workspace without asking for the master password" "! ghas 'master password is needed'"
+  gui WINSCP_MASTER_PASSWORD=m1 WINSCP_UITEST="login" WINSCP_LOGIN_ACTIONS="workspace|w1;tree;rename|w2;tree"
+  gui WINSCP_MASTER_PASSWORD=m1 WINSCP_UITEST="workspace|open|w2;tabsdone|20000;mainstatus;master|remove|m1"; chk "renamed, they come along" "ghas \"protocol='SFTP\""
+  gui WINSCP_UITEST="workspace|open|w2;tabsdone|20000;mainstatus"; chk "...and without a master password again" "ghas \"protocol='SFTP\""
+  fi
+
+  if part all; then
+  echo "== workspaces: connect all sessions"
+  wclean; U3="savesite|F/1|127.0.0.1:2223:winscp:winscp123;savesite|F/2|127.0.0.1:2223:winscp:winscp123;savesite|F/3|127.0.0.1:2223:winscp:winscp123"
+  gui WINSCP_UITEST="$U3;workspace|folder|F;tabsdone|20000;tabnames"; chk "without it, the first one only" "[ \$(grep -a tabnames $GO | tail -1 | grep -o '~#' | wc -l) -eq 2 ]"
+  gui WINSCP_UITEST="setting|workspace/connectAll|true;workspace|folder|F;tabsdone|40000;tabnames"; chk "with it, all of them, and the first one is shown in the end" "ghas 'tabnames. \*1#0 , 2#0 , 3#0' || { ghas 'tabnames. \*' && ! grep -a tabnames $GO | tail -1 | grep -q '~#'; }"
+  gui WINSCP_UITEST="savesite|F/2|127.0.0.1:2223:winscp:wrong;workspace|folder|F;tabsdone|40000;tabnames" WINSCP_PROMPT_ANSWERS=wrong; chk "one that fails does not keep the others from it" "[ \$(grep -a tabnames $GO | tail -1 | grep -o '~#' | wc -l) -eq 1 ]"
+  fi
+  wclean; unset FREESCP_KEYCHAIN
+fi
+
 if want sites; then
   # parts: offscreen import
   GO="$W/gui.out"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1

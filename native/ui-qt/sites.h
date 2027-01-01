@@ -52,11 +52,13 @@ QStringList sitesIn(const QString & folder);     // also those in its subfolders
 bool moveSiteFolder(const QString & from, const QString & to, QString * error);
 
 // A workspace: the tabs that were open, with their directories, names and colors. A tab of a saved site
-// refers to it; one of another session is stored without its passwords.
+// refers to it; one of another session has all of its own settings.
 struct WorkspaceTab { engine::ConnectOptions o; QString title; bool local = false; };       // local: two local panels, o.localDir and o.remoteDir
 QStringList workspaceNames();
-void saveWorkspace(const QString & name, const QList<WorkspaceTab> & tabs);
-QList<WorkspaceTab> loadWorkspace(const QString & name);
+// `passwords`: also those of sessions that are not saved sites, kept like the ones of sites (secrets.h). Otherwise they are asked for.
+void saveWorkspace(const QString & name, const QList<WorkspaceTab> & tabs, bool passwords = false);
+QList<WorkspaceTab> loadWorkspace(const QString & name, bool passwords = true);       // false: nobody is asked for anything
+bool workspaceHasPasswords(const QString & name);
 void deleteWorkspace(const QString & name);
 
 // "Save session as site" (WinSCP: site name, folder, Save password). `name` is the proposal and the

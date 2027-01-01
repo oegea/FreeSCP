@@ -3,6 +3,10 @@
 //---------------------------------------------------------------------------
 #include "icons.h"
 
+#include <QFileIconProvider>
+#include <QFileInfo>
+#include <QHash>
+
 #include <QHash>
 #include <QIconEngine>
 #include <QPainter>
@@ -334,4 +338,23 @@ QIcon lockOverlayIcon(const QIcon & base) { return QIcon(new DrawnIconEngine("lo
 QIcon linkOverlayIcon(const QIcon & base)
 {
   return QIcon(new DrawnIconEngine(QString(), base, true));
+}
+
+QIcon entryIcon(const QString & name, bool isDir, bool isLink)
+{
+  static QFileIconProvider prov;
+  const auto usable = [](const QIcon & ic) { return !ic.isNull() && !ic.pixmap(16, 16).isNull(); };
+  static const QIcon folder = [&] { const QIcon i = prov.icon(QFileIconProvider::Folder); return usable(i) ? i : appIcon("folder"); }();
+  static const QIcon generic = [&] { const QIcon i = prov.icon(QFileIconProvider::File); return usable(i) ? i : appIcon("file"); }();
+  static const QIcon folderLink = linkOverlayIcon(folder), fileLink = linkOverlayIcon(generic);
+  static QHash<QString, QIcon> byExt;
+  if (isDir) return isLink ? folderLink : folder;
+  if (isLink) return fileLink;
+  const int dot = name.lastIndexOf('.');
+  const QString ext = (dot > 0) ? name.mid(dot + 1).toLower() : QString();
+  if (ext.isEmpty()) return generic;
+  const auto it = byExt.constFind(ext);
+  if (it != byExt.constEnd()) return it.value();
+  const QIcon ic = prov.icon(QFileInfo("x." + ext));
+  return *byExt.insert(ext, usable(ic) ? ic : generic);
 }
