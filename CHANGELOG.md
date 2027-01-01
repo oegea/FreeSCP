@@ -3,6 +3,15 @@
 What users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/); the
 [releases](https://github.com/oegea/FreeSCP/releases) have the full notes and the downloads.
 
+## Unreleased
+
+### Added
+- **WinSCP's scripting**: `open`, `get`, `put`, `synchronize`, `keepuptodate` and the other commands from a script file, the command line, a pipe or typed at a terminal, without a window
+  and without a screen. With the saved sites, WinSCP's exit codes, `-log`, `-xmllog`, `-stdin` and `-stdout`, and *Install Public Key* (`-copyid`). See [docs/scripting.md](docs/scripting.md).
+
+### Fixed
+- WinSCP's fix for its issue 2510: a session URL cannot turn on agent forwarding (FreeSCP has not let URLs change settings before, either).
+
 ## 0.11.0 - 2027-01-01
 
 ### Added

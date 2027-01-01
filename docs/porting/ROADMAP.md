@@ -114,6 +114,10 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ✅ Marks and focus as in WinSCP's lists (`filelist.h`), "Explorer-style selection" with two of its three choices ("Never" is not there).
 - ✅ Columns: chosen, moved, widths and sort order remembered per side. Numbers in names by their value, directories always by name (Preferences > Panels).
 
+## Scripting
+- 🟡 `winscp.com`'s console and scripts ([scripting.md](../scripting.md)): WinSCP's `Script.cpp` and its `TConsoleRunner`, compiled as they are. Not there: `/keygen`, `/batchsettings`,
+  `/fingerprintscan`, the transfer settings of Preferences (a script starts with the factory's), cloud storages, the .NET assembly, *Generate Code...* for batch files and PowerShell.
+
 ## Operations
 - 🟡 Owner / group: by name or id (SFTP-3 sends ids only: a name must be one the session has seen); no
   drop-down of the server's users and groups.
@@ -159,7 +163,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   opened; WinSCP offers its download.
 
 ## Out of scope (for now)
-Scripting CLI (.com) + .NET assembly · Finder/Nautilus shell extension ·
+.NET assembly · Finder/Nautilus shell extension ·
 portable INI mode.
 
 ## Known deltas vs WinSCP (intentional/simplifications)

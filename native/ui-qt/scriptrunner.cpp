@@ -29,7 +29,8 @@ namespace
 {
 std::string ToU8(const UnicodeString & s) { return std::string(UTF8String(s).c_str()); }
 UnicodeString FromU8(const std::string & s) { return UTF8ToString(RawByteString(s.c_str())); }
-UnicodeString W(const char * english) { return FromU8(scriptbridge::text(english)); }
+std::string T(const char * english) { return scriptbridge::text(english); }
+#define TN(english) english       // (translated where it is used)
 
 TScriptApplication g_application;
 std::unique_ptr<TScriptGUIConfiguration> g_guiConfiguration;
@@ -41,25 +42,36 @@ std::map<std::string, engine::ConnectOptions> g_sites;       // without password
 //--- Ctrl+C ---
 // The first one asks the script to stop, which closes its session; whoever presses it again does not want to wait.
 volatile sig_atomic_t g_interrupted = 0;
-struct termios g_terminal; volatile sig_atomic_t g_terminalChanged = 0;
+struct termios g_terminal; volatile sig_atomic_t g_terminalChanged = 0;      // how the shell wants to have it back
+void Restore() { if (g_terminalChanged) tcsetattr(STDIN_FILENO, TCSANOW, &g_terminal); }
 void Interrupted(int)
 {
-  if (g_interrupted) { if (g_terminalChanged) tcsetattr(STDIN_FILENO, TCSANOW, &g_terminal); _exit(RESULT_ANY_ERROR); }
+  if (g_interrupted) { Restore(); _exit(RESULT_ANY_ERROR); }
   g_interrupted = 1;
 }
-// The terminal without echo, or key by key, and back in every case
-struct TTerminalMode
+void Ended(int Signal) { Restore(); signal(Signal, SIG_DFL); raise(Signal); }
+// What is typed is shown only while a command (or the answer to a question that is no secret) is waited for. Turned off for a password alone, it was
+// still on for the moment between the question and its answer, and who types fast, or pastes, saw the password.
+struct TQuietTerminal
 {
-  bool Set = false;
-  explicit TTerminalMode(tcflag_t Off)
+  TQuietTerminal()
   {
-    if (!isatty(STDIN_FILENO) || tcgetattr(STDIN_FILENO, &g_terminal) != 0) return;
-    struct termios Now = g_terminal; Now.c_lflag &= ~Off;
-    Set = true; g_terminalChanged = 1;
+    // (in the background of a shell it is not ours to change: that would stop the program)
+    if (g_terminalChanged || !isatty(STDIN_FILENO) || tcgetpgrp(STDIN_FILENO) != getpgrp() || tcgetattr(STDIN_FILENO, &g_terminal) != 0) return;
+    Mine = true; g_terminalChanged = 1;
+    for (const int S : { SIGTERM, SIGHUP, SIGQUIT }) signal(S, Ended);
+    Set(0, ECHO);
+  }
+  ~TQuietTerminal() { if (Mine) { tcsetattr(STDIN_FILENO, TCSADRAIN, &g_terminal); g_terminalChanged = 0; } }
+  TQuietTerminal(const TQuietTerminal &) = delete;
+  static void Set(tcflag_t On, tcflag_t Off)
+  {
+    struct termios Now;
+    if (!g_terminalChanged || tcgetattr(STDIN_FILENO, &Now) != 0) return;
+    Now.c_lflag |= (g_terminal.c_lflag & On); Now.c_lflag &= ~Off;
     tcsetattr(STDIN_FILENO, TCSADRAIN, &Now);
   }
-  ~TTerminalMode() { if (Set) { tcsetattr(STDIN_FILENO, TCSADRAIN, &g_terminal); g_terminalChanged = 0; } }
-  TTerminalMode(const TTerminalMode &) = delete;
+  bool Mine = false;
 };
 
 enum class TRead { Line, End, TimedOut, Interrupted };
@@ -123,8 +135,9 @@ public:
     std::string Line;
     TRead Result;
     {
-      std::unique_ptr<TTerminalMode> Mode; if (!Echo) Mode.reset(new TTerminalMode(ECHO));
+      if (Echo) TQuietTerminal::Set(ECHO, 0);
       Result = ReadLine(Line, Timer);
+      if (Echo) TQuietTerminal::Set(0, ECHO);
     }
     if (Result != TRead::Line || !Echo) Print(L"\n", false, false);
     if (Result == TRead::Interrupted) FAbort = true;
@@ -143,7 +156,8 @@ public:
       while (std::chrono::steady_clock::now() < Until) { if (Aborting()) return Break; std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
       return Timeouted;
     }
-    TTerminalMode Mode(ICANON | ECHO);
+    TQuietTerminal::Set(0, ICANON);
+    struct TBack { ~TBack() { TQuietTerminal::Set(ICANON, 0); } } Back;
     for (;;)
     {
       if (Aborting()) return Break;
@@ -252,6 +266,7 @@ public:
     FSwitchMarks = L"-";
     for (const std::string & A : Arguments)
     {
+      if (A == "//") { Add(L"--"); continue; }        // no switches from here on
       const std::string Name = SwitchName(A);
       if (Name.empty()) { Add(FromU8(A)); continue; }
       const size_t Value = A.find_first_of("=:[", 1);
@@ -267,7 +282,7 @@ void Help(TConsole * Console)
   const UnicodeString P = g_exeName;
   Console->PrintLine(FromU8("FreeSCP " + g_host->version));
   Console->PrintLine();
-  Console->PrintLine(W("Syntax:"));
+  Console->PrintLine(FromU8(T("Syntax:")));
   Console->PrintLine(P + L" -console [site | URL]");
   Console->PrintLine(P + L" [site | URL] -script=<file> [-parameter // param1 ...]");
   Console->PrintLine(P + L" [site | URL] -command \"cmd1\" \"cmd2\" ...");
@@ -302,7 +317,7 @@ void Help(TConsole * Console)
     }
   }
   Console->PrintLine();
-  Console->PrintLine(W("The commands are WinSCP's. \"help\" in the console lists them, \"help <command>\" explains one."));
+  Console->PrintLine(FromU8(T("The commands are WinSCP's. \"help\" in the console lists them, \"help <command>\" explains one.")));
   Console->PrintLine(L"https://winscp.net/eng/docs/scripting");
 }
 void PrintList(TConsole * Console, const UnicodeString & Caption, TStrings * AList)
@@ -385,7 +400,7 @@ void Secrets(TSessionData * Data)
   if (Site == g_sites.end()) return;
   const engine::ConnectOptions & S = Site->second;
   if (S.commandsUnseen && !engine::siteCommands(S).empty())
-    throw Exception(W("This site was imported, and its settings have commands that are run on this computer or on the server. Open it in FreeSCP first, where you can see and confirm them."));
+    throw Exception(FromU8(T("This site was imported, and its settings have commands that are run on this computer or on the server. Open it in FreeSCP first, where you can see and confirm them.")));
   // "open <site> -username=other", or an address that only looks like a site: not with this site's passwords
   const bool Same = SameText(Data->HostName, FromU8(S.host)) && Data->PortNumber == (S.protocol == engine::Protocol::Rclone ? 0 : S.port) && (Data->UserNameExpanded == FromU8(S.user) || Data->S3CredentialsEnv);
   engine::ConnectOptions O;
@@ -419,9 +434,9 @@ UnicodeString __fastcall FormatMainFormCaption(const UnicodeString & Caption) { 
 // The words of the answers; the accelerators are made by the code below that prints them
 static void __fastcall ScriptAnswerCaption(unsigned int Answer, UnicodeString &, UnicodeString & Caption)
 {
-  const struct { unsigned int A; const char * C; } All[] = { { qaYes, "&Yes" }, { qaNo, "&No" }, { qaOK, "OK" }, { qaCancel, "Cancel" }, { qaAbort, "&Abort" }, { qaRetry, "&Retry" }, { qaIgnore, "&Ignore" },
-    { qaAll, "A&ll" }, { qaNoToAll, "N&o to All" }, { qaYesToAll, "Yes to &All" }, { qaHelp, "&Help" }, { qaSkip, "&Skip" }, { qaReport, "Re&port" } };
-  for (const auto & B : All) if (B.A == Answer) { Caption = W(B.C); return; }
+  const struct { unsigned int A; const char * C; } All[] = { { qaYes, TN("&Yes") }, { qaNo, TN("&No") }, { qaOK, TN("OK") }, { qaCancel, TN("Cancel") }, { qaAbort, TN("&Abort") }, { qaRetry, TN("&Retry") }, { qaIgnore, TN("&Ignore") },
+    { qaAll, TN("A&ll") }, { qaNoToAll, TN("N&o to All") }, { qaYesToAll, TN("Yes to &All") }, { qaHelp, TN("&Help") }, { qaSkip, TN("&Skip") }, { qaReport, TN("Re&port") } };
+  for (const auto & B : All) if (B.A == Answer) { Caption = FromU8(T(B.C)); return; }
   Caption = L"?";
 }
 
@@ -431,6 +446,10 @@ void __fastcall TFreeScpScript::ConnectTerminal(TTerminal * ATerminal)
   if (dynamic_cast<TSecondaryTerminal *>(ATerminal) == nullptr)
   {
     Secrets(Data);
+    if (Data->FSProtocol == fsRclone) throw Exception(FromU8(T("Cloud storages cannot be used in scripts yet.")));
+    // (the shell leaves "~" alone inside of quotes, and a script file never sees a shell)
+    auto Home = [](const UnicodeString & File) { return File.SubString(1, 2) == L"~/" ? GetEnvironmentVariable(L"HOME") + File.SubString(2, File.Length()) : File; };
+    Data->PublicKeyFile = Home(Data->PublicKeyFile); Data->TunnelPublicKeyFile = Home(Data->TunnelPublicKeyFile); Data->TlsCertificateFile = Home(Data->TlsCertificateFile);
     // OpenSSH's keys are converted for PuTTY's code, as the interface does
     for (const bool Tunnel : { false, true })
     {
@@ -488,9 +507,9 @@ bool wanted(const std::vector<std::string> & arguments)
 bool askHidden(const std::string & prompt, std::string & answer)
 {
   if (!isatty(STDIN_FILENO)) return false;
+  TQuietTerminal Quiet;                      // (if it is not already)
   fprintf(stderr, "%s ", prompt.c_str()); fflush(stderr);
-  TRead Result;
-  { TTerminalMode Mode(ECHO); Result = ReadLine(answer, 0); }
+  const TRead Result = ReadLine(answer, 0);
   fputs("\n", stderr);
   return Result == TRead::Line && !answer.empty();
 }
@@ -502,6 +521,7 @@ int run(const std::vector<std::string> & arguments, const Host & host)
   struct sigaction Act = {}; Act.sa_handler = Interrupted; sigemptyset(&Act.sa_mask); sigaction(SIGINT, &Act, nullptr);
 
   int Result = RESULT_SUCCESS;
+  TQuietTerminal Quiet;
   std::unique_ptr<TUnixConsole> Console;
   try
   {

@@ -1,0 +1,53 @@
+# Scripting
+
+FreeSCP runs WinSCP's scripts: commands from a file, from the command line, or typed at a terminal. There is no window, and no screen is needed: it works
+over SSH, from cron and in containers. The commands, their switches, the exit codes and the logs are WinSCP's, so its
+[documentation](https://winscp.net/eng/docs/scripting) applies.
+
+## The program
+
+| | |
+|---|---|
+| macOS | `/Applications/FreeSCP.app/Contents/MacOS/winscp-qt` |
+| Linux | the AppImage itself |
+
+An alias makes it shorter, for example in `~/.zshrc`: `alias freescp=/Applications/FreeSCP.app/Contents/MacOS/winscp-qt`. The examples below use it.
+
+## Examples
+
+```sh
+# commands on the command line
+freescp -command "open sftp://user@example.com/ -privatekey=~/.ssh/id_ed25519" "put report.pdf /srv/reports/" "exit"
+
+# a saved site, and a script file with a parameter (%1% in the script)
+freescp "Work/web" -script=deploy.txt -parameter // v2.1
+
+# a backup every night: crontab -e
+0 3 * * *  freescp "Work/web" -log=/tmp/backup.log -command "synchronize local -delete /backup/web /srv/web" "exit" >/dev/null
+
+# through a pipe
+freescp -stdout "Work/web" -command "get /srv/db.sql.gz -" "exit" | gunzip | less
+
+# typed commands; "help" lists them
+freescp -console
+```
+
+`freescp -help` lists the switches. The exit code is 0, or 1 if anything went wrong. In a batch the first error ends the script, unless it has `option batch continue`.
+
+## Good to know
+
+- **Switches** may start with `-` or, as in WinSCP, with `/`. What starts with `/` and is none of them is a path.
+- **Host keys**: the servers you have accepted in FreeSCP are known to scripts, too. An unknown one is refused when nobody is there to answer. Give its fingerprint:
+  `open sftp://user@host/ -hostkey="ssh-ed25519 255 ..."`.
+- **Saved sites** have their passwords. Only those of the site that is opened are read. With a master password it is asked for at the terminal; elsewhere it comes from the variable
+  `WINSCP_MASTER_PASSWORD`, or from the keychain if you let FreeSCP remember it. On Linux without a desktop there is no keyring: use a key, or `-passwordsfromfiles`.
+- **A password on the command line** can be seen by the other users of the computer (`ps`), and stays in the history of the shell. Better: a key, a saved site, or `-passwordsfromfiles`.
+- **Private keys** of OpenSSH and PuTTY work, and so do the keys of the SSH agent.
+- **Transfer settings** are the defaults of a new installation, whatever Preferences say, so that a script does the same on every computer. Change them in the script
+  (`-filemask`, `-permissions`, `-rawtransfersettings`, ...).
+- `-ini=nul`: no saved sites, no known servers, and nothing is stored.
+- Cloud storages (Google Drive, Dropbox ...) are not for scripts yet: use `rclone` itself.
+
+## What is not there
+
+The .NET assembly, `/keygen`, `/batchsettings`, `/fingerprintscan`, and *Generate Code* for batch files and PowerShell.

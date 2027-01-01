@@ -56,6 +56,8 @@
 #   queue    the transfer queue: suspend, resume, order, cancel, execute now, moves with all protocols;
 #            browsing and queueing more meanwhile; tunnels, keys, a cut connection, closing with transfers left
 #   twolocal two directories of this computer: Synchronize, and the tab with two local panels
+#   script   WinSCP's scripting: commands from the command line, a file and a terminal; every protocol, exit codes, saved sites and their
+#            passwords, what a batch does when something fails, standard input and output, logs, keepuptodate
 #   dragout  remote files and directories dragged to other applications (what the drop writes, without a mouse),
 #            the Dock icon / launcher entry and the notification when the queue is empty (none is really shown)
 #   advanced the options of Advanced Site Settings, each by its effect: recycle bin, times (DST, zone offset), ...
@@ -108,7 +110,7 @@ if [ -s "${2:-}/ports.sed" ] && [ -z "${E2E_SCRIPT:-}" ]; then
   export E2E_SCRIPT; bash "$E2E_SCRIPT" "$@"; R=$?; rm -f "$E2E_SCRIPT"; exit $R
 fi
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync twolocal gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses language keys daily console tls}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync twolocal script gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses language keys daily console tls}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -896,6 +898,100 @@ if want sync; then
 fi
 
 #==============================================================================================
+if want script; then
+  # parts: protocols commands sites terminal
+  X="$W/script"; rm -rf "$X"; mkdir -p "$X"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  U="sftp://winscp:winscp123@127.0.0.1:2223"; P21="$(echo "$FTP" | sed 's/^port=\([0-9]*\).*/\1/')"
+  # without a screen, as on a server or from cron
+  SC() { ( cd "$X" && tmo "${TMO:-60}" env -u QT_QPA_PLATFORM -u DISPLAY -u WAYLAND_DISPLAY WINSCP_SETTINGS_ORG="$ORG" "$APP" "$@" ) > "$OUT" 2>"$X/err" < "${IN:-/dev/null}"; RC=$?; }
+  gui() { tmo 120 env "$@" "$APP" > "$W/gui.out" 2>&1; }
+  [ -s "$WINSCP_INI" ] || SC -command "open $U -hostkey=acceptnew" exit
+
+  if part protocols; then
+  echo "== script: every protocol, from the first command to the exit code"
+  cd "$X"; printf 'hello\n' > "a b.txt"; head -c 300000 /dev/urandom > big.bin; mkdir -p d/sub; echo x > d/sub/x.txt; echo y > d/y.txt; cd - >/dev/null
+  while IFS='|' read -r n u base dir; do
+    settle; rm -rf "$dir/e2e-script"; mkdir -p "$X/dl-$n/all"
+    SC -log="$n.log" -xmllog="$n.xml" -command "open $u" "cd $base" "mkdir e2e-script" "cd e2e-script" 'put "a b.txt" big.bin ./' "put d" "stat big.bin" "mv big.bin big2.bin" "get big2.bin dl-$n/" \
+       "synchronize local dl-$n/all" "ls d/sub" 'rm *.txt' "synchronize remote -delete -criteria=size d d" "cd .." "pwd" "rmdir e2e-script" exit
+    chk "$n: upload, rename, download, synchronize, delete" "[ $RC -eq 0 ] && cmp -s $X/big.bin $X/dl-$n/big2.bin && diff -r $X/d $X/dl-$n/all/d && [ -f '$X/dl-$n/all/a b.txt' ]"
+    chk "$n: cd .. leads to where it came from, and the directory is deleted there" "grep -qx '$base' $OUT && ! has 'Error' && until_true 5 '[ ! -e $dir/e2e-script ]'"
+    chk "$n: no password in the logs, which are the user's alone" "[ -s $X/$n.log ] && grep -q '</session>' $X/$n.xml && ! grep -qE 'winscp123|minioadmin123' $X/$n.log $X/$n.xml $OUT && [ \$(perm $X/$n.log) = 600 ]"
+  done <<K
+sftp|$U/|/config|$DATA/sshhome
+scp|scp://winscp:winscp123@127.0.0.1:2223/|/config|$DATA/sshhome
+ftp|ftp://winscp:winscp123@127.0.0.1:$P21/|/home/winscp|$DATA/ftphome
+dav|dav://winscp:winscp123@127.0.0.1:8087/|/|$DATA/davdata/data
+s3|s3://minioadmin:minioadmin123@127.0.0.1:9101/ -rawsettings S3UrlStyle=1 Ftps=0|/testbucket|$DATA/s3data/testbucket
+K
+  fi
+
+  if part commands; then
+  echo "== script: files, parameters, errors, standard input and output"
+  H="$DATA/sshhome"; settle; rm -rf "$H"/sct-*; mkdir -p "$H/sct-c"; chmod 777 "$H/sct-c"
+  printf '# a remark\nopen %s\ncd sct-c\necho [%%1%%] [%%2%%] %%TIMESTAMP#yyyy%%\ncall echo from the shell\nexit\n' "$U" > "$X/s.txt"
+  SC -script=s.txt -parameter // one "two words"; chk "a script from a file, with parameters and the time" "[ $RC -eq 0 ] && has '^\[one\] \[two words\] $(date +%Y)' && has '^from the shell'"
+  SC /script=s.txt /parameter // one two; chk "...with WinSCP's own way to write switches" "[ $RC -eq 0 ] && has '^\[one\] \[two\]'"
+  SC "$U" -command "cd sct-c" "mkdir one" "bogus" "mkdir two" exit
+  chk "a batch ends with the first error, and says so with its exit code" "[ $RC -eq 1 ] && has bogus && until_true 5 '[ -d $H/sct-c/one ]' && [ ! -e $H/sct-c/two ]"
+  SC "$U" -command "option batch continue" "cd sct-c" "cd nowhere" "pwd" "cd nowhere" "pwd" "mkdir two" exit
+  chk "...or goes on, if it is to; a directory that is not there is not there the second time, either" "[ $RC -eq 1 ] && [ \$(grep -c 'changing directory' $OUT) = 2 ] && [ \$(grep -cx /config/sct-c $OUT) = 5 ] && until_true 5 '[ -d $H/sct-c/two ]'"
+  echo content > "$X/in"; IN="$X/in" SC -stdin -command "open $U" "put - sct-c/piped" exit; chk "a file from the standard input" "[ $RC -eq 0 ] && until_true 5 'cmp -s $X/in $H/sct-c/piped'"
+  SC -stdout -command "open $U" "get sct-c/piped -" exit; chk "...and to the standard output, where nothing else is" "[ $RC -eq 0 ] && cmp -s $OUT $X/in && grep -q 'Session started' $X/err"
+  SC "ftp://winscp:winscp123@127.0.0.1:$P21" -stdout -command "put in /home/winscp/sct-out" "get /home/winscp/sct-out -" "rm /home/winscp/sct-out" exit; chk "...also with FTP" "[ $RC -eq 0 ] && cmp -s $OUT $X/in"
+  mkdir -p "$X/sy/n"; echo 1 > "$X/sy/f"; echo 2 > "$X/sy/n/g"; echo old > "$H/sct-c/one/extra" 2>/dev/null || docker exec freescp-e2e-sshd sh -c 'echo old > /config/sct-c/one/extra'
+  settle; SC "$U" -command "synchronize remote -preview -delete sy sct-c/one" exit; chk "synchronize -preview names everything and does nothing" "[ $RC -eq 0 ] && has extra && has '/f' && [ ! -e $H/sct-c/one/f ] && [ -e $H/sct-c/one/extra ]"
+  SC "$U" -command "synchronize remote -delete sy sct-c/one" exit; settle; chk "...without it: does it" "[ $RC -eq 0 ] && diff -r $X/sy $H/sct-c/one"
+  SC "$U" -command "ls sct-c/*.none" "get sct-c/none*" exit; chk "nothing that matches is no error" "[ $RC -eq 0 ] && [ \$(grep -c 'No file matching' $OUT) = 2 ]"
+  SC "$U" -command "option failonnomatch on" "get sct-c/none*" exit; chk "...unless it is to be one" "[ $RC -eq 1 ]"
+  SC -command "open sftp://winscp:wrong@127.0.0.1:2223" exit; chk "a wrong password ends at once, and is not shown" "[ $RC -eq 1 ] && ! has ':wrong@'"
+  cp "$WINSCP_INI" "$X/known.ini"
+  TMO=30; WINSCP_INI="$X/new.ini" SC -command "open $U" "mkdir sct-unknown" exit; chk "an unknown host key is refused when nobody is there" "[ $RC -eq 1 ] && has 'hostkey' && [ ! -e $H/sct-unknown ] && ! grep -aq 127.0.0.1 $X/new.ini 2>/dev/null"
+  FP="$(grep -a -o 'ssh-[a-z0-9]* [0-9]* [A-Za-z0-9+/=]*' "$OUT" | head -1)"
+  WINSCP_INI="$X/new.ini" SC -ini=nul -command "open $U -hostkey=\"$FP\"" pwd exit; chk "...accepted by its fingerprint ($FP), and with -ini=nul nothing is stored" "[ -n \"$FP\" ] && [ $RC -eq 0 ] && has '^/config' && ! grep -aq 127.0.0.1 $X/new.ini 2>/dev/null"
+  WINSCP_INI="$X/new.ini" SC -command "open $U -hostkey=\"ssh-ed25519 255 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"" exit; chk "...another fingerprint: refused" "[ $RC -eq 1 ] && ! has 'Session started'"; TMO=
+  printf 'lls /etc/host*\nhelp put\nexit' > "$X/in"; IN="$X/in" SC -console; chk "commands from a pipe; the last line needs no end; the helps are there" "[ $RC -eq 0 ] && has 'hosts' && has 'Uploads one or more' && ! has 'str#'"
+  SC -help; chk "-help" "[ $RC -eq 0 ] && has '-script=' && ! has 'str#\|winscp.com\|%APP%'"; SC -info; chk "-info" "[ $RC -eq 0 ] && has 'chacha20\|aes256' && has TLS_"
+  SC "$U" -command "put in /config/sct-c/x y z/"; chk "(a command line that makes no sense is an error)" "[ $RC -eq 1 ]"
+  cp "$K/k_plain" "$X/id"; cp "$K/k_plain.pub" "$X/id.pub"; chmod 600 "$X/id"
+  SC "sftp://winscp@127.0.0.1:2223" -privatekey="$K/k_plain" -command pwd exit; chk "a private key of OpenSSH" "[ $RC -eq 0 ] && has '^/config' && ! ls -A $FREESCP_LOG_DIR | grep -q '^\.key-'"
+  HOME="$X" SC -command "open sftp://winscp@127.0.0.1:2223 -privatekey=~/id" pwd exit; chk "...named from the home directory, in quotes" "[ $RC -eq 0 ] && has '^/config'"
+  SC "sftp://winscp@127.0.0.1:2223" -privatekey="$K/k_enc" -passphrase=keypass -command pwd exit; chk "...with a passphrase" "[ $RC -eq 0 ] && has '^/config' && ! ls -A $FREESCP_LOG_DIR | grep -q '^\.key-'"
+  rm -rf "$H"/sct-*
+  fi
+
+  if part sites; then
+  echo "== script: the saved sites"
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null; export FREESCP_KEYCHAIN=off
+  gui WINSCP_UITEST="savesite|Work/web|127.0.0.1:2223:winscp:winscp123||||/config/.ssh;savesite|k|127.0.0.1:2223:winscp:keypass|||$K/k_enc;savesite|bad|127.0.0.1:2223:winscp:nope;savesite|c|remote:0:::||||||rclone;savesite|f|127.0.0.1:$P21:winscp:winscp123||||||ftp"
+  SC Work/web -log=site.log -command pwd exit; chk "a site with its password and its directory" "[ $RC -eq 0 ] && has '^/config/.ssh' && ! grep -q winscp123 $X/site.log"
+  SC -command "open k" pwd exit; chk "...with a key and its passphrase" "[ $RC -eq 0 ] && has '^/config'"
+  SC -command "open f" pwd close "open Work/web" session exit; chk "...one after the other, of another protocol" "[ $RC -eq 0 ] && has '/home/winscp'"
+  SC -command "open c" exit; chk "a cloud storage: refused, and said" "[ $RC -eq 1 ] && has 'cannot be used in scripts'"
+  SC -command "open nosuchsite" exit; chk "a name that is none" "[ $RC -eq 1 ]"
+  TMO=30 SC Work/web -username=somebody -command pwd exit; chk "another user does not get this site's password" "[ $RC -eq 1 ] && ! has 'pre-entered password\|stored password'"
+  SC -ini=nul -command "open Work/web" exit; chk "-ini=nul: no saved sites" "[ $RC -eq 1 ]"
+  gui WINSCP_UITEST="master|set|m1"
+  WINSCP_MASTER_PASSWORD=m1 SC Work/web -command pwd exit; chk "protected by the master password, which comes from the environment" "[ $RC -eq 0 ] && has '^/config/.ssh'"
+  TMO=30 SC Work/web -command pwd exit; chk "...that nobody gives: said, and no login" "[ $RC -eq 1 ] && grep -q 'aster password is needed' $X/err"
+  SC -command "echo fine" exit; chk "...and is not asked for when no site is opened" "[ $RC -eq 0 ] && [ ! -s $X/err ]"
+  tmo 60 env -u QT_QPA_PLATFORM WINSCP_SETTINGS_ORG="$ORG" python3 "$(dirname "$0")/e2e/scriptpty.py" master Work/web "$X" "$DATA/sshhome" "$APP" > "$OUT" 2>&1; chk "...typed at the terminal, after a wrong one; it is not shown" "has '^OK master'"
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null; unset FREESCP_KEYCHAIN
+  fi
+
+  if part terminal; then
+  echo "== script: at a terminal"
+  H="$DATA/sshhome"; settle; rm -rf "$H"/sct-*; mkdir -p "$H/sct-int" "$H/sct-keep"; printf old > "$H/sct-int/ow"; chmod -R 777 "$H"/sct-*
+  tty() { local c="$1" u="$2"; shift 2; tmo 90 env -u QT_QPA_PLATFORM WINSCP_SETTINGS_ORG="$ORG" "$@" python3 "$(dirname "$0")/e2e/scriptpty.py" "$c" "$u" "$X" "$H" "$APP" > "$OUT" 2>&1; }
+  tty typed "$U" WINSCP_INI="$X/typed.ini"; chk "commands typed: a host key accepted, the password not shown, a mistake, an empty line" "has '^OK typed'"
+  tty passphrase "sftp://winscp@127.0.0.1:2223 -privatekey=$K/k_enc"; chk "the passphrase of a key, not shown" "has '^OK passphrase'"
+  tty overwrite "$U"; chk "the question when a file exists: No" "has '^OK overwrite'"
+  tty interrupt "$U"; chk "Ctrl+C in a transfer" "has '^OK interrupt' && [ ! -e $H/sct-int/big ]"
+  tty keep "$U"; chk "keepuptodate: new, in a new directory, changed, deleted; Ctrl+C" "has '^OK keep'"
+  rm -rf "$H"/sct-*
+  fi
+fi
+
 if want twolocal; then
   # parts: engine disks window
   L="$W/tl/left"; R="$W/tl/right"

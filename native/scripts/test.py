@@ -34,6 +34,7 @@ AFFECTS = [
     (r"native/scripts/e2e/servers\.sh", "quick"),
     (r"native/ui-qt/tests/(?!bridgecli)", ""),
     (r"native/ui-qt/(editor|editwith|externaleditor|textmark|consoletext)", "editor editors review losses.edited console"),
+    (r"native/ui-qt/(script|winpch)|native/scripts/e2e/scriptpty|source/core/Script|source/windows/(ConsoleRunner|SynchronizeController)", "script"),
     (r"native/ui-qt/console", "console"),
     (r"native/ui-qt/(terminallogic|launcherenv)", "terminal"),
     (r"native/ui-qt/(siteimport)", "sites advanced.commands tls.import leaks.said"),

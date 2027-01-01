@@ -1328,6 +1328,12 @@
 "Remember the master password in %1": "&Recordar la contraseña maestra en %1",
 "Remember the master password": "&Recordar la contraseña maestra",
 "It is then not asked for anymore. Your saved passwords are protected as well as the keychain is, not better.": "Entonces ya no se pide. Las contraseñas guardadas están tan protegidas como lo esté el llavero, no más.",
-"%1 transfer(s) with cloud storages have not finished yet. They are interrupted if another rclone is used now.\n\nDo you want to interrupt them?": "%1 transferencia(s) con almacenamientos en la nube no han terminado. Si se usa ahora otro rclone, se interrumpen.\n\n¿Desea interrumpirlas?"
+"%1 transfer(s) with cloud storages have not finished yet. They are interrupted if another rclone is used now.\n\nDo you want to interrupt them?": "%1 transferencia(s) con almacenamientos en la nube no han terminado. Si se usa ahora otro rclone, se interrumpen.\n\n¿Desea interrumpirlas?",
+"Syntax": "Sintaxis",
+"The commands are WinSCP's. \"help\" in the console lists them, \"help <command>\" explains one.": "Los comandos son los de WinSCP. En la consola, \"help\" los enumera y \"help <comando>\" explica uno.",
+"This site was imported, and its settings have commands that are run on this computer or on the server. Open it in FreeSCP first, where you can see and confirm them.": "Este sitio se importó y su configuración tiene comandos que se ejecutan en este equipo o en el servidor. Ábralo primero en FreeSCP, donde puede verlos y confirmarlos.",
+"That is not the master password.": "Esa no es la contraseña maestra.",
+"The master password is needed for the passwords of the saved sites, and was not given.": "Hace falta la contraseña maestra para las contraseñas de los sitios guardados, y no se ha indicado.",
+"Cloud storages cannot be used in scripts yet.": "Los almacenamientos en la nube aún no se pueden usar en scripts."
 }
 }

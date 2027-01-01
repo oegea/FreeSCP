@@ -1198,6 +1198,12 @@
 "Remember the master password": "&Recorda la contrasenya mestra",
 "It is then not asked for anymore. Your saved passwords are protected as well as the keychain is, not better.": "Llavors ja no es demana. Les contrasenyes desades estan tan protegides com ho estigui el clauer, no més.",
 "%1 transfer(s) with cloud storages have not finished yet. They are interrupted if another rclone is used now.\n\nDo you want to interrupt them?": "%1 transferència(es) amb emmagatzematges al núvol no han acabat. Si ara es fa servir un altre rclone, s'interrompen.\n\nVoleu interrompre-les?",
-"Direction/Target directory": "Direcció/Directori de destinació"
+"Direction/Target directory": "Direcció/Directori de destinació",
+"Syntax": "Sintaxi",
+"The commands are WinSCP's. \"help\" in the console lists them, \"help <command>\" explains one.": "Les ordres són les de WinSCP. A la consola, \"help\" les enumera i \"help <ordre>\" n'explica una.",
+"This site was imported, and its settings have commands that are run on this computer or on the server. Open it in FreeSCP first, where you can see and confirm them.": "Aquest lloc es va importar i la seva configuració té ordres que s'executen en aquest ordinador o al servidor. Obriu-lo primer al FreeSCP, on les podeu veure i confirmar.",
+"That is not the master password.": "Aquesta no és la contrasenya mestra.",
+"The master password is needed for the passwords of the saved sites, and was not given.": "Cal la contrasenya mestra per a les contrasenyes dels llocs desats, i no s'ha indicat.",
+"Cloud storages cannot be used in scripts yet.": "Els emmagatzematges al núvol encara no es poden fer servir en scripts."
 }
 }
