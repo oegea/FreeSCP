@@ -902,7 +902,7 @@ fi
 
 #==============================================================================================
 if want script; then
-  # parts: protocols commands keygen hostkey sites terminal
+  # parts: protocols commands keygen hostkey sites transfer terminal
   X="$W/script"; rm -rf "$X"; mkdir -p "$X"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   U="sftp://winscp:winscp123@127.0.0.1:2223"; P21="$(echo "$FTP" | sed 's/^port=\([0-9]*\).*/\1/')"
   # without a screen, as on a server or from cron
@@ -985,6 +985,21 @@ K
   FP="$(grep -a -o 'ssh-[a-z0-9]* [0-9]* [A-Za-z0-9+/=]*' "$OUT" | head -1)"
   WINSCP_INI="$X/new.ini" SC -ini=nul -command "open $U -hostkey=\"$FP\"" pwd exit; chk "...accepted by its fingerprint ($FP), and with -ini=nul nothing is stored" "[ -n \"$FP\" ] && [ $RC -eq 0 ] && has '^/config' && ! grep -aq 127.0.0.1 $X/new.ini 2>/dev/null"
   WINSCP_INI="$X/new.ini" SC -command "open $U -hostkey=\"ssh-ed25519 255 AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"" exit; chk "...another fingerprint: refused" "[ $RC -eq 1 ] && ! has 'Session started'"; TMO=
+  fi
+
+  if part transfer; then
+  echo "== script: the transfer settings of Preferences"
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null; export FREESCP_KEYCHAIN=off
+  TH="$DATA/sshhome/e2e-sctr"; rm -rf "$TH" "$X/t"; mkdir -p "$TH" "$X/t"; chmod 777 "$TH"; for f in a.txt b.log .hid; do echo $f > "$X/t/$f"; done; settle; TR=/config/e2e-sctr; WARN='different from factory defaults'
+  send() { rm -rf "$TH"/* "$TH"/.hid; SC "$@" -command "open $U" "lcd $X/t" "put $PUT $TR/" exit; }; PUT="a.txt"
+  send; chk "the factory's: nothing is said" "[ $RC -eq 0 ] && ! has '$WARN' && [ -f $TH/a.txt ]"
+  gui WINSCP_UITEST="setxfer|case=upper|rights=600|mask=^ *.log"
+  PUT="a.txt b.log"; send; chk "those of Preferences are used, and it is said" "[ $RC -eq 0 ] && has '$WARN' && [ -f $TH/A.TXT ] && [ ! -e $TH/B.LOG ] && [ ! -e $TH/b.log ] && ls -l $TH/A.TXT | grep -q '^-rw-------'"
+  rm -rf "$TH"/*; SC -ini=nul -command "open $U -hostkey=*" "lcd $X/t" "put $PUT $TR/" exit; chk "-ini=nul: the factory's" "[ $RC -eq 0 ] && ! has '$WARN' && [ -f $TH/a.txt ] && [ -f $TH/b.log ]"
+  rm -rf "$TH"/*; SC -command "open $U" "lcd $X/t" "put -filemask=*.log -permissions=644 b.log $TR/" exit; chk "a switch of the command counts more" "[ $RC -eq 0 ] && [ -f $TH/B.LOG ] && ls -l $TH/B.LOG | grep -q '^-rw-r--r--'"
+  gui WINSCP_UITEST="setxfer|defaults=1|hidden=exclude"; echo h > "$TH/.hid"; echo v > "$TH/v.txt"; chmod 666 "$TH"/.hid "$TH"/v.txt
+  for P in sftp scp; do rm -rf "$X/back"; mkdir "$X/back"; SC -command "open ${U/sftp:/$P:}" "lcd $X/back" "get $TR/* ./" exit; chk "$P: without hidden files" "[ $RC -eq 0 ] && [ -f $X/back/v.txt ] && [ ! -e $X/back/.hid ]"; done
+  rm -rf "$TH" "$X/t" "$X/back"; defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null; unset FREESCP_KEYCHAIN
   fi
 
   if part sites; then
@@ -2749,6 +2764,16 @@ if want hostkey; then
         "ghas '\\[query\\] Continue connecting to an unknown server' && ghas '\\[Accept|Connect Once|Cancel\\] -> Accept' && [ \"\$(stored)\" = 1 ] && [ -s $W/shots/hk/query.png ]"
     gui WINSCP_AUTOCONNECT=127.0.0.1:$FWP:winscp:winscp123:sftp WINSCP_UITEST="print|right"
     chk "app: a remembered server is not asked about again" "! ghas '\\[query\\]' && ghas 'panel right'"
+    hk paste; rm -f "$WINSCP_INI"; HC="connect|127.0.0.1:$FWP:winscp:winscp123:sftp"
+    gui WINSCP_QUERY_ANSWER="Copy Key" WINSCP_UITEST="$HC;clipboard"; HF="$(sed -n 's/^.clipboard. <\(.*\)\\n.*/\1/p' "$GO")"
+    chk "app: Copy Key: both fingerprints are in the clipboard, and nothing is accepted" "echo \"\$HF\" | grep -q '^ssh-.* 2[0-9]* [A-Za-z0-9+/]' && [ \"\$(stored)\" = 0 ] && ! ghas 'Session started'"
+    gui WINSCP_QUERY_ANSWER="Paste key" WINSCP_UITEST="cliptext|ssh-ed25519 255 AAAAnotthisone;$HC"
+    chk "app: Paste key, of another server: said, not connected, nothing remembered" "ghas 'does not match the host key' && [ \"\$(stored)\" = 0 ] && ! ghas 'Session started'"
+    gui WINSCP_QUERY_ANSWER="Paste key" WINSCP_UITEST="$HC"
+    chk "app: Paste key with an empty clipboard: the same" "ghas 'does not match the host key' && [ \"\$(stored)\" = 0 ] && ! ghas 'Session started'"
+    gui WINSCP_QUERY_ANSWER="Paste key" WINSCP_UITEST="cliptext|$HF;$HC;print|right"
+    chk "app: Paste key, the right one: accepted and remembered" "ghas '-> Accept' && [ \"\$(stored)\" = 1 ] && ghas 'Session started'"
+    hk gui
     fwd 127.0.0.1:2224
     gui WINSCP_DIALOG_SHOTS="$W/shots/hk" WINSCP_AUTOCONNECT=127.0.0.1:$FWP:jumper:jump456:sftp WINSCP_UITEST="print|right"
     chk "app: another server behind the address - the security breach warning, Cancel by default, not connected" \
@@ -6255,6 +6280,22 @@ if want urls; then
   cstart Work/web /Synchronize "$CL/none"; chk "...a directory that is not there: nothing is done" "ghas 'does not exist'"
   echo late > "$CL/late.txt"; EXTRA=(WINSCP_KEEP_UNTIL="late.txt" WINSCP_KEEP_MS=20000); ARGS=(Work/web -keepuptodate "$CL" /config/e2e-cl)
   gui "${EXTRA[@]}" WINSCP_DIALOG_SET="keepuptodate.initial=1" WINSCP_UITEST="startargs"; ARGS=(); EXTRA=(); settle; chk "-keepuptodate" "cmp -s $CL/late.txt $CH/late.txt"
+  # -upload
+  rm -rf "$CH"/*; mkdir -p "$CL/d ir"; echo in > "$CL/d ir/in.txt"; echo "a b" > "$CL/a b.txt"
+  ustart() { ARGS=("$@"); gui ${EXTRA[@]+"${EXTRA[@]}"} WINSCP_MESSAGE_OK=1 WINSCP_UITEST="startargs;waitidle;say;queueprint"; ARGS=(); EXTRA=(); settle; }
+  EXTRA=(WINSCP_DIALOG_ACCEPT=copy); ustart Work/web -upload "$CL/a b.txt" "$CL/d ir/"; chk "-upload: files and a directory, after the dialog" "cmp -s '$CL/a b.txt' '$CH/a b.txt' && cmp -s '$CL/d ir/in.txt' '$CH/d ir/in.txt'"
+  rm -rf "$CH"/*; ustart Work/web -upload "$CL/a b.txt"; chk "...not without its OK" "ghas 'Transfer cancelled' && [ ! -e '$CH/a b.txt' ]"
+  ustart Work/web -upload "$CL/a b.txt" "$CL/none.txt" -defaults; chk "...one that is not there: said, and nothing is uploaded" "ghas 'Nothing was uploaded' && [ ! -e '$CH/a b.txt' ]"
+  ustart Work/web -upload "$CL/a b.txt" -defaults; chk "...-defaults: without the dialog" "cmp -s '$CL/a b.txt' '$CH/a b.txt'"
+  echo theirs > "$CH/a b.txt"; chmod 666 "$CH/a b.txt"; EXTRA=("FREESCP_ASK=No"); ustart Work/web -upload "$CL/a b.txt" -defaults; chk "...a file that is there is asked about all the same" "ghas '^.ask. ' && [ \"\$(cat '$CH/a b.txt')\" = theirs ]"
+  # -refresh: the window that is open
+  RS="$(mktemp -d /tmp/fseru.XXXXXX)"; rm -rf "$CH"/*
+  env FREESCP_URL_SOCKET="$RS" WINSCP_UITEST="connect|127.0.0.1:2223:winscp:winscp123:sftp;nav|right|/config/e2e-cl;untilname|right|new.txt|15000;print|right" "$APP" > "$X/rf.out" 2>&1 & RW=$!
+  until_true 20 "grep -q 'uitest. untilname' $X/rf.out"; echo n > "$CH/new.txt"; settle
+  tmo 20 env FREESCP_URL_SOCKET="$RS" "$APP" nosuchsite -refresh; tmo 20 env FREESCP_URL_SOCKET="$RS" "$APP" -refresh /etc; grep -aq 'untilname. found' "$X/rf.out"; R1=$?
+  tmo 20 env FREESCP_URL_SOCKET="$RS" "$APP" Work/web -refresh /config/e2e-cl; R2=$?; wait $RW; cp "$X/rf.out" "$OUT"
+  chk "-refresh: the open window reads the directory again; not for another one or another site" "[ $R1$R2 = 10 ] && has 'untilname. found' && has ' new.txt'"
+  tmo 20 env FREESCP_URL_SOCKET="$RS" "$APP" -refresh; chk "...and without a window: nothing, no error" "[ $? -eq 0 ]"; rm -rf "$RS"
   rm -rf "$CL" "$CH"; defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null; unset FREESCP_KEYCHAIN
   fi
 

@@ -691,6 +691,7 @@ int run(const std::vector<std::string> & arguments, const Host & host)
     if (Sites) LoadSites();
     if (Params.FindSwitch(FINGERPRINTSCAN_SWITCH)) { Result = FingerprintScan(Console.get(), &Params); scriptbridge::removeKeys(g_keys); return Result; }
     g_guiConfiguration.reset(new TScriptGUIConfiguration()); GUIConfiguration = g_guiConfiguration.get();
+    if (Sites) scriptbridge::transfer(GUIConfiguration->DefaultCopyParam, g_host->transfer());
 
     std::unique_ptr<TStrings> Commands(new TStringList()), ScriptParameters(new TStringList());
     const bool CopyId = Params.FindSwitch(L"copyid");

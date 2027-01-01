@@ -20,6 +20,9 @@ void setHandler(const std::function<void(const QString & url)> & handler);
 
 // Is FreeSCP running already? Then it gets the URL, and true is returned: this process has nothing left to do.
 bool handOver(const QString & url);
+// The same for "-refresh": the window reads a directory again. Empty: of every session, whatever it shows. False: there is no window.
+bool handOverRefresh(const QString & session, const QString & path);
+void setRefresh(const std::function<void(const QString & session, const QString & path)> & handler);
 // From now on this process takes the URLs of later ones (unless another one does).
 void listen();
 

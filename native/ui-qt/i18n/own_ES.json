@@ -1354,6 +1354,7 @@
 "The site cannot keep this setting, or it does not count for it.": "El sitio no puede guardar este ajuste, o no le afecta.",
 "-batchsettings changes the saved sites of FreeSCP: it cannot be combined with -ini.": "-batchsettings cambia los sitios guardados de FreeSCP: no se puede combinar con -ini.",
 "Choose a shortcut with Ctrl, Alt or Command, or a function key.": "Elige un atajo con Ctrl, Alt o Comando, o una tecla de función.",
-"Keyboard Shortcut": "Atajo de teclado"
+"Keyboard Shortcut": "Atajo de teclado",
+"Nothing was uploaded. These files do not exist:\n\n%1": "No se ha subido nada. Estos archivos no existen:\n\n%1"
 }
 }

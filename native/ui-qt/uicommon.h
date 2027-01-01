@@ -141,6 +141,9 @@ struct QueryView
   int timeoutMs = 0, timeoutIndex = -1;
   int pollMs = 0;
   std::function<bool()> poll;
+  // Buttons that do something and leave the question open; >= 0: that one of `buttons` is the answer (engine::ServerQuery::extras)
+  struct Extra { QString label; std::function<int(QString & said)> press; };
+  QList<Extra> extras;
 };
 // Tooltips are drawn as rich text when they look like it: for names from a server, or from a file somebody sent
 inline QString plainTip(const QString & text) { return Qt::mightBeRichText(text) ? "<span>" + text.toHtmlEscaped().replace('\n', "<br>") + "</span>" : text; }
@@ -181,6 +184,20 @@ inline int askQuery(QWidget * parent, const QueryView & q)
   else if (!pushed.isEmpty()) box.setDefaultButton(pushed[0]);
   if (q.cancelIndex >= 0) box.setEscapeButton(pushed[q.cancelIndex]); else if (pushed.size() == 1) box.setEscapeButton(pushed[0]);
   int result = -1;
+  auto press = [&](int i) -> int {
+    QString said; const int a = q.extras[i].press(said);
+    if (a < 0 && !said.isEmpty())
+    {
+      if (uiScripted()) fprintf(stderr, "[query] %s\n", said.toUtf8().constData());
+      else { QMessageBox why(QMessageBox::Critical, T("Error"), said, QMessageBox::Ok, &box); why.setTextFormat(Qt::PlainText); why.exec(); }
+    }
+    return a; };
+  for (int i = 0; i < q.extras.size(); i++)
+  {
+    auto * b = box.addButton(q.extras[i].label, QMessageBox::ActionRole); b->setAutoDefault(false);
+    b->disconnect();                       // (a message box closes with any of its buttons)
+    QObject::connect(b, &QPushButton::clicked, &box, [&, i] { if (const int a = press(i); a >= 0) { result = a; box.done(0); } });
+  }
   // the countdown on the button that presses itself, and the poll that can close the question
   QTimer countdown, poller;
   int left = q.timeoutMs;
@@ -219,6 +236,7 @@ inline int askQuery(QWidget * parent, const QueryView & q)
       chosen = -1;
       for (int i = 0; i < q.buttons.size(); i++)
         if (sameLabel(q.buttons[i], want)) chosen = i;
+      for (int i = 0; i < q.extras.size(); i++) if (sameLabel(q.extras[i].label, want)) chosen = press(i);
       if (chosen < 0) chosen = q.cancelIndex;
     }
   }

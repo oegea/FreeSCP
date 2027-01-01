@@ -106,14 +106,14 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   WinSCP (which does not move files between servers either). Local files dropped on a tab are uploaded there. Not there: the drop-down history of the target path.
 
 ## Navigation / panels
-- 🟡 **Explorer interface** (one panel + tree): done (Preferences > Environment > Interface). Large and small icons, list, details. Not there: thumbnails, *Open in PuTTY*, a speed limit in its Queue menu.
+- 🟡 **Explorer interface** (one panel + tree): done (Preferences > Environment > Interface). Large and small icons, list, details. Not there: thumbnails, *Open in PuTTY*.
 - ✅ Workspaces, with passwords and *Connect all sessions* (one after the other, each shown while it connects; WinSCP connects them in the background). Not there: a desktop shortcut.
 - ✅ Bookmarks: of the site and shared ones (these with keyboard shortcuts), Open Directory dialog (Ctrl+O) and the Local / Remote > Bookmarks menus, the list below the button *Open Directory/Bookmark* (WinSCP has no toolbar for them).
 - ✅ Marks and focus as in WinSCP's lists (`filelist.h`), "Explorer-style selection" with two of its three choices ("Never" is not there).
 - ✅ Columns: chosen, moved, widths and sort order remembered per side. Numbers in names by their value, directories always by name (Preferences > Panels).
 
 ## Scripting
-- 🟡 `winscp.com`'s console and scripts ([scripting.md](../scripting.md)): WinSCP's `Script.cpp` and its `TConsoleRunner`, compiled as they are. `-batchsettings` changes the sites of FreeSCP. Not there: the transfer settings of Preferences (a script starts with the factory's), cloud storages, the .NET assembly. *Generate Code...* makes a script file, command-line arguments or a
+- 🟡 `winscp.com`'s console and scripts ([scripting.md](../scripting.md)): WinSCP's `Script.cpp` and its `TConsoleRunner`, compiled as they are. `-batchsettings` changes the sites of FreeSCP. Scripts use the "Default" transfer settings of Preferences and say so, as WinSCP's do (`-ini=nul`: the factory's). Not there: cloud storages, the .NET assembly. *Generate Code...* makes a script file, command-line arguments or a
   shell script (WinSCP: batch file, PowerShell).
 
 ## Operations
@@ -145,8 +145,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   keepalives per site (Advanced > Connection), a broken transfer reconnects and continues, a lost
   background tab is marked. Not done: "reconnect while inactive" (WinSCP's default is off).
 - ✅ Host keys (0.6.0): unknown / changed keys asked as in WinSCP and kept in `[SshHostKeys]`;
-  parallel connections and reconnects pinned to the verified key. Not done: the engine's
-  "Copy Key" / "Paste Key" buttons.
+  parallel connections and reconnects pinned to the verified key. "Copy Key" and
+  "Paste key", too.
 - ✅ Connecting window with Cancel; the window keeps repainting while the engine waits (0.6.0).
 - ✅ **Languages** (2026-12-30): the system's, or one chosen in Preferences > Environment > Languages, from the next start on. WinSCP's own
   translations, for the 32 languages it keeps up; what only FreeSCP says is English in them. **Spanish is complete.** Not taken: languages
@@ -156,8 +156,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   Messages of the engine: 1225 to 1245 in each.
   Another complete language needs a file `native/ui-qt/i18n/own_<CODE>.json` with the texts `checktexts.py --list` prints.
 
-- 🟡 Session URLs from outside (2026-12-29): command line, macOS URL events, the desktop file on Linux; Preferences > Integration. Saved sites' names, `-synchronize`, `-keepuptodate`, `-edit`, `-newinstance`. Not there: `ssh://` (WinSCP
-  opens PuTTY), `/defaults`, `/refresh`, `/upload`, `/explore`. A path without a slash at the end that is a directory is
+- 🟡 Session URLs from outside (2026-12-29): command line, macOS URL events, the desktop file on Linux; Preferences > Integration. Saved sites' names, `-synchronize`, `-keepuptodate`, `-edit`, `-upload`, `-refresh`, `-newinstance`. `-defaults` counts for `-upload` only: a synchronization, which may delete, is always asked about. Not there: `ssh://` (WinSCP
+  opens PuTTY), `/defaults=<seconds>`, `/explore`. A path without a slash at the end that is a directory is
   opened; WinSCP offers its download.
 
 ## Out of scope (for now)

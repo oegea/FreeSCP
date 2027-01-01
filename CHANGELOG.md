@@ -19,6 +19,10 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   folder** (Preferences > Window).
 - The synchronization checklist shows the icons of the files.
 - `-batchsettings <mask> <setting=value> ...` changes many saved sites at once, as WinSCP's. Passwords are neither read nor changed.
+- **Copy Key** and **Paste key** in the question about an unknown or changed server: with the fingerprint you were given in the clipboard, *Paste key* connects only if it is that server.
+- Command line of the window: `-upload <file> ...` (with `-defaults` without the dialog) and `-refresh [directory]`, which makes an open window read the directory again.
+- Scripts use the *Default* transfer settings of Preferences, as in WinSCP, and say so if they are not the factory's. With `-ini=nul` they are the factory's.
+- Explorer interface: the speed limit of a transfer in the *Queue* menu.
 - **Keyboard shortcuts for shared bookmarks** (*Open Directory* > Shared bookmarks > *Shortcut...*).
 - A **remote custom command can be stopped** (*Cancel* in its window). The shell it runs in is closed; the session goes on, except with SCP, where that is the session itself.
 - **Local files dropped on the tab of a session** (from the local panel, Finder or a file manager) are uploaded there.

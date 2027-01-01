@@ -29,7 +29,7 @@ struct TTimer
   explicit TTimer(TComponent *) {}
   std::function<void(TObject *)> OnTimer; int Interval = 0; bool Enabled = false;
 };
-// The factory's settings of transfers, whatever the interface is set to: a script does the same on every computer.
+// The settings of transfers: the "Default" ones of Preferences, as in WinSCP (which says so if they are not the factory's); with -ini the factory's.
 struct TScriptGUIConfiguration
 {
   TCopyParamType DefaultCopyParam;

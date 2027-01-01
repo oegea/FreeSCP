@@ -37,8 +37,16 @@ bool __fastcall ProcessGUI(bool) { if (FreeSCPGuiPump != nullptr) FreeSCPGuiPump
 // Cloud storage: set by the interface's engine bridge (native/ui-qt/rclonefs.cpp)
 TCustomFileSystem * (*FreeSCPCreateRcloneFileSystem)(TTerminal *) = nullptr;
 void SystemRequired() {}
-void __fastcall CopyToClipboard(UnicodeString) {}
-bool __fastcall TextFromClipboard(UnicodeString &, bool) { return false; }
+// The clipboard: set by the interface's engine bridge (engine::setClipboard)
+std::function<void(const UnicodeString &)> FreeSCPCopyText;
+std::function<bool(UnicodeString &)> FreeSCPPasteText;
+void __fastcall CopyToClipboard(UnicodeString Text) { if (FreeSCPCopyText) FreeSCPCopyText(Text); }
+bool __fastcall TextFromClipboard(UnicodeString & Text, bool Trim)
+{
+  if (!FreeSCPPasteText || !FreeSCPPasteText(Text)) return false;
+  if (Trim) Text = Text.Trim();
+  return true;
+}
 
 //--- Interface.h: diagnostics ---
 // 6.6+ signatures (stack traces are a Windows/JCL debugging aid; nothing to add here)

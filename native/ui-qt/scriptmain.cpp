@@ -7,6 +7,7 @@
 #include "launcherenv.h"
 #include "secrets.h"
 #include "sites.h"
+#include "transferdialog.h"
 #include "translate.h"
 #include "uicommon.h"
 
@@ -30,6 +31,7 @@ int run(int argc, char ** argv)
                                         : qgetenv("QT_QPA_PLATFORM") == "offscreen" ? QString("WinSCP-native-port-test") : QString("WinSCP-native-port"));
   app.setApplicationName("WinSCP");
   app.setApplicationVersion(FREESCP_VERSION);
+  presets::noteSettingsFile();
   launcherenv::restore();
   cloudstorage::setup();
   // English, unless FREESCP_LANG says something else: what a script prints is read by other programs
@@ -48,6 +50,10 @@ int run(int argc, char ** argv)
   host.program = s8(QFileInfo(qEnvironmentVariableIsEmpty("APPIMAGE") ? QString::fromLocal8Bit(argv[0]) : qEnvironmentVariable("APPIMAGE")).fileName());
   for (const QString & name : savedSiteNames()) host.sites.push_back(s8(name));
   host.site = [](const std::string & name, bool withSecrets, engine::ConnectOptions & o) { return loadSite(u8(name), o, withSecrets); };
+  host.transfer = [] {
+    QStringList problems; const presets::Store s = presets::load(&problems);
+    for (const QString & p : problems) fprintf(stderr, "%s\n", s8(p).c_str());
+    return presets::settingsOf(s, QString()); };
   host.change = [](const std::string & name, const engine::ConnectOptions & before, const engine::ConnectOptions & after) {
     const SiteUpdate u = updateSite(u8(name), before, after);
     return u == SiteUpdate::Same ? 0 : u == SiteUpdate::Changed ? 1 : -1; };

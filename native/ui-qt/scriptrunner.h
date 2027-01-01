@@ -17,6 +17,8 @@ struct Host
   std::vector<std::string> sites;                   // names of the saved sites
   // `secrets`: with the passwords, too (that may ask for the master password)
   std::function<bool(const std::string & name, bool secrets, engine::ConnectOptions & o)> site;
+  // Preferences > Transfer, "Default". Asked for only when a script is going to run with the settings of the interface
+  std::function<engine::TransferSettings()> transfer;
   // Stores what differs between the two in that site. 0: nothing does, 1: done, -1: it could not be written
   std::function<int(const std::string & name, const engine::ConnectOptions & before, const engine::ConnectOptions & after)> change;
 };

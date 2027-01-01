@@ -947,6 +947,7 @@ int askServerQuery(QWidget * parent, const engine::ServerQuery & q)
   if (q.careful) v.defaultIndex = q.cancelIndex;
   v.timeoutMs = q.timeoutMs; v.timeoutIndex = q.timeoutIndex;
   v.pollMs = q.pollMs; v.poll = q.poll;
+  for (const engine::ServerQuery::Extra & e : q.extras) v.extras << QueryView::Extra{ u8(e.label), [&e](QString & said) { std::string s; const int a = e.press(s); said = u8(s); return a; } };
   return askQuery(parent, v);
 }
 

@@ -52,6 +52,8 @@ the script of what you would do in the window.
 - **Switches** may start with `-` or, as in WinSCP, with `/`. What starts with `/` and is none of them is a path.
 - **Host keys**: the servers you have accepted in FreeSCP are known to scripts, too. An unknown one is refused when nobody is there to answer. Give its fingerprint:
   `open sftp://user@host/ -hostkey="ssh-ed25519 255 ..."`.
+- **Transfer settings**: those of *Preferences > Transfer > Default*, and it is said if they are not the factory's. A script that is to do the same on every computer gives `-ini=nul`, or
+  its own switches (`put -transfer=binary -nopermissions ...`).
 - **`-batchsettings`** neither reads nor changes passwords, and refuses them as a setting. A site keeps its password also if its host is changed: it is sent to the new one.
 - **Saved sites** have their passwords. Only those of the site that is opened are read. With a master password it is asked for at the terminal; elsewhere it comes from the variable
   `WINSCP_MASTER_PASSWORD`, or from the keychain if you let FreeSCP remember it. On Linux without a desktop there is no keyring: use a key, or `-passwordsfromfiles`.

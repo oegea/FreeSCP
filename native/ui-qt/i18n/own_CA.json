@@ -1224,6 +1224,7 @@
 "The site cannot keep this setting, or it does not count for it.": "El lloc no pot desar aquest paràmetre, o no l'afecta.",
 "-batchsettings changes the saved sites of FreeSCP: it cannot be combined with -ini.": "-batchsettings canvia els llocs desats de FreeSCP: no es pot combinar amb -ini.",
 "Choose a shortcut with Ctrl, Alt or Command, or a function key.": "Trieu una drecera amb Ctrl, Alt o Ordre, o una tecla de funció.",
-"Keyboard Shortcut": "Drecera de teclat"
+"Keyboard Shortcut": "Drecera de teclat",
+"Nothing was uploaded. These files do not exist:\n\n%1": "No s'ha pujat res. Aquests fitxers no existeixen:\n\n%1"
 }
 }

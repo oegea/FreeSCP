@@ -90,7 +90,9 @@ int freescp_ppk_to_openssh(const char * in, const char * out, const char * passp
 
 void __fastcall PuttyInitialize();   // one-time PuTTY init (sk_init + appname)
 void __fastcall NeonInitialize();    // ne_sock_init (WebDAV/HTTP)
-extern void (*FreeSCPGuiPump)();     // native/harness/interface_stub.cpp: called by ::ProcessGUI()
+extern void (*FreeSCPGuiPump)();
+extern std::function<void(const UnicodeString &)> FreeSCPCopyText;
+extern std::function<bool(UnicodeString &)> FreeSCPPasteText;     // native/harness/interface_stub.cpp: called by ::ProcessGUI()
 
 extern thread_local std::function<bool(const UnicodeString & FileName)> WinscpLeaveOutLocalFile;       // source/core/Terminal.cpp
 namespace {
@@ -383,10 +385,11 @@ void StaysPlain(engine::TransferQuestion & q, TTerminal * term, const std::strin
 }
 // Asks the user a question of the engine: the buttons are the answers it offers, labelled with its
 // aliases (WinSCP's "Accept", "Connect Once", "Update", "Add", "Reconnect"). The engine's "Copy Key"
-// / "Paste Key" buttons of the identity questions (qaRetry / qaIgnore with a handler) are not
-// offered. Without a user (Interactive false or no callback) an identity question is refused and a
+// / "Paste Key" buttons of the identity questions (qaRetry / qaIgnore with a handler) are its `extras`.
+// Without a user (Interactive false or no callback) an identity question is refused and a
 // timed one is answered as WinSCP does when nobody answers (see NoUserTimedAnswer).
 unsigned int NoUserTimedAnswer(unsigned int Answers, const TQueryParams * Params);
+thread_local std::string * g_pasteSaid = nullptr;        // while "Copy Key" or "Paste key" is being done: where what the engine says goes
 //--- questions of a transfer (engine::TransferQuestion) ---
 static_assert(engine::TransferAnswer::Yes == qaYes && engine::TransferAnswer::No == qaNo && engine::TransferAnswer::Cancel == qaCancel && engine::TransferAnswer::YesToAll == qaYesToAll &&
               engine::TransferAnswer::NoToAll == qaNoToAll && engine::TransferAnswer::Retry == qaRetry && engine::TransferAnswer::Rename == qaIgnore && engine::TransferAnswer::Newer == qaAll, "the engine's answers");
@@ -503,6 +506,21 @@ unsigned int AskServerQuery(const UnicodeString & Query, TStrings * MoreMessages
     Q.buttons.push_back(WithoutHotkey(Label));
     Map.push_back(B.Answer);
   }
+  if (Identity && Params != nullptr)
+    for (unsigned int i = 0; i < Params->AliasesCount; i++)
+    {
+      const TQueryButtonAlias & A = Params->Aliases[i];
+      if (!A.OnSubmit || (Answers & A.Button) == 0) continue;
+      Q.extras.push_back({ WithoutHotkey(ToU8(A.Alias)), [Submit = A.OnSubmit, &Map](std::string & said) -> int {
+        // (the key does not match: the engine says it with a question of its own, which is shown by the window instead)
+        struct Saying { Saying() { g_pasteSaid = &text; } ~Saying() { g_pasteSaid = nullptr; } std::string text; } saying;
+        unsigned int R = 0;
+        try { Submit(nullptr, R); } catch (...) { return -1; }
+        said = saying.text;
+        for (size_t b = 0; R != 0 && b < Map.size(); b++) if (Map[b] == R) return (int)b;
+        return -1;
+      } });
+    }
   unsigned int Polled = 0;
   if (Timed)
   {
@@ -1190,16 +1208,19 @@ void FillCopyParam(TCopyParamType & cp, const engine::TransferSettings & x)
   if (!x.newNames.empty()) cp.FileMask = FromU8(x.newNames);
 }
 void FillCopyParam(TCopyParamType & cp) { FillCopyParam(cp, SettingsInUse(nullptr)); }
+std::string WithoutHidden(const std::string & mask)
+{
+  const std::string hidden = ".*; .*/";
+  const size_t bar = mask.find('|');
+  const bool more = bar != std::string::npos && mask.find_first_not_of(" ;", bar + 1) != std::string::npos;
+  return bar == std::string::npos ? mask + " | " + hidden : more ? mask + "; " + hidden : mask.substr(0, bar) + "| " + hidden;
+}
 // For downloads. SCP: the engine looks for the dot of a hidden file at the start of its whole path (TSCPFileSystem::SCPSink),
 // so that "Exclude hidden files" left nothing out: as a file mask it does.
 void FillDownloadCopyParam(TCopyParamType & cp, const engine::TransferSettings & x, TTerminal * term)
 {
   FillCopyParam(cp, x);
-  if (!x.excludeHidden || term->SessionData->FSProtocol != fsSCPonly) return;
-  const std::string mask = x.fileMask, hidden = ".*; .*/";
-  const size_t bar = mask.find('|');
-  const bool more = bar != std::string::npos && mask.find_first_not_of(" ;", bar + 1) != std::string::npos;
-  cp.IncludeFileMask.Masks = FromU8(bar == std::string::npos ? mask + " | " + hidden : more ? mask + "; " + hidden : mask.substr(0, bar) + "| " + hidden);
+  if (x.excludeHidden && term->SessionData->FSProtocol == fsSCPonly) cp.IncludeFileMask.Masks = FromU8(WithoutHidden(x.fileMask));
 }
 
 TCopyParamRuleData RuleData(const engine::TransferRule & r)
@@ -1998,6 +2019,7 @@ ConnectResult connect(const ConnectOptions & requested)
     g_terminal->OnQueryUser =
       [](TObject *, const UnicodeString & Query, TStrings * MoreMessages, unsigned int Answers, const TQueryParams * Params, unsigned int & Answer, TQueryType Type, void *)
       {
+        if (g_pasteSaid != nullptr) { *g_pasteSaid = ToU8(Query); Answer = (Answers & qaOK) ? qaOK : Answers; return; }
         if (ConsoleRun * c = ConsoleHere(); c != nullptr && (!c->custom || c->stopped || (Params != nullptr && Params->TimerEvent != nullptr))) { Answer = ConsoleAnswer(c, Query, MoreMessages, Answers, Params, Type); return; }
         LogLine("  OnQueryUser type=" + std::to_string((int)Type) + " answers=" + std::to_string(Answers) + " msg='" + ToU8(Query) + "'");
         if (const Asks what = TransferQuery(Params); what != Asks::No && g_transferQuestions && std::this_thread::get_id() != g_queryThread)
@@ -2497,6 +2519,11 @@ void debugDropConnection()
   try { if (g_terminal && g_terminal->Active) g_terminal->Close(); } catch (...) {}
 }
 bool cachesEmpty() { ENGINE_LOCK; return !remoteConnected() || g_terminal->AreCachesEmpty; }
+void setClipboard(const std::function<void(const std::string &)> & copy, const std::function<std::string()> & paste)
+{
+  FreeSCPCopyText = [copy](const UnicodeString & t) { copy(ToU8(t)); };
+  FreeSCPPasteText = [paste](UnicodeString & t) { t = FromU8(paste()); return !t.IsEmpty(); };
+}
 void clearCaches() { ENGINE_LOCK; if (remoteConnected()) g_terminal->ClearCaches(); }
 std::string remoteCurrentDir() { ENGINE_LOCK; return remoteConnected() ? ToU8(g_terminal->CurrentDirectory) : std::string(); }
 
@@ -5627,6 +5654,7 @@ TRemoteFile * HeldFile(int held, const std::string & name, Sess *& from, std::st
 }
 }
 
+void clearCachesOf(int tab) { ENGINE_LOCK; if (Sess * s = SessionById(sessionIdAt(tab)); s != nullptr && s->term && s->term->Active) s->term->ClearCaches(); }
 bool sessionReady(int session) { ENGINE_LOCK; Sess * s = SessionById(session); return s != nullptr && s->term && s->term->Active; }
 bool sessionQueues(int session) { ENGINE_LOCK; Sess * s = SessionById(session); return s != nullptr && s->term && s->params.valid && !s->params.interactive; }
 bool sessionDirectoryExists(int session, const std::string & path)
@@ -6872,6 +6900,12 @@ void configure(TSessionData * d, const engine::ConnectOptions & o, std::vector<s
   F(TlsCertificateFile, tlsCert) F(RemoteDirectory, remoteDir) F(LocalDirectory, localDir) F(Note, note) \
   F(S3DefaultRegion, s3Region) F(S3Profile, s3Profile) F(S3RoleArn, s3RoleArn) F(S3RoleSessionName, s3RoleSession)
 #define KEPT_NUMBERS(F) F(ProxyPort, proxyPort) F(TunnelPortNumber, tunnelPort) F(TunnelLocalPortNumber, tunnelLocalPort) F(S3RequesterPays, s3RequesterPays) F(S3CredentialsEnv, s3Env)
+void transfer(TCopyParamType & cp, const engine::TransferSettings & settings)
+{
+  // (with the mask that hidden files need with SCP: a script opens its sessions later)
+  FillCopyParam(cp, settings);
+  if (settings.excludeHidden) cp.IncludeFileMask.Masks = FromU8(WithoutHidden(settings.fileMask));
+}
 void stored(TSessionData * d, engine::ConnectOptions o, std::vector<std::string> & temps)
 {
   const engine::ConnectOptions all = o;

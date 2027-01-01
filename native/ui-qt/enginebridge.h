@@ -441,6 +441,7 @@ std::string remoteCurrentDir();
 // The session's directory caches (WinSCP's Commands > Clear Caches)
 bool cachesEmpty();
 void clearCaches();
+void clearCachesOf(int tab);               // ...of whichever session
 // The active session was open and its connection is gone (dropped by the server, the network, a
 // sleeping laptop): every remote call now fails with "not connected".
 bool sessionLost();
@@ -487,7 +488,13 @@ struct ServerQuery
   int timeoutIndex = -1;
   int pollMs = 0;                     // > 0: call poll() that often; true = the question is answered
   std::function<bool()> poll;         //       by itself - return -2 then
+  // Buttons that do not answer: WinSCP's "Copy Key" and "Paste key". On the thread that shows the question. Returns the button (of `buttons`)
+  // that is answered with by that, or -1: the question stays. `said` is then what to tell the user ("" = nothing).
+  struct Extra { std::string label; std::function<int(std::string & said)> press; };
+  std::vector<Extra> extras;
 };
+// The system's clipboard, for those. Called on the thread that shows the question.
+void setClipboard(const std::function<void(const std::string &)> & copy, const std::function<std::string()> & paste);
 void setQueryCallback(const std::function<int(const ServerQuery &)> & cb);
 // List the remote directory (empty path = current/home). Sorted dirs-first; includes "..".
 // On failure (cannot change to / read the directory) returns what could be read - usually nothing -

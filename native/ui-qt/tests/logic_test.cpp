@@ -200,6 +200,13 @@ static void testStartLogic()
   s = parse({ "-psn_0_1234", "-AppleLanguages", "(es)" }); assert(s.command == None && s.session.empty());
   s = parse({}); assert(s.session.empty() && s.command == None);
   s = parse({ "a", "-synchronize", "l", "r", "more" }); assert(s.parameters.size() == 2 && s.session == "a");
+  s = parse({ "Work/web", "-upload", "a b.txt", "/etc/hosts", "-odd", "-defaults" });
+  assert(s.session == "Work/web" && s.command == Upload && s.parameters == (V{ "a b.txt", "/etc/hosts", "-odd" }) && s.defaults);
+  s = parse({ "-Upload", "x", "-newinstance", "site" }); assert(s.command == Upload && s.parameters == V{ "x" } && s.session == "site" && !s.defaults);
+  s = parse({ "site", "-upload" }); assert(s.command == None);
+  s = parse({ "site", "-defaults=5", "-upload", "f" }); assert(!s.defaults && s.session == "site" && s.parameters == V{ "f" });
+  s = parse({ "site", "-refresh", "/srv" }); assert(s.command == Refresh && s.parameters == V{ "/srv" } && s.session == "site");
+  s = parse({ "-refresh" }); assert(s.command == Refresh && s.parameters.empty() && s.session.empty());
   std::printf("command line: ok\n");
 }
 
