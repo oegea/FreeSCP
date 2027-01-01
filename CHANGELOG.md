@@ -3,7 +3,7 @@
 What users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/); the
 [releases](https://github.com/oegea/FreeSCP/releases) have the full notes and the downloads.
 
-## Unreleased
+## 0.11.0 - 2027-01-01
 
 ### Added
 - **Synchronize two directories of this computer**: *Synchronize* works with two local panels, too, with the preview, *Delete files*, mirroring, by time, size or
