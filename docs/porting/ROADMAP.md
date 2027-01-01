@@ -103,7 +103,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ✅ Queue (2026-12-28): WinSCP's own, in the background; suspend / resume, order, cancel, execute now per file.
   Progress on the Dock icon / launcher and a notification when it is empty (2026-12-29), speed limit per item (2026-12-30). It is not kept across a restart, as in WinSCP.
 - ✅ From one server to another (2026-12-29): Duplicate with a target session, drop on a tab, paste; via a temporary copy in the queue, as in
-  WinSCP (which does not move files between servers either). Not there: local files dropped on a tab, the drop-down history of the target path.
+  WinSCP (which does not move files between servers either). Local files dropped on a tab are uploaded there. Not there: the drop-down history of the target path.
 
 ## Navigation / panels
 - 🟡 **Explorer interface** (one panel + tree): done (Preferences > Environment > Interface). Large and small icons, list, details. Not there: thumbnails, *Open in PuTTY*, a speed limit in its Queue menu.
@@ -126,12 +126,12 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   dialog with two fields instead of WinSCP's path with a mask.
 - ✅ Custom commands (2026-12-28): remote and local, WinSCP's patterns and default list, prompts, results,
   Enter... / Last, keyboard shortcuts, Preferences > Commands. Not there: extensions (`.WinSCPextension`),
-  stopping a remote command while it runs.
+  seeing what a remote command prints while it runs (the console shows it).
 - ✅ Internal editor: encodings detected (UTF-8 / BOM / UTF-16 / ISO-8859-1), and the Encoding button with WinSCP's two (read again and
   saved in it). As in WinSCP, a file is not converted from one to the other.
 - ✅ Editor list (0.6.0): Preferences > Editors as in WinSCP - internal editor, an external editor's
   command (`!.!`, a macOS `.app` opened with `open -a`) or the associated application, chosen by
-  file mask; F4 uses the first match, a remote file is uploaded on every save; Edit With. Not done: text-only editors, the external editor options (text mode, separate process).
+  file mask; F4 uses the first match, a remote file is uploaded on every save; Edit With. Not done: text-only editors, the external editor option "opens each file in separate window (process)" (WinSCP needs it to know when the editor is closed; here the copy is watched until FreeSCP ends).
 - 🟡 Compare Files: read-only side-by-side view done; no merge / external diff tool hook (WinSCP does this through extensions).
 
 ## UI / polish

@@ -585,6 +585,7 @@ struct ConsoleRun
   const std::function<bool()> * cancelled = nullptr;
   bool stopped = false;
   std::function<void()> cut;                // no more data from the server
+  bool custom = false;                      // a custom command: what the engine asks is answered as for any other operation
   bool wanted() { if (!stopped && *cancelled && (*cancelled)()) { stopped = true; return true; } return false; }
 };
 thread_local ConsoleRun * g_console = nullptr;       // (of this thread only: those of the queue come by here, too)
@@ -606,6 +607,7 @@ unsigned int ConsoleAnswer(ConsoleRun * c, const UnicodeString & Query, TStrings
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
   }
+  if (c->stopped) return GiveUp;            // (not "Skip": the command would go on with the next file)
   // (a connection that is lost is not opened again here: the command would run a second time)
   g_lastTransferError = ToU8(RemoveMainInstructionsTag(Query));
   for (int i = 0; More != nullptr && i < More->Count; i++) g_lastTransferError += "\n" + ToU8(More->Strings[i]);
@@ -677,10 +679,21 @@ struct EngineLock
 // a transfer. (Opening a menu during a long one used to stop the whole window until its end.)
 #define SESSIONS_LOCK std::unique_lock<std::recursive_mutex> _slk(g_engineMutex, std::defer_lock); if (std::this_thread::get_id() != g_pumpThread) _slk.lock()
 
+void StopCommand(ConsoleRun & c)
+{
+  LogLine("console: cancelled");
+  c.cut();
+  if (!c.custom || c.term == g_terminal.get()) c.term->FatalAbort();
+  // A fatal error, even of the shell session, makes the engine close the session itself when it works on files one by one
+  // (TTerminal::CommandError). That one has nothing to do with it: only the shell is closed, and the work is given up.
+  try { c.term->FatalAbort(); } catch (Exception &) {}
+  Abort();
+}
+
 void GuiPump()
 {
   // Cancel in the console. A shell without a terminal cannot be sent Ctrl+C: closing its connection is what there is.
-  if (ConsoleRun * c = ConsoleHere()) { if (c->wanted()) { LogLine("console: cancelled"); c->cut(); c->term->FatalAbort(); } return; }
+  if (ConsoleRun * c = ConsoleHere()) { if (c->wanted()) StopCommand(*c); return; }
   if (!g_pumpCb || g_uiInside || (std::this_thread::get_id() != g_pumpThread)) return;
   ++g_pumpCount;
   {
@@ -1979,7 +1992,7 @@ ConnectResult connect(const ConnectOptions & requested)
     g_terminal->OnQueryUser =
       [](TObject *, const UnicodeString & Query, TStrings * MoreMessages, unsigned int Answers, const TQueryParams * Params, unsigned int & Answer, TQueryType Type, void *)
       {
-        if (ConsoleRun * c = ConsoleHere()) { Answer = ConsoleAnswer(c, Query, MoreMessages, Answers, Params, Type); return; }
+        if (ConsoleRun * c = ConsoleHere(); c != nullptr && (!c->custom || c->stopped || (Params != nullptr && Params->TimerEvent != nullptr))) { Answer = ConsoleAnswer(c, Query, MoreMessages, Answers, Params, Type); return; }
         LogLine("  OnQueryUser type=" + std::to_string((int)Type) + " answers=" + std::to_string(Answers) + " msg='" + ToU8(Query) + "'");
         if (const Asks what = TransferQuery(Params); what != Asks::No && g_transferQuestions && std::this_thread::get_id() != g_queryThread)
         {
@@ -2786,9 +2799,11 @@ protected:
   }
 };
 
-void FillPlainCopyParam(TCopyParamType & cp)
+// settings: only whether the file is text is taken from them (an external editor's "Force text transfer mode")
+void FillPlainCopyParam(TCopyParamType & cp, const TransferSettings * settings = nullptr)
 {
   cp.Default();
+  if (settings != nullptr && settings->mode == 1) cp.TransferMode = tmAscii;
   UnixFileNames(cp);
   cp.ResumeSupport = rsOff;      // a temporary copy needs no .filepart
   cp.EncryptNewFiles = SettingsInUse(nullptr).encryptNewFiles;
@@ -2806,7 +2821,7 @@ bool uploadToRemote(const std::string & localPathUtf8, const std::string & remot
   {
     std::unique_ptr<TStrings> files(new TStringList());
     files->Add(FromU8(localPathUtf8));
-    TCopyParamType cp; if (plain) FillPlainCopyParam(cp); else FillCopyParam(cp, SettingsInUse(settings));
+    TCopyParamType cp; if (plain) FillPlainCopyParam(cp, settings); else FillCopyParam(cp, SettingsInUse(settings));
     UnicodeString target = UnixIncludeTrailingBackslash(FromU8(remoteDirUtf8));
     LogLine("  upload: CopyToRemote ...");
     g_directFolder = IsLocalFolder(localPathUtf8);
@@ -2844,7 +2859,7 @@ bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & 
     // A directory's FullFileName ends in '/'; the transfer code derives the local name with
     // UnixExtractFileName(), which is then empty - the folder's contents landed directly in the target.
     files->AddObject(UnixExcludeTrailingBackslash(rf->FullFileName), rf);
-    TCopyParamType cp; if (plain) FillPlainCopyParam(cp); else FillDownloadCopyParam(cp, SettingsInUse(settings), g_terminal.get());
+    TCopyParamType cp; if (plain) FillPlainCopyParam(cp, settings); else FillDownloadCopyParam(cp, SettingsInUse(settings), g_terminal.get());
     UnicodeString target = IncludeTrailingBackslash(FromU8(localDirUtf8));
     g_lastTransferError.clear();
     LogLine("  download: CopyToLocal ...");
@@ -4045,14 +4060,23 @@ bool checkClientCertificate(const std::string & file, bool * encrypted, std::str
 }
 
 bool runRemoteCommand(const std::string & command, const std::vector<std::string> & names, const CommandScope & scope,
-                      std::vector<std::string> & output, std::string * error)
+                      std::vector<std::string> & output, std::string * error, const std::function<bool()> & cancelled, bool * stopped)
 {
   ENGINE_LOCK;
   output.clear();
+  if (stopped != nullptr) *stopped = false;
   if (!shellAvailable()) { if (error) *error = T("not connected"); return false; }
+  // Stopped as a command of the console: by closing the connection of its shell
+  ConsoleRun run;
+  run.custom = true; run.cancelled = &cancelled;
+  run.term = g_terminal->IsCapable[fcShellAnyCommand] ? g_terminal.get() : g_terminal->CommandSession;
+  run.cut = [&run] { CutShell(run.term); };
+  struct Running { explicit Running(ConsoleRun * c) { g_console = c; } ~Running() { g_console = nullptr; } };
+  struct Tell { const ConsoleRun & run; bool * to; ~Tell() { if (to != nullptr) *to = run.stopped; } } tell{ run, stopped };
   try
   {
     g_lastTransferError.clear();
+    Running running(&run);
     struct Forget { ~Forget() { try { if (g_terminal && g_terminal->Active) g_terminal->ClearCaches(); } catch (...) {} } } forget;   // it may change any directory
     const UnicodeString cmd = FromU8(command);
     TCaptureOutputEvent capture = [&output](const UnicodeString & Line, TCaptureOutputType Type)
@@ -4071,6 +4095,7 @@ bool runRemoteCommand(const std::string & command, const std::vector<std::string
       g_terminal->CustomCommandOnFiles(cmd, FLAGMASK(scope.directories, ccApplyToDirectories) | FLAGMASK(scope.recursive, ccRecursive),
                                        files.get(), capture);
     }
+    if (run.stopped) return false;
     return FinishOp(error);
   }
   catch (Exception & E) { if (error) *error = OpError(E); return false; }
@@ -5246,7 +5271,7 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
     const int session = s->id;
     SessionQueue * q = AcceptingQueue(*s);
     TCopyParamType cp;                                    // (the items keep a copy of it)
-    if (plain) FillPlainCopyParam(cp); else if (upload) FillCopyParam(cp, SettingsInUse(settings)); else FillDownloadCopyParam(cp, SettingsInUse(settings), term);
+    if (plain) FillPlainCopyParam(cp, settings); else if (upload) FillCopyParam(cp, SettingsInUse(settings)); else FillDownloadCopyParam(cp, SettingsInUse(settings), term);
     const int params = FLAGMASK(!confirm, cpNoConfirmation) | FLAGMASK(move, cpDelete);
     const auto group = std::make_shared<TransferGroup>();
     std::unordered_map<std::string, TRemoteFile *> listing;

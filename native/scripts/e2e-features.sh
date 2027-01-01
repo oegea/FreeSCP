@@ -2920,7 +2920,7 @@ fi
 
 #==============================================================================================
 if want custom; then
-  # parts: remote the
+  # parts: remote stopped the
   CR="$DATA/sshhome/e2e-cc"; CB=/config/e2e-cc; CL="$W/cc"
   EVIL="q\$(touch pwned)';touch pwned2;x.txt"
   ccfresh() {
@@ -2950,6 +2950,19 @@ if want custom; then
   run $SSH -- 'cc|echo !?open'; chk "a pattern that does not end is an error" "has 'FAIL cc'"
   fi
 
+  if part stopped; then
+  echo "== custom: a remote command that does not end is stopped"
+  ccfresh
+  for CM in 'timeout 50 tail -f /dev/null' 'timeout 50 tail -f /dev/null; echo "!"|names=a.txt,b c.txt|recursive' 'timeout 50 tail -f /dev/null; cat !&|names=a.txt,b c.txt' 'yes'; do
+    TMO=40 run $SSH -- "ls|$CB" "cc|$CM|stop=700" "ls|$CB" 'cc|cat a.txt'
+    chk "sftp, ${CM%%|*}: stopped at once, not tried with the next file; the session and its next command work" \
+        "has '^STOPPED 1 ' && has 'lost=0' && [ \$(sed -n 's/^STOPPED 1 late=\([0-9]*\).*/\1/p' $OUT) -lt 5000 ] && [ \$(grep -c 'OK   ls' $OUT) = 2 ] && has 'OUT a needle'"
+  done
+  TMO=40 run $SSH proto=scp -- "ls|$CB" 'cc|timeout 50 tail -f /dev/null; echo "!"|names=a.txt,b c.txt|stop=700' reconnect "ls|$CB" 'cc|cat a.txt'
+  chk "scp: its shell is the session: stopped, it is closed, and can be opened again" "has '^STOPPED 1 ' && has 'lost=1' && has 'RECONNECT ok=1' && has 'OUT a needle'"
+  run $SSH -- "ls|$CB" 'cc|cat "!"|names=a.txt,b c.txt|stop=30000'; chk "a command that ends by itself is not touched" "[ $RC -eq 0 ] && has '^STOPPED 0 ' && has 'OUT a needle' && has 'OUT blank'"
+  fi
+
   if part the; then
   echo "== custom: the app (offscreen)"
   ccfresh
@@ -2969,6 +2982,8 @@ if want custom; then
   chk "Grep: asks for a shell session and the pattern, shows the result" "ghas 'separate shell session' && ghas '^\\[result\\] a.txt:a needle' && [ -s $SH/commandparams.png ] && [ -s $SH/commandresults.png ]"
   gui $SFTPAC WINSCP_DIALOG_SET="commandparams.param0=new.tgz" WINSCP_DIALOG_ACCEPT=commandparams WINSCP_UITEST="$N;select|right|a.txt,d;custom|right|Tar/GZip;print|right"
   chk "Tar/GZip: the archive holds the selection and appears in the panel" "ghas ' new.tgz' && [ \"\$(tar -tzf $CR/new.tgz | sort | tr '\n' ' ')\" = 'a.txt d/ d/e/ d/e/z.txt ' ]"
+  gui $SFTPAC WINSCP_UITEST="customadd|Forever||timeout 50 tail -f /dev/null;customadd|After|show|cat a.txt;$N;stopwindow;custom|right|Forever;say;custom|right|After"
+  chk "a command that does not end: Cancel in its window stops it, without an error; the next one works" "ghas '^.stopwindow. ' && ghas 'cancelled' && ! ghas 'return code' && ghas '^.result. a needle'"
   gui $SFTPAC WINSCP_UITEST="$N;select|right|a.txt;custom|right|Grep"
   chk "cancelling the question runs nothing" "! ghas '\\[result\\]'"
 
@@ -2995,7 +3010,7 @@ if want custom; then
   gui $SFTPAC WINSCP_UITEST="customadd|Diff|local,copy|diff \"!^!\" \"!\";$N;select|left|a.txt;select|right|b c.txt;custom|right|Diff;clipboard"
   chk "a file of each panel (!^!)" "ghas '< a needle' && ghas '> blank'"
   gui WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="customadd|Clock|local,copy|echo now-!\`echo 1\`;custommenu|left|static;custom|left|Clock;clipboard"
-  chk "a command without files, with the output of another one in it" "ghas '^\\[custommenu\\] Clock , ' && ghas '^\\[clipboard\\] <now-1' "
+  chk "a command without files, with the output of another one in it" "ghas '^\\[custommenu\\] .*Clock , ' && ghas '^\\[clipboard\\] <now-1' "
   gui WINSCP_UITEST="customadd|Bad|local|/e2e-no-such-program \"!\";nav|left|$CL;select|left|a.txt;custom|left|Bad"
   chk "a program that does not exist is reported" "ghas 'e2e-no-such-program'"
   fi
@@ -3451,6 +3466,12 @@ if want editors; then
   chk "F4 on a remote .txt: the external editor gets the copy (path with a blank, !.! replaced)" \
       "ghas '^\\[exteditor\\] external $ED/fake-ed.sh \\[-x|' && grep -q '^args: -x .*/a.txt\$' '$ED/calls.log'"
   chk "... and the file is uploaded again when the editor saves it" "[ \"\$(cat $HE/a.txt)\" = \"\$(printf 'hello\\nedited by fake')\" ]"
+  # "Force text transfer mode": the server's lines end in CR/LF, those of the copy in LF
+  printf 'one\r\ntwo\r\n' > "$HE/t.conf"; chmod 666 "$HE/t.conf"
+  gui WINSCP_DIALOG_SET="editorpref.editorCommand=\"$ED/fake-ed.sh\";editorpref.editorMask=*.conf;editorpref.editorText=1" WINSCP_DIALOG_ACCEPT=editorpref WINSCP_UITEST="editoradd;editors"
+  chk "text transfer mode of an external editor is kept" "ghas 'mask=<\*.conf> text\$' && [ \$(grep -c ' text\$' $GO) = 1 ]"
+  gui $AC WINSCP_AC_CRLF=1 WINSCP_UITEST="nav|right|/config/e2e-ext;select|right|t.conf;edit|right;until|15000|Uploaded"
+  chk "...the editor's line, written with LF, arrives with CR/LF as the others" "[ \"\$(od -An -c $HE/t.conf | tr -d ' \n')\" = 'one\\r\\ntwo\\r\\neditedbyfake\\r\\n' ]"
   gui $AC WINSCP_UITEST="nav|right|/config/e2e-ext;select|right|b.png;edit|right;editinfo;editclose"
   chk "a file the mask does not cover opens in the internal editor" "! ghas '^\\[exteditor\\]' && ghas '^\\[editor\\] ' && ! ghas '^\\[editor\\] none'"
   LE="$W/local-edit"; rm -rf "$LE"; mkdir -p "$LE"; printf 'local\n' > "$LE/l.log"
@@ -3466,7 +3487,7 @@ if want editors; then
   chk "an editor that cannot be started is reported" "ghas 'could not be started'"
   gui WINSCP_DIALOG_SHOTS=$SH WINSCP_PREFS_TAB=4 WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs;editors"
   cp "$SH/preferences.png" "$SH/preferences-editors.png" 2>/dev/null
-  chk "the Editors page renders; accepting Preferences keeps the list" "[ -s $SH/preferences-editors.png ] && [ \$(grep -c '^\\[editors\\]' $GO) = 4 ]"
+  chk "the Editors page renders; accepting Preferences keeps the list" "[ -s $SH/preferences-editors.png ] && [ \$(grep -c '^\\[editors\\]' $GO) = 5 ]"
   rm -rf "$HE" "$LE"
   defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null
   unset QT_QPA_PLATFORM WINSCP_NO_AUTOLOGIN
@@ -4790,6 +4811,16 @@ if want explorer; then
   gui $AC $XE WINSCP_DIALOG_ACCEPT=duplicate WINSCP_UITEST="$FARO;select|right|a.txt, sub;droptab|1;waitidle;queueprint;panels"
   chk "dropped on another session's tab: copied there, the source as it was" \
       "ghas 'droptab. accepted' && cmp -s $H/a.txt $FAR/a.txt && cmp -s $H/sub/s.txt $FAR/sub/s.txt && [ -d $FAR/sub/deep ] && [ \"\$(cat $H/a.txt)\" = 'remote a' ] && ghas '^.panels. left=hidden'"
+  # local files on a tab: of the panel (Commander), of another application
+  LT="$X/totab"; rm -rf "$LT"; mkdir -p "$LT/d ir"; echo one > "$LT/one.txt"; echo in > "$LT/d ir/in.txt";
+  there() { cmp -s "$LT/one.txt" "$1/one.txt" && cmp -s "$LT/d ir/in.txt" "$1/d ir/in.txt" && [ -e "$LT/one.txt" ]; }
+  rm -rf "$FAR"/*; gui WINSCP_UITEST="setting|prefs/confirmDrop|true"
+  gui $AC $XE WINSCP_DIALOG_ACCEPT=copy WINSCP_UITEST="$FARO;droptab|1||$LT/one.txt|$LT/d ir;waitidle;queueprint;tabs"
+  chk "files of another application dropped on the tab of another session: shown, and uploaded to its directory only" "ghas 'droptab. accepted' && ghas 'current=1' && there $FAR && [ ! -e $H/one.txt ]"
+  rm -rf "$FAR"/*; gui $AC $XE WINSCP_UITEST="$FARO;droptab|1||$LT/one.txt;waitidle;say;droptab|7||$LT/one.txt"
+  chk "...not without the dialog's OK, and not beside the tabs" "ghas 'Transfer cancelled' && ghas 'droptab. refused' && [ ! -e $FAR/one.txt ]"
+  gui $AC $XE WINSCP_DIALOG_ACCEPT=copy "WINSCP_DIALOG_SET=copy.target=/config/e2e-exp/*.new" WINSCP_UITEST="$FARO;droptab|1||$LT/one.txt;waitidle"
+  chk "...with another name, as the dialog says" "cmp -s $LT/one.txt $FAR/one.txt.new || cmp -s $LT/one.txt $FAR/one.new"
   gui $AC $XE WINSCP_DIALOG_ACCEPT=duplicate WINSCP_UITEST="$FARO;select|right|b.txt;activate|right;menu|Files|Copy to Clipboard;tab|1;menu|Files|Paste from Clipboard;waitidle;print|right"
   chk "copied to the clipboard, pasted in the other session" "cmp -s $H/b.txt $FAR/b.txt && ghas '^    b.txt | '"
   rm -rf "${FAR:?}"
@@ -5898,7 +5929,7 @@ fi
 
 #==============================================================================================
 if want between; then
-  # parts: server paste exist server2 goes cancel sessions
+  # parts: server local paste exist server2 goes cancel sessions
   GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   gui() { tmo 150 env TMPDIR="$X/tmp" "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
   ghas() { grep -aq -- "$1" "$GO"; }
@@ -5948,6 +5979,19 @@ if want between; then
         "ghas 'droptab. accepted' && [ \$(grep -ao '=done' $GO | wc -l) = 4 ] && ! ghas 'list.*failed' && same $2 dst $X/f && untouched $1 && clean"
   done
   chk "the dialog: the sessions, their directories; the temporary copy is no choice here" "[ -s $SH/duplicate.png ] && ghas '^.field. duplicate.session=<minioadmin@127.0.0.1> items=<minioadmin@127.0.0.1|jumper@127.0.0.1>' && ghas '^.field. duplicate.target=<$T/\\*.\\*>'"
+  fi
+
+  if part local; then
+  echo "== between: local files dropped on the tab of a session"
+  for P in "jump sftp" "sftp ftp"; do set -- $P; PAIR $1 $2
+    gui $E $EC WINSCP_UITEST="$OPEN;nav|left|$X/f;select|left|*;droptab|0|left;waitidle;tabs;queueprint"
+    chk "$1 -> $2: the local panel's files go to the session of that tab, which is shown; not to the one that was" "ghas 'droptab. accepted' && ghas 'current=0' && same $2 dst $X/f && untouched $1"
+  done
+  PAIR jump sftp; echo mine > "$X/mine.txt"; mkdir -p "$X/l"; echo other > "$X/l/b.txt"; cp "$X/f/b.txt" "$HD/dst/b.txt"; chmod 666 "$HD/dst/b.txt"
+  gui $E $EC "FREESCP_ASK=No" WINSCP_UITEST="$OPEN;nav|left|$X/l;select|left|b.txt;droptab|0|left;waitidle"
+  chk "a file that is there is asked about: No keeps it" "ghas '^.ask. ' && cmp -s $X/f/b.txt $HD/dst/b.txt"
+  gui $E $EC WINSCP_UITEST="$OPEN;tabdo|disconnect;tab|1;nav|left|$X/l;select|left|b.txt;droptab|7|left"
+  chk "beside the tabs: nothing" "ghas 'droptab. refused' && ! ghas 'droptab. accepted'"
   fi
 
   if part paste; then

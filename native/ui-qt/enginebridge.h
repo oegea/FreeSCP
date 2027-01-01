@@ -744,10 +744,11 @@ bool shellAvailable();
 bool shellPossible();
 bool openShellSession(std::string * error = nullptr);
 // Runs an answered command in the current remote directory on the given entries of it (none: a command
-// that takes no files). `output` gets what it printed, also when it failed. UI thread.
+// that takes no files). `output` gets what it printed, also when it failed. `cancelled` is asked about ten times a second: the shell it runs
+// in is closed then, and with SCP that is the session itself. `stopped`: it was.
 struct CommandScope { bool directories = false, recursive = false; };
 bool runRemoteCommand(const std::string & command, const std::vector<std::string> & names, const CommandScope & scope,
-                      std::vector<std::string> & output, std::string * error);
+                      std::vector<std::string> & output, std::string * error, const std::function<bool()> & cancelled = nullptr, bool * stopped = nullptr);
 
 //--- the console (WinSCP's TConsoleDialog) ---
 // Any command, in the current remote directory: of the shell, with FTP one of the protocol. consoleReady: it can run now; else

@@ -18,6 +18,9 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 - Workspaces: **Save passwords** of sessions that are not saved sites, kept as those of sites are (keychain or master password); **Connect all sessions of opened workspace or site
   folder** (Preferences > Window).
 - The synchronization checklist shows the icons of the files.
+- A **remote custom command can be stopped** (*Cancel* in its window). The shell it runs in is closed; the session goes on, except with SCP, where that is the session itself.
+- **Local files dropped on the tab of a session** (from the local panel, Finder or a file manager) are uploaded there.
+- External editors: **Force text transfer mode for files edited in external editor**.
 
 ### Changed
 - *Keep Remote Directory up to Date* stops at an error and says so, as WinSCP, unless *Continue on error* is ticked. It is, for who has used this window before. Its options are kept for the

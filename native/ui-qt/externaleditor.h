@@ -26,6 +26,7 @@ struct Editor
   int kind = Internal;
   std::string command;          // External only
   std::string mask = "*.*";
+  bool text = false;            // External only: remote files are transferred as text (line endings converted)
 };
 
 inline std::vector<Editor> defaults() { return { Editor() }; }

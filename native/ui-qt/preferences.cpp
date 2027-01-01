@@ -43,6 +43,7 @@ std::vector<exteditor::Editor> loadEditors()
     e.kind = qBound(0, s.value("kind", 0).toInt(), 2);
     e.command = s.value("command").toString().toStdString();
     e.mask = s.value("mask", "*.*").toString().toStdString();
+    e.text = e.kind == exteditor::External && s.value("text", false).toBool();
     list.push_back(e);
   }
   s.endArray();
@@ -59,6 +60,7 @@ void saveEditors(const std::vector<exteditor::Editor> & list)
     s.setValue("kind", list[i].kind);
     s.setValue("command", QString::fromStdString(list[i].command));
     s.setValue("mask", QString::fromStdString(list[i].mask));
+    if (list[i].text) s.setValue("text", true);
   }
   s.endArray();
   s.sync();
@@ -102,10 +104,13 @@ bool editEditorDialog(QWidget * parent, exteditor::Editor & e, bool adding)
   auto * maskHint = new QLabel(T("For example *.php; *.html. *.* is every file. The first editor of the list whose mask matches is used."));
   maskHint->setWordWrap(true); maskHint->setStyleSheet("color: gray;");
   maskLay->addWidget(maskLabel); maskLay->addWidget(mask); maskLay->addWidget(maskHint);
-  lay->addWidget(edBox); lay->addWidget(maskBox);
+  auto * outBox = new QGroupBox(T("External editor options (affects editing remote files only)"));
+  auto * asText = new QCheckBox(T("Force &text transfer mode for files edited in external editor")); asText->setObjectName("editorText"); asText->setChecked(e.text);
+  auto * outLay = new QVBoxLayout(outBox); outLay->addWidget(asText);
+  lay->addWidget(edBox); lay->addWidget(maskBox); lay->addWidget(outBox);
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
   lay->addWidget(bb);
-  auto sync = [=] { cmd->setEnabled(rbExternal->isChecked()); browse->setEnabled(rbExternal->isChecked()); };
+  auto sync = [=] { cmd->setEnabled(rbExternal->isChecked()); browse->setEnabled(rbExternal->isChecked()); outBox->setEnabled(rbExternal->isChecked()); };
   sync();
   for (QRadioButton * r : { rbInternal, rbExternal, rbAssoc }) QObject::connect(r, &QRadioButton::toggled, &d, sync);
   QObject::connect(browse, &QPushButton::clicked, &d, [&d, cmd] {
@@ -129,6 +134,7 @@ bool editEditorDialog(QWidget * parent, exteditor::Editor & e, bool adding)
   e.kind = rbExternal->isChecked() ? exteditor::External : rbAssoc->isChecked() ? exteditor::Associated : exteditor::Internal;
   e.command = (e.kind == exteditor::External) ? cmd->text().trimmed().toStdString() : std::string();
   e.mask = mask->text().trimmed().toStdString();
+  e.text = e.kind == exteditor::External && asText->isChecked();
   return true;
 }
 
