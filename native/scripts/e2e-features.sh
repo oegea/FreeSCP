@@ -4593,13 +4593,13 @@ if want explorer; then
   echo "== explorer: large and small icons, the list"
   for i in $(seq -w 1 30); do echo $i > "$H/file$i.txt"; done; mkdir "$H/a folder"; echo l > "$H/a rather long name that does not fit below an icon.txt"; settle
   look() { sed -n 's/^.tiles. //p' "$GO"; }; at() { look | sed -n "$1p"; }
-  gui $AC WINSCP_UITEST="$N;tiles;menu|View|Large Icons;wait|50;tiles;tiles|key|Down;tiles|key|Right;tiles|click|file07.txt;tiles|key|Shift+Right;shot|$SH/look-large.png;menu|View|List;wait|50;tiles;tiles|key|End;tiles|key|Left;tiles|click|file02.txt|file04.txt;shot|$SH/look-list.png"
+  gui $AC WINSCP_UITEST="$N;tiles;menu|View|Large Icons;tiles;tiles|key|Down;tiles|key|Right;tiles|click|file07.txt;tiles|key|Shift+Right;shot|$SH/look-large.png;menu|View|List;tiles;tiles|key|End;tiles|key|Left;tiles|click|file02.txt|file04.txt;shot|$SH/look-list.png"
   chk "the details are what it starts with" "at 1 | grep -q '^3 columns=1 '"
   chk "large icons: several in a line; the arrows go in all four directions" "at 2 | grep -Eq '^0 columns=([5-9]|1[0-9]) lines=[2-9]' && [ \"\$(at 3 | grep -o 'focused=<[^>]*>')\" != \"\$(at 2 | grep -o 'focused=<[^>]*>')\" ]"
   chk "...a click marks the one under the mouse, Shift the next one, too" "at 5 | grep -q 'marked=<file07.txt>' && at 6 | grep -q 'marked=<file07.txt,file08.txt>'"
   chk "the list: in columns; End is the last one" "at 7 | grep -Eq '^2 columns=[2-9]' && at 8 | grep -q 'focused=<file30.txt>' && ! at 9 | grep -q 'focused=<file30.txt>'"
   chk "...marked with the mouse, from beside the files" "at 10 | grep -q 'file04.txt'"
-  gui $AC WINSCP_UITEST="$N;tiles;menu|View|Small Icons;wait|50;tiles;shot|$SH/look-small.png;select|right|file03.txt;nav|right|$R/sub;tiles;menu|View|Details;wait|50;tiles"
+  gui $AC WINSCP_UITEST="$N;tiles;menu|View|Small Icons;tiles;shot|$SH/look-small.png;select|right|file03.txt;nav|right|$R/sub;tiles;menu|View|Details;tiles"
   chk "it is remembered; another directory, and back to the details" "at 1 | grep -q '^2 ' && at 2 | grep -Eq '^1 columns=[2-9]' && at 3 | grep -q '^1 ' && at 4 | grep -q '^3 columns=1 '"
   fi
 

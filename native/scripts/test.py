@@ -229,6 +229,9 @@ def main():
     if not os.path.isdir(o.build): sys.exit("no such directory: " + o.build)
     wrong = starts(os.path.abspath(o.build), o.run)
     if wrong: sys.exit("the program does not start, nothing was tested: " + wrong)
+    # The quick ones first, a few seconds: unit tests, texts without a translation, waits that are too long. They are what CI ends with otherwise.
+    quick = subprocess.run(["ctest", "--test-dir", o.build, "-j8", "--output-on-failure"], capture_output=True, text=True)
+    if quick.returncode: sys.exit("the unit tests failed, nothing else was tested:\n" + quick.stdout[-3000:])
     o.build = os.path.abspath(o.build); found, where = read_suite()
     known_file = os.path.join(o.root, "times.json")
     try: known = json.load(open(known_file))

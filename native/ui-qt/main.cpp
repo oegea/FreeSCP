@@ -5743,6 +5743,7 @@ int main(int argc, char ** argv)
   // tiles : how the files stand, the focused one and the marks; tiles|click|<name>[|<name>] : with the mouse, one or from one to the other
   uiCmd["tiles"] = [&](const QStringList & a) {
     auto * v = static_cast<FileList *>(right->view());
+    QCoreApplication::sendPostedEvents(); QApplication::processEvents();        // (the layout, and the way to the focused one, come a moment later)
     const auto rectOf = [&](const QString & n) { for (int i = 0; i < v->model()->rowCount(); ++i) if (v->model()->index(i, 0).data().toString() == n) return v->visualRect(v->model()->index(i, 0)); return QRect(); };
     if (a.value(0) == "click")
     {
