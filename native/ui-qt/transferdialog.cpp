@@ -642,6 +642,7 @@ void TransferChoice::fillMenu()                // CopyParamListPopup, CopyParamL
     s.list.push_back(p); presets::setStore(s);
     if (presets::settingsOf(s, u8(p.name)) == FSettings) FPreset = u8(p.name);    // saved as it is: it is the one selected now
   });
+  if (FGenerate) add(T("&Generate Code\xE2\x80\xA6"), "generateCode", FGenerate);
   FMenu->addSection(T("Presets"));
   bool any = false;
   auto entry = [&](const QString & name) {

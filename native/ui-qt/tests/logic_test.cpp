@@ -12,6 +12,7 @@
 #include "../panelcompare.h"
 #include "../panellogic.h"
 #include "../keeplogic.h"
+#include "../scriptcode.h"
 #include "../editorlogic.h"
 #include "../terminallogic.h"
 #include "../sitelogic.h"
@@ -166,6 +167,29 @@ static void testPanelLogic()
   std::printf("panel logic: ok\n");
 }
 
+
+// "Generate Code": what the shell makes of it. The program is one that prints its arguments.
+static void testScriptCode()
+{
+  using namespace scriptcode;
+  assert(parameter("a") == "a" && parameter("a b") == "\"a b\"" && parameter("a\"b") == "\"a\"\"b\"" && parameter("-x") == "\"-x\"" && parameter("") == "\"\"");
+  assert(literalMask("a[1]*?<") == "a[[]1][*][?]<<" && literalMask("a.txt") == "a.txt");
+  const std::vector<std::string> commands = { "# remark", "open x", "", "put \"it's $(touch /tmp/never) `id` \\ %A\"", "exit" };
+  auto run = [](const std::string & text) {
+    std::string out; FILE * p = popen(text.c_str(), "r"); assert(p != nullptr);
+    char b[256]; while (size_t n = fread(b, 1, sizeof(b), p)) out.append(b, n);
+    pclose(p); return out; };
+  const std::string expected = "<remark><open x><put \"it's $(touch /tmp/never) `id` \\ %A\"><exit>";
+  for (Format f : { CommandLine, ShellScript })
+  {
+    const std::string text = make(f, commands, "print arguments", "how");
+    const std::string shown = run("show() { for a; do case $a in -*) ;; *) printf '<%s>' \"$a\";; esac; done; }\n" + (f == CommandLine ? "show " + text : text.substr(text.find('\n')).replace(text.substr(text.find('\n')).find("'print arguments'"), 17, "show").substr(0, std::string::npos)));
+    assert(shown.compare(0, expected.size(), expected) == 0);
+  }
+  const std::string file = make(ScriptFile, commands, "/a b/c", "Like this:");
+  assert(file.find("open x\n\nput ") != std::string::npos && file.find("# Like this:\n# '/a b/c' -log=") != std::string::npos);
+  std::printf("script code: ok\n");
+}
 
 // "Keep remote directory up to date": which directories a change between two snapshots touches.
 static void testKeepLogic()
@@ -428,6 +452,7 @@ int main()
   siteTests();
   testPanelLogic();
   testKeepLogic();
+  testScriptCode();
   testEditorLogic();
   testTerminalLogic();
   if (versionTests() != 0) return 1;

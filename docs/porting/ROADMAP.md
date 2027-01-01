@@ -51,7 +51,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   keys), Change Password (SSH servers other than OpenSSH; not FTP, as in WinSCP).
 - ✅ **Finding and marking**: same extension, Restore Selection, file mask editor and the search by typing are done. File colors by mask, too.
 - 🟡 **Everyday**: Edit With, Edit Link, Generate URL / Code, files on the clipboard, Path from Other Panel, Explore Directory, Clear Caches are done.
-  Console and command line (2026-12-30). Not there: "Help" of the console; a program started from the local command line shows no output. Remote files pasted in other applications on Linux (drag them); *Generate Code...* of a transfer, and code for batch files, PowerShell and .NET (they need Windows). *Transfer Files in Clipboard* is an
+  Console and command line (2026-12-30). Not there: "Help" of the console; a program started from the local command line shows no output. Remote files pasted in other applications on Linux (drag them); code for batch files, PowerShell and .NET (they need Windows). *Transfer Files in Clipboard* is an
   empty command in WinSCP, too. *Clear Caches* is gray as long as directories are always read again.
 - ✅ **Queue**: Once Empty, Show / Hide when Empty / Hide, file list of an item.
 - ✅ **Panels**: sort menu, columns, a tab with two local panels (*Local Tab*, *Default to Remote Tab*).
@@ -89,7 +89,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Window, network, storage and drag & drop
   (Linux), too. Not there: system tray, tips, random seed file. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
-  directories. Not there: *Generate Code...*, the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
+  directories. Not there: the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
 - ✅ **Synchronize**: selected files only, moved files, size calculation and custom commands (for pairs of files) in the checklist.
 - 🟡 **Properties**: the checksum tab is done. Not there: keyboard shortcuts of shared bookmarks.
 - 🟡 Drop-down histories in the dialogs are done where WinSCP has them for targets and masks. Help buttons and F1 open WinSCP's page (not in message boxes).
@@ -116,7 +116,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 
 ## Scripting
 - 🟡 `winscp.com`'s console and scripts ([scripting.md](../scripting.md)): WinSCP's `Script.cpp` and its `TConsoleRunner`, compiled as they are. Not there: `/keygen`, `/batchsettings`,
-  `/fingerprintscan`, the transfer settings of Preferences (a script starts with the factory's), cloud storages, the .NET assembly, *Generate Code...* for batch files and PowerShell.
+  `/fingerprintscan`, the transfer settings of Preferences (a script starts with the factory's), cloud storages, the .NET assembly. *Generate Code...* makes a script file, command-line arguments or a
+  shell script (WinSCP: batch file, PowerShell).
 
 ## Operations
 - 🟡 Owner / group: by name or id (SFTP-3 sends ids only: a name must be one the session has seen); no

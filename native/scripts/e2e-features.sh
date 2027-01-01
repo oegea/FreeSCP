@@ -304,7 +304,7 @@ fi
 if want agent; then
   # parts: keys which agent many keys-ask ssh the
   AD="$W/agent"; rm -rf "$AD"; mkdir -p "$AD"; chmod 700 "$AD"
-  cp "$K/k_agent" "$K/k_agent_rsa" "$K/k_plain" "$DATA"/agentkeys/decoy? "$AD/"; chmod 600 "$AD"/*      # ssh-add wants private modes
+  cp "$K/k_agent" "$K/k_agent_rsa" "$K/k_plain" "$DATA"/agentkeys/decoy? "$DATA"/agentkeys/decoy1? "$AD/"; chmod 600 "$AD"/*      # ssh-add wants private modes
   AGPIDS=""
   # agent_start <socket> [VAR=value ...] : an ssh-agent of our own on that socket
   agent_start() { local sock="$1"; shift; rm -f "$sock"; AGPID="$(env "$@" ssh-agent -a "$sock" -s | sed -n 's/^SSH_AGENT_PID=\([0-9]*\).*/\1/p')"; AGPIDS="$AGPIDS $AGPID"; }
@@ -371,9 +371,9 @@ if want agent; then
   if part many; then
   echo "== agent: many keys, and choosing one"
   M="$AD/m.sock"; agent_start "$M"
-  for i in 1 2 3 4 5 6 7; do add "$M" "$AD/decoy$i"; done; add "$M" "$AD/k_agent"
+  for i in $(seq 13); do add "$M" "$AD/decoy$i"; done; add "$M" "$AD/k_agent"
   export SSH_AUTH_SOCK="$M"
-  run $NP -- ls;   chk "8 keys in the agent, the right one last: the server gives up, and the message says what to do" "[ $RC -eq 1 ] && has 'Too many authentication failures' && has 'public key file (.pub)'"
+  run $NP -- ls;   chk "14 keys in the agent, the right one last (OpenSSH 10.6 lets a client try 12, earlier ones 6): the server gives up, and the message says what to do" "[ $RC -eq 1 ] && has 'Too many authentication failures' && has 'public key file (.pub)'"
   run $NP "key=$K/k_agent.pub" -- ls;   chk "a public key file (.pub) as the site's key: only that key is requested from the agent" "[ $RC -eq 0 ] && ! has PROMPT"
   run $NP "key=$K/k_agent.pub" proto=scp -- ls;   chk "the same over SCP" "[ $RC -eq 0 ]"
   run $NP "key=$DATA/agentkeys/decoy1.pub" -- ls;   chk "a .pub the server does not accept: a clean failure" "[ $RC -eq 1 ] && has 'CONNECT FAILED'"
@@ -949,6 +949,8 @@ K
   printf 'lls /etc/host*\nhelp put\nexit' > "$X/in"; IN="$X/in" SC -console; chk "commands from a pipe; the last line needs no end; the helps are there" "[ $RC -eq 0 ] && has 'hosts' && has 'Uploads one or more' && ! has 'str#'"
   SC -help; chk "-help" "[ $RC -eq 0 ] && has '-script=' && ! has 'str#\|winscp.com\|%APP%'"; SC -info; chk "-info" "[ $RC -eq 0 ] && has 'chacha20\|aes256' && has TLS_"
   SC "$U" -command "put in /config/sct-c/x y z/"; chk "(a command line that makes no sense is an error)" "[ $RC -eq 1 ]"
+  mkdir -p "$X/odd" "$X/odd2"; echo 1 > "$X/odd/a:b<c>.txt"; echo 2 > "$X/odd/c%3Ad.txt"; SC "$U" -command "mkdir sct-c/odd" "put odd/*.txt sct-c/odd/" "get sct-c/odd/* odd2/" exit
+  chk "names stay as they are, with characters that only Windows does not allow" "[ $RC -eq 0 ] && diff -r $X/odd $X/odd2 && [ -f \"$H/sct-c/odd/a:b<c>.txt\" ] && [ -f $H/sct-c/odd/c%3Ad.txt ]"
   cp "$K/k_plain" "$X/id"; cp "$K/k_plain.pub" "$X/id.pub"; chmod 600 "$X/id"
   SC "sftp://winscp@127.0.0.1:2223" -privatekey="$K/k_plain" -command pwd exit; chk "a private key of OpenSSH" "[ $RC -eq 0 ] && has '^/config' && ! ls -A $FREESCP_LOG_DIR | grep -q '^\.key-'"
   HOME="$X" SC -command "open sftp://winscp@127.0.0.1:2223 -privatekey=~/id" pwd exit; chk "...named from the home directory, in quotes" "[ $RC -eq 0 ] && has '^/config'"
@@ -3761,7 +3763,7 @@ fi
 
 #==============================================================================================
 if want commands; then
-  # parts: columns sorting selection search directories edit edit-link names mask generate queue bookmarks
+  # parts: columns sorting selection search directories edit edit-link names mask generate generate-code generate-files queue bookmarks
   GO="$W/gui.out"; SH="$W/shots"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
   ghas() { grep -aq -- "$1" "$GO"; }
@@ -3961,6 +3963,33 @@ if want commands; then
   read -r TAK TSK TTOK <<< "$(python3 "$(dirname "$0")/e2e/ststoken.py" 9101 minioadmin minioadmin123 2>&1 | tail -1)"
   gui "WINSCP_AUTOCONNECT=127.0.0.1:9101:$TAK:$TSK:s3" "WINSCP_AC_OPTIONS=s3Token=$TTOK" $GU "WINSCP_DIALOG_SET=generateurl.rawSettings=1" WINSCP_UITEST="$SU"
   chk "...nor the session token of S3" "[ -n '$TTOK' ] && url | grep -q '^s3plain://.*x-s3' && ! url | grep -qi sessiontoken && ! ghas '$TTOK'"
+  fi
+
+  if part generate-code; then
+  # What is generated is run, by the shell, and does the same as the dialog would
+  echo "== commands: Generate Code of a transfer"
+  GU="WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_DUMP=1"
+  code() { python3 -c 'import re, sys
+m = re.search(r"^.field. generateurl.result=<(.*)>$", open(sys.argv[1], errors="replace").read(), re.M)
+sys.stdout.write(m.group(1).replace("\\n", "\n") if m else "")' "$GO"; }
+  # (the program as the tests call it: with settings and a log of its own)
+  runcode() { code > "$X/code.sh"; ( cd "$X" && HOME="$X" tmo 60 env -u QT_QPA_PLATFORM WINSCP_SETTINGS_ORG="$ORG" sh "$X/code.sh" ) > "$OUT" 2>&1 < /dev/null; RC=$?; }
+  sclean; cclean; echo one > "$X/it's \$(id) one.txt"; echo two > "$X/two.txt"
+  gui $AC $GU "WINSCP_DIALOG_SET=copy.transferSettings=1;transfersettings.setRights=1;transfersettings.rights=640;copy.generateCode=1;generateurl.scriptFormat=Shell script;generateurl.scriptPassword=1" WINSCP_DIALOG_ACCEPT=transfersettings WINSCP_UITEST="$N;select|left|*.txt;copy|left"
+  chk "an upload as a shell script" "code | grep -q '^#!/bin/sh' && code | grep -Eq 'put .*-permissions=.?640' && [ ! -e $H/two.txt ]"
+  runcode; settle; chk "...that does it, with names the shell would take for something else" "[ $RC -eq 0 ] && has '^Success' && cmp -s \"$X/it's \\\$(id) one.txt\" \"$H/it's \\\$(id) one.txt\" && [ \$(perm $H/two.txt) = 640 ] && [ -s $X/freescp.log ]"
+  rm -f "$X/two.txt"
+  gui $AC $GU "WINSCP_DIALOG_SET=copy.generateCode=1;generateurl.scriptFormat=Shell script;generateurl.scriptPassword=1" WINSCP_COPY_TARGET="$X/new.txt" WINSCP_UITEST="$N;select|right|two.txt;copy|right"
+  runcode; chk "a download under another name" "[ $RC -eq 0 ] && grep -q two $X/new.txt && [ ! -e $X/two.txt ]"
+  gui $AC $GU "WINSCP_DIALOG_SET=copy.generateCode=1;generateurl.scriptFormat=Shell script" WINSCP_UITEST="$N;select|right|two.txt;copy|right"
+  runcode; chk "the password is not in it unless asked for: then the script fails, and says so" "! code | grep -q winscp123 && [ $RC -eq 1 ] && has '^Error'"
+  gui $AC $GU "WINSCP_DIALOG_SET=copy.generateCode=1;generateurl.scriptFormat=Command-line arguments" WINSCP_UITEST="$N;select|right|two.txt;copy|right"
+  chk "as arguments for the command line" "code | grep -q \"^-log=.* -ini=nul -command 'open sftp://winscp@.*' 'exit'\$\""
+  fi
+
+  if part generate-files; then
+  GU="WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_DUMP=1"; url() { sed -n 's/^.field. generateurl.result=<\(.*\)>$/\1/p' "$GO"; }
+  cclean; echo x > "$H/ä b;1.txt"; echo y > "$H/y.txt"; settle
   sclean         # (the ticks are remembered)
   gui $AC $GU WINSCP_UITEST="$N;selectall|right;activate|right;menu|Files|File Names|Generate File URL"
   chk "files' URLs, one for each line, encoded" "url | grep -q 'sftp://winscp@127.0.0.1:2223/config/e2e-cmd/y.txt' && url | grep -q '/%C3%A4%20b%3B1.txt'"
@@ -5653,7 +5682,7 @@ if want authtools; then
   [ -z "${KS:-}" ] || return 0
   KQ=$(freeport); KS="freescp-e2e-keys-$$"
   dk() { docker exec "$KS" sh -c "$1"; }
-  if ! docker run -d --rm --name "$KS" --tmpfs /small:size=64k,mode=777 -e PASSWORD_ACCESS=true -e USER_NAME=winscp -e USER_PASSWORD=winscp123 -p 127.0.0.1:$KQ:2222 linuxserver/openssh-server > "$OUT" 2>&1; then bad "authtools: the SSH server did not start"; fi
+  if ! docker run -d --rm --name "$KS" --tmpfs /small:size=64k,mode=777 -e PASSWORD_ACCESS=true -e USER_NAME=winscp -e USER_PASSWORD=winscp123 -p 127.0.0.1:$KQ:2222 "$(sed -n 's/^SSHD=//p' "$(dirname "$0")/e2e/servers.sh")" > "$OUT" 2>&1; then bad "authtools: the SSH server did not start"; fi
   trap 'docker stop -t 1 "$KS" >/dev/null 2>&1' EXIT
   KP="port=$KQ user=winscp"; for i in $(seq 1 40); do run $KP pass=winscp123 agent=0 -- ls; [ $RC -eq 0 ] && break; sleep 1; done
   # (StrictModes as sshd has it by default; the refused logins below are not punished)

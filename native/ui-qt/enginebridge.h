@@ -881,7 +881,16 @@ struct UrlParts { bool userName = false, password = false, hostKey = false, remo
 UrlParts urlParts();
 // `paths`: files (one URL per line) instead of the session
 std::string generateUrl(const UrlParts & parts, const std::vector<std::string> & paths, std::string * error);
-std::string generateScript(bool password, std::string * error);
+// A transfer as it would be in a script ("Generate Code" of the Upload / Download dialog)
+struct CodeTransfer
+{
+  bool upload = true, move = false;
+  std::vector<std::string> files;      // names in the source directory
+  std::string localDir, remoteDir, newName;       // newName: a name or a mask, "" = as they are
+  TransferSettings settings;
+};
+// Commands for WinSCP's scripting, one each (scriptcode.h): `open` for the active session, and the transfer, if there is one. `password`: with it
+std::vector<std::string> scriptCommands(bool password, const CodeTransfer * transfer, std::string * error);
 std::string sessionLabel(int i);    // "user@host" for tab i
 void switchSession(int i);          // make session i active (subsequent remote calls target it)
 void closeSession(int i);           // close + remove session i

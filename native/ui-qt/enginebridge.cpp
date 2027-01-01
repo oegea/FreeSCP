@@ -12,6 +12,7 @@
 #include <sys/xattr.h>
 #endif
 #include "dragfiles.h"
+#include "scriptcode.h"
 #include "textmark.h"
 #include "urllogic.h"
 #include "rclonefs.h"
@@ -6362,14 +6363,62 @@ std::string generateUrl(const UrlParts & parts, const std::vector<std::string> &
   }
   catch (Exception & E) { if (error) *error = ExceptionToU8(E); return std::string(); }
 }
-std::string generateScript(bool password, std::string * error)
+namespace {
+// The engine writes the switches of a transfer for WinSCP's dialog, as RTF with links (Common.cpp, RtfText and RtfLink): the text of it
+std::string TextOfRtf(const UnicodeString & Rtf)
+{
+  UnicodeString r;
+  for (int i = 1; i <= Rtf.Length(); )
+  {
+    const wchar_t c = Rtf[i];
+    if (c == L'{' && Rtf.SubString(i, 3) == L"{\\*")          // the address of a link: to its end
+    {
+      int depth = 0;
+      do { if (Rtf[i] == L'\\') i++; else if (Rtf[i] == L'{') depth++; else if (Rtf[i] == L'}') depth--; i++; } while (depth > 0 && i <= Rtf.Length());
+    }
+    else if (c == L'{' || c == L'}') i++;
+    else if (c == L'\\' && i < Rtf.Length())
+    {
+      if (Rtf[i + 1] == L'\\' || Rtf[i + 1] == L'{' || Rtf[i + 1] == L'}') { r += Rtf[i + 1]; i += 2; continue; }
+      int e = i + 1; while (e <= Rtf.Length() && Rtf[e] >= L'a' && Rtf[e] <= L'z') e++;
+      const UnicodeString word = Rtf.SubString(i + 1, e - i - 1);
+      const int digits = e; while (e <= Rtf.Length() && Rtf[e] >= L'0' && Rtf[e] <= L'9') e++;
+      if (word == L"u") { r += static_cast<wchar_t>(StrToIntDef(Rtf.SubString(digits, e - digits), L'?')); e++; }       // "\\u1234?"
+      else if (e <= Rtf.Length() && Rtf[e] == L' ') e++;
+      i = e;
+    }
+    else { r += c; i++; }
+  }
+  return ToU8(r);
+}
+}
+std::vector<std::string> scriptCommands(bool password, const CodeTransfer * transfer, std::string * error)
 {
   ENGINE_LOCK;
-  if (!remoteConnected()) { if (error) *error = T("not connected"); return std::string(); }
+  std::vector<std::string> r;
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return r; }
+  using scriptcode::parameter;
   // (without its key the script would upload readable files, without a word)
-  const std::string encrypts = !AS().params.o.encryptFiles ? std::string() : T("# This site encrypts files. Its key is not in this script: without -rawsettings EncryptKey=... files are uploaded unencrypted.") + "\n";
-  try { return encrypts + "open " + ToU8(DataForCode(password)->GenerateOpenCommandArgs(false)) + "\n\n# Your command 1\n# Your command 2\n\nexit\n"; }
-  catch (Exception & E) { if (error) *error = ExceptionToU8(E); return std::string(); }
+  if (AS().params.o.encryptFiles) r.push_back(T("# This site encrypts files. Its key is not in this script: without -rawsettings EncryptKey=... files are uploaded unencrypted."));
+  try
+  {
+    r.push_back("open " + ToU8(DataForCode(password)->GenerateOpenCommandArgs(false))); r.push_back("");
+    if (transfer == nullptr) { r.push_back("# Your command 1"); r.push_back("# Your command 2"); }
+    else
+    {
+      const CodeTransfer & t = *transfer;
+      const std::string local = "lcd " + parameter(t.localDir), remote = "cd " + parameter(t.remoteDir);
+      r.push_back(t.upload ? local : remote); r.push_back(t.upload ? remote : local); r.push_back("");
+      TCopyParamType cp; FillShownCopyParam(cp, t.settings);
+      const TUsableCopyParamAttrs limits = g_terminal->UsableCopyParamAttrs(0);
+      const std::string command = std::string(t.upload ? "put" : "get") + (t.move ? " -delete" : "") + TextOfRtf(cp.GenerateTransferCommandArgs(t.upload ? limits.Upload : limits.Download, UnicodeString()));
+      for (const std::string & f : t.files)
+        r.push_back(command + " " + parameter(t.upload ? f : scriptcode::literalMask(f)) + (t.newName.empty() ? std::string() : " " + parameter(t.newName)));
+    }
+    r.push_back(""); r.push_back("exit");
+  }
+  catch (Exception & E) { if (error) *error = ExceptionToU8(E); r.clear(); }
+  return r;
 }
 
 //--- sites of other programs ---

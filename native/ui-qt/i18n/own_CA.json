@@ -384,7 +384,6 @@
 "Searching": "S'està cercant",
 "Stopping": "S'està aturant",
 "Copied %1 path(s) to the clipboard": "S'han copiat %1 camí(ns) al porta-retalls",
-"A script file for WinSCP's scripting (on Windows).": "Un fitxer d'script per a l'execució d'scripts del WinSCP (al Windows).",
 "Script": "Script",
 "…and automatically reflect them on the remote directory": "…i reflecteix-los automàticament al directori &remot",
 "Delete files (a file removed locally is removed on the server)": "Suprimeix fitxers (un fitxer eliminat localment se suprimeix al servidor)",
@@ -1206,6 +1205,8 @@
 "After an error, go on watching and try again. Otherwise it stops and tells you.": "Després d'un error, continua vigilant i ho torna a provar. Si no, s'atura i us ho diu.",
 "Watching has stopped because of an error:\n\n%1": "La vigilància s'ha aturat per un error:\n\n%1",
 "Sessions that are not saved sites ask for their passwords if these are not saved.": "Les sessions que no són llocs desats demanen les contrasenyes si aquestes no es desen.",
-"The passwords of the workspace could not be stored in %1. You are asked for them when you connect.\n\n%2": "Les contrasenyes de l'espai de treball no s'han pogut desar a %1. Se us demanaran en connectar.\n\n%2"
+"The passwords of the workspace could not be stored in %1. You are asked for them when you connect.\n\n%2": "Les contrasenyes de l'espai de treball no s'han pogut desar a %1. Se us demanaran en connectar.\n\n%2",
+"Shell script": "Script de shell",
+"The same with FreeSCP from a terminal or a script, without a window. Without the password it is asked for, or the script fails where nobody can answer: a private key is better there.": "El mateix amb el FreeSCP des d'un terminal o un script, sense finestra. Sense la contrasenya es demana, o l'script falla on ningú pot respondre: allà és millor una clau privada."
 }
 }

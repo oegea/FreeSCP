@@ -2719,6 +2719,14 @@ int main(int argc, char ** argv)
       }
       return QString();
     };
+    if (choice != nullptr && connOpts.protocol != engine::Protocol::Rclone) choice->onGenerate([&] {
+      if (const QString why = problem(); !why.isEmpty()) { appMessage(&d, d.windowTitle(), why, QMessageBox::Ok, QMessageBox::Ok); return; }
+      engine::CodeTransfer t; t.upload = to->isRemote(); t.move = move; for (const QString & f : files) t.files.push_back(s8(f));
+      t.localDir = s8(t.upload ? from->path() : dir); t.remoteDir = s8(t.upload ? dir : from->path());
+      if (mask != "*.*") t.newName = s8(mask);
+      t.settings = choice->settings();
+      showGenerateUrlDialog(&d, QStringList(), &t);
+    });
     QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
       auto stay = [edit] { edit->setFocus(); edit->selectAll(); };
       const QString why = problem();

@@ -38,7 +38,11 @@ void __fastcall TCopyParamType::Default()
   AddXToDirectories = true;
   ResumeSupport = rsSmart;
   ResumeThreshold = 100 * 1024; // (100 KB)
+#ifdef _WIN32
   InvalidCharsReplacement = TokenReplacement;
+#else  // WINSCP-NATIVE-PORT: these characters are allowed in names here
+  InvalidCharsReplacement = NoReplacement;
+#endif
   LocalInvalidChars = ::LocalInvalidChars;
   CalculateSize = true;
   FileMask = AnyMask;

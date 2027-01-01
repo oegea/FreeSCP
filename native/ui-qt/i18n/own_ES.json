@@ -139,7 +139,6 @@
 "A native macOS & Linux port of WinSCP.": "Una versión nativa de WinSCP para macOS y Linux.",
 "A password that is not needed any more could not be deleted from %1. You can delete it there (\"%2\").\n\n%3": "No se pudo eliminar una contraseña que ya no hace falta y que está en %1. Puede eliminarla allí («%2»).\n\n%3",
 "A public key can be installed over SFTP only.": "Las claves públicas solo se pueden instalar por SFTP.",
-"A script file for WinSCP's scripting (on Windows).": "Un archivo de guion para los guiones de WinSCP (en Windows).",
 "A site name cannot contain '/'. Choose the folder below it.": "El nombre de un sitio no puede contener «/». Elija abajo el grupo.",
 "A site named \"%1\" already exists.": "Ya existe un sitio llamado «%1».",
 "A tab name cannot contain '/'.": "El nombre de una pestaña no puede contener «/».",
@@ -1336,6 +1335,8 @@
 "After an error, go on watching and try again. Otherwise it stops and tells you.": "Tras un error, sigue vigilando y lo vuelve a intentar. Si no, se detiene y se lo dice.",
 "Watching has stopped because of an error:\n\n%1": "La vigilancia se ha detenido por un error:\n\n%1",
 "Sessions that are not saved sites ask for their passwords if these are not saved.": "Las sesiones que no son sitios guardados piden sus contraseñas si estas no se guardan.",
-"The passwords of the workspace could not be stored in %1. You are asked for them when you connect.\n\n%2": "Las contraseñas del espacio de trabajo no se han podido guardar en %1. Se le pedirán al conectar.\n\n%2"
+"The passwords of the workspace could not be stored in %1. You are asked for them when you connect.\n\n%2": "Las contraseñas del espacio de trabajo no se han podido guardar en %1. Se le pedirán al conectar.\n\n%2",
+"Shell script": "Script de shell",
+"The same with FreeSCP from a terminal or a script, without a window. Without the password it is asked for, or the script fails where nobody can answer: a private key is better there.": "Lo mismo con FreeSCP desde una terminal o un script, sin ventana. Sin la contraseña se pregunta por ella, o el script falla donde nadie puede responder: ahí es mejor una clave privada."
 }
 }

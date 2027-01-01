@@ -34,6 +34,9 @@ freescp -console
 
 `freescp -help` lists the switches. The exit code is 0, or 1 if anything went wrong. In a batch the first error ends the script, unless it has `option batch continue`.
 
+**You do not have to write them yourself**: *Generate Code* in the Upload and Download dialogs (the small button beside *Transfer settings*) and *Tabs > Generate Session URL/Code* make
+the script of what you would do in the window.
+
 ## Good to know
 
 - **Switches** may start with `-` or, as in WinSCP, with `/`. What starts with `/` and is none of them is a path.
@@ -50,4 +53,4 @@ freescp -console
 
 ## What is not there
 
-The .NET assembly, `/keygen`, `/batchsettings`, `/fingerprintscan`, and *Generate Code* for batch files and PowerShell.
+The .NET assembly, `/keygen`, `/batchsettings`, and `/fingerprintscan`.
