@@ -14,7 +14,7 @@ cut into parts ("part <name>" in e2e-features.sh); parts of one section have the
 set of servers together. How long each piece took is remembered: the longest ones begin. A piece that hangs is ended and counts as failed;
 when this program ends, however it ends, everything it has started ends too.
 """
-import argparse, atexit, json, os, re, signal, subprocess, sys, threading, time
+import argparse, atexit, json, os, re, signal, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SUITE, SERVERS = os.path.join(HERE, "e2e-features.sh"), os.path.join(HERE, "e2e", "servers.sh")
@@ -142,6 +142,21 @@ def answers(stack):
     return len(n) >= (9 if stack == 0 else 8)
 
 
+def starts(build, run):
+    """What is wrong if the program does not even start (a library that is not found), or None. Without this every piece waited until its
+    limit: macOS can keep a process that broke off so for ever, which is why nothing here waits for its end."""
+    cmd = run.split() + [os.path.join(build, "ui-qt", "freescp-bridge-cli")]
+    with tempfile.TemporaryFile("w+") as f:
+        try: p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
+        except OSError as e: return str(e)
+        end, code, text = time.time() + 60, None, ""
+        while code is None and time.time() < end and "Library not loaded" not in text:
+            time.sleep(0.05); code = p.poll(); text = os.pread(f.fileno(), 4000, 0).decode(errors="replace")
+        if code is None: p.kill()
+    if code is None or code < 0 or code > 125:
+        return "%s: %s\n%s" % (" ".join(cmd), "does not end" if code is None else "ended with %d" % code, text[:800])
+
+
 def start(stack, root, log):
     data = os.path.join(root, str(stack))
     if os.path.exists(os.path.join(data, "env.sh")) and answers(stack):
@@ -211,6 +226,8 @@ def main():
     if not o.build:
         a.error("which build directory?")
     if not os.path.isdir(o.build): sys.exit("no such directory: " + o.build)
+    wrong = starts(os.path.abspath(o.build), o.run)
+    if wrong: sys.exit("the program does not start, nothing was tested: " + wrong)
     o.build = os.path.abspath(o.build); found, where = read_suite()
     known_file = os.path.join(o.root, "times.json")
     try: known = json.load(open(known_file))

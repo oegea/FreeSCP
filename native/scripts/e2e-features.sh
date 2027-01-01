@@ -158,7 +158,8 @@ turn() {   # turn [section] : give back the last one, take this one
   local lock="$DATA/run/turn-$1" said=0 owner
   until ( set -C; echo $$ > "$lock" ) 2>/dev/null; do
     owner="$(cat "$lock" 2>/dev/null)"
-    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -f "$lock"; continue; fi
+    # (the number of a run that was killed can belong to another program by now)
+    if [ -n "$owner" ] && ! ps -o command= -p "$owner" 2>/dev/null | grep -q e2e-; then rm -f "$lock"; continue; fi
     [ $said = 1 ] || { echo "(waiting for another run of $1)"; said=1; }
     sleep 2
   done
@@ -2662,15 +2663,15 @@ if want endurance; then
 
   if part broken && efwd; then
     echo "== endurance: a broken session reconnects (WinSCP's Reconnect, pressed by itself)"
-    ( sleep 6; fwd drop; sleep 2; fwd 127.0.0.1:2223 ) & BG=$!
+    : > "$GO"; ( until_true 40 "grep -aqs '^.uitest. wait' $GO"; sleep 1; fwd drop; sleep 2; fwd 127.0.0.1:2223 ) & BG=$!
     gui $FAC WINSCP_IDLE_MS=300 WINSCP_UITEST="endurance|5000|3000|60000|0;nav|right|/config/.ssh;wait|14000;print|right"; wait $BG
     chk "a session that breaks while idle is noticed, reconnected, back in its directory" \
         "ghas '\\[query\\] The connection to the server was lost. \\[Reconnect|OK\\] -> Reconnect' && ghas 'panel right\\] /config/.ssh' && grep -q 'idle: session 0 lost' $NLOG"
-    ( sleep 6; fwd drop; sleep 14; fwd 127.0.0.1:2223 ) & BG=$!
+    : > "$GO"; ( until_true 40 "grep -aqs '^.uitest. wait' $GO"; sleep 1; fwd drop; sleep 14; fwd 127.0.0.1:2223 ) & BG=$!
     gui $FAC WINSCP_IDLE_MS=300 WINSCP_UITEST="endurance|5000|1000|60000|3000;wait|12000;print|right"; wait $BG
     chk "'keep reconnecting for': attempts stop after it, the session stays disconnected" \
         "[ \$(grep -c 'lost. \\[Reconnect|OK\\] -> Reconnect' $GO) -ge 2 ] && ghas 'lost. \\[Reconnect|OK\\] -> OK'"
-    ( sleep 6; fwd hang; sleep 12; fwd 127.0.0.1:2223 ) & BG=$!
+    : > "$GO"; ( until_true 40 "grep -aqs '^.uitest. wait' $GO"; sleep 1; fwd hang; sleep 12; fwd 127.0.0.1:2223 ) & BG=$!
     gui $FAC WINSCP_IDLE_MS=300 WINSCP_AC_TIMEOUT=5 WINSCP_AC_PING=2:2 WINSCP_UITEST="endurance|5000|2000|3000|0;nav|right|/config/.ssh;wait|26000;print|right"; wait $BG
     chk "a dead network is found by the keepalives: 'Host is not communicating', then reconnected" \
         "ghas '\\[query\\] Host is not communicating for 5 seconds' && grep -A1 'lost. \\[Reconnect' $GO | grep -q . && ghas 'panel right\\] /config/.ssh'"
@@ -5792,7 +5793,7 @@ if want between; then
   for ms in 2500 7500; do
     PAIR sftp jump; : > "$GO"
     after 'uitest. printxfer' "find '$X/tmp' -type d -name 'copy-*' > '$X/seen'; ls -ld \$(cat '$X/seen') > '$X/modes'"
-    gui $E $EC WINSCP_UITEST="$SLOW;$OPEN;select|right|slow.bin;droptab|0;wait|$ms;printxfer;wait|600;queueprint;cancelxfer;waitidle;queueprint"; wait $AFTER 2>/dev/null
+    gui $E $EC WINSCP_UITEST="$SLOW;$OPEN;select|right|slow.bin;droptab|0;untilqueue|20000|slow.bin=active;wait|$ms;printxfer;wait|600;queueprint;cancelxfer;waitidle;queueprint"; wait $AFTER 2>/dev/null
     chk "Cancel after $ms ms: the source is untouched, nothing that looks complete at the target; the temporary copy was private and is gone" \
         "ghas '^.queuelist. slow.bin=active' && ghas '^.queuelist. slow.bin=cancelled' && side jump && [ ! -e \$HD/dst/slow.bin ] && untouched sftp && clean && [ -s $X/seen ] && ! grep -v '^drwx------' $X/modes"
   done
