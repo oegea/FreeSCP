@@ -286,6 +286,12 @@ def window():
     cloud = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Cloud); threading.Thread(target=cloud.serve_forever, daemon=True).start()
     base = "http://127.0.0.1:%d" % cloud.server_port
     e = {"PATH": L + "/bin:/usr/bin:/bin", "RCLONE_CONFIG_HIDRIVE_AUTH_URL": base + "/auth", "RCLONE_CONFIG_HIDRIVE_TOKEN_URL": base + "/token", "RCLONE_CONFIG_HIDRIVE_ENDPOINT": base + "/api", "PAGE": L + "/page.html"}
+    # rclone always listens on 53682 for the answer. Linux may have given that number to one of the other servers here (CI reserves it).
+    for _ in range(100):
+        with socket.socket() as t:
+            t.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try: t.bind(("127.0.0.1", 53682)); break
+            except OSError: time.sleep(0.1)
     out = assistant("hidrive", [], **e)
     c.check("signing in with the browser, without any question", b"[HiDrive]" in read(conf) and b"test-access" in read(conf) and "chosen=<HiDrive>" in out and "test-access" not in out, out + str(Cloud.seen))
     page = (read(L + "/page.html") or b"").decode()

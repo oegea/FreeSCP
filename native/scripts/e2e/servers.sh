@@ -17,7 +17,7 @@
 #                       SSL_CERT_FILE names that CA, as a public certificate is by the system
 #   freescp-e2e-dav     Apache mod_dav, winscp/winscp123, port 8087
 #   freescp-e2e-s3      MinIO, minioadmin/minioadmin123, port 9101, bucket "testbucket"
-#   freescp-e2e-krb     Kerberos: a KDC (two realms, ports 10088 and 10089) and OpenSSH with GSSAPI on 2261-2266, see
+#   freescp-e2e-krb     Kerberos: a KDC (two realms, ports 10088 and 10089) and OpenSSH with GSSAPI on 2261-2266, WebDAV on 2267-2268, see
 #                       kerberos/start.sh; user alice/alicepw. Built here (kerberos/Dockerfile), on 127.0.0.1 only.
 #                       Tickets and the krb5.conf to use them with: <data-dir>/krb
 # All on the Docker network "freescp-e2e": the jump host reaches the others by container name,
@@ -64,7 +64,7 @@ krb_start() {     # new realms and new tickets every time
   local p ports=()
   docker rm -f freescp-e2e-krb >/dev/null 2>&1
   rm -rf "$D/krb"; mkdir -p "$D/krb"
-  for p in 2261 2262 2263 2264 2265 2266 10088 10089 10088/udp 10089/udp; do ports+=(-p "127.0.0.1:${p%/udp}:$p"); done
+  for p in 2261 2262 2263 2264 2265 2266 2267 2268 10088 10089 10088/udp 10089/udp; do ports+=(-p "127.0.0.1:${p%/udp}:$p"); done
   # (through the tunnel it is also the host "elsewhere")
   docker run -d --name freescp-e2e-krb --init --network freescp-e2e --network-alias elsewhere "${ports[@]}" -v "$D/krb:/out" freescp-e2e-krb >/dev/null
   for i in $(seq 1 40); do [ -f "$D/krb/ready" ] && return 0; sleep 0.5; done

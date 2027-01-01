@@ -6264,7 +6264,7 @@ PY
 fi
 
 if want kerberos; then
-  # parts: login without kdc delegation key through application
+  # parts: login webdav without kdc delegation key through application
   KR="$DATA/krb"; X="$W/krb"; mkdir -p "$X"; GO="$W/gui.out"
   [ -f "$KR/ready" ] || bad "the Kerberos server is not running (servers.sh krb <data-dir>)"
   export KRB5_CONFIG="$KR/krb5.conf"; KL="$X/session.log"
@@ -6275,6 +6275,18 @@ if want kerberos; then
   klog() { grep -aq -- "$1" "$KL"; }
   hk() { export WINSCP_INI="$X/hk-$1.ini"; }
   hk all; ASK="answers=alicepw"; tk good; head -c 300000 /dev/urandom > "$X/up.bin"
+
+  if part webdav; then
+  echo "== kerberos: WebDAV (Negotiate)"
+  kdav() { local port="$1"; shift; rm -f "$KL"; run user=alice port=$port proto=dav tls=1 log="$KL" loglevel=2 "$@"; }
+  tk good; freshdl; kdav 2267 answers=none -- "ls|/dav" "put|$X/up.bin|/dav" "get|/dav/up.bin|$W/dl" "ls|/dav" "rm|up.bin"
+  chk "with a ticket: no password is asked for, also for what comes after the login" "[ $RC -eq 0 ] && ! has PROMPT && has whoami.txt && cmp -s $X/up.bin $W/dl/up.bin && klog 'Accepted Negotiate challenge'"
+  chk "the ticket is not in the log, even the most detailed one" "! grep -aq 'YII' $KL"
+  kdav 2267 pass=wrong answers=alicepw x.gssapiAuth=0 -- "ls|/dav"; chk "switched off for the site: the password" "[ $RC -eq 0 ] && has PROMPT && ! klog 'Accepted Negotiate challenge'"
+  kdav 2268 $ASK -- "ls|/dav"; chk "a server that refuses the ticket: on with the password" "[ $RC -eq 0 ] && has PROMPT && has whoami.txt"
+  for t in none expired other; do tk $t; kdav 2267 $ASK -- "ls|/dav"; chk "ticket: $t - the password" "[ $RC -eq 0 ] && has PROMPT && has whoami.txt"; done
+  tk good; FREESCP_GSSAPI=off kdav 2267 $ASK -- "ls|/dav"; chk "no Kerberos on this computer: the password" "[ $RC -eq 0 ] && has PROMPT"
+  fi
 
   if part login; then
   echo "== kerberos: login with a ticket"

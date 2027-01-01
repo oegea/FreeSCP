@@ -281,3 +281,41 @@ void ssh_gss_cleanup(struct ssh_gss_liblist *list)
 }
 
 void wingss_cleanup(void) {}
+
+/*
+ * For WebDAV ("Negotiate"): neon's own GSSAPI code calls these instead of a library it is linked with (native/neon/gss/gssapi/gssapi.h).
+ */
+static gss_OID_desc hostbased = { 10, "\x2a\x86\x48\x86\xf7\x12\x01\x02\x01\x04" };      /* GSS_C_NT_HOSTBASED_SERVICE */
+void *freescp_gss_hostbased_service(void) { return &hostbased; }
+OM_uint32 freescp_gss_import_name(OM_uint32 *minor, void *buffer, void *type, void **name)
+{
+    *name = NULL;
+    *minor = 0;
+    return uxgss_available() ? library.u.gssapi.import_name(minor, (gss_buffer_t) buffer, (gss_OID) type, (gss_name_t *) name) : GSS_S_FAILURE;
+}
+OM_uint32 freescp_gss_release_name(OM_uint32 *minor, void **name)
+{ return uxgss_available() ? library.u.gssapi.release_name(minor, (gss_name_t *) name) : GSS_S_COMPLETE; }
+OM_uint32 freescp_gss_release_buffer(OM_uint32 *minor, void *buffer)
+{ return uxgss_available() ? library.u.gssapi.release_buffer(minor, (gss_buffer_t) buffer) : GSS_S_COMPLETE; }
+OM_uint32 freescp_gss_delete_sec_context(OM_uint32 *minor, void **ctx, void *buffer)
+{ return uxgss_available() ? library.u.gssapi.delete_sec_context(minor, (gss_ctx_id_t *) ctx, (gss_buffer_t) buffer) : GSS_S_COMPLETE; }
+OM_uint32 freescp_gss_display_status(OM_uint32 *minor, OM_uint32 status, int type, void *mech, OM_uint32 *context, void *msg)
+{
+    ((gss_buffer_t) msg)->length = 0;
+    ((gss_buffer_t) msg)->value = NULL;
+    *context = 0;
+    /* (not one of the library's errors) */
+    if (!uxgss_available() || (type == GSS_C_MECH_CODE && status == KDC_MUTE))
+        return GSS_S_FAILURE;
+    return library.u.gssapi.display_status(minor, status, type, (gss_OID) mech, context, (gss_buffer_t) msg);
+}
+OM_uint32 freescp_gss_init_sec_context(
+    OM_uint32 *minor, void **ctx, void *name, void *mech, OM_uint32 flags, OM_uint32 time_req, void *input, void *output)
+{
+    *minor = 0;
+    if (!uxgss_available())
+        return GSS_S_FAILURE;
+    return library.u.gssapi.init_sec_context(
+        minor, GSS_C_NO_CREDENTIAL, (gss_ctx_id_t *) ctx, (gss_name_t) name, (gss_OID) mech, flags, time_req, GSS_C_NO_CHANNEL_BINDINGS,
+        (gss_buffer_t) input, NULL, (gss_buffer_t) output, NULL, NULL);
+}

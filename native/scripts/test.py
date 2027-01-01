@@ -67,6 +67,7 @@ AFFECTS = [
     (r"source/core/Ftp|native/filezilla|source/filezilla", "conn ftps xfer resume ops advanced.ftp tls losses queue proxy advanced.ftp-proxy console"),
     (r"source/core/(WebDAV|Neon)|native/neon", "conn xfer ops tls proxy tunnel queue answers advanced.s3-role"),
     (r"source/core/S3|native/libs3|libs/libs3", "conn xfer ops advanced.s3 advanced.s3-acl advanced.s3-role queue answers"),
+    (r"libs/neon|native/neon|source/core/(WebDAV|Neon|Http)", "conn kerberos.webdav tls proxy ops xfer advanced.s3 tunnel"),
     (r"source/core/(SecureShell|Putty)|native/putty|source/putty", "conn auth agent tunnel proxy hostkey endurance kerberos tls advanced.ssh advanced.proxies"),
     (r"source/core/(Cryptography|Security)", "encrypt security keychain"),
     (r"native/scripts/e2e/keys\.cpp", "keys daily"),

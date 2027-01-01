@@ -6,6 +6,8 @@ Windows/C++Builder build is byte-identical.
 - **source/putty/defs.h** — `HAVE_AES_NI` guarded by `_WIN32` AND x86: only the upstream Windows x86
   build uses hardware AES-NI; the native port (macOS arm64 + Linux x86) uses software AES. (Was
   unconditional `1` under WINSCP; the native AES-NI build garbles decryption — see the Linux section.)
+- **source/core/WebDAVFileSystem.cpp**, **libs/neon/src/ne_auth.c** — under `#ifndef _WIN32`: Kerberos is for the sites that allow it, a ticket that is refused is followed by the password,
+  and its tokens are not written to the session log ([ADR 13](../adr/0013-kerberos.md)).
 - **source/core/S3FileSystem.cpp** — under `#ifndef _WIN32`, tags that the user may not read are marked as such (`"\x01"`) instead of "none": saving the
   page *Tags* would have replaced them.
 - **source/core/CopyParam.cpp** — under `#ifndef _WIN32`, the default of *Replace invalid characters* is not to: a script downloaded `a:b.txt` as

@@ -99,7 +99,10 @@ jobs:
         run: native/scripts/e2e-ssh.sh native/build-linux 127.0.0.1 2222 winscp winscp123
 
       - name: Cloud storage through rclone (throw-away storages on this machine)
-        run: python3 native/scripts/e2e-rclone.py native/build-linux
+        run: |
+          # the port rclone waits on for the browser is one of those Linux gives out at random: not to another server of these tests
+          sudo sysctl -w net.ipv4.ip_local_reserved_ports=53682
+          python3 native/scripts/e2e-rclone.py native/build-linux
 
       - name: Keep the binaries for the feature tests
         run: |

@@ -18,7 +18,9 @@ and with the key exchange PuTTY does not look at the known host keys at all.
   for a login. So this is given up after 15 seconds, and not tried again for a minute; the login goes on with the password.
 - **A host key that is known has to match, also with the GSSAPI key exchange**: the same warning as ever, Cancel by default. A host that is not
   known causes no question, as in WinSCP: Kerberos has vouched for it. Its key is then required of the other connections of the session.
-- Delegation and the key exchange are off by default. SSH only: FTP and WebDAV stay without.
+- Delegation and the key exchange are off by default.
+- **WebDAV, since 2027-01-01** (*Negotiate*): as WinSCP, over TLS only, with the same library and the same limit of 15 seconds. neon's own code for it is used. A server that refuses the ticket is
+  offered the password next; the ticket is in no log. FTP stays without: WinSCP has switched it off (`MPEXT_NO_GSS`).
 
 ## Consequences
 
