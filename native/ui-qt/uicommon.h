@@ -331,10 +331,10 @@ inline int execDialog(QDialog & d, const QString & name)
           if (!e->objectName().isEmpty())
             fprintf(stdout, "[field] %s.%s=<%s>\n", name.toUtf8().constData(), e->objectName().toUtf8().constData(), e->toPlainText().replace('\n', "\\n").toUtf8().constData());
         for (QTreeWidget * t : d.findChildren<QTreeWidget *>())
-          if (t->objectName() == "checksums")
+          if (t->objectName() == "checksums" || t->objectName() == "tags")
           {
             QStringList l; for (int i = 0; i < t->topLevelItemCount(); ++i) l << t->topLevelItem(i)->text(0) + " " + t->topLevelItem(i)->text(1);
-            fprintf(stdout, "[field] %s.checksums=<%s>\n", name.toUtf8().constData(), l.join("|").toUtf8().constData());
+            fprintf(stdout, "[field] %s.%s=<%s>\n", name.toUtf8().constData(), t->objectName().toUtf8().constData(), l.join("|").toUtf8().constData());
           }
         for (QCheckBox * c : d.findChildren<QCheckBox *>())
           if (!c->objectName().isEmpty())

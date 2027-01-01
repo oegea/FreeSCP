@@ -79,6 +79,9 @@ def acl_xml(name):
     return '<AccessControlPolicy xmlns="%s"><Owner><ID>%s</ID><DisplayName>na</DisplayName></Owner><AccessControlList>%s</AccessControlList></AccessControlPolicy>' % (S3NS, OWNER, out)
 
 
+tags = {}
+
+
 def set_acl(name, body):
     grants = []
     tree = ET.fromstring(body); strip = lambda t: t.rpartition("}")[2]
@@ -121,6 +124,12 @@ def s3(method, path, query, headers, body):
         found = [n for n in sorted(files) if n.startswith(q.get("prefix", ""))]
         rows = "".join('<Contents><Key>%s</Key><LastModified>%s</LastModified><ETag>"x"</ETag><Size>%d</Size><StorageClass>STANDARD</StorageClass><Owner><ID>%s</ID></Owner></Contents>' % (escape(n), when, len(files[n]), OWNER) for n in found)
         return ('<ListBucketResult xmlns="%s"><Name>bucket1</Name><Prefix>%s</Prefix><MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated>%s</ListBucketResult>' % (S3NS, escape(q.get("prefix", "")), rows)).encode()
+    if "tagging" in q and "tags" in opts and name in files:
+        if method == "PUT":
+            got = [[(x.text or "") for x in t] for t in ET.fromstring(body).iter() if t.tag.rpartition("}")[2] == "Tag"]
+            tags[name] = got; log("TAGS %s %s" % (name, " ".join("%s=%s" % (k, v) for k, v in got))); return b""
+        if name.startswith("locked"): raise Refused(403, "AccessDenied", "Access Denied")
+        return ('<Tagging xmlns="%s"><TagSet>%s</TagSet></Tagging>' % (S3NS, "".join("<Tag><Key>%s</Key><Value>%s</Value></Tag>" % (escape(k), escape(v)) for k, v in tags.get(name, [])))).encode()
     if "tagging" in q: raise Refused(501, "NotImplemented", "A header you provided implies functionality that is not implemented")
     if method == "PUT" and "acl" not in q:
         files[name] = body; acls.setdefault(name, [("id", OWNER, "FULL_CONTROL")]); log("STORED %s %d" % (name, len(body))); return b""

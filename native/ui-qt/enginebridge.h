@@ -650,6 +650,7 @@ struct RemoteProps
   bool recursive = false;                          // apply to a directory's contents too
   // S3, files only: the permissions (see FileAcl) to give and to take away. What is in neither stays, as do those of other accounts.
   bool setAcl = false;     int aclSet = 0, aclUnset = 0;
+  bool setTags = false;    std::vector<std::pair<std::string, std::string>> tags;     // S3, one file: all of its tags from now on
 };
 // The permissions of a file on S3 (ACL) as WinSCP keeps them, in the bits of Unix permissions: owner, group = users of AWS, others =
 // everyone; r = read, x = read the ACL, and set UID, set GID, sticky = write the ACL of the owner, the users, everyone.
@@ -694,6 +695,8 @@ ManyResult remoteDeleteMany(const std::vector<std::string> & names, bool alterna
 ManyResult remoteSetPropertiesMany(const std::vector<std::string> & names, const RemoteProps & props, const OperationStep & step);
 // The permissions of these files of the current directory, asked for one by one (a listing does not have them). result.failed: not known.
 ManyResult remoteAclMany(const std::vector<std::string> & names, std::vector<FileAcl> & acls, const OperationStep & step);
+// The tags of a file on S3 (key, value), asked for. False: not known - the server has none, or does not say
+bool remoteTags(const std::string & nameUtf8, std::vector<std::pair<std::string, std::string>> & tags, std::string * error);
 // Properties > Checksum: what the server can calculate (over SFTP mostly in a separate shell session, see shellAvailable), of files and of all
 // the files in directories. result: file (relative to the directory shown), checksum.
 std::vector<std::string> checksumAlgorithms();
@@ -707,7 +710,7 @@ bool heldDuplicate(int held, const std::string & nameUtf8, const std::string & t
 
 // What the active session's protocol/server can do (WinSCP disables what is not available).
 enum class Capability { ChangeMode, ChangeOwner, ChangeGroup, SymbolicLink, HardLink, RemoteCopy, RemoteMove,
-                        SpaceAvailable, Rename, AnyCommand, TimestampChanging, Checksum, ChangePassword, ChangeAcl };
+                        SpaceAvailable, Rename, AnyCommand, TimestampChanging, Checksum, ChangePassword, ChangeAcl, Tags };
 bool remoteCapable(Capability capability);
 bool encryptingFiles();     // the active session encrypts files
 

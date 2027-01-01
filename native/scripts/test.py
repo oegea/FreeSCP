@@ -54,7 +54,7 @@ AFFECTS = [
     (r"native/ui-qt/(toolbars|bardock|barlayout|icons)", "toolbars explorer commands"),
     (r"native/ui-qt/(filepanel|filelist|panellogic|editmask|nameedit|history|keeplogic|locations)", "panels selection commands keys daily explorer"),
     (r"native/ui-qt/keepuptodate", "panels.keep panels.keep-options review"),
-    (r"native/ui-qt/propsdialog", "panels.properties ops keys.properties leaks.names advanced.s3-acl"),
+    (r"native/ui-qt/propsdialog", "panels.properties ops keys.properties leaks.names advanced.s3-acl advanced.s3-tags"),
     (r"native/ui-qt/(systemproxy|proxylogic)", "advanced.ftp-proxy"),
     (r"native/ui-qt/(update|versioncmp)", "update"),
     (r"native/ui-qt/(sessionurl|urllogic|startlogic|generateurl)", "urls tls.import"),

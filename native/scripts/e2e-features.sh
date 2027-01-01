@@ -4878,7 +4878,7 @@ if want toolbars; then
 fi
 
 if want advanced; then
-  # parts: recycle recycle-bin daylight dialog directories directories-symbolic directories-interface connection ftp proxies commands dialog-connection ssh sftp scp dialog-ssh s3 s3-acl s3-role ftp-proxy
+  # parts: recycle recycle-bin daylight dialog directories directories-symbolic directories-interface connection ftp proxies commands dialog-connection ssh sftp scp dialog-ssh s3 s3-tags s3-acl s3-role ftp-proxy
   # Every option is checked by what it does, not only by being stored: a line of the bridge can override it unseen.
   # Files are never removed from this side and made again under the same name: Docker's shared directory is
   # a second behind, and the server then sees the former one.
@@ -5322,6 +5322,22 @@ PY
   : > "$L/s3.log"; gui $FS WINSCP_LOGIN_SELECT_SITE=z0 WINSCP_LOGIN_ACTIONS="edit" WINSCP_DIALOG_SET="login.s3Env=1;login.s3Profile=work" WINSCP_LOGIN_SAVE_AS=z2 WINSCP_UITEST="login;siteinfo|z2;siteopts|z2;connectsite|z2;nav|right|/bucket1;tabnames"
   chk "Login: \"Credentials from AWS environment\" and a profile; the key is not stored" "ghas 'z2 ok=1 user= pass=<>' && ghas 'z2 ok=1 s3Env=true s3Profile=work\$' && s3told 'Credential=WORKKEY/'"
   fi
+  if part s3-tags; then
+  echo "== advanced: S3 tags in Properties"
+  export AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_METADATA_SERVICE_TIMEOUT=1
+  aws() { P=$(freeport); helper "$1" "$E2E/miniaws.py" $P "$@"; ready "$1"; }
+  aws "$L/tags.log" tags; GT="WINSCP_AUTOCONNECT=127.0.0.1:$P:AKIDUSER:SECRETUSER:s3 WINSCP_DIALOG_DUMP=1"; TU="nav|right|/bucket1;select|right|a.txt;props|right"
+  tags() { sed -n 's/^.field. properties.tags=<\(.*\)>$/\1/p' "$GO" | tail -1; }
+  gui $GT WINSCP_DIALOG_ACCEPT=properties,tag "WINSCP_DIALOG_SET=properties.addTag=1;tag.key=colour;tag.value=dark blue +ñ" WINSCP_UITEST="$TU"
+  chk "a tag is added to a file" "grep -q '^TAGS a.txt colour=dark blue +ñ\$' $L/tags.log && ! ghas 'could not be'"
+  gui $GT WINSCP_DIALOG_ACCEPT=properties,tag "WINSCP_DIALOG_SET=properties.addTag=1;tag.key=empty;tag.value=" WINSCP_UITEST="$TU"
+  gui $GT WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="$TU"; cp "$SH/properties.png" "$SH/properties-tags.png" 2>/dev/null; chk "one without a value, too; the first one stays [$(tags)]" "[ \"\$(tags)\" = 'colour dark blue +ñ|empty ' ]"
+  gui $GT WINSCP_DIALOG_ACCEPT=properties WINSCP_UITEST="$TU"; chk "accepted without a change: nothing is sent" "[ \$(grep -c '^TAGS' $L/tags.log) = 2 ]"
+  gui $GT WINSCP_DIALOG_ACCEPT=properties,tag "WINSCP_DIALOG_SET=properties.addTag=1;tag.key=empty" WINSCP_UITEST="$TU"; chk "the same key again is refused" "ghas 'Keys must be unique' && [ \$(grep -c '^TAGS' $L/tags.log) = 2 ]"
+  gui $GT WINSCP_DIALOG_ACCEPT=properties "WINSCP_DIALOG_SET=properties.tags=0;properties.removeTag=1" WINSCP_UITEST="$TU"; chk "one of them is removed" "grep -q '^TAGS a.txt empty=\$' $L/tags.log"
+  gui $GT WINSCP_UITEST="nav|right|/bucket1;select|right|locked.txt;props|right"; chk "tags that may not be read: no page, where saving would delete them" "ghas '^.field. properties' && ! ghas 'properties.tags'"
+  fi
+
   if part s3-acl; then
   echo "== advanced: S3 permissions (ACLs) in Properties"
   export AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_METADATA_SERVICE_TIMEOUT=1

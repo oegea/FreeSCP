@@ -11,6 +11,7 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   server (`-fingerprintscan`). See [docs/scripting.md](docs/scripting.md).
 - **Command line of the window**, as WinSCP's: a saved site, a site folder or a workspace by its name, `-synchronize [local] [remote]`, `-keepuptodate`, `-edit <file>`, `-newinstance`.
 - **Generate Code** of an upload or download (*Transfer settings* > the small button with the list), and of a session: as a script file, command-line arguments or a shell script.
+- **S3 tags** in *Properties* of a file. If they may not be read there is no page for them, so that they are not lost by saving.
 - *Keep Remote Directory up to Date*: **Selected files only**, **Continue on error**, and *Use same options next time*.
 - Workspaces: **Save passwords** of sessions that are not saved sites, kept as those of sites are (keychain or master password); **Connect all sessions of opened workspace or site
   folder** (Preferences > Window).

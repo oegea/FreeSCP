@@ -3294,6 +3294,13 @@ bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, st
         else if (p.aclUnset & TRights::RightToFlag(Right)) props.Rights.RightUndef[Right] = TRights::rsNo;
       }
     }
+    if (p.setTags)
+    {
+      if (rf->IsDirectory || !g_terminal->IsCapable[fcTags]) { if (error) *error = T("The server does not support tags."); return false; }
+      std::unique_ptr<TStrings> lines(new TStringList());
+      for (const auto & t : p.tags) { lines->Add(FromU8(t.first)); lines->Add(FromU8(t.second)); }
+      valid << vpTags; props.Tags = lines->Text;
+    }
     if (p.setOwner) { valid << vpOwner; props.Owner = TokenOf(p.owner, false, rf); }
     if (p.setGroup) { valid << vpGroup; props.Group = TokenOf(p.group, true, rf); }
     // blanks only: nothing to send (an unset token would go out as id 0 or as an empty name)
@@ -3603,6 +3610,29 @@ ManyResult remoteSetPropertiesMany(const std::vector<std::string> & names, const
   return r;
 }
 
+bool remoteTags(const std::string & nameUtf8, std::vector<std::pair<std::string, std::string>> & tags, std::string * error)
+{
+  ENGINE_LOCK;
+  tags.clear();
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return false; }
+  try
+  {
+    g_lastTransferError.clear();
+    TRemoteFile * rf = FindInListing(FromU8(nameUtf8));
+    if (rf == nullptr) { if (error) *error = T("file not in current listing"); return false; }
+    // (one file alone: then the engine asks for the tags, see LoadAcl)
+    std::unique_ptr<TStrings> files(new TStringList());
+    files->AddObject(UnixExcludeTrailingBackslash(rf->FullFileName), rf);
+    g_terminal->LoadFilesProperties(files.get());
+    if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
+    if (rf->Tags == L"\x01") { rf->Tags = EmptyStr; if (error) *error = T("Access denied."); return false; }       // (S3FileSystem.cpp)
+    std::unique_ptr<TStrings> lines(TextToStringList(rf->Tags));
+    for (int i = 0; i + 1 < lines->Count; i += 2) tags.emplace_back(ToU8(lines->Strings[i]), ToU8(lines->Strings[i + 1]));
+    return true;
+  }
+  catch (Exception & E) { if (error) *error = OpError(E); return false; }
+}
+
 ManyResult remoteAclMany(const std::vector<std::string> & names, std::vector<FileAcl> & acls, const OperationStep & step)
 {
   ManyResult r;
@@ -3649,6 +3679,7 @@ bool remoteCapable(Capability capability)
     case Capability::Checksum: c = fcCalculatingChecksum; break;
     case Capability::ChangePassword: c = fcChangePassword; break;
     case Capability::ChangeAcl: c = fcAclChangingFiles; break;
+    case Capability::Tags: c = fcTags; break;
   }
   // a second name that is not encrypted, for contents that are
   if (c == fcHardLink && g_terminal->IsEncryptingFiles()) return false;

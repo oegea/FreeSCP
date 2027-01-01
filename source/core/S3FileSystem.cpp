@@ -1931,6 +1931,12 @@ bool TS3FileSystem::DoLoadFileProperties(
 
         Properties.Tags = Tags->Text;
       }
+#ifndef _WIN32  // WINSCP-NATIVE-PORT: not "no tags" - whoever changed them would delete those that could not be read
+      else
+      {
+        Properties.Tags = L"\x01";
+      }
+#endif
     }
   }
   return Result;

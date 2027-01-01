@@ -75,7 +75,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   a `.pub` file picks one key). Agent forwarding per site; one of the agent's keys can be chosen from a list.
 - ✅ GSSAPI/Kerberos for SSH (SFTP, SCP, the tunnel): login, delegation, key exchange ([ADR 13](../adr/0013-kerberos.md)). Not there: FTP (GSSAPI of
   the FileZilla engine) and WebDAV (*Negotiate*), which stay compiled without it; a library of the user's choice (WinSCP's raw setting `GSSCustom`).
-- ✅ S3: region, URL style, session token, requester pays, credentials from the AWS environment, role ARN, permissions (ACLs) of files. Not there: the tags in Properties.
+- ✅ S3: region, URL style, session token, requester pays, credentials from the AWS environment, role ARN, permissions (ACLs) and tags of files.
   A role that has expired is not renewed by itself (nor in WinSCP): reconnect.
 - 🟡 **Master password**: done, opt-in (Preferences > Security). Without it the passwords are kept in the Keychain (macOS) or the
   desktop's keyring (Linux, Secret Service) by default, one item per site. It can be remembered, in the keychain

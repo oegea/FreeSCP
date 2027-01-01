@@ -3350,6 +3350,14 @@ int main(int argc, char ** argv)
         rq.acl = rq.canChangeRights = true; rq.rights = all; rq.aclMixed = any & ~all;
       }
     }
+    // ...and the tags, of one file (a server that has none says so: then there is no page for them)
+    if (panel->isRemote() && sel.size() == 1 && !rq.anyDirectory && engine::remoteCapable(engine::Capability::Tags))
+    {
+      std::vector<std::pair<std::string, std::string>> tags; std::string why;
+      fileOperation(T("Reading tags"), "properties", 0, [&](const opwindow::Step &) { rq.hasTags = engine::remoteTags(s8(sel.first()), tags, &why); });
+      for (const auto & t : tags) rq.tags << qMakePair(u8(t.first), u8(t.second));
+      if (!rq.hasTags) log("Tags: " + u8(why));
+    }
     const PropsResult r = showPropertiesDialog(&window, rq);
     if (!r.accepted || !r.anything()) return;
     panel->saveSelection();
@@ -3358,6 +3366,7 @@ int main(int argc, char ** argv)
         engine::RemoteProps p;
         p.setRights = r.rightsChanged && !rq.acl; p.octal = s8(r.octal); p.addXToDirs = r.addXToDirs;
         p.setAcl = r.rightsChanged && rq.acl; p.aclSet = r.aclSet; p.aclUnset = r.aclUnset;
+        p.setTags = r.tagsChanged; for (const auto & t : r.tags) p.tags.emplace_back(s8(t.first), s8(t.second));
         p.setOwner = r.ownerChanged; p.owner = s8(r.owner);
         p.setGroup = r.groupChanged; p.group = s8(r.group);
         p.recursive = r.recursive;
