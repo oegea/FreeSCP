@@ -604,7 +604,9 @@ static int verify_negotiate_response(struct auth_request *req, auth_session *ses
     if ((sep = strchr(ptr, ' ')) != NULL)
         *sep = '\0';
 
+#ifdef _WIN32  /* WINSCP-NATIVE-PORT: see above */
     NE_DEBUG(NE_DBG_HTTPAUTH, "gssapi: Negotiate response token [%s]\n", ptr);
+#endif
     ret = continue_negotiate(sess, ptr, &errmsg);
     if (ret) {
         ne_set_error(sess->sess, _("Negotiate response verification failure: %s"),

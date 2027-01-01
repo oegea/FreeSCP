@@ -935,6 +935,10 @@ K
   printf '# a remark\nopen %s\ncd sct-c\necho [%%1%%] [%%2%%] %%TIMESTAMP#yyyy%%\ncall echo from the shell\nexit\n' "$U" > "$X/s.txt"
   SC -script=s.txt -parameter // one "two words"; chk "a script from a file, with parameters and the time" "[ $RC -eq 0 ] && has '^\[one\] \[two words\] $(date +%Y)' && has '^from the shell'"
   SC /script=s.txt /parameter // one two; chk "...with WinSCP's own way to write switches" "[ $RC -eq 0 ] && has '^\[one\] \[two\]'"
+  BACKUP=day1 SC -command 'echo [%BACKUP%] [%NOSUCHTHING%]' exit; chk "environment variables; what is none stays as it is" "has '^\[day1\] \[%NOSUCHTHING%\]'"
+  SC -command 'echo [%1%] [%2%]' exit -parameter // /output /Log=ABC; chk "parameters that look like switches stay what they are" "has '^\[/output\] \[/Log=ABC\]'"
+  head -c 30000000 /dev/zero > "$DATA/ftphome/sct-big"; ( cd "$X"; env -u QT_QPA_PLATFORM WINSCP_SETTINGS_ORG="$ORG" perl -e 'alarm 40; exec @ARGV' "$APP" -stdout "ftp://winscp:winscp123@127.0.0.1:$P21" -command "get /home/winscp/sct-big -" exit 2>"$X/err" </dev/null; echo $? > "$X/rc" ) | head -c 10 > /dev/null
+  rm -f "$DATA/ftphome/sct-big"; chk "FTP to a program that stops reading: an error, no crash" "[ \"\$(cat $X/rc)\" = 1 ] && grep -q 'standard output' $X/err && ! grep -q 'uncaught' $X/err"
   SC "$U" -command "cd sct-c" "mkdir one" "bogus" "mkdir two" exit
   chk "a batch ends with the first error, and says so with its exit code" "[ $RC -eq 1 ] && has bogus && until_true 5 '[ -d $H/sct-c/one ]' && [ ! -e $H/sct-c/two ]"
   SC "$U" -command "option batch continue" "cd sct-c" "cd nowhere" "pwd" "cd nowhere" "pwd" "mkdir two" exit
@@ -994,6 +998,15 @@ K
   SC -command "open nosuchsite" exit; chk "a name that is none" "[ $RC -eq 1 ]"
   TMO=30 SC Work/web -username=somebody -command pwd exit; chk "another user does not get this site's password" "[ $RC -eq 1 ] && ! has 'pre-entered password\|stored password'"
   SC -ini=nul -command "open Work/web" exit; chk "-ini=nul: no saved sites" "[ $RC -eq 1 ]"
+  # names that begin with the name of another site, or differ in case only; a site that encrypts; "//"
+  EK="$(printf 'ab%.0s' $(seq 32))"; mkdir -p "$DATA/sshhome/sct-work/web"; chmod -R 777 "$DATA/sshhome/sct-work"
+  gui WINSCP_UITEST="savesite|Work|127.0.0.1:2223:winscp:winscp123||||/config/sct-work;savesite|dup|127.0.0.1:2223:winscp:winscp123;savesite|DUP|127.0.0.1:2223:winscp:winscp123;savesite|enc|127.0.0.1:2223:winscp:winscp123||||/config/sct-work;siteopts|enc|encryptFiles=1|encryptKey=$EK"
+  SC -command "open \"Work/web\"" pwd exit; chk "the site Work/web, not the directory /web of the site Work" "[ $RC -eq 0 ] && has '^/config/.ssh'"
+  SC -command "open Work" pwd exit; chk "...which is the name of a folder, too: not opened, as with WinSCP" "[ $RC -eq 1 ] && has 'Cannot open site folder' && ! has 'Session started'"
+  SC -command "open DUP" pwd exit; chk "two names that differ only in case: neither is opened" "[ $RC -eq 1 ] && has 'differ only in upper and lower case' && ! has 'Session started'"
+  SC enc -command "put in2.txt" exit >/dev/null; echo "plain text" > "$X/enc.txt"; SC enc -command "put enc.txt" "get enc.txt enc.back" exit
+  chk "a site that encrypts files: they go up encrypted, and come back" "[ $RC -eq 0 ] && cmp -s $X/enc.txt $X/enc.back && ! grep -rqs 'plain text' $DATA/sshhome/sct-work && ls $DATA/sshhome/sct-work | grep -q 'aesctr.enc'"
+  rm -rf "$DATA/sshhome/sct-work"
   gui WINSCP_UITEST="master|set|m1"
   WINSCP_MASTER_PASSWORD=m1 SC Work/web -command pwd exit; chk "protected by the master password, which comes from the environment" "[ $RC -eq 0 ] && has '^/config/.ssh'"
   TMO=30 SC Work/web -command pwd exit; chk "...that nobody gives: said, and no login" "[ $RC -eq 1 ] && grep -q 'aster password is needed' $X/err"
@@ -1790,6 +1803,13 @@ if want panels; then
   : > "$GO"; rm -f "$KL/new.txt"; ( watching; echo new > "$KL/new.txt"; until_true 20 "grep -aqs '^.keep.*Error' $GO"; chmod 777 "$HK" ) &
   gui $AC WINSCP_KEEP_UNTIL="Upload  new.txt" WINSCP_KEEP_MS=40000 WINSCP_DIALOG_SET="keepuptodate.continue=1" WINSCP_UITEST="$KN;keepuptodate"; wait
   chk "'Continue on error': it goes on, and tries again" "[ $RC -eq 0 ] && ghas '^.keep.*Error' && ! ghas 'has stopped because' && [ -f $HK/new.txt ]"
+  if [ "$(uname)" = Darwin ]; then
+    ksetup; python3 -c 'import os, sys, unicodedata
+for d, f in ((sys.argv[1], "NFD"), (sys.argv[2], "NFC")): open(os.path.join(d, unicodedata.normalize(f, "café.txt")), "w").write("old")' "$KL" "$HK"; find "$KL" "$HK" -name 'caf*' -exec touch -t 202601021530 {} +; settle
+    : > "$GO"; ( watching; for f in "$KL"/caf*; do echo new >> "$f"; done ) &
+    gui $AC WINSCP_KEEP_UNTIL="Upload  caf" WINSCP_KEEP_MS=15000 WINSCP_DIALOG_SET="keepuptodate.selected=1;keepuptodate.continue=1" WINSCP_UITEST="$KN;select|left|caf*;keepuptodate"; wait
+    chk "a selected name with an accent, written differently on the two sides: it is the same file" "ghas '(1 entries)' && [ \$(ls $HK | grep -c '^caf') = 1 ] && grep -q new $HK/caf*"
+  fi
   # (the first run has ticked "Use same options next time", the others have not)
   gui WINSCP_UITEST="showsetting|keepuptodate/delete;showsetting|keepuptodate/continueOnError"; chk "only what is to be kept is kept" "[ \$(grep -ac true $GO) = 1 ]"
   rm -rf "$KL"; chmod -R a+rwX "$HK"; rm -rf "$HK"
@@ -3270,9 +3290,14 @@ if want workspaces; then
   gui WINSCP_UITEST="master|set|m1"; chk "a master password encrypts them, too" "! wdump | grep -q winscp123 && [ \$(wdump | grep -c 'enc:') -ge 1 ]"
   gui WINSCP_MASTER_PASSWORD=m1 WINSCP_UITEST="workspace|open|w1;tabsdone|20000;mainstatus"; chk "...with it the workspace opens as before" "ghas \"protocol='SFTP\""
   gui WINSCP_UITEST="login" WINSCP_LOGIN_ACTIONS="workspace|w1;tree"; chk "the Login dialog shows a workspace without asking for the master password" "! ghas 'master password is needed'"
+  N1="$(wdump | grep -c 'enc:')"; gui WINSCP_UITEST="login" WINSCP_LOGIN_ACTIONS="workspace|w1;rename|w1b;tree;rename|w1;tree"; chk "renamed without the master password: the passwords stay" "[ $N1 -ge 1 ] && [ \$(wdump | grep -c 'enc:') = $N1 ]"
+  gui WINSCP_DIALOG_SET="workspace.workspaceName=w1;workspace.workspacePasswords=1" WINSCP_DIALOG_ACCEPT=workspace WINSCP_PROMPT_ANSWERS=winscp123 WINSCP_UITEST="workspace|open|w1;tabsdone|20000;workspace|save"; chk "saved again without it: too" "[ \$(wdump | grep -c 'enc:') = $N1 ]"
   gui WINSCP_MASTER_PASSWORD=m1 WINSCP_UITEST="login" WINSCP_LOGIN_ACTIONS="workspace|w1;tree;rename|w2;tree"
   gui WINSCP_MASTER_PASSWORD=m1 WINSCP_UITEST="workspace|open|w2;tabsdone|20000;mainstatus;master|remove|m1"; chk "renamed, they come along" "ghas \"protocol='SFTP\""
   gui WINSCP_UITEST="workspace|open|w2;tabsdone|20000;mainstatus"; chk "...and without a master password again" "ghas \"protocol='SFTP\""
+  # the keychain that has it is not there today (another one, or none): the place where it is must not be forgotten
+  gui WINSCP_UITEST="setting|workspaces/w2/0000/pass|keychain:;setting|security/keychainUsed|true;setting|workspace/auto|true;setting|workspace/autoName|w2;setting|workspace/last|w2;setting|workspace/autoPasswords|true"
+  gui FREESCP_KEYCHAIN="$W/nowhere.keychain" WINSCP_UITEST="workspace|open|w2;tabsdone|20000;closewindow"; gui WINSCP_UITEST="showsetting|workspaces/w2/0000/pass"; chk "a password that could not be read is not lost when the workspace is saved" "ghas 'keychain:'"
   fi
 
   if part all; then
@@ -3281,6 +3306,7 @@ if want workspaces; then
   gui WINSCP_UITEST="$U3;workspace|folder|F;tabsdone|20000;tabnames"; chk "without it, the first one only" "[ \$(grep -a tabnames $GO | tail -1 | grep -o '~#' | wc -l) -eq 2 ]"
   gui WINSCP_UITEST="setting|workspace/connectAll|true;workspace|folder|F;tabsdone|40000;tabnames"; chk "with it, all of them, and the first one is shown in the end" "ghas 'tabnames. \*1#0 , 2#0 , 3#0' || { ghas 'tabnames. \*' && ! grep -a tabnames $GO | tail -1 | grep -q '~#'; }"
   gui WINSCP_UITEST="savesite|F/2|127.0.0.1:2223:winscp:wrong;workspace|folder|F;tabsdone|40000;tabnames" WINSCP_PROMPT_ANSWERS=wrong; chk "one that fails does not keep the others from it" "[ \$(grep -a tabnames $GO | tail -1 | grep -o '~#' | wc -l) -eq 1 ]"
+  gui WINSCP_UITEST="savesite|G/1|127.0.0.1:1:winscp:x;savesite|G/2|127.0.0.1:2223:winscp:winscp123;workspace|folder|G;tabsdone|40000;tabnames"; chk "the first one fails: tried once, not again at the end" "[ \$(grep -ac '^.dialog. Login' $GO) = 1 ] && [ \$(grep -a tabnames $GO | tail -1 | grep -o '~#' | wc -l) -eq 1 ]"
   fi
   wclean; unset FREESCP_KEYCHAIN
 fi
@@ -4001,6 +4027,11 @@ sys.stdout.write(m.group(1).replace("\\n", "\n") if m else "")' "$GO"; }
   runcode; chk "the password is not in it unless asked for: then the script fails, and says so" "! code | grep -q winscp123 && [ $RC -eq 1 ] && has '^Error'"
   gui $AC $GU "WINSCP_DIALOG_SET=copy.generateCode=1;generateurl.scriptFormat=Command-line arguments" WINSCP_UITEST="$N;select|right|two.txt;copy|right"
   chk "as arguments for the command line" "code | grep -q \"^-log=.* -ini=nul -command 'open sftp://winscp@.*' 'exit'\$\""
+  cclean; settle
+  docker exec freescp-e2e-sshd sh -c 'printf x > "/config/e2e-cmd/a
+! touch pwned"'; settle; gui $AC $GU "WINSCP_DIALOG_SET=copy.generateCode=1" WINSCP_UITEST="$N;selectall|right;activate|right;copy|right"
+  chk "a name from the server with a line break: no script is made of it" "code | grep -q 'line break' && ! code | grep -q '^! touch'"
+  docker exec freescp-e2e-sshd sh -c 'rm -f /config/e2e-cmd/a*pwned'
   fi
 
   if part generate-files; then
@@ -4601,6 +4632,12 @@ if want explorer; then
   chk "...marked with the mouse, from beside the files" "at 10 | grep -q 'file04.txt'"
   gui $AC WINSCP_UITEST="$N;tiles;menu|View|Small Icons;tiles;shot|$SH/look-small.png;select|right|file03.txt;nav|right|$R/sub;tiles;menu|View|Details;tiles"
   chk "it is remembered; another directory, and back to the details" "at 1 | grep -q '^2 ' && at 2 | grep -Eq '^1 columns=[2-9]' && at 3 | grep -q '^1 ' && at 4 | grep -q '^3 columns=1 '"
+  for i in $(seq -w 31 200); do echo $i > "$H/file$i.txt"; done; settle
+  for v in "Large Icons" "Small Icons" List; do
+    gui $AC WINSCP_UITEST="$N;resize|700x420;menu|View|$v;tiles|key|End;tiles;resize|701x420;tiles;tiles|click|file199.txt;tiles"
+    chk "$v: the last file is seen, and the list does not jump when it is resized or clicked in" "P=\"\$(at 2 | grep -o 'at=.*')\"; [ \"\$P\" != 'at=0,0' ] && [ \"\$P\" = \"\$(at 1 | grep -o 'at=.*')\" ] && [ \"\$P\" = \"\$(at 3 | grep -o 'at=.*')\" ] && [ \"\$P\" = \"\$(at 5 | grep -o 'at=.*')\" ] && at 5 | grep -q 'marked=<file'"
+  done
+  xclean; fix; settle
   fi
 
   if part without; then
@@ -6284,6 +6321,7 @@ if want kerberos; then
   chk "the ticket is not in the log, even the most detailed one" "! grep -aq 'YII' $KL"
   kdav 2267 pass=wrong answers=alicepw x.gssapiAuth=0 -- "ls|/dav"; chk "switched off for the site: the password" "[ $RC -eq 0 ] && has PROMPT && ! klog 'Accepted Negotiate challenge'"
   kdav 2268 $ASK -- "ls|/dav"; chk "a server that refuses the ticket: on with the password" "[ $RC -eq 0 ] && has PROMPT && has whoami.txt"
+  until_true 60 '[ $(($(date +%s) - $(mt "$KR/expired"))) -ge 45 ]'          # (it lasts 2 s, and is taken for 30 more)
   for t in none expired other; do tk $t; kdav 2267 $ASK -- "ls|/dav"; chk "ticket: $t - the password" "[ $RC -eq 0 ] && has PROMPT && has whoami.txt"; done
   tk good; FREESCP_GSSAPI=off kdav 2267 $ASK -- "ls|/dav"; chk "no Kerberos on this computer: the password" "[ $RC -eq 0 ] && has PROMPT"
   fi

@@ -59,6 +59,7 @@ QStringList workspaceNames();
 void saveWorkspace(const QString & name, const QList<WorkspaceTab> & tabs, bool passwords = false);
 QList<WorkspaceTab> loadWorkspace(const QString & name, bool passwords = true);       // false: nobody is asked for anything
 bool workspaceHasPasswords(const QString & name);
+bool renameWorkspace(const QString & from, const QString & to);       // with its passwords. False: they could not be moved, nothing was changed
 void deleteWorkspace(const QString & name);
 
 // "Save session as site" (WinSCP: site name, folder, Save password). `name` is the proposal and the

@@ -24,6 +24,7 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   next time only if that is ticked.
 
 ### Fixed
+- macOS: *Synchronize* with *Selected files only* took a file with an accent in its name for another one if the server writes it differently, and uploaded it a second time.
 - *Keep Remote Directory up to Date* wrote "Upload" in its log also for a file that could not be uploaded.
 - WinSCP's fix for its issue 2510: a session URL cannot turn on agent forwarding (FreeSCP has not let URLs change settings before, either).
 

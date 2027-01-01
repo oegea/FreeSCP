@@ -643,7 +643,7 @@ LoginParams showLoginDialog(QWidget * parent, const engine::ConnectOptions * pre
     if (kind == NodeSite) { moveSite(old, to); return; }
     if (!folderNameFree(to)) return;
     QStringList open = openFolders();
-    if (kind == NodeWorkspace) { const QList<WorkspaceTab> tabs = loadWorkspace(old); saveWorkspace(to, tabs, workspaceHasPasswords(old)); deleteWorkspace(old); }
+    if (kind == NodeWorkspace) { if (!renameWorkspace(old, to)) { refused(T("Rename"), T("The workspace was not renamed: its passwords could not be moved in the keychain.")); return; } }
     else
     {
       QString error;

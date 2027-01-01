@@ -1958,6 +1958,7 @@ int main(int argc, char ** argv)
   right->onDirectoryLoaded = [&, autoSelectPreset] { autoSelectPreset(); };
   // while the panels are changed to another session
   struct PresetHold { std::function<void()> then; explicit PresetHold(const std::function<void()> & f) : then(f) { ++presetHold; } ~PresetHold() { if (--presetHold == 0) then(); } };
+  bool leaveDormant = false;                   // the tab shown next is not to be connected
   QList<int> connectAll;                       // ids of the tabs still to be connected, and the one to go back to
   openDormant = [&] {
     static bool opening = false;
@@ -1965,7 +1966,7 @@ int main(int argc, char ** argv)
     opening = true;
     QTimer::singleShot(0, &window, [&] { afterEngine(&window, [&] {
       opening = false;
-      if (!engine::sessionDormant() || gTransferRunning.load() || reconnecting) return;
+      if (!engine::sessionDormant() || gTransferRunning.load() || reconnecting) { if (dormantDone) dormantDone(false); return; }
       const QString remote = tabInfo.value(curId).remote;
       window.statusBar()->showMessage(T("Connecting\xE2\x80\xA6"));
       log("Connecting to " + u8(engine::sessionLabel(engine::activeSession())) + " \xE2\x80\xA6");
@@ -2028,7 +2029,7 @@ int main(int argc, char ** argv)
       right->showNothing(st.remote.isEmpty() ? QString("/") : st.remote);
       openLocal(st.local);
       readSessionStatus(); refreshPanelRoles(); updateTabs();
-      openDormant();
+      if (!leaveDormant) openDormant();
       return;
     }
     if (engine::sessionLost())
@@ -2072,9 +2073,11 @@ int main(int argc, char ** argv)
         for (int i = 0; i < tabBar->count(); ++i) if (tabId(i) == id) at = i;
         if (at < 0 || at == curTab) continue;
         if (!connectAll.isEmpty() && !engine::sessionDormant(at)) continue;
+        // (back to the first one: if it could not be connected, once is enough)
+        leaveDormant = connectAll.isEmpty();
         if (gTransferRunning.load() || reconnecting) { connectAll.clear(); return; }
         keepPaths();
-        tabSwitching = true; tabBar->setCurrentIndex(at); activateTab(at); tabSwitching = false;
+        tabSwitching = true; tabBar->setCurrentIndex(at); activateTab(at); tabSwitching = false; leaveDormant = false;
         return;
       }
     }); });
@@ -3730,7 +3733,7 @@ int main(int argc, char ** argv)
     if (busy()) return;
     SyncRequest rq; rq.local = lp->path(); rq.remote = rp->path(); rq.options.localBoth = two;
     loadSyncOptions(rq);
-    for (FilePanel * p : { lp, rp }) for (const QString & n : p->selectedItems()) rq.options.selected.push_back(s8(n));      // (of both panels, WinSCP)
+    for (FilePanel * p : { lp, rp }) for (const std::string & n : selectedNames(p->selectedItems())) rq.options.selected.push_back(n);      // (of both panels, WinSCP)
     rq.options.direction = explorer ? qBound(0, QSettings().value("explorer/syncDirection", 0).toInt(), 2)      // WinSCP: the last one
                                     : active == rp ? 1 : 0;       // WinSCP: from the panel in use to the other one
     if (!showSynchronizeDialog(&window, rq, !two && engine::remoteCapable(engine::Capability::TimestampChanging), two || engine::remoteCapable(engine::Capability::Checksum))) return;
@@ -3800,7 +3803,7 @@ int main(int argc, char ** argv)
     if (busy()) return;
     KeepUpToDateContext ctx;
     ctx.localDir = lp->path(); ctx.remoteDir = rp->path();
-    for (FilePanel * p : { lp, rp }) for (const QString & n : p->selectedItems()) ctx.selected.push_back(s8(n));      // (of both panels, WinSCP)
+    for (FilePanel * p : { lp, rp }) for (const std::string & n : selectedNames(p->selectedItems())) ctx.selected.push_back(n);      // (of both panels, WinSCP)
     ctx.acquire = [&]() -> bool { if (gTransferRunning.load()) return false; gTransferRunning = true; return true; };
     ctx.release = [&] { gTransferRunning = false; };
     ctx.log = [&](const QString & l) { log(l); };
@@ -5753,8 +5756,8 @@ int main(int argc, char ** argv)
     }
     if (a.value(0) == "key") for (const QString & k : a.mid(1)) { QKeyEvent e(QEvent::KeyPress, QKeySequence(k)[0].key(), QKeySequence(k)[0].keyboardModifiers()); QApplication::sendEvent(v, &e); }
     QSet<int> xs, ys; for (int i = 0; i < v->model()->rowCount(); ++i) { const QRect r = v->visualRect(v->model()->index(i, 0)); xs << r.left(); ys << r.top(); }
-    fprintf(stdout, "[tiles] %d columns=%d lines=%d focused=<%s> marked=<%s> scroll=%d,%d\n", (int)right->look(), (int)xs.size(), (int)ys.size(), right->focusedName().toUtf8().constData(), right->selectedItems().join(",").toUtf8().constData(),
-            v->horizontalScrollBar()->maximum(), v->verticalScrollBar()->maximum()); fflush(stdout);
+    fprintf(stdout, "[tiles] %d columns=%d lines=%d focused=<%s> marked=<%s> scroll=%d,%d at=%d,%d\n", (int)right->look(), (int)xs.size(), (int)ys.size(), right->focusedName().toUtf8().constData(), right->selectedItems().join(",").toUtf8().constData(),
+            v->horizontalScrollBar()->maximum(), v->verticalScrollBar()->maximum(), v->horizontalScrollBar()->value(), v->verticalScrollBar()->value()); fflush(stdout);
   };
   uiCmd["startargs"] = [&](const QStringList &) { runStart(); };      // what the command line says
   // openurl[|<url>] : the URL of the command line, or one from the system (macOS's event); waits until it has been dealt with

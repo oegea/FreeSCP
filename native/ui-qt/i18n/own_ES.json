@@ -1340,6 +1340,13 @@
 "The same with FreeSCP from a terminal or a script, without a window. Without the password it is asked for, or the script fails where nobody can answer: a private key is better there.": "Lo mismo con FreeSCP desde una terminal o un script, sin ventana. Sin la contraseña se pregunta por ella, o el script falla donde nadie puede responder: ahí es mejor una clave privada.",
 "There is no saved site '%1'.": "No hay ningún sitio guardado «%1».",
 "The server does not support tags.": "El servidor no admite etiquetas.",
-"Reading tags": "Leyendo etiquetas"
+"Reading tags": "Leyendo etiquetas",
+"There are two saved sites whose names differ only in upper and lower case. Rename one of them.": "Hay dos sitios guardados cuyos nombres solo se diferencian en mayúsculas y minúsculas. Cambie el nombre de uno.",
+"The saved site could not be read.": "No se ha podido leer el sitio guardado.",
+"This site encrypts files, and its encryption key could not be read.": "Este sitio cifra los archivos y no se ha podido leer su clave de cifrado.",
+"Files can be encrypted with the SFTP protocol only.": "Solo se pueden cifrar archivos con el protocolo SFTP.",
+"There is a name with a line break in it. It cannot be written into a script.": "Hay un nombre con un salto de línea. No se puede escribir en un script.",
+"The workspace was not renamed: its passwords could not be moved in the keychain.": "No se ha cambiado el nombre del espacio de trabajo: no se han podido mover sus contraseñas en el llavero.",
+"The name \"%1\" would be taken for a mask in a script.": "El nombre «%1» se tomaría por una máscara en un script."
 }
 }

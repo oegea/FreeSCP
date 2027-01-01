@@ -20,9 +20,13 @@ inline std::string parameter(const std::string & s)
   for (char c : s) { r += c; if (c == '"') r += c; }
   return r + "\"";
 }
+// Can it be written into a script at all? A line break would begin another command, and file names come from the server.
+inline bool writable(const std::string & s) { return s.find_first_of("\r\n") == std::string::npos && s.find('\0') == std::string::npos; }
+// A file name that begins with "-" is a switch to the commands, also in quotes
+inline std::string fileName(const std::string & s) { return !s.empty() && s[0] == '-' ? "./" + s : s; }
 // A name for `get`, which takes masks: one that stands for itself (WinSCP: Session.EscapeFileMask)
 inline std::string literalMask(const std::string & s)
-{ std::string r; for (char c : s) if (c == '[' || c == '*' || c == '?') { r += '['; r += c; r += ']'; } else { r += c; if (c == '<' || c == '>') r += c; } return r; }
+{ std::string r; for (char c : s) if (c == '[' || c == '*' || c == '?' || c == '%') { r += '['; r += c; r += ']'; } else { r += c; if (c == '<' || c == '>') r += c; } return r; }
 // An argument for a POSIX shell. Nothing has a meaning inside of single quotes, so a file name is never run.
 inline std::string shellArgument(const std::string & s)
 {

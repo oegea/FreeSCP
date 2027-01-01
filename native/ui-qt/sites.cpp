@@ -9,6 +9,8 @@
 
 #include <QApplication>
 #include <QMap>
+#include <QSet>
+#include <algorithm>
 #include <QSettings>
 #include <QVariant>
 
@@ -403,47 +405,80 @@ bool workspaceHasPasswords(const QString & name)
   for (const QString & o : workspaceOwners(name)) for (const char * k : kSecretKeys) if (!s.value(o + "/" + k).toString().isEmpty()) return true;
   return false;
 }
+// The new one is complete before anything of the old one goes: a password may have to be asked for, and the program may end meanwhile.
 void saveWorkspace(const QString & name, const QList<WorkspaceTab> & tabs, bool passwords)
 {
   QSettings s;
-  // What was encrypted with a master password that has not been given in this run: the tabs came without their passwords, and must not lose them
-  QMap<QString, QMap<QString, QString>> unread;
+  QWidget * top = QApplication::activeWindow();
   const auto whose = [](const QString & protocol, const QString & user, const QString & host, const QString & port) { return protocol + " " + user + "@" + host + ":" + port; };
+  // What is stored and cannot be read now (no master password given, the keychain refused): the tabs came without it, and must not lose it
+  struct Old { QString owner, whose; QMap<QString, QString> stored; };
+  QList<Old> old;
+  const bool readable = secrets::unlocked();
   for (const QString & o : workspaceOwners(name))
   {
-    if (passwords && !secrets::unlocked())
-      for (const char * k : kSecretKeys)
-        if (const QString v = s.value(o + "/" + k).toString(); v.startsWith("enc:"))
-          unread[whose(s.value(o + "/protocol").toString(), s.value(o + "/user").toString(), s.value(o + "/host").toString(), s.value(o + "/port").toString())][k] = v;
-    secrets::forgetSite(o, QApplication::activeWindow());
+    Old x; x.owner = o; x.whose = whose(s.value(o + "/protocol").toString(), s.value(o + "/user").toString(), s.value(o + "/host").toString(), s.value(o + "/port").toString());
+    for (const char * k : kSecretKeys) if (const QString v = s.value(o + "/" + k).toString(); !v.isEmpty()) x.stored[k] = v;
+    old << x;
   }
-  s.remove("workspaces/" + name);
   const QStringList sites = savedSiteNames();
-  int index = 0;
+  struct New { QString owner; bool own = false; QMap<QString, QString> stored; };
+  QList<New> made; QSet<QString> taken;
+  // A tab whose password stays in the keychain as it is keeps its number, which names the item there
   for (const WorkspaceTab & t : tabs)
   {
-    const QString owner = QString("workspaces/%1/%2").arg(name).arg(index++, 4, 16, QChar('0'));
-    const QString site = u8(t.o.siteName);
-    const bool own = !t.local && (site.isEmpty() || !sites.contains(site));
-    QMap<QString, QString> stored;
-    if (own && passwords)
-    {
-      const std::string * const values[] = { &t.o.password, &t.o.proxyPassword, &t.o.tunnelPassword, &t.o.s3Token, &t.o.ftpAccount, &t.o.certPass, &t.o.encryptKey };
-      const auto before = unread.value(whose(QString::number(protocolIndex(t.o.protocol)), u8(t.o.user), u8(t.o.host), QString::number(t.o.port)));
-      const QString who = t.o.host.empty() ? u8(t.o.user) : u8(t.o.user) + "@" + u8(t.o.host);
-      bool ok = true;
-      for (int i = 0; i < 7 && ok; ++i)
-      {
-        if (values[i]->empty()) { if (before.contains(kSecretKeys[i])) stored[kSecretKeys[i]] = before[kSecretKeys[i]]; continue; }
-        const QString v = secrets::toStored(owner, kSecretKeys[i], u8(*values[i]), who, QApplication::activeWindow(), &ok);
-        if (ok) stored[kSecretKeys[i]] = v;
-      }
-    }
-    s.beginGroup(owner);
+    New n; const QString site = u8(t.o.siteName);
+    n.own = !t.local && (site.isEmpty() || !sites.contains(site));
+    if (n.own && passwords)            // (what the tab has is written over it below; what it has not, could not be read: also an item that is not in the keychain of today)
+      for (const Old & x : old)
+        if (!taken.contains(x.owner) && !x.stored.isEmpty() && x.whose == whose(QString::number(protocolIndex(t.o.protocol)), u8(t.o.user), u8(t.o.host), QString::number(t.o.port)))
+        { n.owner = x.owner; for (auto i = x.stored.constBegin(); i != x.stored.constEnd(); ++i) if (secrets::isProtected(i.value())) n.stored[i.key()] = i.value(); taken << x.owner; break; }
+    made << n;
+  }
+  // The places in front of and behind those that are kept: the order of the tabs is that of the numbers. If it cannot be kept, encrypted values move, and
+  // items of the keychain that refuses are left where they are, without a tab.
+  bool inOrder = true; int last = -1;
+  const auto number = [](const QString & owner) { return owner.section('/', -1).toInt(nullptr, 16); };
+  for (int i = 0; i < made.size(); ++i)
+  {
+    if (!made[i].owner.isEmpty() && number(made[i].owner) > last + 0 && number(made[i].owner) >= i) { last = number(made[i].owner); continue; }
+    if (!made[i].owner.isEmpty()) inOrder = false;
+    ++last;
+  }
+  int next = 0;
+  for (New & n : made)
+  {
+    if (inOrder && !n.owner.isEmpty()) { next = number(n.owner) + 1; continue; }
+    const QString owner = QString("workspaces/%1/%2").arg(name).arg(next++, 4, 16, QChar('0'));
+    if (!n.owner.isEmpty() && owner != n.owner) for (const char * k : kSecretKeys) if (secrets::isInKeychain(n.stored.value(k))) n.stored.remove(k);
+    n.owner = owner;
+  }
+  // (with a master password that was not given nothing new can be stored, and a window that is closing does not ask for it)
+  const bool canStore = !secrets::masterEnabled() || readable;
+  for (int t = 0; passwords && canStore && t < tabs.size(); ++t)
+  {
+    const engine::ConnectOptions & o = tabs[t].o; New & n = made[t];
+    if (!n.own) continue;
+    const std::string * const values[] = { &o.password, &o.proxyPassword, &o.tunnelPassword, &o.s3Token, &o.ftpAccount, &o.certPass, &o.encryptKey };
+    const QString who = o.host.empty() ? u8(o.user) : u8(o.user) + "@" + u8(o.host);
+    bool ok = true;
+    for (int i = 0; i < 7 && ok; ++i)
+      if (!values[i]->empty()) { const QString v = secrets::toStored(n.owner, kSecretKeys[i], u8(*values[i]), who, top, &ok); if (ok) n.stored[kSecretKeys[i]] = v; }
+  }
+  // Now: items of the keychain that nobody uses any more, and the settings
+  QMap<QString, QMap<QString, QString>> kept; for (const New & n : made) kept[n.owner] = n.stored;
+  for (const Old & x : old)
+    for (auto i = x.stored.constBegin(); i != x.stored.constEnd(); ++i)
+      if (secrets::isInKeychain(i.value()) && !secrets::isInKeychain(kept.value(x.owner).value(i.key()))) secrets::forgetItem(x.owner, i.key(), top);
+  s.remove("workspaces/" + name);
+  for (int i = 0; i < tabs.size(); ++i)
+  {
+    const WorkspaceTab & t = tabs[i]; const New & n = made[i];
+    s.beginGroup(n.owner);
     if (t.local) s.setValue("localBrowser", true);        // (an older version leaves it out: it has no host)
-    else if (!own) s.setValue("link", siteKey(site));
+    else if (!n.own) s.setValue("link", siteKey(u8(t.o.siteName)));
     else writeFields(s, t.o);
-    for (auto i = stored.constBegin(); i != stored.constEnd(); ++i) s.setValue(i.key(), i.value());
+    for (auto v = n.stored.constBegin(); v != n.stored.constEnd(); ++v) s.setValue(v.key(), v.value());
     s.setValue("title", t.title);
     s.setValue("color", t.o.color);
     s.setValue("remoteDir", u8(t.o.remoteDir));
@@ -451,6 +486,35 @@ void saveWorkspace(const QString & name, const QList<WorkspaceTab> & tabs, bool 
     s.endGroup();
   }
   s.sync();
+}
+// As it is stored, without reading what only the master password can read. False: an item of the keychain could not be moved; nothing was changed.
+bool renameWorkspace(const QString & from, const QString & to)
+{
+  QSettings s; QWidget * top = QApplication::activeWindow();
+  QMap<QString, QVariant> all; QList<secrets::Undo> undo;
+  for (const QString & o : workspaceOwners(from))
+  {
+    const QString owner = "workspaces/" + to + "/" + o.section('/', -1);
+    s.beginGroup(o); const QStringList keys = s.allKeys(); s.endGroup();
+    for (const QString & k : keys)
+    {
+      QVariant v = s.value(o + "/" + k);
+      if (std::any_of(std::begin(kSecretKeys), std::end(kSecretKeys), [&](const char * x) { return k == x; }) && secrets::isInKeychain(v.toString()))
+      {
+        bool ok = true; const QString plain = secrets::fromStored(o, k, v.toString(), top, &ok);
+        const QString moved = ok ? secrets::toStored(owner, k, plain, s.value(o + "/user").toString() + "@" + s.value(o + "/host").toString(), top, &ok, &undo) : QString();
+        if (!ok) { secrets::undoStored(undo); return false; }
+        v = moved;
+      }
+      all[owner + "/" + k] = v;
+    }
+  }
+  s.remove("workspaces/" + to);
+  for (auto i = all.constBegin(); i != all.constEnd(); ++i) s.setValue(i.key(), i.value());
+  s.sync();
+  if (s.status() == QSettings::AccessError) { s.remove("workspaces/" + to); secrets::undoStored(undo); return false; }
+  deleteWorkspace(from);
+  return true;
 }
 QList<WorkspaceTab> loadWorkspace(const QString & name, bool passwords)
 {

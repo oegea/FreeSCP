@@ -660,10 +660,10 @@ public:
   void redraw()
   {
     if (FEntries.empty()) return;
-    const std::vector<char> marks = FView->marks(); const int row = FView->currentIndex().row(), top = FView->verticalScrollBar()->value();
+    const std::vector<char> marks = FView->marks(); const int row = FView->currentIndex().row(), top = FView->verticalScrollBar()->value(), side = FView->horizontalScrollBar()->value();
     renderEntries();
     FView->restore(marks, row);
-    FView->verticalScrollBar()->setValue(top);
+    FView->verticalScrollBar()->setValue(top); if (FView->look() == FileList::List) FView->horizontalScrollBar()->setValue(side);
     updateStatus();
   }
 
@@ -1322,7 +1322,7 @@ public:
     QSet<QString> marked; QStringList names;                                 // (in the order they were shown)
     const std::vector<char> was = FView->marks();
     for (size_t r = 0; r < FEntries.size(); ++r) { names << u8(FEntries[r].name); if (r < was.size() && was[r]) marked.insert(names.last()); }
-    const int row = FView->currentIndex().row(), top = FView->verticalScrollBar()->value();
+    const int row = FView->currentIndex().row(), top = FView->verticalScrollBar()->value(), side = FView->horizontalScrollBar()->value();
     const bool seen = row >= 0 && FView->visualRect(FModel->index(row, 0)).intersects(FView->viewport()->rect());
     change();
     if (FPath != dir || FEntries.empty()) return;
@@ -1333,7 +1333,7 @@ public:
     for (int r = qMax(0, row); r < names.size() && focus < 0; ++r) focus = rowOf(names[r]);
     for (int r = qMin(row, (int)names.size()) - 1; r >= 0 && focus < 0; --r) focus = rowOf(names[r]);
     FView->restore(m, qMax(0, focus));
-    FView->verticalScrollBar()->setValue(top);
+    FView->verticalScrollBar()->setValue(top); if (FView->look() == FileList::List) FView->horizontalScrollBar()->setValue(side);
     if (seen) FView->scrollTo(FModel->index(qMax(0, focus), 0));
   }
   // Insert, "Select/Unselect": the focused entry is marked, or no longer, and the next one focused (Explorer: it stays)

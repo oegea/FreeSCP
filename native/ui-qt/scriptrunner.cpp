@@ -39,6 +39,7 @@ TScriptWinConfiguration g_winConfiguration;
 const scriptrunner::Host * g_host = nullptr;
 std::vector<std::string> g_keys;              // converted private keys, deleted at the end
 std::map<std::string, engine::ConnectOptions> g_sites;       // without passwords
+std::map<std::string, std::string> g_unusable;               // sites that cannot be opened, and why: said when one is, not taken for the name of a host
 
 //--- Ctrl+C ---
 // The first one asks the script to stop, which closes its session; whoever presses it again does not want to wait.
@@ -188,13 +189,16 @@ public:
       default: return false;
     }
   }
-  virtual bool __fastcall PendingAbort() { const bool R = FAbort || g_interrupted; FAbort = false; g_interrupted = 0; return R; }
+  virtual bool __fastcall PendingAbort() { const bool R = FAbort || g_interrupted || FBroken; FAbort = false; g_interrupted = 0; return R; }
   virtual void __fastcall SetTitle(UnicodeString) {}
   virtual void __fastcall WaitBeforeExit() {}
   virtual void __fastcall Progress(TScriptProgress &) {}
   // (FTP calls these two from another thread)
   virtual void __fastcall TransferOut(const unsigned char * Data, size_t Len)
   {
+    if (FBroken) return;
+    try
+    {
     if (FChunked)
     {
       char Head[32]; snprintf(Head, sizeof(Head), "%zx\r\n", Len);
@@ -203,15 +207,21 @@ public:
       WriteAll(STDOUT_FILENO, "\r\n");
     }
     else if (Len > 0) WriteAll(STDOUT_FILENO, Data, Len);
+    }
+    catch (Exception & E) { Broken(E); }
   }
   virtual size_t __fastcall TransferIn(unsigned char * Data, size_t Len)
   {
     size_t Done = 0;
     while (Done < Len)
     {
+      // (the signal of Ctrl+C may have come to another thread: so this does not wait for ever)
+      if (g_interrupted || FBroken) { if (std::this_thread::get_id() == FThread) Abort(); break; }
+      struct pollfd P = { STDIN_FILENO, POLLIN, 0 };
+      if (poll(&P, 1, 200) == 0) continue;
       const ssize_t Read = ::read(STDIN_FILENO, Data + Done, Len - Done);
-      if (Read < 0 && errno == EINTR) { if (g_interrupted) Abort(); continue; }
-      if (Read < 0) throw EOSExtException(L"Cannot read the standard input.");
+      if (Read < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+      if (Read < 0) { try { throw EOSExtException(L"Cannot read the standard input."); } catch (Exception & E) { Broken(E); break; } }
       if (Read == 0) break;
       Done += Read;
     }
@@ -224,9 +234,17 @@ private:
   const int FMessages;
   const bool FLive;
   bool FAbort = false;
+  std::atomic<bool> FBroken{false};         // the standard output or input: what follows is of no use
+  const std::thread::id FThread = std::this_thread::get_id();
   std::mutex FMutex;
   std::string FPending;
 
+  // FTP transfers on a thread of FileZilla's, where nobody catches an exception: the program ended there. It is said, and the script stops.
+  void Broken(Exception & E)
+  {
+    if (std::this_thread::get_id() == FThread) throw;
+    if (!FBroken.exchange(true)) fprintf(stderr, "\n%s\n", scriptbridge::explain(E).c_str());
+  }
   bool Aborting() { if (g_interrupted) { g_interrupted = 0; FAbort = true; } return FAbort; }
   void Flush() { std::lock_guard<std::mutex> Lock(FMutex); if (!FPending.empty()) { WriteAll(FMessages, FPending); FPending.clear(); } }
   static void WriteAll(int Fd, const std::string & Text) { WriteAll(Fd, reinterpret_cast<const unsigned char *>(Text.data()), Text.size()); }
@@ -265,9 +283,11 @@ public:
   explicit TScriptParams(const std::vector<std::string> & Arguments)
   {
     FSwitchMarks = L"-";
+    bool Plain = false;
     for (const std::string & A : Arguments)
     {
-      if (A == "//") { Add(L"--"); continue; }        // no switches from here on
+      if (!Plain && (A == "//" || A == "--")) { Plain = true; Add(L"--"); continue; }        // no switches from here on
+      if (Plain) { Add(FromU8(A)); continue; }
       const std::string Name = SwitchName(A);
       if (Name.empty()) { Add(FromU8(A)); continue; }
       const size_t Value = A.find_first_of("=:[", 1);
@@ -381,15 +401,29 @@ void Logging(TScriptParams & Params)
 // Their names and settings are known from the start, as `open <name>` looks for them. A password is read when its site is opened.
 void LoadSites()
 {
-  for (const std::string & Name : g_host->sites)
+  // The engine takes the first one that matches, also as the beginning of "name/directory", and does not tell "Work" from "WORK". So the longer
+  // names come first ("Work/web" is a site, not the directory /web of the site "Work"), and names that only differ in case are refused.
+  std::vector<std::string> Names = g_host->sites;
+  std::stable_sort(Names.begin(), Names.end(), [](const std::string & A, const std::string & B) { return A.size() > B.size(); });
+  StoredSessions->AutoSort = false;
+  const auto Unusable = [](const std::string & Name, const std::string & Why)
   {
+    g_unusable[Name] = Why;
+    std::unique_ptr<TSessionData> Data(new TSessionData(L"")); Data->HostName = L"-";
+    if (StoredSessions->FindByName(FromU8(Name)) == nullptr) StoredSessions->NewSession(FromU8(Name), Data.get());
+  };
+  for (const std::string & Name : Names)
+  {
+    const auto Twin = std::find_if(Names.begin(), Names.end(), [&](const std::string & N) { return N != Name && SameText(FromU8(N), FromU8(Name)); });
+    if (Twin != Names.end()) { Unusable(Name, T("There are two saved sites whose names differ only in upper and lower case. Rename one of them.") + " (" + Name + ", " + *Twin + ")"); continue; }
     engine::ConnectOptions O;
     if (!g_host->site(Name, false, O)) continue;
     g_sites[Name] = O;
     std::unique_ptr<TSessionData> Data(new TSessionData(L""));
     std::vector<std::string> None;
-    O.commandsUnseen = false; O.keyFile.clear(); O.tunnelKeyFile.clear();
-    try { scriptbridge::configure(Data.get(), O, None); } catch (Exception &) { scriptbridge::removeKeys(None); continue; }
+    O.commandsUnseen = false; O.encryptFiles = false; O.keyFile.clear();       // (the key for the files is a secret: see Secrets)
+    O.keyFile.clear(); O.tunnelKeyFile.clear();
+    try { scriptbridge::configure(Data.get(), O, None); } catch (Exception & E) { scriptbridge::removeKeys(None); Unusable(Name, scriptbridge::explain(E)); continue; }
     const engine::ConnectOptions & S = g_sites[Name];
     if (S.protocol == engine::Protocol::Sftp || S.protocol == engine::Protocol::Scp) Data->PublicKeyFile = FromU8(S.keyFile);
     if (S.tunnel) Data->TunnelPublicKeyFile = FromU8(S.tunnelKeyFile);
@@ -399,6 +433,7 @@ void LoadSites()
 }
 void Secrets(TSessionData * Data)
 {
+  if (const auto Bad = g_unusable.find(ToU8(Data->Name)); Bad != g_unusable.end()) throw Exception(FromU8(Bad->second));
   const auto Site = g_sites.find(ToU8(Data->Name));
   if (Site == g_sites.end()) return;
   const engine::ConnectOptions & S = Site->second;
@@ -407,7 +442,7 @@ void Secrets(TSessionData * Data)
   // "open <site> -username=other", or an address that only looks like a site: not with this site's passwords
   const bool Same = SameText(Data->HostName, FromU8(S.host)) && Data->PortNumber == (S.protocol == engine::Protocol::Rclone ? 0 : S.port) && (Data->UserNameExpanded == FromU8(S.user) || Data->S3CredentialsEnv);
   engine::ConnectOptions O;
-  if (!g_host->site(Site->first, true, O)) return;
+  if (!g_host->site(Site->first, true, O)) throw Exception(FromU8(T("The saved site could not be read.")));
   const bool WithKey = !O.keyFile.empty();
   if (Same)
   {
@@ -420,7 +455,13 @@ void Secrets(TSessionData * Data)
     if (!O.ftpAccount.empty()) Data->FtpAccount = FromU8(O.ftpAccount);
     if (!O.certPass.empty() && Data->Passphrase.IsEmpty() && Data->TlsCertificateFile == FromU8(O.tlsCert)) Data->Passphrase = FromU8(O.certPass);
   }
-  if (O.encryptFiles) Data->EncryptKey = FromU8(O.encryptKey);
+  if (O.encryptFiles)
+  {
+    // (as the interface does it: ConfigureSessionData. Without the key the files would go up readable)
+    if (O.encryptKey.empty()) throw Exception(FromU8(T("This site encrypts files, and its encryption key could not be read.")));
+    if (O.protocol != engine::Protocol::Sftp) throw Exception(FromU8(T("Files can be encrypted with the SFTP protocol only.")));
+    Data->FSProtocol = fsSFTPonly; Data->EncryptKey = FromU8(O.encryptKey); Data->UsePosixRename = false;
+  }
   if (O.tunnel && Data->Tunnel && SameText(Data->TunnelHostName, FromU8(O.tunnelHost)))
   { if (O.tunnelKeyFile.empty()) Data->TunnelPassword = FromU8(O.tunnelPassword); else Data->TunnelPassphrase = FromU8(O.tunnelPassword); }
   if (!O.proxyPassword.empty() && SameText(Data->ProxyHost, FromU8(O.proxyHost))) Data->ProxyPassword = FromU8(O.proxyPassword);
@@ -489,6 +530,20 @@ void __fastcall TFreeScpScript::ConnectTerminal(TTerminal * ATerminal)
 }
 
 //--- WinSCP's own (see CMakeLists.txt) ---
+// %NAME%, as WinSCP expands it in every command (the engine's own function does nothing here: file names have "%" in them). A name that is not set stays.
+static UnicodeString ScriptExpandEnvironment(const UnicodeString & Command)
+{
+  const std::string s = ToU8(Command); std::string r;
+  for (size_t i = 0; i < s.size(); )
+  {
+    const size_t End = s[i] == '%' ? s.find('%', i + 1) : std::string::npos;
+    const std::string Name = End == std::string::npos ? std::string() : s.substr(i + 1, End - i - 1);
+    const char * Value = Name.empty() || Name.find_first_of(" /=\"'") != std::string::npos ? nullptr : getenv(Name.c_str());
+    if (Value != nullptr) { r += Value; i = End + 1; } else r += s[i++];
+  }
+  return FromU8(r);
+}
+#define ExpandEnvironmentVariables ScriptExpandEnvironment
 #define TManagementScript TFreeScpScript
 #define AnswerNameAndCaption ScriptAnswerCaption
 #include "ConsoleRunnerPart.cpp"
@@ -511,6 +566,7 @@ static int __fastcall HandleException(TConsole * Console, Exception & E)
 #undef TProgramParams
 #undef AnswerNameAndCaption
 #undef TManagementScript
+#undef ExpandEnvironmentVariables
 
 namespace scriptrunner
 {

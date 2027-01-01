@@ -88,6 +88,7 @@ bool isProtected(const QString & stored);
 bool isInKeychain(const QString & stored);
 // The site is deleted (or renamed - after the new name was saved): its keychain items go too.
 void forgetSite(const QString & site, QWidget * parent);
+void forgetItem(const QString & site, const QString & key, QWidget * parent);       // one of them, whatever the settings say
 
 // Set, change or remove the master password. Every saved site is rewritten in the new form; if any
 // existing value cannot be read nothing is changed and `error` says so. `current` is checked

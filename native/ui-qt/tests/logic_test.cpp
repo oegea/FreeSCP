@@ -208,7 +208,8 @@ static void testScriptCode()
 {
   using namespace scriptcode;
   assert(parameter("a") == "a" && parameter("a b") == "\"a b\"" && parameter("a\"b") == "\"a\"\"b\"" && parameter("-x") == "\"-x\"" && parameter("") == "\"\"");
-  assert(literalMask("a[1]*?<") == "a[[]1][*][?]<<" && literalMask("a.txt") == "a.txt");
+  assert(literalMask("a[1]*?<") == "a[[]1][*][?]<<" && literalMask("a.txt") == "a.txt" && literalMask("%HOME%") == "[%]HOME[%]");
+  assert(fileName("-delete") == "./-delete" && fileName("a-b") == "a-b" && writable("a b") && !writable("a\necho x") && !writable("a\rb"));
   const std::vector<std::string> commands = { "# remark", "open x", "", "put \"it's $(touch /tmp/never) `id` \\ %A\"", "exit" };
   auto run = [](const std::string & text) {
     std::string out; FILE * p = popen(text.c_str(), "r"); assert(p != nullptr);

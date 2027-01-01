@@ -22,6 +22,7 @@ namespace {
 
 QString gMaster;            // the master password given in this run
 bool gHaveMaster = false;
+QString gMasterOf;           // the verifier it was checked against
 bool gDeclined = false;     // the user cancelled the prompt: do not ask again until askAgain()
 bool gKeychainFailed = false;  // the keychain refused in this run: not tried again until askAgain()
 bool gKeychainRefusedWrite = false;  // ...it did not store or delete: the same, but reading goes on
@@ -415,8 +416,12 @@ void setConsole(const std::function<bool(const QString &, QString &)> & ask) { g
 
 bool unlock(QWidget * parent)
 {
-  if (!masterEnabled() || gHaveMaster) return true;
+  { QSettings fresh; fresh.sync(); }
   const QString v = verifier();
+  // Another window of FreeSCP has set a new one: what is encrypted with the old one now could never be read again
+  if (gHaveMaster && v != gMasterOf && !v.isEmpty() && !engine::masterVerify(s8(gMaster), s8(v))) { gMaster.clear(); gHaveMaster = false; }
+  gMasterOf = v;
+  if (v.isEmpty() || gHaveMaster) return true;
   if (!qEnvironmentVariableIsEmpty("WINSCP_MASTER_PASSWORD"))      // scripted runs
   {
     const QString given = qEnvironmentVariable("WINSCP_MASTER_PASSWORD");
@@ -544,6 +549,7 @@ QString fromStored(const QString & site, const QString & key, const QString & st
   }
 }
 
+void forgetItem(const QString & site, const QString & key, QWidget * parent) { if (keychain::configured()) removeItem(keychainItem(site, key, QString()), parent); }
 void forgetSite(const QString & site, QWidget * parent)
 {
   if (!keychain::configured()) return;

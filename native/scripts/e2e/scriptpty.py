@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The console of scripting (scriptrunner.cpp) at a terminal: scriptpty.py <case> <url> <work dir> <where the server keeps /config> <program> [arguments]
 Prints what was seen and "OK <case>", or "NO <what was waited for in vain>" and the end of the output."""
-import os, pty, re, select, signal, sys, time
+import os, pty, re, select, shutil, signal, sys, time
 
 case, url, work, remote, program = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]
 out = b""
@@ -115,6 +115,8 @@ elif case == "keep":         # keepuptodate
     write("k/b", "b"); until(file("sct-keep/b", "b"))
     os.mkdir(os.path.join(work, "k/new")); write("k/new/c", "c"); until(file("sct-keep/new/c", "c"))
     until("in 3 directories"); write("k/new/d", "d"); until(file("sct-keep/new/d", "d"))
+    shutil.rmtree(os.path.join(work, "k/new")); time.sleep(2.5); os.mkdir(os.path.join(work, "k/new")); write("k/new/c", "again"); write("k/new/f", "f")
+    until(file("sct-keep/new/c", "again")); until(file("sct-keep/new/f", "f"))          # (deleted and made again, as by a build)
     write("k/b", "changed"); until(file("sct-keep/b", "changed"))
     os.remove(os.path.join(work, "k/b")); until(gone("sct-keep/b"))
     # (0 while it only watches, 1 if something was still being done - the deletion may not have been over - as with WinSCP)

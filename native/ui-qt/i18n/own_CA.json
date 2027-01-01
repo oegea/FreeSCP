@@ -1210,6 +1210,13 @@
 "The same with FreeSCP from a terminal or a script, without a window. Without the password it is asked for, or the script fails where nobody can answer: a private key is better there.": "El mateix amb el FreeSCP des d'un terminal o un script, sense finestra. Sense la contrasenya es demana, o l'script falla on ningú pot respondre: allà és millor una clau privada.",
 "There is no saved site '%1'.": "No hi ha cap lloc desat «%1».",
 "The server does not support tags.": "El servidor no admet etiquetes.",
-"Reading tags": "S'estan llegint les etiquetes"
+"Reading tags": "S'estan llegint les etiquetes",
+"There are two saved sites whose names differ only in upper and lower case. Rename one of them.": "Hi ha dos llocs desats els noms dels quals només es diferencien en majúscules i minúscules. Canvieu el nom d'un.",
+"The saved site could not be read.": "No s'ha pogut llegir el lloc desat.",
+"This site encrypts files, and its encryption key could not be read.": "Aquest lloc xifra els fitxers i no s'ha pogut llegir la seva clau de xifratge.",
+"Files can be encrypted with the SFTP protocol only.": "Només es poden xifrar fitxers amb el protocol SFTP.",
+"There is a name with a line break in it. It cannot be written into a script.": "Hi ha un nom amb un salt de línia. No es pot escriure en un script.",
+"The workspace was not renamed: its passwords could not be moved in the keychain.": "No s'ha canviat el nom de l'espai de treball: no s'han pogut moure les seves contrasenyes al clauer.",
+"The name \"%1\" would be taken for a mask in a script.": "El nom «%1» es prendria per una màscara en un script."
 }
 }

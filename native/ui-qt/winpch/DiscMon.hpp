@@ -122,8 +122,8 @@ private:
     {
       const auto Was = Before.find(D.first);
       if (Was != Before.end() && Was->second == D.second) continue;
-      // (a directory that is new goes up with the one it is in)
-      if (Was == Before.end() && D.first != Root) continue;
+      // (One that is new has gone up with the one it is in - unless the server had it still: deleted and made again, as by a build. So these are
+      // looked at, too; the one above comes first.)
       bool SubdirsChanged = false;
       if (Active && OnChange) OnChange(this, W(D.first), SubdirsChanged);
       if (!Active) return;

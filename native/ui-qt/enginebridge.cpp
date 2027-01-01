@@ -3284,8 +3284,8 @@ bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, st
       // What is not to be changed is taken from the file: it has to be known, and as it is now (the engine would take away what is not)
       TNames names(g_terminal.get(), { rf->FullFileName }, false);
       LoadAcl(rf);
-      if (((rf->Rights->NumberSet | p.aclSet) & ~p.aclUnset) == rf->Rights->NumberSet) return true;
-      valid << vpRights;
+      const bool there = ((rf->Rights->NumberSet | p.aclSet) & ~p.aclUnset) == rf->Rights->NumberSet;       // (then only the rest is sent)
+      if (!there) valid << vpRights;
       props.Rights.AllowUndef = true; props.Rights.AllUndef();
       for (int r = TRights::rrFirst; r <= TRights::rrLast; r++)
       {
@@ -6444,7 +6444,10 @@ std::vector<std::string> scriptCommands(bool password, const CodeTransfer * tran
       const TUsableCopyParamAttrs limits = g_terminal->UsableCopyParamAttrs(0);
       const std::string command = std::string(t.upload ? "put" : "get") + (t.move ? " -delete" : "") + TextOfRtf(cp.GenerateTransferCommandArgs(t.upload ? limits.Upload : limits.Download, UnicodeString()));
       for (const std::string & f : t.files)
-        r.push_back(command + " " + parameter(t.upload ? f : scriptcode::literalMask(f)) + (t.newName.empty() ? std::string() : " " + parameter(t.newName)));
+        r.push_back(command + " " + parameter(scriptcode::fileName(t.upload ? f : scriptcode::literalMask(f))) + (t.newName.empty() ? std::string() : " " + parameter(scriptcode::fileName(t.newName))));
+      // (`put` takes masks, too, and a file called "*" would stand for all of them)
+      if (t.upload) for (const std::string & f : t.files) if (f.find_first_of("*?") != std::string::npos) { if (error) *error = T("The name \"%1\" would be taken for a mask in a script.", f); r.clear(); return r; }
+      for (const std::string & line : r) if (!scriptcode::writable(line)) { if (error) *error = T("There is a name with a line break in it. It cannot be written into a script."); r.clear(); return r; }
     }
     r.push_back(""); r.push_back("exit");
   }

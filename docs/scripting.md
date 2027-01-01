@@ -53,6 +53,8 @@ the script of what you would do in the window.
   `WINSCP_MASTER_PASSWORD`, or from the keychain if you let FreeSCP remember it. On Linux without a desktop there is no keyring: use a key, or `-passwordsfromfiles`.
 - **A password on the command line** can be seen by the other users of the computer (`ps`), and stays in the history of the shell. Better: a key, a saved site, or `-passwordsfromfiles`.
 - **Private keys** of OpenSSH and PuTTY work, and so do the keys of the SSH agent.
+- **Environment variables**: `%NAME%` in a command is replaced, as with WinSCP; a name that is not set stays as it is.
+- **Names of sites** have to differ in more than upper and lower case, and a site cannot be opened by a name that is a folder of sites, too.
 - **Transfer settings** are the defaults of a new installation, whatever Preferences say, so that a script does the same on every computer. Change them in the script
   (`-filemask`, `-permissions`, `-rawtransfersettings`, ...).
 - `-ini=nul`: no saved sites, no known servers, and nothing is stored.

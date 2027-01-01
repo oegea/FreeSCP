@@ -167,12 +167,23 @@ protected:
   void updateGeometries() override
   {
     if (FLook == Details) { QTableView::updateGeometries(); return; }
-    QTableView::updateGeometries();          // (the margins, where the header was)
+    // (not the table's own: it sets the scroll bars for its rows first, and cut the position off - the list jumped at every click)
+    QAbstractItemView::updateGeometries();
+    if (!viewportMargins().isNull()) setViewportMargins(0, 0, 0, 0);       // where the header was
     const TileLayout t = tiles();
     const auto range = [](QScrollBar * bar, int whole, int seen, int step) { bar->setRange(0, qMax(0, whole - seen)); bar->setPageStep(seen); bar->setSingleStep(step); };
     range(verticalScrollBar(), t.contentHeight(), viewport()->height(), t.height); range(horizontalScrollBar(), t.contentWidth(), viewport()->width(), t.width);
   }
   void scrollContentsBy(int dx, int dy) override { if (FLook == Details) QTableView::scrollContentsBy(dx, dy); else viewport()->update(); }
+  // What is painted again when the marks change: the table would think of its rows
+  QRegion visualRegionForSelection(const QItemSelection & s) const override
+  {
+    if (FLook == Details) return QTableView::visualRegionForSelection(s);
+    const TileLayout t = tiles(); const int n = t.perLine(), first = (t.downwards ? horizontalScrollBar()->value() / t.width : verticalScrollBar()->value() / t.height) * n, last = first + t.page() + 2 * n;
+    QRegion region;
+    for (const QItemSelectionRange & x : s) for (int i = qMax(first, x.top()); i <= qMin(last, x.bottom()); ++i) region += tileRect(i);
+    return region;
+  }
   void rowsInserted(const QModelIndex & parent, int first, int last) override { FWidest = -1; QTableView::rowsInserted(parent, first, last); }
 
   void keyPressEvent(QKeyEvent * ev) override
@@ -386,7 +397,8 @@ private:
     const int n = model()->rowCount(), height = viewport()->height();
     if (!FBanding || n == 0) { FScroller.stop(); return; }
     int row = FLook != Details ? bandRow(at) : at.y() < 0 ? qMax(0, rowAt(0) - 1) : rowAt(qMin(at.y(), height - 1)); if (row < 0) row = FLook != Details ? 0 : n;
-    if (at.y() < 0 || at.y() >= height) { verticalScrollBar()->setValue(verticalScrollBar()->value() + (at.y() < 0 ? -1 : 1) * (FLook == Details ? 1 : 12)); if (!FScroller.isActive()) FScroller.start(); } else FScroller.stop();
+    if (FLook == List && (at.x() < 0 || at.x() >= viewport()->width())) { horizontalScrollBar()->setValue(horizontalScrollBar()->value() + (at.x() < 0 ? -24 : 24)); if (!FScroller.isActive()) FScroller.start(); }
+    else if (at.y() < 0 || at.y() >= height) { verticalScrollBar()->setValue(verticalScrollBar()->value() + (at.y() < 0 ? -1 : 1) * (FLook == Details ? 1 : 12)); if (!FScroller.isActive()) FScroller.start(); } else FScroller.stop();
     std::vector<char> m = FBandKept; m.resize((size_t)n, 0);
     for (int i = qMax(FFirst, qMin(FBandFrom, row)); i <= qMin(n - 1, qMax(FBandFrom, row)); ++i) m[(size_t)i] = 1;
     if (m != marks()) setMarks(selectionOf(m), false);

@@ -54,6 +54,7 @@ keeplogic::Snapshot takeSnapshot(const QString & root, bool subdirs, int * entri
     st.size = st.isDir ? 0 : fi.size();
     st.mtimeMs = fi.lastModified().toMSecsSinceEpoch();
     const std::string rel = s8(base.relativeFilePath(fi.filePath()));
+    // (macOS: Qt gives the names composed, whatever they are on the disk)
     if (only == nullptr || keeplogic::among(*only, rel)) snap[rel] = st;
   }
   if (entries) *entries = static_cast<int>(snap.size());

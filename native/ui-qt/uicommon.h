@@ -300,6 +300,21 @@ inline void keepTextsVisible(QDialog & d)
 inline int columnFor(const QWidget * view, const QString & title, int width)
 { return translate::current() == "EN" ? width : qMax(width, view->fontMetrics().horizontalAdvance(title) + 18); }
 
+// What is selected, for a filter that compares names byte by byte. macOS takes "é" in one character and in two for the same name, and its programs
+// write either: both, or the file on the other side would not be recognized as the same one.
+inline std::vector<std::string> selectedNames(const QStringList & names)
+{
+  std::vector<std::string> r;
+  for (const QString & n : names)
+  {
+    r.push_back(s8(n));
+#ifdef Q_OS_MACOS
+    for (const QString & x : { n.normalized(QString::NormalizationForm_C), n.normalized(QString::NormalizationForm_D) }) if (x != n) r.push_back(s8(x));
+#endif
+  }
+  return r;
+}
+
 inline int execDialog(QDialog & d, const QString & name)
 {
   helpbutton::attach(d, name);
