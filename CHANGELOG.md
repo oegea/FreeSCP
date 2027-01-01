@@ -19,6 +19,7 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   folder** (Preferences > Window).
 - The synchronization checklist shows the icons of the files.
 - `-batchsettings <mask> <setting=value> ...` changes many saved sites at once, as WinSCP's. Passwords are neither read nor changed.
+- **Keyboard shortcuts for shared bookmarks** (*Open Directory* > Shared bookmarks > *Shortcut...*).
 - A **remote custom command can be stopped** (*Cancel* in its window). The shell it runs in is closed; the session goes on, except with SCP, where that is the session itself.
 - **Local files dropped on the tab of a session** (from the local panel, Finder or a file manager) are uploaded there.
 - External editors: **Force text transfer mode for files edited in external editor**.

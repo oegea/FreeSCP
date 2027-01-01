@@ -1352,6 +1352,8 @@
 "Passwords and keys cannot be changed this way": "Las contraseñas y las claves no se pueden cambiar de esta forma",
 "The settings of FreeSCP cannot be written.": "No se pueden guardar los ajustes de FreeSCP.",
 "The site cannot keep this setting, or it does not count for it.": "El sitio no puede guardar este ajuste, o no le afecta.",
-"-batchsettings changes the saved sites of FreeSCP: it cannot be combined with -ini.": "-batchsettings cambia los sitios guardados de FreeSCP: no se puede combinar con -ini."
+"-batchsettings changes the saved sites of FreeSCP: it cannot be combined with -ini.": "-batchsettings cambia los sitios guardados de FreeSCP: no se puede combinar con -ini.",
+"Choose a shortcut with Ctrl, Alt or Command, or a function key.": "Elige un atajo con Ctrl, Alt o Comando, o una tecla de función.",
+"Keyboard Shortcut": "Atajo de teclado"
 }
 }

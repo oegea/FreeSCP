@@ -3060,12 +3060,15 @@ int main(int argc, char ** argv)
     if (!c.local.isEmpty() && c.local != left->path()) left->navigate(resolveTarget(left, c.local));
     if (!c.remote.isEmpty() && right->isRemote() && c.remote != right->path()) right->navigate(resolveTarget(right, c.remote));
   };
+  static std::function<void()> bookmarksChanged;       // the keyboard shortcuts of the shared ones; set below
   auto doOpenDir = [&, siteKey, openPlaces] {
     if (noPanel()) return;
     locations::Choice now, chosen;
     const bool other = active == right && !right->isRemote();          // the second of two local panels
     now.local = other ? right->path() : left->path(); if (right->isRemote()) now.remote = right->path();
-    if (!locations::open(&window, siteKey(), !active->isRemote(), now, active->recentDirs(), chosen, !explorer)) return;     // (the profiles are pairs of directories)
+    const bool ok = locations::open(&window, siteKey(), !active->isRemote(), now, active->recentDirs(), chosen, !explorer);     // (the profiles are pairs of directories)
+    if (bookmarksChanged) bookmarksChanged();                         // (kept also when the dialog is cancelled, as the bookmarks)
+    if (!ok) return;
     if (other) { if (!chosen.local.isEmpty()) right->navigate(resolveTarget(right, chosen.local)); }
     else openPlaces(chosen);
   };
@@ -5316,6 +5319,21 @@ int main(int argc, char ** argv)
     fillCustomBar(); updateButtons();
   };
   commandsChanged();
+  bookmarksChanged = [&] {
+    for (QAction * a : window.findChildren<QAction *>()) if (!a->property("bookmark").isNull()) { window.removeAction(a); a->setProperty("bookmark", QVariant()); a->setShortcut(QKeySequence()); a->deleteLater(); }
+    const QMap<QString, QString> keys = locations::shortcuts();
+    for (auto i = keys.constBegin(); i != keys.constEnd(); ++i)
+    {
+      auto * a = new QAction(&window); a->setShortcut(QKeySequence::fromString(i.value(), QKeySequence::PortableText)); a->setProperty("bookmark", i.key());
+      QObject::connect(a, &QAction::triggered, [&, path = i.key()] { if (!noPanel()) active->navigate(path); });
+      window.addAction(a);
+    }
+  };
+  bookmarksChanged();
+  locations::shortcutsTaken = [&, shortcutsInUse] {
+    QStringList r = shortcutsInUse(); for (QAction * a : window.findChildren<QAction *>()) if (!a->property("bookmark").isNull()) r.removeAll(a->shortcut().toString(QKeySequence::PortableText));
+    for (const customcommands::Command & c : gCommands) if (!c.shortcut.isEmpty()) r << c.shortcut;
+    return r; };
   for (const auto & k : shortcutLater) shortcut(k.first, k.second);
   shortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_L, [&]{ active->clearSelection(); });
   shortcut(Qt::CTRL | Qt::SHIFT | Qt::Key_S, [&]{ active->restoreSelection(); });
@@ -6100,6 +6118,9 @@ int main(int argc, char ** argv)
   uiCmd["forward"] = [&](const QStringList & a) { side(a.value(0))->goForward(); };
   uiCmd["opendir"] = [&](const QStringList & a) { side(a.value(0))->onActivated(); doOpenDir(); };
   uiCmd["bookmark"] = [&](const QStringList & a) { side(a.value(0))->onActivated(); addBookmark(); };
+  uiCmd["bookmarkkey"] = [&](const QStringList & a) {       // bookmarkkey|<keys> : that shortcut is pressed
+    int n = 0; for (QAction * x : window.actions()) if (!x->property("bookmark").isNull() && x->shortcut().toString(QKeySequence::PortableText) == a.value(0)) { ++n; x->trigger(); }
+    fprintf(stdout, "[bookmarkkey] %d\n", n); fflush(stdout); };
   uiCmd["bookmarks"] = [&](const QStringList & a) { fprintf(stdout, "[bookmarks] %s\n", locations::bookmarks(a.value(0) == "site" ? siteKey() : QString()).join(" , ").toUtf8().constData()); fflush(stdout); };
   // --- operations ---
   uiCmd["props"] = [&](const QStringList & a) { side(a.value(0))->onActivated(); doProps(); };          // the Properties dialog

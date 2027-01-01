@@ -12,6 +12,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QKeySequence>
+#include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -42,6 +44,12 @@ void setBookmarks(const QString & site, const QStringList & list)
   QSettings s; const QString key = site.isEmpty() ? QString("bookmarks") : keyOf("siteBookmarks", site);
   if (list.isEmpty()) s.remove(key); else s.setValue(key, list);
   s.sync();
+}
+QMap<QString, QString> shortcuts()
+{
+  QMap<QString, QString> r; const QVariantMap stored = QSettings().value("bookmarkShortcuts").toMap();
+  for (const QString & b : bookmarks()) if (const QString k = stored.value(b).toString(); !k.isEmpty()) r[b] = k;
+  return r;
 }
 QList<Profile> profiles(const QString & site)
 {
@@ -76,28 +84,73 @@ QPushButton * browseButton(QDialog * d, QLineEdit * edit)
   return b;
 }
 
+// WinSCP's DoShortCutDialog. False: cancelled
+bool askShortcut(QWidget * parent, QString & key, const QStringList & taken)
+{
+  QDialog d(parent); d.setWindowTitle(T("Keyboard Shortcut"));
+  auto * lay = new QVBoxLayout(&d); auto * row = new QHBoxLayout;
+  auto * keys = new QKeySequenceEdit(QKeySequence::fromString(key, QKeySequence::PortableText)); keys->setObjectName("keys");
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+  keys->setMaximumSequenceLength(1);
+#endif
+  auto * label = new QLabel(T("&Keyboard shortcut:")); label->setBuddy(keys);
+  auto * clear = new QPushButton(T("Clear")); clear->setAutoDefault(false); QObject::connect(clear, &QPushButton::clicked, keys, &QKeySequenceEdit::clear);
+  row->addWidget(label); row->addWidget(keys, 1); row->addWidget(clear); lay->addLayout(row);
+  auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel); lay->addWidget(bb);
+  bb->button(QDialogButtonBox::Ok)->setObjectName("dialogOk");
+  if (!qEnvironmentVariableIsEmpty("WINSCP_BOOKMARK_KEY")) keys->setKeySequence(QKeySequence::fromString(qEnvironmentVariable("WINSCP_BOOKMARK_KEY"), QKeySequence::PortableText));     // scripted runs
+  QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+  QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
+    const QKeySequence k = keys->keySequence();
+    // (a key without Ctrl, Alt or Command is for typing: it would never arrive in a field or in the quick search again)
+    const bool function = !k.isEmpty() && k[0].key() >= Qt::Key_F1 && k[0].key() <= Qt::Key_F35;
+    if (!k.isEmpty() && !function && !(k[0].keyboardModifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)))
+    { appMessage(&d, d.windowTitle(), T("Choose a shortcut with Ctrl, Alt or Command, or a function key.")); keys->setFocus(); return; }
+    if (!k.isEmpty() && taken.contains(k.toString(QKeySequence::PortableText)))
+    { appMessage(&d, d.windowTitle(), T("The keyboard shortcut %1 is already in use.", k.toString(QKeySequence::NativeText))); keys->setFocus(); return; }
+    d.accept(); });
+  keys->setFocus();
+  if (execDialog(d, "shortcut") != QDialog::Accepted) return false;
+  key = keys->keySequence().toString(QKeySequence::PortableText);
+  return true;
+}
+QString pathOf(const QListWidgetItem * it) { return it->data(Qt::UserRole).toString(); }
+
 // A list of bookmarks with its buttons; kept in the settings with every change
 QWidget * bookmarkPage(QDialog * d, QLineEdit * edit, const QString & site, const char * name)
 {
   auto * page = new QWidget; auto * h = new QHBoxLayout(page);
-  auto * list = new QListWidget; list->setObjectName(name); list->addItems(bookmarks(site)); h->addWidget(list, 1);
+  auto * list = new QListWidget; list->setObjectName(name); h->addWidget(list, 1);
+  auto keyed = std::make_shared<QMap<QString, QString>>(site.isEmpty() ? shortcuts() : QMap<QString, QString>());      // (WinSCP: only the shared ones have them)
+  auto item = [list, keyed](const QString & p) {
+    auto * it = new QListWidgetItem(p); it->setData(Qt::UserRole, p);
+    if (const QString k = keyed->value(p); !k.isEmpty()) it->setText(QString("%1 (%2)").arg(p, QKeySequence::fromString(k, QKeySequence::PortableText).toString(QKeySequence::NativeText)));
+    return it; };
+  for (const QString & p : bookmarks(site)) list->addItem(item(p));
   auto * v = new QVBoxLayout; h->addLayout(v);
   auto button = [&](const QString & text, const char * what) { auto * b = new QPushButton(text); b->setObjectName(QString(name) + what); b->setAutoDefault(false); v->addWidget(b); return b; };
-  auto * add = button(T("&Add"), "Add"), * remove = button(T("Remo&ve"), "Remove"), * up = button(T("&Up"), "Up"), * down = button(T("&Down"), "Down"); v->addStretch(1);
-  auto save = [list, site] { QStringList b; for (int i = 0; i < list->count(); ++i) b << list->item(i)->text(); setBookmarks(site, b); };
-  auto update = [=] { const int r = list->currentRow(); remove->setEnabled(r >= 0); up->setEnabled(r > 0); down->setEnabled(r >= 0 && r + 1 < list->count()); };
+  auto * add = button(T("&Add"), "Add"), * remove = button(T("Remo&ve"), "Remove"), * up = button(T("&Up"), "Up"), * down = button(T("&Down"), "Down"), * key = site.isEmpty() ? button(T("&Shortcut\xE2\x80\xA6"), "Keys") : nullptr; v->addStretch(1);
+  auto save = [list, site, keyed] { QStringList b; for (int i = 0; i < list->count(); ++i) b << pathOf(list->item(i)); setBookmarks(site, b);
+    if (site.isEmpty()) { QVariantMap m; for (auto i = keyed->constBegin(); i != keyed->constEnd(); ++i) if (b.contains(i.key()) && !i.value().isEmpty()) m[i.key()] = i.value(); QSettings s; if (m.isEmpty()) s.remove("bookmarkShortcuts"); else s.setValue("bookmarkShortcuts", m); s.sync(); } };
+  auto update = [=] { const int r = list->currentRow(); remove->setEnabled(r >= 0); up->setEnabled(r > 0); down->setEnabled(r >= 0 && r + 1 < list->count()); if (key != nullptr) key->setEnabled(r >= 0); };
   QObject::connect(add, &QPushButton::clicked, d, [=] {
     const QString p = edit->text().trimmed();
     if (p.isEmpty()) return;
-    const QList<QListWidgetItem *> there = list->findItems(p, Qt::MatchExactly | Qt::MatchCaseSensitive);
-    if (there.isEmpty()) { list->addItem(p); list->setCurrentRow(list->count() - 1); save(); } else list->setCurrentItem(there.first());
+    for (int i = 0; i < list->count(); ++i) if (pathOf(list->item(i)) == p) { list->setCurrentRow(i); return; }
+    keyed->remove(p); list->addItem(item(p)); list->setCurrentRow(list->count() - 1); save();
   });
   QObject::connect(remove, &QPushButton::clicked, d, [=] { delete list->takeItem(list->currentRow()); save(); update(); });
   auto move = [=](int by) { const int r = list->currentRow(); auto * it = list->takeItem(r); list->insertItem(r + by, it); list->setCurrentRow(r + by); save(); };
   QObject::connect(up, &QPushButton::clicked, d, [=] { move(-1); });
   QObject::connect(down, &QPushButton::clicked, d, [=] { move(1); });
-  QObject::connect(list, &QListWidget::currentTextChanged, d, [=](const QString & t) { if (!t.isEmpty()) edit->setText(t); update(); });
-  QObject::connect(list, &QListWidget::itemDoubleClicked, d, [=](QListWidgetItem * it) { edit->setText(it->text()); d->accept(); });
+  if (key != nullptr) QObject::connect(key, &QPushButton::clicked, d, [=] {
+    auto * it = list->currentItem(); if (it == nullptr) return;
+    QStringList taken = shortcutsTaken ? shortcutsTaken() : QStringList();
+    for (auto i = keyed->constBegin(); i != keyed->constEnd(); ++i) if (i.key() != pathOf(it)) taken << i.value();
+    QString k = keyed->value(pathOf(it)); if (!askShortcut(d, k, taken)) return;
+    (*keyed)[pathOf(it)] = k; std::unique_ptr<QListWidgetItem> shown(item(pathOf(it))); it->setText(shown->text()); save(); });
+  QObject::connect(list, &QListWidget::currentItemChanged, d, [=](QListWidgetItem * it) { if (it != nullptr) edit->setText(pathOf(it)); update(); });
+  QObject::connect(list, &QListWidget::itemDoubleClicked, d, [=](QListWidgetItem * it) { edit->setText(pathOf(it)); d->accept(); });
   update();
   return page;
 }

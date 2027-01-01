@@ -52,7 +52,7 @@ EXCEPTIONS = [
     ('main.cpp', r'^command -v|^#!/bin/bash|^trap |EXIT HUP INT TERM', 'a shell script'),
     ('main.cpp', r'\(incomplete\)', 'the name of a directory'), ('main.cpp', r'^%1 at %2%$', 'for scripted runs'),
     ('filepanel.h', r'^(Filter|Back|Forward|Refresh|Tree|Transfer|Edit|Delete|Rename|Properties|New|Select|Unselect)$', 'identifiers of toolbar buttons; what is shown is beside them'),
-    ('locations.cpp', r'^(Add|Remove|Rename|Move|Up|Down)$', 'parts of object names; what is shown is beside them'),
+    ('locations.cpp', r'^(Add|Remove|Rename|Move|Up|Down|Keys)$', 'parts of object names; what is shown is beside them'),
     ('siteadvanced.cpp', r'^((Environment|Connection|SSH)(/[A-Z].*)?|Note|Label)$', 'pages by their identifiers (NavPages::arrange), part of an object name'),
     ('helppages.h', r'.', 'pages by their identifiers (NavPages::arrange), and those of the documentation'),
     ('transferdialog.cpp', r'^Default$', 'part of an object name'), ('overwrite.cpp', r'^Yes$', "a scripted run's answer"),

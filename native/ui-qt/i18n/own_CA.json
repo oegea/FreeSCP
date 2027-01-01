@@ -1222,6 +1222,8 @@
 "Passwords and keys cannot be changed this way": "Les contrasenyes i les claus no es poden canviar d'aquesta manera",
 "The settings of FreeSCP cannot be written.": "No es poden desar els paràmetres de FreeSCP.",
 "The site cannot keep this setting, or it does not count for it.": "El lloc no pot desar aquest paràmetre, o no l'afecta.",
-"-batchsettings changes the saved sites of FreeSCP: it cannot be combined with -ini.": "-batchsettings canvia els llocs desats de FreeSCP: no es pot combinar amb -ini."
+"-batchsettings changes the saved sites of FreeSCP: it cannot be combined with -ini.": "-batchsettings canvia els llocs desats de FreeSCP: no es pot combinar amb -ini.",
+"Choose a shortcut with Ctrl, Alt or Command, or a function key.": "Trieu una drecera amb Ctrl, Alt o Ordre, o una tecla de funció.",
+"Keyboard Shortcut": "Drecera de teclat"
 }
 }
