@@ -6365,11 +6365,15 @@ if want kerberos; then
   echo "== kerberos: a KDC that does not answer (a notebook away from the company's network)"
   python3 - > "$X/hole" <<'PY' &
 import socket, time
-u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(("127.0.0.1", 0)); p = u.getsockname()[1]
-t = socket.socket(); t.bind(("127.0.0.1", p)); t.listen(50); print(p, flush=True); time.sleep(120)
+while True:                 # (the number has to be free for both)
+    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind(("127.0.0.1", 0)); p = u.getsockname()[1]
+    t = socket.socket()
+    try: t.bind(("127.0.0.1", p)); break
+    except OSError: u.close(); t.close()
+t.listen(50); print(p, flush=True); time.sleep(120)
 PY
   HOLE=$!; trap 'kill $HOLE 2>/dev/null' EXIT
-  for i in $(seq 1 30); do [ -s "$X/hole" ] && break; sleep 0.2; done
+  until_true 20 '[ -s "$X/hole" ]' || bad "the KDC that does not answer was not started"
   sed "s/127.0.0.1:10088/127.0.0.1:$(cat "$X/hole")/" "$KR/krb5.conf" > "$X/krb5.conf"; export KRB5_CONFIG="$X/krb5.conf"
   tk none; T0=$(date +%s); krun 2261 $ASK x.gssapiKex=1 -- ls; T=$(( $(date +%s) - T0 ))
   chk "no ticket: nobody waits for it (${T} s)" "[ $RC -eq 0 ] && has PROMPT && [ $T -lt 5 ]"
