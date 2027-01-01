@@ -192,8 +192,10 @@ mt()   { if stat -f %m "$1" >/dev/null 2>&1; then stat -f %m "$1"; else stat -c 
 sz()   { if stat -f %z "$1" >/dev/null 2>&1; then stat -f %z "$1"; else stat -c %s "$1" 2>/dev/null || echo 0; fi; }
 perm() { if stat -f %Lp "$1" >/dev/null 2>&1; then stat -f %Lp "$1"; else stat -c %a "$1"; fi; }
 freshdl() { rm -rf "$W/dl"; mkdir -p "$W/dl"; }
-proxylog() { : > "$DATA/run/$1.log"; }
-inlog()  { grep -q -- "$2" "$DATA/run/$1.log"; }
+# What a proxy has written since "proxylog <its log>". (Not emptied: another part, on the same servers at the same time, may be reading it.)
+proxylog() { eval "FROM_$1=$(($(wc -c < "$DATA/run/$1.log" 2>/dev/null || echo 0)))"; }
+logged() { local from; eval "from=\${FROM_$1:-0}"; tail -c "+$((from+1))" "$DATA/run/$1.log" 2>/dev/null; }
+inlog()  { logged "$1" | grep -- "$2" > /dev/null; }
 
 SSH="port=2223 user=winscp pass=winscp123"
 FTP="port=21 user=winscp pass=winscp123 proto=ftp"
@@ -525,7 +527,7 @@ if want proxy; then
   for kind in socks5:127.0.0.1:11080 socks4:127.0.0.1:11080 http:127.0.0.1:13128; do
     lg=socks; [ "${kind%%:*}" = http ] && lg=http
     proxylog $lg; freshdl; run $FTP proxy=$kind -- "put|$W/px.bin|/home/winscp" "get|/home/winscp/px.bin|$W/dl"
-    chk "FTP via ${kind%%:*}: control + data connections through the proxy, 3 MB round trip" "[ $RC -eq 0 ] && cmp -s $W/px.bin $W/dl/px.bin && [ \$(wc -l < $DATA/run/$lg.log) -ge 3 ]"
+    chk "FTP via ${kind%%:*}: control + data connections through the proxy, 3 MB round trip" "[ $RC -eq 0 ] && cmp -s $W/px.bin $W/dl/px.bin && [ \$(logged $lg | wc -l) -ge 3 ]"
   done
   proxylog socks; run $DAV proxy=socks5:127.0.0.1:11080 -- ls;       chk "WebDAV via SOCKS5" "[ $RC -eq 0 ] && inlog socks ':8087'"
   proxylog http;  run $DAV proxy=http:127.0.0.1:13128 -- ls;         chk "WebDAV via HTTP proxy" "[ $RC -eq 0 ] && inlog http ':8087'"
@@ -1180,7 +1182,7 @@ if want gui; then
     sleep 2
     gui WINSCP_AUTOCONNECT_SITE=e2e-tunnel WINSCP_AUTOXFER=gui-a.txt,gui-b.bin,gui-dir WINSCP_UITEST="waitidle;queueprint;print|left"
     chk "a site saved from the Login form (tunnel + SOCKS5 proxy) connects and downloads 3 items over parallel connections" \
-        "[ $RC -eq 0 ] && cmp -s $DATA/sshhome/gui-b.bin /tmp/dlq/gui-b.bin && diff -r $DATA/sshhome/gui-dir /tmp/dlq/gui-dir >/dev/null && [ \$(grep -c 'socks5 $IP:2224' $DATA/run/socks.log) -ge 2 ]"
+        "[ $RC -eq 0 ] && cmp -s $DATA/sshhome/gui-b.bin /tmp/dlq/gui-b.bin && diff -r $DATA/sshhome/gui-dir /tmp/dlq/gui-dir >/dev/null && [ \$(logged socks | grep -c 'socks5 $IP:2224') -ge 2 ]"
     # Tunnels opened at the same time must not choose the same local port, and a port just used is free again: one
     # port for each of the three connections, four times over.
     TP=0; for i in 1 2 3 4; do rm -rf /tmp/dlq
