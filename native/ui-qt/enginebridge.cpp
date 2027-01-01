@@ -5,7 +5,10 @@
 #include "enginebridge.h"
 #ifdef __APPLE__
 #include <copyfile.h>
+#include <sys/attr.h>
+#include <sys/mount.h>
 #else
+#include <sys/vfs.h>
 #include <sys/xattr.h>
 #endif
 #include "dragfiles.h"
@@ -76,6 +79,7 @@ extern "C" {
 void winscp_agent_set_socket(const char * path);
 char * winscp_agent_socket(void);       // malloc'ed, or NULL
 bool agent_exists(void);
+char * winscp_agent_identities(size_t * len);       // malloc'ed, or NULL
 // native/putty/src/uxgss.c
 bool uxgss_available(void);
 bool uxgss_have_ticket(void);
@@ -87,6 +91,7 @@ void __fastcall PuttyInitialize();   // one-time PuTTY init (sk_init + appname)
 void __fastcall NeonInitialize();    // ne_sock_init (WebDAV/HTTP)
 extern void (*FreeSCPGuiPump)();     // native/harness/interface_stub.cpp: called by ::ProcessGUI()
 
+extern thread_local std::function<bool(const UnicodeString & FileName)> WinscpLeaveOutLocalFile;       // source/core/Terminal.cpp
 namespace {
 
 //--- texts in the user's language (translate.h has the same for the interface) ---
@@ -249,9 +254,12 @@ struct Sess {
   std::string lostReason;              // ... and why
   int uploadsSeen = 0;                 // see g_parallelUploads
   int id = 0;                          // see engine::activeSessionId()
+  bool local = false;                  // two local panels: see engine::addLocalSession()
   bool dormant = false;                // not connected on purpose: see engine::addDormantSession()
 };
 int g_nextSessionId = 1;
+std::unique_ptr<TSessionData> g_localData;       // see LocalTerminal()
+std::unique_ptr<TTerminal> g_localTerminal;
 std::atomic<int> g_parallelUploads(0);     // files the parallel connections wrote: a session's directory cache does not know
 std::vector<std::unique_ptr<Sess>> g_sess;
 int g_active = -1;
@@ -1033,6 +1041,8 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
                            d->S3DefaultRegion = o.s3Region.empty() ? UnicodeString(L"us-east-1") : FromU8(o.s3Region);
                            d->S3RequesterPays = o.s3RequesterPays;
                            d->S3CredentialsEnv = o.s3Env;
+                           d->S3RoleArn = FromU8(o.s3RoleArn);
+                           d->S3RoleSessionName = FromU8(o.s3RoleSession);
                            if (o.s3Env) { d->S3Profile = FromU8(o.s3Profile); d->UserName = UnicodeString(); }
                            else d->S3SessionToken = FromU8(o.s3Token);
                            break;
@@ -1079,7 +1089,8 @@ void ConfigureSessionData(TSessionData * d, const engine::ConnectOptions & o, st
   }
   if (o.proxyMethod != 0 && (!o.proxyHost.empty() || o.proxyMethod == 5))
   {
-    d->ProxyMethod = (o.proxyMethod == 1) ? pmSocks4 : (o.proxyMethod == 2) ? pmSocks5 : (o.proxyMethod == 4) ? pmTelnet : (o.proxyMethod == 5) ? pmCmd : pmHTTP;
+    if (engine::isFtpProxy(o.proxyMethod)) d->FtpProxyLogonType = o.proxyMethod - engine::kFtpProxy;       // (connect() has seen to it that it is FTP)
+    else d->ProxyMethod = (o.proxyMethod == 1) ? pmSocks4 : (o.proxyMethod == 2) ? pmSocks5 : (o.proxyMethod == 4) ? pmTelnet : (o.proxyMethod == 5) ? pmCmd : pmHTTP;
     d->ProxyHost = FromU8(o.proxyHost);
     d->ProxyPort = o.proxyPort;
     d->ProxyUsername = FromU8(o.proxyUser);
@@ -1290,6 +1301,22 @@ std::string agentSocket()
 
 bool agentAvailable() { return agent_exists(); }
 
+bool agentIdentities(std::vector<agentkeys::Key> & keys)
+{
+  keys.clear();
+  size_t n = 0; char * p = winscp_agent_identities(&n);
+  const std::string reply = (p != nullptr) ? std::string(p, n) : std::string();
+  free(p);
+  return agentkeys::parse(reply, keys);
+}
+
+std::string engineIniFile()
+{
+  ENGINE_LOCK;
+  EnsureEngineInited();
+  return ToU8(Configuration->IniFileStorageName);
+}
+
 std::string parentDir(const std::string & utf8Path)
 {
   UnicodeString p = ExcludeTrailingBackslash(FromU8(utf8Path));
@@ -1386,35 +1413,45 @@ bool ontoItself(const std::string & file, const std::string & dir, const std::st
 }
 
 namespace {
-// As "cp -Rp": times, permissions, extended attributes, and links as links. A directory of that name gets the content, too. `over`: what is there is replaced;
-// else it is an error.
-bool CopyLocal(const std::filesystem::path & from, const std::filesystem::path & to, bool over, std::error_code & ec)
+// While something is copied: told the bytes of each step, false stops.
+typedef std::function<bool(const std::filesystem::path & file, std::int64_t done, std::int64_t total)> CopyStep;
+struct Descriptor { int fd; explicit Descriptor(int f) : fd(f) {} ~Descriptor() { if (fd >= 0) ::close(fd); } bool close() { const int r = ::close(fd); fd = -1; return r == 0; } };
+bool CopyData(int in, int out, const std::filesystem::path & file, std::int64_t total, const CopyStep & step, std::error_code & ec)
 {
-  namespace fs = std::filesystem;
-  const fs::file_status what = fs::symlink_status(from, ec);
-  if (ec) return false;
-  if (fs::is_symlink(what))
+  std::vector<char> buffer(1 << 20); std::int64_t done = 0;
+  auto failed = [&] { ec = std::error_code(errno, std::generic_category()); return false; };
+  for (;;)
   {
-    if (over && fs::is_symlink(fs::symlink_status(to, ec))) fs::remove(to, ec);
-    ec.clear(); fs::copy_symlink(from, to, ec);
-    return !ec;
+    if (step && !step(file, done, total)) { ec = std::make_error_code(std::errc::operation_canceled); return false; }
+    const ssize_t n = ::read(in, buffer.data(), buffer.size());
+    if (n < 0) { if (errno == EINTR) continue; return failed(); }
+    if (n == 0) return true;
+    for (ssize_t at = 0; at < n; )
+    {
+      const ssize_t w = ::write(out, buffer.data() + at, (size_t)(n - at));
+      if (w < 0) { if (errno == EINTR) continue; return failed(); }
+      at += w;
+    }
+    done += n;
   }
-  if (fs::is_directory(what))
-  {
-    ec.clear(); fs::create_directory(to, ec);
-    if (ec || !fs::is_directory(to, ec)) { if (!ec) ec = std::make_error_code(std::errc::not_a_directory); return false; }
-    std::vector<fs::path> names;
-    for (fs::directory_iterator i(from, ec), end; !ec && i != end; i.increment(ec)) names.push_back(i->path().filename());
-    if (ec) return false;
-    for (const fs::path & n : names) if (!CopyLocal(from / n, to / n, over, ec)) return false;
-  }
-  else
-  {
-    ec.clear(); fs::copy_file(from, to, over ? fs::copy_options::overwrite_existing : fs::copy_options::none, ec);
-    if (ec) return false;
-  }
+}
+// A disk that has no permissions of its own: those it shows are made up (FAT, exFAT)
+bool NoPermissions(const std::filesystem::path & file)
+{
+  struct statfs st;
+  if (::statfs(file.c_str(), &st) != 0) return false;
 #ifdef __APPLE__
-  ::copyfile(from.c_str(), to.c_str(), nullptr, COPYFILE_METADATA | COPYFILE_NOFOLLOW);      // (what the target's disk cannot keep is no failure)
+  return std::strcmp(st.f_fstypename, "msdos") == 0 || std::strcmp(st.f_fstypename, "exfat") == 0;
+#else
+  const unsigned long type = (unsigned long)st.f_type & 0xFFFFFFFFul;
+  return type == 0x4D44ul || type == 0x2011BAB0ul;
+#endif
+}
+// What belongs to a file besides its content. Extended attributes first, while it still has its temporary name ...
+void CopyExtended(const std::filesystem::path & from, const std::filesystem::path & to)
+{
+#ifdef __APPLE__
+  ::copyfile(from.c_str(), to.c_str(), nullptr, COPYFILE_XATTR | COPYFILE_NOFOLLOW);      // (what the target's disk cannot keep is no failure)
 #else
   std::vector<char> names(65536), value;
   const ssize_t n = ::llistxattr(from.c_str(), names.data(), names.size());
@@ -1425,11 +1462,100 @@ bool CopyLocal(const std::filesystem::path & from, const std::filesystem::path &
     value.resize((size_t)size + 1);
     if (::lgetxattr(from.c_str(), names.data() + i, value.data(), value.size()) == size) (void)::lsetxattr(to.c_str(), names.data() + i, value.data(), (size_t)size, 0);
   }
-  std::error_code ignored; fs::permissions(to, what.permissions(), ignored);
 #endif
-  std::error_code none; const auto time = fs::last_write_time(from, none);
-  if (!none) fs::last_write_time(to, time, none);
-  return true;
+}
+// ... and then what can forbid to rename it ("Locked", an access list), and the time (`time`: as it was before it was read), which FAT sets anew with the name.
+void CopyProtection(const std::filesystem::path & from, const std::filesystem::path & to, std::filesystem::perms mode, std::filesystem::file_time_type time)
+{
+  namespace fs = std::filesystem;
+  std::error_code ignored;
+#ifdef __APPLE__
+  struct stat st; const bool locked = ::lstat(from.c_str(), &st) == 0 && (st.st_flags & (UF_IMMUTABLE | UF_APPEND)) != 0;
+  ::copyfile(from.c_str(), to.c_str(), nullptr, COPYFILE_ACL | COPYFILE_STAT | COPYFILE_NOFOLLOW);
+  struct stat made; if (locked && ::lstat(to.c_str(), &made) == 0) ::chflags(to.c_str(), made.st_flags & ~(unsigned)(UF_IMMUTABLE | UF_APPEND));
+#endif
+  fs::permissions(to, mode, ignored);
+  fs::last_write_time(to, time, ignored);
+#ifdef __APPLE__
+  if (locked && ::lstat(to.c_str(), &made) == 0) ::chflags(to.c_str(), made.st_flags | (st.st_flags & (UF_IMMUTABLE | UF_APPEND)));
+#endif
+}
+// A file: written under a name of its own, which it changes for the real one when it is complete. Half a file - the disk full, a stick pulled out -
+// had the name of the whole one, and a new date: the next synchronization would have copied it back over the good one.
+bool CopyOneFile(const std::filesystem::path & from, std::filesystem::path to, bool over, const CopyStep & step, std::error_code & ec)
+{
+  namespace fs = std::filesystem;
+  auto failed = [&] { ec = std::error_code(errno, std::generic_category()); return false; };
+  ec.clear();
+  bool replaced = false; struct stat old;
+  if (const fs::file_status there = fs::symlink_status(to, ec); fs::exists(there))
+  {
+    if (!over) { ec = std::make_error_code(std::errc::file_exists); return false; }
+    if (fs::is_symlink(there)) { to = fs::canonical(to, ec); if (ec) return false; }      // (what it points to is replaced, not the link)
+    if (fs::is_directory(to, ec)) { ec = std::make_error_code(std::errc::is_a_directory); return false; }
+    if (::access(to.c_str(), W_OK) != 0) return failed();                                  // (a write-protected file is none to replace)
+    replaced = ::stat(to.c_str(), &old) == 0;
+  }
+  ec.clear();
+  Descriptor in(::open(from.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK));                 // (a pipe without a writer would never open)
+  struct stat st;
+  if (in.fd < 0 || ::fstat(in.fd, &st) != 0) return failed();
+  if (!S_ISREG(st.st_mode)) { ec = std::make_error_code(std::errc::not_supported); return false; }
+  const fs::file_time_type time = fs::last_write_time(from, ec);
+  if (ec) return false;
+  std::string temporary = (to.parent_path() / ".freescp-XXXXXX").string();
+  Descriptor out(::mkstemp(temporary.data()));
+  if (out.fd < 0) return failed();
+  bool ok = CopyData(in.fd, out.fd, from, st.st_size, step, ec);
+  if (!out.close() && ok) ok = failed();
+  if (ok)
+  {
+    // (a stick would make every file executable that comes back from it)
+    const fs::perms mode = (fs::perms)((replaced && NoPermissions(from) ? old.st_mode : st.st_mode) & 07777);
+    CopyExtended(from, temporary);
+    if (over) { if (::rename(temporary.c_str(), to.c_str()) != 0) ok = failed(); }
+    else if (const int e = renameToNew(temporary, to.string()); e != 0) { ec = std::error_code(e, std::generic_category()); ok = false; }
+    if (ok) CopyProtection(from, to, mode, time);
+  }
+  if (!ok) ::unlink(temporary.c_str());
+  return ok;
+}
+struct CopyFailure { std::string file, why; };
+// As "cp -Rp": times, permissions, extended attributes, and links as links. A directory of that name gets the content, too. `over`: what is there is replaced;
+// else it is an error. What fails is in `failures`, and the rest is copied all the same; false: something failed, or it was stopped.
+// `made`: the directory it goes to has just been made - what is there already is another file of the source, whose name is the same for this disk.
+bool CopyLocal(const std::filesystem::path & from, const std::filesystem::path & to, bool over, std::vector<CopyFailure> & failures, bool & stopped, const CopyStep & step = nullptr, bool made = false)
+{
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  auto fail = [&] {
+    if (ec == std::errc::operation_canceled) { stopped = true; return false; }
+    const std::string dir = to.parent_path().string();
+    failures.push_back({ from.string(), ec == std::errc::file_exists ? T("\"%1\" already exists.", to.string())
+                                        : ec == std::errc::permission_denied && ::access(dir.c_str(), W_OK) != 0 ? T("Nothing can be written into the directory '%1'.", dir) : ec.message() });
+    return false; };
+  const fs::file_status what = fs::symlink_status(from, ec);
+  if (ec) return fail();
+  if (fs::is_symlink(what))
+  {
+    if (over && fs::is_symlink(fs::symlink_status(to, ec))) fs::remove(to, ec);
+    ec.clear(); fs::copy_symlink(from, to, ec);
+    return !ec || fail();
+  }
+  if (!fs::is_directory(what)) return CopyOneFile(from, to, over, step, ec) || fail();
+  const fs::file_time_type time = fs::last_write_time(from, ec);
+  ec.clear(); const bool fresh = fs::create_directory(to, ec);
+  if (!ec && !fresh && made) ec = std::make_error_code(std::errc::file_exists);
+  if (!ec && !fs::is_directory(to, ec) && !ec) ec = std::make_error_code(std::errc::not_a_directory);
+  if (ec) return fail();
+  std::vector<fs::path> names;
+  for (fs::directory_iterator i(from, ec), end; !ec && i != end; i.increment(ec)) names.push_back(i->path().filename());
+  if (ec) return fail();
+  bool ok = true;
+  for (const fs::path & n : names) { ok = CopyLocal(from / n, to / n, over, failures, stopped, step, fresh) && ok; if (stopped) return false; }
+  CopyExtended(from, to);
+  CopyProtection(from, to, what.permissions(), time);
+  return ok;
 }
 }
 bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8, bool move, bool over, std::string * error)
@@ -1448,7 +1574,13 @@ bool copyFile(const std::string & srcUtf8, const std::string & dstUtf8, bool mov
     else if (e == EEXIST) return fail(T("\"%1\" already exists.", dstUtf8));
   }
   ec.clear();
-  if (!CopyLocal(srcUtf8, dstUtf8, over, ec)) return fail(ec == std::errc::file_exists ? T("\"%1\" already exists.", dstUtf8) : ec.message());
+  std::vector<CopyFailure> failures; bool stopped = false;
+  if (!CopyLocal(srcUtf8, dstUtf8, over, failures, stopped))
+  {
+    if (failures.empty()) return fail(T("unknown error"));
+    // (in a directory: which one)
+    return fail((failures[0].file == srcUtf8 ? std::string() : failures[0].file + ": ") + failures[0].why);
+  }
   if (move) { ec.clear(); fs::remove_all(srcUtf8, ec); }
   return !ec || fail(ec.message());
 }
@@ -1736,7 +1868,9 @@ ConnectResult connect(const ConnectOptions & requested)
   if (o.proxyMethod != 0 && o.proxyMethod != 5 && o.proxyHost.empty()) { r.error = T("Proxy host name is empty."); return r; }
   if (o.proxyMethod == 5 && o.proxyLocalCommand.empty()) { r.error = T("The local proxy command is empty."); return r; }
   // (never past the proxy because it cannot be used)
-  if (o.proxyMethod > 3 && !o.tunnel && o.protocol != Protocol::Sftp && o.protocol != Protocol::Scp)
+  if (isFtpProxy(o.proxyMethod) && o.protocol != Protocol::Ftp) { r.error = T("FTP proxies are supported for FTP only."); return r; }
+  if (isFtpProxy(o.proxyMethod) && o.tunnel) { r.error = T("An FTP proxy cannot be reached through an SSH tunnel."); return r; }
+  if (o.proxyMethod > 3 && !isFtpProxy(o.proxyMethod) && !o.tunnel && o.protocol != Protocol::Sftp && o.protocol != Protocol::Scp)
   { r.error = T("Telnet and local proxies are supported for SFTP and SCP only."); return r; }
   if (!ConfirmCommands(o, r)) return r;
   if (!AskEncryptKey(o, r)) return r;
@@ -2290,6 +2424,17 @@ void setEndurance(const Endurance & e)
   Configuration->SessionReopenTimeout = std::max(0, e.reopenTimeout);
 }
 
+void setNetworkOptions(const NetworkOptions & n)
+{
+  ENGINE_LOCK;
+  EnsureEngineInited();
+  const bool limited = n.portMin > 0 && n.portMax >= n.portMin && n.portMax <= 65535;
+  Configuration->ExternalIpAddress = FromU8(n.externalIp);
+  Configuration->LocalPortNumberMin = limited ? n.portMin : 0;
+  Configuration->LocalPortNumberMax = limited ? n.portMax : 0;
+  Configuration->TryFtpWhenSshFails = n.knockFtp;
+}
+
 std::vector<LostSession> idle()
 {
   std::vector<LostSession> lost;
@@ -2555,6 +2700,7 @@ bool shutdown(int timeoutMs)
     try { g_sess.pop_back(); } catch (...) {}
   }
   g_active = -1;
+  synchronizeRelease(); g_localTerminal.reset(); g_localData.reset();
   g_engineMutex.unlock();
   rclone::Daemon::shutdown();
   LogLine("shutdown: sessions closed");
@@ -2758,6 +2904,19 @@ std::string s3EnvAccessKey(const std::string & profile)
   try { EnsureEngineInited(); return ToU8(S3EnvUserName(FromU8(profile), nullptr, true)); }
   catch (...) { return std::string(); }
 }
+
+std::string s3EnvRoleArn(const std::string & profile)
+{
+  ENGINE_LOCK;
+  try { EnsureEngineInited(); return ToU8(S3EnvRoleArn(FromU8(profile), nullptr, true)); }
+  catch (...) { return std::string(); }
+}
+
+bool isAmazonS3(const std::string & host) { return IsDomainOrSubdomain(FromU8(host).Trim(), S3HostName); }
+
+const char * const kFtpProxyTypes[kFtpProxyCount] = {
+  "SITE %host", "USER %proxyuser, USER %user@%host", "OPEN %host", "USER %proxyuser, USER %user", "USER %user@%host",
+  "USER %proxyuser@%host", "USER %user@%host %proxyuser", "USER %user@%proxyuser@%host" };
 
 std::string fullAlgorithmList(bool kex, const std::string & list)
 {
@@ -3076,6 +3235,23 @@ OwnershipInfo remoteOwnership(const std::vector<std::string> & names)
   return r;
 }
 
+namespace {
+// Reads the permissions (ACL) of an S3 file into it. Throws if they cannot be read, and never leaves some there that were known before.
+void LoadAcl(TRemoteFile * rf)
+{
+  *rf->Rights = TRights();
+  // With one file in the list the engine asks for its tags, too, which not every server has (nor every user may see): the root beside it,
+  // for which there is nothing to ask.
+  std::unique_ptr<TRemoteFile> Root(new TRemoteDirectoryFile());
+  Root->FileName = UnicodeString(L"/");
+  std::unique_ptr<TStrings> files(new TStringList());
+  files->AddObject(UnicodeString(L"/"), Root.get());
+  files->AddObject(UnixExcludeTrailingBackslash(rf->FullFileName), rf);
+  g_terminal->LoadFilesProperties(files.get());
+  if (rf->Rights->Unknown) throw Exception(FromU8(g_lastTransferError.empty() ? T("The permissions could not be read.") : g_lastTransferError));
+}
+} // namespace
+
 bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, std::string * error)
 {
   ENGINE_LOCK;
@@ -3089,6 +3265,7 @@ bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, st
   if ((p.setOwner && p.owner.empty()) || (p.setGroup && p.group.empty())) { if (error) *error = T("Owner and group cannot be empty."); return false; }
   if (p.setRights && !g_terminal->IsCapable[fcModeChanging]) { if (error) *error = T("The server does not support changing permissions."); return false; }
   if (p.setOwner && !g_terminal->IsCapable[fcOwnerChanging]) { if (error) *error = T("The server does not support changing the owner."); return false; }
+  if (p.setAcl && !g_terminal->IsCapable[fcAclChangingFiles]) { if (error) *error = T("The server does not support changing permissions."); return false; }
   if (p.setGroup && !g_terminal->IsCapable[fcGroupChanging]) { if (error) *error = T("The server does not support changing the group."); return false; }
   try
   {
@@ -3097,6 +3274,23 @@ bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, st
     TRemoteProperties props;
     TValidProperties valid;
     if (p.setRights) { valid << vpRights; props.Rights.Octal = FromU8(p.octal); props.AddXToDirectories = p.addXToDirs; }
+    if (p.setAcl)
+    {
+      if (rf->IsDirectory) { if (error) *error = T("The permissions of a folder cannot be changed on S3."); return false; }
+      g_lastTransferError.clear();
+      // What is not to be changed is taken from the file: it has to be known, and as it is now (the engine would take away what is not)
+      TNames names(g_terminal.get(), { rf->FullFileName }, false);
+      LoadAcl(rf);
+      if (((rf->Rights->NumberSet | p.aclSet) & ~p.aclUnset) == rf->Rights->NumberSet) return true;
+      valid << vpRights;
+      props.Rights.AllowUndef = true; props.Rights.AllUndef();
+      for (int r = TRights::rrFirst; r <= TRights::rrLast; r++)
+      {
+        const TRights::TRight Right = static_cast<TRights::TRight>(r);
+        if (p.aclSet & TRights::RightToFlag(Right)) props.Rights.RightUndef[Right] = TRights::rsYes;
+        else if (p.aclUnset & TRights::RightToFlag(Right)) props.Rights.RightUndef[Right] = TRights::rsNo;
+      }
+    }
     if (p.setOwner) { valid << vpOwner; props.Owner = TokenOf(p.owner, false, rf); }
     if (p.setGroup) { valid << vpGroup; props.Group = TokenOf(p.group, true, rf); }
     // blanks only: nothing to send (an unset token would go out as id 0 or as an empty name)
@@ -3406,6 +3600,31 @@ ManyResult remoteSetPropertiesMany(const std::vector<std::string> & names, const
   return r;
 }
 
+ManyResult remoteAclMany(const std::vector<std::string> & names, std::vector<FileAcl> & acls, const OperationStep & step)
+{
+  ManyResult r;
+  for (size_t i = 0; i < names.size(); ++i)
+  {
+    if (!step(names[i], (int)i)) { r.cancelled = true; break; }
+    ENGINE_LOCK;
+    FileAcl a; a.name = names[i];
+    std::string error;
+    if (!remoteConnected()) error = T("not connected");
+    else try
+    {
+      g_lastTransferError.clear();
+      TRemoteFile * rf = FindInListing(FromU8(names[i]));
+      if (rf == nullptr) error = T("file not in current listing");
+      else { LoadAcl(rf); a.bits = rf->Rights->NumberSet; a.text = ToU8(rf->Rights->Text); a.known = true; }
+    }
+    catch (Exception & E) { error = OpError(E); }
+    catch (...) { error = T("unknown error"); }
+    if (a.known) ++r.done; else { r.failed.push_back(names[i]); r.error = error; }
+    acls.push_back(a);
+  }
+  return r;
+}
+
 bool remoteCapable(Capability capability)
 {
   ENGINE_LOCK;
@@ -3426,6 +3645,7 @@ bool remoteCapable(Capability capability)
     case Capability::TimestampChanging: c = fcTimestampChanging; break;
     case Capability::Checksum: c = fcCalculatingChecksum; break;
     case Capability::ChangePassword: c = fcChangePassword; break;
+    case Capability::ChangeAcl: c = fcAclChangingFiles; break;
   }
   // a second name that is not encrypted, for contents that are
   if (c == fcHardLink && g_terminal->IsEncryptingFiles()) return false;
@@ -3900,7 +4120,10 @@ namespace {
 TSynchronizeChecklist * g_checklist = nullptr;
 int g_syncParams = 0;                       // what it was collected with: applying needs the same
 std::string g_syncLocal, g_syncRemote;
+std::set<int> g_syncPartSizes;             // directories of which only a part could be counted
 TransferSettings g_syncSettings;            // and these
+bool g_syncLocalBoth = false;               // two directories of this computer (SyncOptions::localBoth): "remote" is the right one
+std::vector<std::string> g_syncLeftOut;       // see synchronizeLeftOut
 
 SyncItem SyncItemOf(int index)
 {
@@ -3909,12 +4132,13 @@ SyncItem SyncItemOf(int index)
   si.index = index;
   si.kind = static_cast<SyncItem::Kind>(it->Action);
   si.checked = it->Checked;
+  si.sizeKnown = it->HasSize() && g_syncPartSizes.count(index) == 0;
   switch (it->Action)
   {
-    case TSynchronizeChecklist::saUploadNew: case TSynchronizeChecklist::saUploadUpdate: si.action = TN("Upload"); break;
-    case TSynchronizeChecklist::saDownloadNew: case TSynchronizeChecklist::saDownloadUpdate: si.action = TN("Download"); break;
-    case TSynchronizeChecklist::saDeleteRemote: si.action = TN("Delete remote"); break;
-    case TSynchronizeChecklist::saDeleteLocal: si.action = TN("Delete local"); break;
+    case TSynchronizeChecklist::saUploadNew: case TSynchronizeChecklist::saUploadUpdate: si.action = g_syncLocalBoth ? TN("Copy to the right") : TN("Upload"); break;
+    case TSynchronizeChecklist::saDownloadNew: case TSynchronizeChecklist::saDownloadUpdate: si.action = g_syncLocalBoth ? TN("Copy to the left") : TN("Download"); break;
+    case TSynchronizeChecklist::saDeleteRemote: si.action = g_syncLocalBoth ? TN("Delete on the right") : TN("Delete remote"); break;
+    case TSynchronizeChecklist::saDeleteLocal: si.action = g_syncLocalBoth ? TN("Delete on the left") : TN("Delete local"); break;
     default: si.action = "?"; break;
   }
   auto below = [](const std::string & dir, const std::string & base) {
@@ -3927,7 +4151,7 @@ SyncItem SyncItemOf(int index)
   auto side = [&](const TSynchronizeChecklist::TItem::TFileInfo & f, const std::string & base) {
     SyncItem::Side x;
     x.dir = below(ToU8(f.Directory), base);
-    x.size = it->IsDirectory ? 0 : f.Size;
+    x.size = si.sizeKnown ? f.Size : 0;
     x.mtimeSecs = SecondsOf(f.Modification);
     x.secondsKnown = (f.ModificationFmt == mfFull);
     return x;
@@ -3942,7 +4166,136 @@ SyncItem SyncItemOf(int index)
   si.size = it->IsDirectory ? 0 : it->GetSize();
   return si;
 }
+
+// Does the disk of that directory tell "a" from "A"?
+bool TellsCase(const std::string & dir)
+{
+#ifdef __APPLE__
+  return ::pathconf(dir.c_str(), _PC_CASE_SENSITIVE) == 1;
+#else
+  // asked by an example, if there is one: the kind of the disk does not say it of every one
+  std::error_code ec;
+  for (std::filesystem::directory_iterator i(dir, ec), end; !ec && i != end; i.increment(ec))
+  {
+    const std::string name = i->path().filename().string(); std::string other = name;
+    for (char & c : other) c = (c >= 'a' && c <= 'z') ? (char)(c - 32) : (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+    struct stat a, b;
+    if (other == name || ::lstat(i->path().c_str(), &a) != 0) continue;
+    return ::lstat((i->path().parent_path() / other).c_str(), &b) != 0 || a.st_dev != b.st_dev || a.st_ino != b.st_ino;
+  }
+  struct statfs st;
+  if (::statfs(dir.c_str(), &st) != 0) return true;
+  switch ((unsigned long)st.f_type & 0xFFFFFFFFul)      // FAT, exFAT, CIFS, SMB2, SMB, HFS+
+  { case 0x4D44ul: case 0x2011BAB0ul: case 0xFF534D42ul: case 0xFE534D42ul: case 0x517Bul: case 0x482Bul: return false; default: return true; }
+#endif
+}
+// The engine's comparison needs a terminal, but no connection (WinSCP's local tab has one, too)
+TTerminal * LocalTerminal()
+{
+  if (g_localTerminal) return g_localTerminal.get();
+  EnsureEngineInited();                 // (it may be the first thing done: no session has been opened)
+  g_localData.reset(new TSessionData(L""));
+  g_localTerminal.reset(new TTerminal(g_localData.get(), Configuration));
+  // what cannot be read is left out, and said
+  g_localTerminal->OnQueryUser = [](TObject *, const UnicodeString & Query, TStrings * MoreMessages, unsigned int Answers, const TQueryParams *, unsigned int & Answer, TQueryType, void *)
+  {
+    if (g_lastTransferError.empty())
+    {
+      g_lastTransferError = ToU8(Query);
+      for (int i = 0; MoreMessages != nullptr && i < MoreMessages->Count; i++) g_lastTransferError += "\n" + ToU8(MoreMessages->Strings[i]);
+    }
+    Answer = (Answers & qaSkip) ? qaSkip : (Answers & qaAbort) ? qaAbort : (Answers & qaCancel) ? qaCancel : qaOK;
+  };
+  g_localTerminal->OnProgress = [](TFileOperationProgressType & P) { if (g_opCancel && g_opCancel()) P.SetCancel(csCancel); };
+  g_localTerminal->OnShowExtendedException = [](TTerminal *, Exception * E, void *)
+  { if (E != nullptr && !IsLoggingFailure(*E) && g_lastTransferError.empty()) g_lastTransferError = ExceptionToU8(*E); };
+  return g_localTerminal.get();
+}
+// Does the disk keep extended attributes itself? Else macOS has them in a file "._name" beside each file, which is not one of the user's
+bool OwnAttributes(const std::string & dir)
+{
+#ifdef __APPLE__
+  struct attrlist want = {}; want.bitmapcount = ATTR_BIT_MAP_COUNT; want.volattr = ATTR_VOL_INFO | ATTR_VOL_CAPABILITIES;
+  struct __attribute__((packed)) { u_int32_t length; vol_capabilities_attr_t can; } has;
+  struct statfs st;
+  if (::statfs(dir.c_str(), &st) != 0 || ::getattrlist(st.f_mntonname, &want, &has, sizeof(has), 0) != 0) return true;
+  return (has.can.valid[VOL_CAPABILITIES_INTERFACES] & has.can.capabilities[VOL_CAPABILITIES_INTERFACES] & VOL_CAP_INT_EXTENDED_ATTR) != 0;
+#else
+  (void)dir; return true;
+#endif
+}
+// What the comparison of two local directories leaves out, on both sides: what cannot be compared, or would be mistaken for something else
+class LeaveOut
+{
+public:
+  LeaveOut(const std::string & left, const std::string & right, bool tellCase) : FTellCase(tellCase), FOwn { OwnAttributes(left), OwnAttributes(right) } {}
+  void pair(const std::string & left, const std::string & right) { FOther[bare(left)] = { bare(right), 0 }; FOther[bare(right)] = { bare(left), 1 }; }
+  bool operator()(const std::string & file)
+  {
+    const size_t slash = file.find_last_of('/');
+    const std::string dir = bare(file.substr(0, slash + 1)), name = file.substr(slash + 1);
+    const auto there = FOther.find(dir);
+    if (there == FOther.end()) return false;
+    const int side = there->second.second; const std::string & otherDir = there->second.first;
+    // the name of a file that is being copied, or was when the program was killed (CopyOneFile)
+    if (name.size() == 15 && name.compare(0, 9, ".freescp-") == 0) return true;
+    struct stat st, other;
+    if (!FOwn[side] && name.size() > 2 && name.compare(0, 2, "._") == 0 && ::lstat((dir + "/" + name.substr(2)).c_str(), &st) == 0) return true;
+    if (::lstat(file.c_str(), &st) != 0) return false;
+    // Links are compared as links. One that leads into another file, or another directory, would have that one changed
+    const std::string counterpart = otherDir + "/" + name;
+    const bool exists = ::lstat(counterpart.c_str(), &other) == 0;
+    if (exists && (S_ISLNK(st.st_mode) || S_ISLNK(other.st_mode)))
+    {
+      std::error_code a, b;
+      const bool same = S_ISLNK(st.st_mode) && S_ISLNK(other.st_mode) && std::filesystem::read_symlink(file, a) == std::filesystem::read_symlink(counterpart, b) && !a && !b;
+      if (!same) say(S_ISLNK(st.st_mode) ? file : counterpart);
+      return true;
+    }
+    if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode)) { say(file); return true; }         // (reading a pipe would wait for ever)
+    // Two files here whose names are one for the other disk: which of them is the one over there? The wrong one was overwritten, or deleted.
+    if (!FTellCase && (twice(dir).count(winscp_local_key(name, true)) != 0 || twice(otherDir).count(winscp_local_key(name, true)) != 0)) { say(file); return true; }
+    return false;
+  }
+private:
+  static std::string bare(std::string d) { while (d.size() > 1 && d.back() == '/') d.pop_back(); return d; }
+  void say(const std::string & what) { if (std::find(g_syncLeftOut.begin(), g_syncLeftOut.end(), what) == g_syncLeftOut.end()) g_syncLeftOut.push_back(what); }
+  const std::set<std::string> & twice(const std::string & dir)
+  {
+    const auto known = FTwice.find(dir);
+    if (known != FTwice.end()) return known->second;
+    std::set<std::string> & r = FTwice[dir], once; std::error_code ec;
+    for (std::filesystem::directory_iterator i(dir, ec), end; !ec && i != end; i.increment(ec))
+      if (const std::string key = winscp_local_key(i->path().filename().string(), true); !once.insert(key).second) r.insert(key);
+    return r;
+  }
+  bool FTellCase, FOwn[2];
+  std::map<std::string, std::pair<std::string, int>> FOther;       // directory -> the one it is compared with, and its own side
+  std::map<std::string, std::set<std::string>> FTwice;
+};
+// "" = the two can be synchronized
+std::string CannotSynchronize(const std::string & left, const std::string & right)
+{
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  for (const std::string & d : { left, right }) if (!fs::is_directory(d, ec)) return T("The directory \"%1\" does not exist.", d);
+  // Into itself: every run would copy the copies of the one before, and "Delete files" the originals
+  for (const auto & pair : { std::make_pair(left, right), std::make_pair(right, left) })
+  {
+    struct stat outer, up;
+    if (::stat(pair.first.c_str(), &outer) != 0) return T("The directory \"%1\" does not exist.", pair.first);
+    for (fs::path p = fs::canonical(pair.second, ec); !ec && !p.empty(); p = p.parent_path())
+    {
+      if (::stat(p.c_str(), &up) == 0 && up.st_dev == outer.st_dev && up.st_ino == outer.st_ino) return T("The two directories are the same, or one of them is inside the other.");
+      if (p == p.root_path()) break;
+    }
+    if (ec) return ec.message();
+  }
+  return std::string();
+}
 } // namespace
+
+std::vector<std::string> synchronizeLeftOut() { ENGINE_LOCK; return g_syncLeftOut; }
 
 std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std::string & remoteDir, const SyncOptions & o,
                                          const std::function<bool(const std::string & dir)> & progress, std::string * error,
@@ -3951,8 +4304,12 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
   ENGINE_LOCK;
   std::vector<SyncItem> out;
   if (error) error->clear();
-  if (!remoteConnected()) { if (error) *error = T("not connected"); return out; }
+  if (!o.localBoth && !remoteConnected()) { if (error) *error = T("not connected"); return out; }
   synchronizeRelease();
+  g_syncLeftOut.clear();
+  if (o.localBoth)
+  { if (const std::string why = CannotSynchronize(localDir, remoteDir); !why.empty()) { if (error) *error = why; return out; } }
+  else
   {
     std::error_code ec;      // the engine compares a missing local directory as an empty one
     if (!std::filesystem::is_directory(localDir, ec)) { if (error) *error = T("The local directory \"%1\" does not exist.", localDir); return out; }
@@ -3962,7 +4319,7 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
   {
     const TTerminal::TSynchronizeMode m = (o.direction == 1) ? TTerminal::smLocal : (o.direction == 2) ? TTerminal::smBoth : TTerminal::smRemote;
     // the combinations WinSCP's dialog allows (TFullSynchronizeDialog::UpdateControls)
-    const bool both = (o.direction == 2), times = (o.mode == 2), mirror = (o.mode == 1) && !both;
+    const bool both = (o.direction == 2), times = (o.mode == 2) && !o.localBoth, mirror = (o.mode == 1) && !both;
     int params = TTerminal::spNoConfirmation;
     if (times) params |= TTerminal::spTimestamp | TTerminal::spExistingOnly | (o.subdirs ? 0 : TTerminal::spNoRecurse);
     else params |= o.subdirs ? TTerminal::spSubDirs : TTerminal::spNoRecurse;
@@ -3972,16 +4329,30 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
     if (!o.byTime && !both && !times) params |= TTerminal::spNotByTime;
     if (o.bySize && !both) params |= TTerminal::spBySize;
     if (o.byChecksum && !both && !times) params |= TTerminal::spByChecksum;
-    if (o.caseSensitive) params |= TTerminal::spCaseSensitive;
+    // (two disks can be asked: taken for two files where they are one, the new one would be copied and then deleted as "obsolete")
+    if (o.localBoth ? TellsCase(localDir) && TellsCase(remoteDir) : o.caseSensitive) params |= TTerminal::spCaseSensitive;
+    if (o.localBoth) params |= TTerminal::spLocalLocal;
     g_lastTransferError.clear();
-    g_syncSettings = SettingsInUse(settings);
+    g_syncSettings = o.localBoth ? TransferSettings() : SettingsInUse(settings);
     // TFullSynchronizeDialog::GetCopyParams: comparing by time makes no sense for files that do not keep it
     if (!(params & TTerminal::spNotByTime)) g_syncSettings.preserveTime = true;
     g_syncSettings.newerOnly = false;
     TCopyParamType cp; FillCopyParam(cp, g_syncSettings);
-    g_syncParams = params; g_syncLocal = localDir; g_syncRemote = remoteDir;
+    g_syncParams = params; g_syncLocal = localDir; g_syncRemote = remoteDir; g_syncLocalBoth = o.localBoth;
     TSynchronizeDirectory step;
-    if (progress)
+    std::unique_ptr<LeaveOut> leaveOut; struct Hook { ~Hook() { WinscpLeaveOutLocalFile = nullptr; } } hook;
+    if (o.localBoth)
+    {
+      leaveOut.reset(new LeaveOut(localDir, remoteDir, (params & TTerminal::spCaseSensitive) != 0));
+      WinscpLeaveOutLocalFile = [&leaveOut](const UnicodeString & file) { return (*leaveOut)(ToU8(file)); };
+    }
+    if (o.localBoth)
+      step = [&](const UnicodeString & Left, const UnicodeString & Right, bool & Continue, bool, const TSynchronizeOptions *)
+      {
+        if (stopped || (progress && !progress(ToU8(Left)))) { stopped = true; Continue = false; return; }
+        leaveOut->pair(ToU8(Left), ToU8(Right));
+      };
+    else if (progress)
       step = [&](const UnicodeString & Local, const UnicodeString &, bool & Continue, bool, const TSynchronizeOptions *)
       { if (stopped || !progress(ToU8(Local))) { stopped = true; Continue = false; } };
     TSynchronizeOptions options;                // (owns the filter)
@@ -3993,11 +4364,12 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
       for (const std::string & n : o.selected) names->Add(FromU8(n));
       names->Sort();
     }
-    g_checklist = g_terminal->SynchronizeCollect(FromU8(localDir), FromU8(remoteDir), m, &cp, params, step, &options);
+    TTerminal * const terminal = o.localBoth ? LocalTerminal() : g_terminal.get();
+    g_checklist = terminal->SynchronizeCollect(FromU8(localDir), FromU8(remoteDir), m, &cp, params, step, &options);
     if (stopped) { synchronizeRelease(); return out; }
     // With the wrong key every remote file has a name of its own: "Delete files" would have deleted all that is there
     // (or here), and the rest would have been uploaded once more.
-    if (g_terminal->IsEncryptingFiles() && g_checklist != nullptr && error != nullptr)
+    if (!o.localBoth && g_terminal->IsEncryptingFiles() && g_checklist != nullptr && error != nullptr)
       for (int i = 0; i < g_checklist->Count && error->empty(); i++)
       {
         const TSynchronizeChecklist::TItem * it = g_checklist->Item[i];
@@ -4015,9 +4387,10 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
 }
 
 std::vector<SyncItem> synchronizeCollect(const std::string & localDir, const std::string & remoteDir,
-                                         int mode, bool del, std::string * error, bool subdirs, const TransferSettings * settings)
+                                         int mode, bool del, std::string * error, bool subdirs, const TransferSettings * settings,
+                                         bool existingOnly)
 {
-  SyncOptions o; o.direction = (mode == 1) ? 1 : (mode == 2) ? 2 : 0; o.del = del; o.subdirs = subdirs;
+  SyncOptions o; o.existingOnly = existingOnly; o.direction = (mode == 1) ? 1 : (mode == 2) ? 2 : 0; o.del = del; o.subdirs = subdirs;
   std::vector<SyncItem> out;
   // The checklist also carries what the engine noticed but will NOT do with these options (e.g. files that
   // exist only on the target when "delete" is off): unchecked items. SynchronizeApply skips them, so they are
@@ -4055,21 +4428,23 @@ bool synchronizeMove(const std::vector<int> & from, int to, std::vector<int> & m
   const bool into = from.size() > 1 || allDirs != target->IsDirectory;       // (else it is this one that got another name or place)
   if (into && !target->IsDirectory) return fail("");
   if ((remote ? target->Info2.Directory : target->Info1.Directory).IsEmpty() || (remote ? target->Info1.FileName : target->Info2.FileName).IsEmpty()) return fail("");
-  if (remote && !remoteConnected()) return fail(T("not connected"));
-  if (remote && !g_terminal->IsCapable[fcRemoteMove]) return fail(T("The server does not support moving files."));
+  const bool server = remote && !g_syncLocalBoth;
+  if (server && !remoteConnected()) return fail(T("not connected"));
+  if (server && !g_terminal->IsCapable[fcRemoteMove]) return fail(T("The server does not support moving files."));
   try
   {
     // where the new one would be made
-    const UnicodeString place = remote ? UnixCombinePaths(target->Info2.Directory, target->Info1.FileName)
-                                       : FromU8(ToU8(target->Info1.Directory) + (ToU8(target->Info1.Directory).back() == '/' ? "" : "/") + ToU8(target->Info2.FileName));
+    const auto & there = remote ? target->Info2 : target->Info1; const auto & source = remote ? target->Info1 : target->Info2;
+    const UnicodeString place = server ? UnixCombinePaths(there.Directory, source.FileName)
+                                       : FromU8(ToU8(there.Directory) + (ToU8(there.Directory).back() == '/' ? "" : "/") + ToU8(source.FileName));
     TCopyParamType cp; FillCopyParam(cp, g_syncSettings);
     g_lastTransferError.clear(); g_userDeclined = false;
-    if (into && remote) g_terminal->CreateTargetDirectory(place, faDirectory, &cp);
-    if (into && !remote) { std::error_code ec; std::filesystem::create_directories(ToU8(place), ec); if (ec) return fail(T("Error creating directory '%1'.", ToU8(place)) + "\n\n" + ec.message()); }
+    if (into && server) g_terminal->CreateTargetDirectory(place, faDirectory, &cp);
+    if (into && !server) { std::error_code ec; std::filesystem::create_directories(ToU8(place), ec); if (ec) return fail(T("Error creating directory '%1'.", ToU8(place)) + "\n\n" + ec.message()); }
     for (int i : from)
     {
       const C::TItem * it = g_checklist->Item[i];
-      if (remote)
+      if (server)
       {
         const UnicodeString full = UnixExcludeTrailingBackslash(it->GetRemotePath()), now = into ? UnixCombinePaths(place, it->Info2.FileName) : place;
         if (it->IsDirectory && AS().params.o.protocol == Protocol::S3) return fail(T("Moving or renaming a folder is not supported on S3 (the files in it can be moved)."));
@@ -4084,7 +4459,7 @@ bool synchronizeMove(const std::vector<int> & from, int to, std::vector<int> & m
       }
       else
       {
-        const std::string full = ToU8(it->GetLocalPath()), now = into ? ToU8(place) + "/" + ToU8(it->Info1.FileName) : ToU8(place);
+        const std::string full = ToU8(remote ? it->GetLocalPath2() : it->GetLocalPath()), now = into ? ToU8(place) + "/" + ToU8((remote ? it->Info2 : it->Info1).FileName) : ToU8(place);
         const int e = renameToNew(full, now);
         if (e == EEXIST) return fail(T("\"%1\" already exists and was kept.", now));
         if (e != 0) return fail(T("The file could not be moved.") + "\n\n" + full + "\n\n" + std::strerror(e));
@@ -4099,10 +4474,88 @@ bool synchronizeMove(const std::vector<int> & from, int to, std::vector<int> & m
   catch (...) { return fail(g_lastTransferError); }
 }
 
+namespace {
+// Is the file still the one that was compared? (an hour's difference is the clock's, not the file's)
+bool AsCompared(const std::string & path, const TSynchronizeChecklist::TItem::TFileInfo & was)
+{
+  struct stat st;
+  if (::stat(path.c_str(), &st) != 0 || S_ISDIR(st.st_mode) || (std::int64_t)st.st_size != was.Size) return false;
+  const std::int64_t apart = std::llabs(localSeconds(st.st_mtime) - SecondsOf(was.Modification));
+  return apart <= 2 || std::llabs(apart - 3600) <= 2;
+}
+// WinSCP has the Windows shell do this (TSynchronizeChecklistFileOperation). Deletions first: they make room, and a name that differs only in how it is
+// written is free for the new file. What fails is said, and the rest is done all the same.
+bool ApplyLocal(std::string * error, SyncStatistics & st)
+{
+  typedef TSynchronizeChecklist C;
+  std::vector<std::string> problems; bool stopped = false;
+  if (const std::string why = CannotSynchronize(g_syncLocal, g_syncRemote); !why.empty()) { if (error) *error = why; return false; }      // (a stick may have been pulled out)
+  auto step = [&](const std::filesystem::path & file, std::int64_t done, std::int64_t total) {
+    if (!stopped && g_progressCb) { TransferProgress tp; tp.file = file.string(); tp.transferred = done; tp.total = total; stopped = g_progressCb(tp); }
+    return !stopped; };
+  for (const bool deleting : { true, false })
+    for (int n = 0; n < g_checklist->Count && !stopped; n++)
+    {
+      const C::TItem * it = g_checklist->Item[n];
+      if (!it->Checked || it->Action == C::saNone || (it->Action == C::saDeleteRemote || it->Action == C::saDeleteLocal) != deleting) continue;
+      std::string why;
+      if (deleting)
+      {
+        const bool right = it->Action == C::saDeleteRemote;
+        const std::string path = ToU8(right ? it->GetLocalPath2() : it->GetLocalPath());
+        struct stat now;
+        if (!step(path, 0, 0)) break;
+        if (::lstat(path.c_str(), &now) != 0 && errno == ENOENT) continue;
+        if (!it->IsDirectory && !S_ISLNK(now.st_mode) && !AsCompared(path, right ? it->Info2 : it->Info1)) why = T("It was changed after the comparison, and was kept.");
+        else if (g_localDeleter) { if (!g_localDeleter(path, &why) && why.empty()) why = T("unknown error"); }
+        else { std::error_code ec; std::filesystem::remove_all(path, ec); if (ec) why = ec.message(); }
+        if (why.empty()) ++(right ? st.deletedRemote : st.deletedLocal);
+        else problems.push_back(T("\"%1\" could not be deleted.\n%2", path, why));
+        continue;
+      }
+      const bool toRight = it->Action == C::saUploadNew || it->Action == C::saUploadUpdate, update = it->Action == C::saUploadUpdate || it->Action == C::saDownloadUpdate;
+      const auto & source = toRight ? it->Info1 : it->Info2; const auto & target = toRight ? it->Info2 : it->Info1;
+      const std::string from = ToU8(toRight ? it->GetLocalPath() : it->GetLocalPath2());
+      const std::string dir = ToU8(toRight ? it->GetLocalTarget2() : it->GetLocalTarget()), to = dir + ToU8(update ? target.FileName : source.FileName);
+      std::int64_t files = 0, bytes = 0;
+      std::error_code ec; struct stat a, b;
+      if (update && !AsCompared(to, target)) why = T("It was changed after the comparison, and was kept.");
+      else if (ontoItself(from, dir, ToU8(update ? target.FileName : source.FileName)) || (update && ::stat(from.c_str(), &a) == 0 && ::stat(to.c_str(), &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino)) why = T("The source and the target are the same.");
+      else
+      {
+        auto counting = [&](const std::filesystem::path & file, std::int64_t done, std::int64_t total) { if (done == 0) { ++files; bytes += total; } return step(file, done, total); };
+        // (a new link stays a link)
+        std::vector<CopyFailure> failures; bool ended = false;
+        CopyLocal(update ? std::filesystem::canonical(from, ec) : std::filesystem::path(from), to, update, failures, ended, counting);
+        for (const CopyFailure & f : failures) { problems.push_back(T("\"%1\" could not be copied.\n%2", f.file, f.why)); struct stat bad; if (files > 0 && ::stat(f.file.c_str(), &bad) == 0 && S_ISREG(bad.st_mode)) { --files; bytes -= bad.st_size; } }
+        if (ended && files > 0) --files;                 // (the one in the middle of which it was stopped)
+        (toRight ? st.uploaded : st.downloaded) += files; (toRight ? st.uploadedBytes : st.downloadedBytes) += std::max<std::int64_t>(0, bytes);
+      }
+      if (!why.empty()) problems.push_back(T("\"%1\" could not be copied.\n%2", from, why));
+    }
+  if (problems.empty()) return true;
+  if (error)
+  {
+    const size_t shown = 5;
+    for (size_t i = 0; i < problems.size() && i < shown; i++) *error += (i > 0 ? "\n\n" : "") + problems[i];
+    if (problems.size() > shown) *error += "\n\n" + T("... and %1 more.", std::to_string(problems.size() - shown));
+  }
+  for (const std::string & p : problems) LogLine("synchronize: " + p);
+  return false;
+}
+}
+
 bool synchronizeApply(std::string * error, SyncStatistics * statistics)
 {
   ENGINE_LOCK;
   if (g_checklist == nullptr) { if (error) *error = T("nothing to synchronize"); return false; }
+  if (g_syncLocalBoth)
+  {
+    SyncStatistics local; if (error) error->clear();
+    const bool ok = ApplyLocal(error, local);
+    if (statistics) *statistics = local;
+    return ok;
+  }
   TFileOperationStatistics st;
   auto report = [&] {
     if (statistics == nullptr) return;
@@ -4125,7 +4578,88 @@ bool synchronizeApply(std::string * error, SyncStatistics * statistics)
   catch (...) { report(); if (error) *error = T("unknown error"); return false; }
 }
 
-void synchronizeRelease() { delete g_checklist; g_checklist = nullptr; }
+void synchronizeRelease() { delete g_checklist; g_checklist = nullptr; g_syncPartSizes.clear(); }
+
+SyncItem synchronizeItem(int index)
+{
+  ENGINE_LOCK;
+  return g_checklist == nullptr || index < 0 || index >= g_checklist->Count ? SyncItem() : SyncItemOf(index);
+}
+
+bool synchronizeCalculateSize(const std::vector<int> & indexes, const std::function<bool(const std::string & name)> & step, std::string * error)
+{
+  ENGINE_LOCK;
+  if (!g_syncLocalBoth && !remoteConnected()) { if (error) *error = T("not connected"); return false; }
+  TTerminal * const terminal = g_syncLocalBoth ? LocalTerminal() : g_terminal.get();
+  TCopyParamType cp; FillCopyParam(cp, g_syncSettings);
+  bool complete = true; int failed = 0;
+  // (one by one: given several, the engine mixes the sizes up when one of them does not exist anymore)
+  for (int i : indexes)
+  {
+    if (g_checklist == nullptr || i < 0 || i >= g_checklist->Count) continue;
+    const TSynchronizeChecklist::TItem * it = g_checklist->Item[i];
+    if (!it->IsDirectory || (!it->IsLocalOnly() && !it->IsRemoteOnly())) continue;
+    const std::string name = SyncItemOf(i).name;
+    bool stopped = !step(name);
+    if (stopped) return false;
+    g_lastTransferError.clear();
+    std::string why;
+    g_opCancel = [&] { return stopped = stopped || !step(name); };
+    try
+    {
+      std::error_code ec;
+      const std::string here = ToU8(it->IsLocalOnly() ? it->GetLocalPath() : g_syncLocalBoth ? it->GetLocalPath2() : UnicodeString());
+      if (!here.empty() && !std::filesystem::is_directory(here, ec)) why = T("The local directory \"%1\" does not exist.", here);
+      else { TSynchronizeChecklist::TItemList one; one.push_back(it); terminal->SynchronizeChecklistCalculateSize(g_checklist, one, &cp, g_syncParams); }
+    }
+    catch (Exception & E) { why = OpError(E); }
+    catch (...) { why = T("unknown error"); }
+    g_opCancel = nullptr;
+    if (why.empty()) why = g_lastTransferError;
+    if (stopped || !why.empty()) g_syncPartSizes.insert(i); else g_syncPartSizes.erase(i);
+    if (stopped) return false;
+    if (!why.empty())
+    {
+      complete = false;
+      if (error && ++failed <= 5) *error += (error->empty() ? "" : "\n\n") + (failed == 5 ? std::string("\xE2\x80\xA6") : name + "\n" + why);
+      if (!g_syncLocalBoth && sessionLost()) return false;
+    }
+  }
+  return complete;
+}
+
+bool synchronizePaths(int index, std::string & local, std::string & remote)
+{
+  ENGINE_LOCK;
+  if (g_syncLocalBoth) return false;                   // (one of them on the server)
+  if (g_checklist == nullptr || index < 0 || index >= g_checklist->Count) return false;
+  const TSynchronizeChecklist::TItem * it = g_checklist->Item[index];
+  if (it->IsLocalOnly() || it->IsRemoteOnly() || it->RemoteFile == nullptr) return false;
+  local = ToU8(it->GetLocalPath()); remote = ToU8(it->GetRemotePath());
+  return true;
+}
+
+bool synchronizeFetch(int index, const std::string & localDir, std::string * error)
+{
+  ENGINE_LOCK;
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return false; }
+  std::string local, remote;
+  if (!synchronizePaths(index, local, remote)) { if (error) *error = T("nothing to synchronize"); return false; }
+  try
+  {
+    TNames names(g_terminal.get(), { FromU8(remote) }, false);
+    std::unique_ptr<TStrings> files(new TStringList());
+    files->AddObject(FromU8(remote), g_checklist->Item[index]->RemoteFile);
+    TCopyParamType cp; FillPlainCopyParam(cp);
+    g_lastTransferError.clear();
+    const bool ok = g_terminal->CopyToLocal(files.get(), IncludeTrailingBackslash(FromU8(localDir)), &cp, cpNoConfirmation, nullptr);
+    if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
+    if (!ok && error) *error = T("unknown error");
+    return ok;
+  }
+  catch (Exception & E) { if (error) *error = OpError(E); return false; }
+  catch (...) { if (error) *error = T("unknown error"); return false; }
+}
 
 //=== find files / directory sizes ===========================================
 bool remoteFind(const std::string & dir, const std::string & mask,
@@ -5333,6 +5867,19 @@ bool queueBusy(int session)
   return false;
 }
 
+int cloudTransfers()
+{
+  // (a queue goes on when its tab is closed)
+  auto cloud = [](int session) {
+    for (const auto & q : g_queues) if (q->session == session && q->params.o.protocol == Protocol::Rclone) return true;
+    SESSIONS_LOCK;
+    for (const auto & s : g_sess) if (s->id == session && s->params.o.protocol == Protocol::Rclone) return true;
+    return false; };
+  int n = 0;
+  for (const auto & e : g_queueEntries) if (!e->ended && (cloud(e->item.session) || (e->relay && (cloud(e->relay->from) || cloud(e->relay->to))))) ++n;
+  return n;
+}
+
 int sessionCount() { SESSIONS_LOCK; return (int)g_sess.size(); }
 int activeSession() { SESSIONS_LOCK; return g_active; }
 int shownSessionId() { return (g_active >= 0 && g_active < (int)g_sess.size()) ? g_sess[g_active]->id : 0; }
@@ -5378,12 +5925,24 @@ int addDormantSession(const ConnectOptions & o)
   if (g_active < 0) g_active = 0;
   return (int)g_sess.size() - 1;
 }
+int addLocalSession()
+{
+  ENGINE_LOCK;
+  std::unique_ptr<Sess> s(new Sess());
+  s->id = g_nextSessionId++;
+  s->local = true;
+  g_sess.push_back(std::move(s));
+  if (g_active < 0) g_active = 0;
+  return (int)g_sess.size() - 1;
+}
+bool sessionLocal(int i)
+{ SESSIONS_LOCK; if (i < 0) i = g_active; return i >= 0 && i < (int)g_sess.size() && g_sess[i]->local; }
 bool sessionDormant(int i)
 { SESSIONS_LOCK; if (i < 0) i = g_active; return i >= 0 && i < (int)g_sess.size() && g_sess[i]->dormant; }
 void disconnectSession()
 {
   ENGINE_LOCK;
-  if (g_active < 0 || g_active >= (int)g_sess.size() || g_sess[g_active]->dormant) return;
+  if (g_active < 0 || g_active >= (int)g_sess.size() || g_sess[g_active]->dormant || g_sess[g_active]->local) return;
   std::unique_ptr<Sess> s(new Sess());
   Sess * old = g_sess[g_active].get();
   s->id = old->id; s->label = old->label; s->params = old->params; s->password = old->password;
@@ -5927,7 +6486,23 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
       o.proxyPassword = secret([&] { return d->ProxyPassword; }, o.proxyUser + o.proxyHost);
     }
   }
-  if (d->FtpProxyLogonType != 0) warn(T("Its FTP proxy type is not supported: the proxy was not imported."));
+  // (as in WinSCP's dialog: it counts for FTP only, and there more than the other type)
+  if (o.protocol == Protocol::Ftp && d->FtpProxyLogonType != 0)
+  {
+    if (!isFtpProxy(kFtpProxy + d->FtpProxyLogonType)) warn(T("Its FTP proxy type is not supported: the proxy was not imported."));
+    else
+    {
+      o.proxyMethod = kFtpProxy + d->FtpProxyLogonType;
+      o.proxyHost = ToU8(d->ProxyHost); o.proxyPort = d->ProxyPort; o.proxyUser = ToU8(d->ProxyUsername);
+      o.proxyPassword = secret([&] { return d->ProxyPassword; }, o.proxyUser + o.proxyHost);
+      if (!winScp)        // FileZilla has the port in the name, WinSCP's import does not look at it
+      {
+        const size_t colon = o.proxyHost.rfind(':'); o.proxyPort = 21;
+        if (colon != std::string::npos && o.proxyHost.find(':') == colon && atoi(o.proxyHost.c_str() + colon + 1) > 0)
+        { o.proxyPort = atoi(o.proxyHost.c_str() + colon + 1); o.proxyHost.erase(colon); }
+      }
+    }
+  }
   o.remoteDir = ToU8(d->RemoteDirectory);
   // a Windows path means nothing here
   if (const std::string l = ToU8(d->LocalDirectory); !l.empty() && l[0] == '/') o.localDir = l;
@@ -5949,7 +6524,7 @@ ImportedSite SiteOf(TSessionData * d, bool winScp)
   {
     o.s3Region = ToU8(d->S3DefaultRegion); o.s3VirtualHost = (d->S3UrlStyle == s3usVirtualHost); o.s3RequesterPays = d->S3RequesterPays;
     o.s3Env = d->S3CredentialsEnv; o.s3Profile = ToU8(d->S3Profile); o.s3Token = ToU8(d->S3SessionToken);
-    if (!d->S3RoleArn.IsEmpty()) warn(T("Its role ARN is not supported and was not imported."));
+    o.s3RoleArn = ToU8(d->S3RoleArn); o.s3RoleSession = ToU8(d->S3RoleSessionName);
   }
   o.noUserAuth = d->SshNoUserAuth; o.authKi = d->AuthKI; o.authKiPassword = d->AuthKIPassword; o.sshLegacyDes = d->Ssh2DES;
   for (const auto & b : kSshBugs) o.*b.option = FromAutoSwitch(d->Bug[b.bug]);

@@ -6,17 +6,20 @@
 #include <QAbstractButton>
 #include <QAction>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QEvent>
+#include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
-#include <QMainWindow>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QSettings>
-#include <QSizePolicy>
 #include <QStringList>
 #include <QToolBar>
 #include <QToolButton>
 #include <QWidget>
 
+#include "bardock.h"
 #include "translate.h"
 #include "uioptions.h"
 
@@ -40,40 +43,87 @@ void Toolbars::define(const QString & key, const QString & caption, bool shownBy
   FBars << Bar { key, caption, QSettings().value(FKey + key, shownByDefault).toBool() };
 }
 
-void Toolbars::addRow(QToolBar * row)
-{
-  row->toggleViewAction()->setVisible(false);      // (not in the menu Qt makes for the docks)
-  addRow(static_cast<QWidget *>(row));
-}
-
 namespace {
-struct OnResize : QObject
+// The dock draws what is behind the toolbars, as one line
+struct NoBackground : QObject
 {
-  OnResize(QWidget * w, const std::function<void()> & f) : QObject(w), run(f) { w->installEventFilter(this); }
-  bool eventFilter(QObject *, QEvent * ev) override { if (ev->type() == QEvent::Resize) run(); return false; }
-  std::function<void()> run;
+  using QObject::QObject;
+  bool eventFilter(QObject *, QEvent * ev) override { return ev->type() == QEvent::Paint; }
 };
+const int kGrip = 9, kSeparator = 7;
 }
 
-void Toolbars::addRow(QWidget * row)
+void Toolbars::addDock(BarDock * dock)
 {
-  FRows << Row { row, {} };
-  if (qobject_cast<QToolBar *>(row) == nullptr) row->setSizePolicy(QSizePolicy::Ignored, row->sizePolicy().verticalPolicy());      // (the window decides how wide: narrowest())
-  if (qobject_cast<QToolBar *>(row) == nullptr || FFits)
-    new OnResize(row, [this, row] { for (const Row & r : FRows) if (r.widget == row) fit(r); });
-  row->setContextMenuPolicy(Qt::CustomContextMenu);
-  QObject::connect(row, &QWidget::customContextMenuRequested, row, [this, row](const QPoint & at) { QMenu m; fillContextMenu(&m, row); m.exec(row->mapToGlobal(at)); });
+  FDocks << dock;
+  dock->setContextMenuPolicy(Qt::CustomContextMenu);
+  QObject::connect(dock, &QWidget::customContextMenuRequested, dock, [this, dock](const QPoint & at) {
+    const BarDock::Cell * c = dock->cellAt(at); const Row * r = c != nullptr ? row(c->key) : nullptr;
+    if (r != nullptr) { QMenu m; fillContextMenu(&m, r->widget); m.exec(dock->mapToGlobal(at)); } });
+  // (what is asked for while it is being done, and what does not change anything, is not done again)
+  dock->onLayout = [this, dock] { if (!FPlacing && !FStandard.isEmpty() && FNeeds.value(dock) != needs(dock)) place(dock); };
+  dock->onDrag = [this](const QString & key, const QPoint & at) { drag(key, at); };
+  dock->onDragEnd = [this](const QString & key, const QPoint & at, bool take) { drop(key, at, take); };
+}
+
+void Toolbars::addRow(QWidget * widget)
+{
+  Row r; r.widget = widget; r.stretch = qobject_cast<QToolBar *>(widget) == nullptr;
+  if (auto * bar = qobject_cast<QToolBar *>(widget)) { bar->setMovable(false); bar->installEventFilter(new NoBackground(bar)); }
+  FRows << r;
+  widget->setCursor(Qt::ArrowCursor);              // (not that of the grip beside it)
+  widget->hide();
+  widget->setContextMenuPolicy(Qt::CustomContextMenu);
+  QObject::connect(widget, &QWidget::customContextMenuRequested, widget, [this, widget](const QPoint & at) { QMenu m; fillContextMenu(&m, widget); m.exec(widget->mapToGlobal(at)); });
+}
+
+void Toolbars::addGroups(const QString & styleSheet)
+{
+  FGroupStyle = styleSheet;
+  auto * w = new QWidget; auto * lay = new QHBoxLayout(w);
+  lay->setContentsMargins(2, 1, 2, 1); lay->setSpacing(1); w->setStyleSheet(styleSheet + kArrowBeside);
+  addRow(w);
+  FRows.last().group = true; FRows.last().stretch = false;
 }
 
 void Toolbars::addItem(Item item)
 {
   if (const auto * b = qobject_cast<QToolButton *>(item.widget.data())) item.text = b->toolButtonStyle() != Qt::ToolButtonIconOnly;
+  if (FRows.last().group)
+  {
+    if (!item.bar.isEmpty() && !FRows.last().key.isEmpty() && FRows.last().key != item.bar) addGroups(FGroupStyle);
+    if (item.widget) FRows.last().widget->layout()->addWidget(item.widget);
+    // the list of directories takes the room there is
+    if (qobject_cast<QComboBox *>(item.widget.data()) != nullptr) FRows.last().stretch = true;
+  }
+  if (FRows.last().key.isEmpty()) FRows.last().key = item.bar;
   FRows.last().items << item;
+}
+
+Toolbars::Row * Toolbars::row(const QString & key)
+{
+  for (Row & r : FRows) if (r.key == key) return &r;
+  return nullptr;
+}
+
+BarDock * Toolbars::dock(const QString & name) const
+{
+  for (BarDock * d : FDocks) if (d->name() == name) return d;
+  return nullptr;
+}
+
+QWidget * Toolbars::widgetOf(const QString & bar) const { const Row * r = row(bar); return r != nullptr ? r->widget.data() : nullptr; }
+
+QString Toolbars::dockOf(const QWidget * widget) const
+{
+  for (const Row & r : FRows) if (r.widget == widget) if (const auto at = barlayout::find(FLayout, r.key); at.first >= 0) return FLayout[at.first].name;
+  return QString();
 }
 
 void Toolbars::add(const QString & bar, const QString & name, const QString & caption, QAction * action)
 {
   auto * row = qobject_cast<QToolBar *>(FRows.last().widget.data());
+  if (row != nullptr && qobject_cast<QComboBox *>(row->widgetForAction(action)) != nullptr && row->widgetForAction(action)->sizePolicy().horizontalPolicy() == QSizePolicy::Expanding) FRows.last().stretch = true;      // (the address bar)
   addItem(Item { bar, name, caption, action, row != nullptr ? row->widgetForAction(action) : nullptr });
 }
 
@@ -134,36 +184,231 @@ void Toolbars::setTight(const Row & row, bool on)
   row.widget->setStyleSheet(on ? row.widget->styleSheet() + kTight : row.widget->styleSheet().chopped(qstrlen(kTight)));
 }
 
-int Toolbars::narrowest(const QWidget * wanted) const
+// (a QToolBar knows itself what it needs, also with buttons that are not listed here)
+int Toolbars::barWidth(const Row & row, int comboBox)
 {
+  return qobject_cast<QToolBar *>(row.widget.data()) != nullptr ? row.widget->sizeHint().width() : widthOf(row, comboBox);
+}
+
+QList<int> Toolbars::needs(const BarDock * dock) const
+{
+  QList<int> out { dock->width() };
+  for (const barlayout::Dock & d : FLayout)
+    if (d.name == dock->name())
+      for (const QStringList & line : d.lines) for (const QString & key : line) if (const Row * r = row(key); r != nullptr && r->on && r->widget) out << barWidth(*r, 110);
+  return out;
+}
+
+int Toolbars::narrowest(const QString & name)
+{
+  BarDock * of = dock(name);
+  if (of == nullptr) return 0;
   int width = 0;
-  for (const Row & row : FRows)
+  const bool was = FPlacing; FPlacing = true;
+  for (const barlayout::Dock & d : FLayout)
   {
-    const bool bar = qobject_cast<QToolBar *>(row.widget.data()) != nullptr;
-    if (row.widget.isNull() || (wanted != nullptr ? row.widget != wanted : !bar)) continue;
-    if (row.widget->isHidden() && !(bar && FLines.contains(qobject_cast<QToolBar *>(row.widget.data())))) continue;
-    setTexts(row, false); setTight(row, true);
-    width = qMax(width, widthOf(row, 60) + (bar ? 12 : 0));
-    const_cast<Toolbars *>(this)->fit(row);
+    if (d.name != name) continue;
+    for (const QStringList & line : d.lines)
+    {
+      int sum = 0, most = 0; bool together = true; std::pair<int, int> first { -1, -1 };
+      for (const QString & key : line)
+      {
+        const Row * r = row(key); if (r == nullptr || !r->on || r->widget.isNull()) continue;
+        setTexts(*r, false); setTight(*r, true);
+        const int w = widthOf(*r, 60) + (qobject_cast<QToolBar *>(r->widget.data()) != nullptr ? 8 : 0) + kGrip;
+        const auto at = barlayout::find(FStandard, key);
+        if (first.first >= 0 && at != first) together = false;
+        first = at; sum += w; most = qMax(most, w);
+      }
+      width = qMax(width, together ? sum : most);
+    }
   }
+  FPlacing = was;
+  place(of);
   return width;
 }
 
-void Toolbars::fit(const Row & row)
+bool Toolbars::fit(const QList<Row *> & line, int width)
 {
-  if (row.widget.isNull()) return;
-  const int width = row.widget->width() - (qobject_cast<QToolBar *>(row.widget.data()) != nullptr ? 12 : 0);
-  setTight(row, false);
-  if (gUi.toolbarText) { setTexts(row, true); if (widthOf(row, 110) <= width) return; }
-  setTexts(row, false);
-  if (widthOf(row, 60) > width) setTight(row, true);
+  auto sum = [&](int comboBox) { int n = 0; for (const Row * r : line) n += barWidth(*r, comboBox); return n; };
+  for (const Row * r : line) setTight(*r, false);
+  if (!FFits) return true;
+  if (gUi.toolbarText) { for (const Row * r : line) setTexts(*r, true); if (sum(110) <= width) return true; }
+  for (const Row * r : line) setTexts(*r, false);
+  if (sum(60) > width) for (const Row * r : line) setTight(*r, true);
+  return false;
+}
+
+void Toolbars::place(BarDock * dock)
+{
+  if (FPlacing) return;
+  FPlacing = true;
+  const int width = dock->width();
+  const bool grips = !locked();
+  auto between = [&](int bars) { return grips ? bars * kGrip : (bars - 1) * kSeparator; };
+  QList<BarDock::Line> lines; int top = 0;
+  for (const barlayout::Dock & d : FLayout)
+  {
+    if (d.name != dock->name()) continue;
+    for (const QStringList & keys : d.lines)
+    {
+      QList<Row *> rest;
+      for (const QString & key : keys)
+        if (Row * r = row(key); r != nullptr && r->widget)
+        {
+          if (r->widget->parentWidget() != dock) r->widget->setParent(dock);
+          r->widget->setVisible(r->on);
+          if (r->on) rest << r;
+        }
+      while (!rest.isEmpty())
+      {
+        // as many as there is room for, if it has to be without their texts
+        QList<Row *> line; int used = 0;
+        while (!rest.isEmpty())
+        {
+          Row * r = rest.first();
+          if (FFits) { setTexts(*r, false); setTight(*r, true); }
+          used += barWidth(*r, 60);
+          if (!line.isEmpty() && used + between((int)line.size() + 1) > width) break;
+          line << r; rest.removeFirst();
+        }
+        const int room = width - between((int)line.size());
+        const bool texts = fit(line, room);
+        QList<int> widths; int extra = room, height = 0;
+        int comboBox = 110; { int n = 0; for (const Row * r : line) n += barWidth(*r, 110); if (!texts && n > room) comboBox = 60; }
+        for (const Row * r : line) { widths << barWidth(*r, comboBox); extra -= widths.last(); height = qMax(height, r->widget->sizeHint().height()); }
+        if (line.size() == 1 && extra < 0) { widths[0] = room; extra = 0; }
+        for (int i = 0; i < line.size() && extra > 0; ++i)
+        {
+          if (!line[i]->stretch) continue;
+          // the list of directories of a panel has a largest width, and leaves some room beside it
+          int most = extra;
+          if (line[i]->group)
+            for (const Item & it : line[i]->items)
+              if (const auto * c = qobject_cast<QComboBox *>(it.widget.data())) most = qBound(0, c->maximumWidth() - qMin(comboBox, c->sizeHint().width()), line.size() > 1 ? extra / 2 : extra);
+          widths[i] += most; extra -= most;
+        }
+        BarDock::Line l; int x = 0;
+        for (int i = 0; i < line.size(); ++i)
+        {
+          BarDock::Cell c; c.key = line[i]->key;
+          const int before = grips ? kGrip : i > 0 ? kSeparator : 0;
+          c.rect = QRect(x, top, before + widths[i], height); if (grips) c.grip = QRect(x, top, kGrip, height);
+          line[i]->widget->setGeometry(x + before, top, widths[i], height);
+          x += before + widths[i]; l.cells << c;
+        }
+        l.rect = QRect(0, top, width, height); top += height; lines << l;
+      }
+    }
+  }
+  dock->setLines(lines);
+  FNeeds[dock] = needs(dock);
+  FPlacing = false;
+}
+
+void Toolbars::arrange(const QString & standard)
+{
+  FStandard = barlayout::parse(standard);
+  FLayout = barlayout::merged(barlayout::parse(QSettings().value(FKey + "layout").toString()), FStandard);
+}
+
+void Toolbars::store()
+{
+  // (only what somebody has moved: else a better arrangement of a later version would never be seen)
+  if (FLayout == FStandard) QSettings().remove(FKey + "layout"); else QSettings().setValue(FKey + "layout", barlayout::text(FLayout));
+}
+
+bool Toolbars::locked() const { return gUi.toolbarsLocked; }
+void Toolbars::setLocked(bool on) { gUi.toolbarsLocked = on; QSettings().setValue("toolbars/locked", on); apply(); }
+
+//--- dragging ---------------------------------------------------------------
+// Where a toolbar would go that is let go here, and what shows it (in global coordinates). No dock: nowhere.
+barlayout::Target Toolbars::targetAt(const QString & key, const QPoint & global, QRect * mark) const
+{
+  using barlayout::Target;
+  Target t;
+  for (const BarDock * d : FDocks)
+  {
+    if (!barlayout::allowed(key, d->name()) || !d->isVisible()) continue;
+    // (somewhat more than the dock: one in which nothing is has no height)
+    const QRect all(d->mapToGlobal(QPoint(0, 0)), d->size());
+    if (!all.adjusted(0, -16, 0, 16 + (d->height() == 0 ? 8 : 0)).contains(global)) continue;
+    t.dock = d->name();
+    if (d->lines().isEmpty()) { if (mark) *mark = QRect(all.left(), all.top() - 2, all.width(), 4); return t; }
+    const QPoint at = global - all.topLeft();
+    const BarDock::Line * line = &d->lines().last();
+    for (const BarDock::Line & l : d->lines()) if (at.y() <= l.rect.bottom()) { line = &l; break; }
+    const QRect r = line->rect.translated(all.topLeft());
+    const BarDock::Cell * cell = &line->cells.first();
+    for (const BarDock::Cell & c : line->cells) if (at.x() >= c.rect.left()) cell = &c;
+    t.neighbour = cell->key;
+    if (at.y() < line->rect.top() + 5) { t.where = Target::Above; if (mark) *mark = QRect(r.left(), r.top() - 2, r.width(), 4); return t; }
+    if (at.y() > line->rect.bottom() - 5) { t.where = Target::Below; if (mark) *mark = QRect(r.left(), r.bottom() - 1, r.width(), 4); return t; }
+    const QRect c = cell->rect.translated(all.topLeft());
+    t.where = global.x() < c.center().x() ? Target::Before : Target::After;
+    if (mark) *mark = QRect((t.where == Target::Before ? c.left() : c.right()) - 1, c.top(), 4, c.height());
+    return t;
+  }
+  return t;
+}
+
+void Toolbars::drag(const QString & key, const QPoint & global)
+{
+  QRect where; const barlayout::Target t = targetAt(key, global, &where);
+  barlayout::Layout l = FLayout;
+  // nothing is shown where nothing would change
+  if (t.dock.isEmpty() || !barlayout::move(l, key, t)) { if (FMark) FMark->hide(); return; }
+  if (FMark.isNull())
+  {
+    FMark = new QWidget(FDocks.first()->window()); FMark->setAttribute(Qt::WA_TransparentForMouseEvents); FMark->setObjectName("toolbarMark");
+    FMark->setAutoFillBackground(true); FMark->setBackgroundRole(QPalette::Highlight);
+  }
+  FMark->setGeometry(QRect(FMark->parentWidget()->mapFromGlobal(where.topLeft()), where.size()));
+  FMark->show(); FMark->raise();
+}
+
+void Toolbars::drop(const QString & key, const QPoint & global, bool take)
+{
+  if (FMark) FMark->hide();
+  if (!take) return;
+  const barlayout::Target t = targetAt(key, global, nullptr);
+  if (t.dock.isEmpty() || !barlayout::move(FLayout, key, t)) return;
+  store(); apply();
+}
+
+bool Toolbars::dragScripted(const QString & bar, const QString & how, const QString & where)
+{
+  const bool hold = how.startsWith("hold-"); const QString to = hold ? how.mid(5) : how;
+  BarDock * from = nullptr; QRect grip, place;
+  for (BarDock * d : FDocks)
+  {
+    if (to == "dock" && d->name() == where) place = QRect(d->mapToGlobal(QPoint(0, 0)), QSize(d->width(), 1));
+    for (const BarDock::Line & l : d->lines())
+      for (const BarDock::Cell & c : l.cells)
+      {
+        if (c.key == bar) { from = d; grip = c.grip.isEmpty() ? QRect(c.rect.topLeft(), QSize(3, c.rect.height())) : c.grip; }
+        if (to != "dock" && c.key == where) place = c.rect.translated(d->mapToGlobal(QPoint(0, 0)));
+      }
+  }
+  if (from == nullptr) return false;
+  const QPoint start = from->mapToGlobal(grip.center());
+  if (to == "away") place = QRect(start + QPoint(300, 400), QSize(1, 1)); else if (place.isNull()) return false;
+  const QPoint end = to == "before" ? QPoint(place.left() + 1, place.center().y()) : to == "after" ? QPoint(place.right() - 1, place.center().y())
+                     : to == "above" ? QPoint(place.center().x(), place.top() + 1) : to == "below" ? QPoint(place.center().x(), place.bottom() - 1) : place.center();
+  auto mouse = [from](QEvent::Type type, const QPoint & at, Qt::MouseButton b, Qt::MouseButtons down) { QMouseEvent e(type, from->mapFromGlobal(at), at, b, down, Qt::NoModifier); QCoreApplication::sendEvent(from, &e); };
+  mouse(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+  for (int i = 1; i <= 4; ++i) mouse(QEvent::MouseMove, start + (end - start) * i / 4, Qt::NoButton, Qt::LeftButton);
+  if (hold) return true;
+  if (to == "escape") { QKeyEvent k(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier); QCoreApplication::sendEvent(from->window(), &k); }
+  mouse(QEvent::MouseButtonRelease, end, Qt::LeftButton, Qt::NoButton);
+  return true;
 }
 
 void Toolbars::apply()
 {
   const QSize size(iconPixels(), iconPixels());
-  QList<QToolBar *> lines;
-  for (const Row & row : FRows)
+  const bool placing = FPlacing; FPlacing = true;
+  for (Row & row : FRows)
   {
     if (row.widget.isNull()) continue;
     auto * bar = qobject_cast<QToolBar *>(row.widget.data());
@@ -187,20 +432,10 @@ void Toolbars::apply()
       if (pending != nullptr) { show(*pending, true); pending = nullptr; }
       before = any = true;
     }
-    if (bar == nullptr || FFits) fit(row);
-    if (bar == nullptr) row.widget->setVisible(any); else if (any) lines << bar;
+    row.on = any;
   }
-  // The rows of the main window, one below the other. Only those shown are in it: a hidden one still counts as a line for the style.
-  if (lines != FLines || !FPlaced)
-  {
-    FLines = lines; FPlaced = true;
-    for (const Row & row : FRows)
-      if (auto * bar = qobject_cast<QToolBar *>(row.widget.data()))
-        if (auto * window = qobject_cast<QMainWindow *>(bar->parentWidget())) { window->removeToolBarBreak(bar); window->removeToolBar(bar); }
-    for (QToolBar * bar : lines)
-      if (auto * window = qobject_cast<QMainWindow *>(bar->parentWidget()))
-      { if (bar != lines.first()) window->addToolBarBreak(); window->addToolBar(bar); bar->show(); }
-  }
+  FPlacing = placing;
+  if (!FStandard.isEmpty()) for (BarDock * d : FDocks) place(d);
   for (const QPointer<QAbstractButton> & b : FSized) if (b) b->setIconSize(size);
   if (onChanged) onChanged();
 }
@@ -216,6 +451,8 @@ void Toolbars::fillMenu(QMenu * menu, const QStringList & bars, bool options)
   }
   if (!options) return;
   menu->addSeparator();
+  QAction * l = menu->addAction(T("&Lock Toolbars"), [this] { setLocked(!locked()); });
+  l->setCheckable(true); l->setChecked(locked()); l->setToolTip(T("Prevents moving and (un)docking of all toolbars"));
   QAction * t = menu->addAction(T("Sho&w Selective Text Labels"), [this] { gUi.toolbarText = !gUi.toolbarText; QSettings().setValue("toolbars/text", gUi.toolbarText); apply(); });
   t->setCheckable(true); t->setChecked(gUi.toolbarText);
   QMenu * s = menu->addMenu(T("T&oolbar Icons Size"));
@@ -262,16 +499,42 @@ void Toolbars::fillContextMenu(QMenu * menu, QWidget * row)
 QString Toolbars::describe() const
 {
   QStringList out;
-  for (const Row & r : FRows)
-  {
-    QStringList row;
-    for (const Item & i : r.items)
+  for (const barlayout::Dock & d : FLayout)
+    for (const QStringList & line : d.lines)
     {
-      const bool on = i.action ? i.action->isVisible() : i.widget && !i.widget->isHidden();
-      const auto * b = qobject_cast<QToolButton *>(i.widget.data());
-      if (on) row << (i.bar.isEmpty() ? QString("|") : i.name + (b != nullptr && b->toolButtonStyle() != Qt::ToolButtonIconOnly ? "+text" : "") + (b != nullptr && !b->isEnabled() ? "-" : ""));
+      QStringList bars; bool any = false;
+      for (const QString & key : line)
+      {
+        const Row * r = row(key); if (r == nullptr) continue;
+        QStringList items;
+        for (const Item & i : r->items)
+        {
+          const bool on = i.action ? i.action->isVisible() : i.widget && !i.widget->isHidden();
+          const auto * b = qobject_cast<QToolButton *>(i.widget.data());
+          if (on) items << (i.bar.isEmpty() ? QString("|") : i.name + (b != nullptr && b->toolButtonStyle() != Qt::ToolButtonIconOnly ? "+text" : "") + (b != nullptr && !b->isEnabled() ? "-" : ""));
+        }
+        if (r->widget && !r->widget->isHidden()) any = true;
+        if (!items.isEmpty()) bars << items.join(" ");
+      }
+      out << QString("%1: %2").arg(any ? "shown" : "hidden", bars.join(" | "));
     }
-    out << QString("%1: %2").arg(r.widget && !r.widget->isHidden() ? "shown" : "hidden", row.join(" "));
-  }
   return QString("size=%1 text=%2\n  ").arg(iconPixels()).arg(gUi.toolbarText ? 1 : 0) + out.join("\n  ");
+}
+
+QString Toolbars::describeLayout() const
+{
+  QStringList seen;
+  for (const BarDock * d : FDocks)
+  {
+    QStringList lines;
+    for (const BarDock::Line & l : d->lines())
+    {
+      QStringList bars;
+      // (cut off: not all of it is in the window)
+      for (const BarDock::Cell & c : l.cells) bars << c.key + (c.rect.right() >= d->width() || widgetOf(c.key)->width() < (qobject_cast<QToolBar *>(widgetOf(c.key)) ? widgetOf(c.key)->sizeHint().width() : widthOf(*row(c.key), 60)) ? "!" : "");
+      lines << bars.join(',');
+    }
+    seen << d->name() + "=" + lines.join(';');
+  }
+  return QString("%1 seen=%2 locked=%3").arg(barlayout::text(FLayout), seen.join('|')).arg(locked() ? 1 : 0);
 }

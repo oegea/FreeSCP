@@ -53,7 +53,7 @@ bool moveSiteFolder(const QString & from, const QString & to, QString * error);
 
 // A workspace: the tabs that were open, with their directories, names and colors. A tab of a saved site
 // refers to it; one of another session is stored without its passwords.
-struct WorkspaceTab { engine::ConnectOptions o; QString title; };
+struct WorkspaceTab { engine::ConnectOptions o; QString title; bool local = false; };       // local: two local panels, o.localDir and o.remoteDir
 QStringList workspaceNames();
 void saveWorkspace(const QString & name, const QList<WorkspaceTab> & tabs);
 QList<WorkspaceTab> loadWorkspace(const QString & name);

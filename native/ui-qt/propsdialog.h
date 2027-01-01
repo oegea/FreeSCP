@@ -26,6 +26,8 @@ struct PropsRequest
                                 // ownership by id); empty when unknown or when they differ
   QStringList owners, groups;   // remote: the users / groups the session knows, for the drop-down lists
   int rights = -1;              // of the first entry (octal value), -1 when unknown
+  // S3: `rights` has the permissions all of them have (engine::FileAcl::bits), `aclMixed` what only some have
+  bool acl = false; int aclMixed = 0;
   bool canChangeRights = true, canChangeOwner = false, canChangeGroup = false;
   // The Checksum page, if the server can calculate them. `checksum` fills in file and checksum of each; "" or what went wrong
   QStringList algorithms;
@@ -35,6 +37,7 @@ struct PropsResult
 {
   bool accepted = false;
   bool rightsChanged = false; QString octal; bool addXToDirs = false;
+  int aclSet = 0, aclUnset = 0;               // S3: instead of `octal`, what was ticked and unticked
   bool ownerChanged = false;  QString owner;
   bool groupChanged = false;  QString group;
   bool recursive = false;

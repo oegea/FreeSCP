@@ -24,33 +24,8 @@
 
 #include <QStandardPaths>
 #include "enginebridge.h"
+#include "tempdirs.h"
 #include "uicommon.h"
-
-// A directory only this user can read, for the copies of remote files the app works on (edit, open,
-// compare, drag out): created once per run with mkdtemp (mode 0700, unpredictable name) - a fixed
-// name under /tmp is shared with every other user of a Linux machine. Removed by removePrivateTemp().
-inline QString & privateTempBaseRef() { static QString base; return base; }
-inline QString privateTempDir(const QString & sub = QString())
-{
-  QString & base = privateTempBaseRef();
-  if (base.isEmpty())
-  {
-    QByteArray tmpl = QFile::encodeName(QDir::tempPath() + "/freescp-XXXXXX");
-    const char * made = ::mkdtemp(tmpl.data());
-    // (never the shared directory itself: rather nowhere, and what needs it fails)
-    if (made == nullptr) return "/dev/null/freescp" + (sub.isEmpty() ? QString() : "/" + sub);
-    base = QFile::decodeName(made);
-  }
-  if (sub.isEmpty()) return base;
-  QDir().mkpath(base + "/" + sub);
-  return base + "/" + sub;
-}
-inline void removePrivateTemp()
-{
-  QString & base = privateTempBaseRef();
-  if (!base.isEmpty() && base != QDir::tempPath() && base.contains("/freescp-")) QDir(base).removeRecursively();
-  base.clear();
-}
 
 struct LocalFileInfo
 {

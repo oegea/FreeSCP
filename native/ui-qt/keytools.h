@@ -20,6 +20,10 @@ void setConnect(const std::function<engine::ConnectResult(const engine::ConnectO
 bool canGenerate();
 QString generateKeyPair(QWidget * parent);      // the private key's file, or "" (cancelled, failed: reported)
 
+// Lets the user choose one of the keys of the running agent. Returns the file with its public part, which stands for it as the private key of a
+// site - kept beside the engine's settings; "" = cancelled, or reported. `current`: the file the site has now.
+QString chooseAgentKey(QWidget * parent, const QString & current);
+
 void displayPublicKey(QWidget * parent, const QString & keyFile);
 
 // Asks which key (`keyFile`: the proposal and the answer) and adds it to ~/.ssh/authorized_keys of the active session's

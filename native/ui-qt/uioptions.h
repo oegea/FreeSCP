@@ -20,7 +20,22 @@ struct UiOptions
   bool explorerFullPath = true;                      // Explorer: the whole path in the address bar
   int toolbarSize = 0;                               // of the toolbars' icons: 0 = normal, 1 = large, 2 = very large
   bool toolbarText = true;                           // a text beside some of them ("selective text labels")
+  bool toolbarsLocked = false;                       // they cannot be dragged to another place
+  // Window
+  enum { PathNone, PathShort, PathFull };
+  int pathInTitle = PathShort;                       // the remote directory in the title of the window
+  bool urlInExistingWindow = true;                   // a session URL goes to the application that is running (macOS: always)
+  bool keepOpen = true;                              // when the last session is closed
+  bool loginWhenNoSession = true;                    // the Login dialog at the start, and when the last session has been closed
+  bool truncateTabs = true;
+  bool silentDisconnect = false;                     // no message when an idle session is lost
+  // Drag & Drop, Storage
+  bool warnTempSpace = true;
+  QString tempDirectory;                             // for the copies of remote files; "" = the system's
+  bool tempCleanup = true, confirmTempCleanup = true;
+  bool tempAppendSession = false, tempAppendPath = false;
   // Panels
+  bool renameWholeName = false;                      // renaming selects the extension, too
   enum { SizeBytes, SizeKilobytes, SizeShort };
   int sizeFormat = SizeKilobytes;
   bool naturalOrder = true;                          // "photo 2" before "photo 10" (WinSCP's "natural order numerical sorting")

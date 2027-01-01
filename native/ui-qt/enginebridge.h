@@ -13,6 +13,7 @@
 #ifndef WINSCP_UIQT_ENGINEBRIDGE_H
 #define WINSCP_UIQT_ENGINEBRIDGE_H
 
+#include "agentkeys.h"
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -172,6 +173,8 @@ struct SiteOptions
   bool s3RequesterPays = false;
   bool s3Env = false;             // credentials from the AWS environment: the variables, or
   std::string s3Profile;          // this profile of ~/.aws/credentials and ~/.aws/config; empty = "General"
+  std::string s3RoleArn;          // Amazon only: the role taken on (AWS STS) with these credentials; empty = the one of the AWS environment, if any
+  std::string s3RoleSession;      // ...under this name (empty: WinSCP's). As in WinSCP not in the dialog; it comes with imported sites
   // The site was imported (or is part of something imported) and has commands - siteCommands() - that the user has
   // not confirmed: connect() asks before anything of it runs.
   bool commandsUnseen = false;
@@ -253,6 +256,8 @@ template <class O, class F> void eachSiteOption(O & o, F f)
   f("s3RequesterPays", o.s3RequesterPays);
   f("s3Env", o.s3Env);
   f("s3Profile", o.s3Profile);
+  f("s3RoleArn", o.s3RoleArn);
+  f("s3RoleSession", o.s3RoleSession);
   f("commandsUnseen", o.commandsUnseen);
 }
 // Sets the member `key` from a text (test tools). False: there is no such member.
@@ -265,6 +270,12 @@ extern const char * const kDefaultRecyclePath;   // "/tmp"
 // File encryption: a new random key, and whether a typed one can be used (`error`: WinSCP's explanation).
 std::string generateEncryptKey();
 bool validateEncryptKey(const std::string & key, std::string * error);
+
+// The types of FTP proxies, WinSCP's list: what they are told when the session logs in (LogOnToServer in FtpControlSocket.cpp).
+// ConnectOptions::proxyMethod is kFtpProxy + 1 for the first one (WinSCP's FtpProxyLogonType + kFtpProxy).
+constexpr int kFtpProxy = 10, kFtpProxyCount = 8;
+extern const char * const kFtpProxyTypes[kFtpProxyCount];
+inline bool isFtpProxy(int proxyMethod) { return proxyMethod > kFtpProxy && proxyMethod <= kFtpProxy + kFtpProxyCount; }
 
 // Everything the Login dialog can configure for one connection.
 struct ConnectOptions : SiteOptions
@@ -292,7 +303,7 @@ struct ConnectOptions : SiteOptions
   std::string tunnelHost; int tunnelPort = 22;
   std::string tunnelUser, tunnelPassword, tunnelKeyFile;   // tunnelPassword = key passphrase if a key is set
   // Proxy. method: 0 = none, 1 = SOCKS4, 2 = SOCKS5, 3 = HTTP (CONNECT); for SSH connections (SFTP, SCP and
-  // the tunnel) also 4 = Telnet, 5 = a local command.
+  // the tunnel) also 4 = Telnet, 5 = a local command; for FTP also kFtpProxy + 1...8, an FTP proxy: kFtpProxyTypes.
   int proxyMethod = 0;
   std::string proxyHost; int proxyPort = 0;
   std::string proxyUser, proxyPassword;
@@ -322,6 +333,8 @@ bool gssapiTicket();
 // credentials from the AWS environment uses, if it is known without asking anybody.
 std::vector<std::string> s3Profiles();
 std::string s3EnvAccessKey(const std::string & profile);
+std::string s3EnvRoleArn(const std::string & profile);      // ... and the role it takes on
+bool isAmazonS3(const std::string & host);                  // only there a role can be taken on
 
 // What a site has run without further ado, one line each: a local proxy command (on this computer!), the Telnet
 // proxy's command, post login commands, the SFTP server, the shell, the listing command.
@@ -383,6 +396,8 @@ void setAgentSocket(const std::string & path);
 // The agent socket in effect ("" = none), and whether something is there to talk to.
 std::string agentSocket();
 bool agentAvailable();
+// Its keys, in its order. False: it does not answer, or not as an agent. It may take its time (15 s); any thread.
+bool agentIdentities(std::vector<agentkeys::Key> & keys);
 
 // The private key to give the system ssh client (Open Terminal) for `keyFile` (`passphrase` is its
 // passphrase). OpenSSH cannot read .ppk keys: those are converted to a temporary OpenSSH file
@@ -633,7 +648,12 @@ struct RemoteProps
   bool setOwner = false;   std::string owner;      // as typed: a name, a numeric id, or "name [id]"
   bool setGroup = false;   std::string group;
   bool recursive = false;                          // apply to a directory's contents too
+  // S3, files only: the permissions (see FileAcl) to give and to take away. What is in neither stays, as do those of other accounts.
+  bool setAcl = false;     int aclSet = 0, aclUnset = 0;
 };
+// The permissions of a file on S3 (ACL) as WinSCP keeps them, in the bits of Unix permissions: owner, group = users of AWS, others =
+// everyone; r = read, x = read the ACL, and set UID, set GID, sticky = write the ACL of the owner, the users, everyone.
+struct FileAcl { std::string name, text; bool known = false; int bits = 0; };
 // Owner and group of entries of the CURRENT remote directory, as WinSCP's Properties dialog shows
 // them, and the users / groups the session knows (for the drop-down lists).
 struct OwnershipInfo
@@ -672,6 +692,8 @@ struct ManyResult
 };
 ManyResult remoteDeleteMany(const std::vector<std::string> & names, bool alternative, const OperationStep & step);
 ManyResult remoteSetPropertiesMany(const std::vector<std::string> & names, const RemoteProps & props, const OperationStep & step);
+// The permissions of these files of the current directory, asked for one by one (a listing does not have them). result.failed: not known.
+ManyResult remoteAclMany(const std::vector<std::string> & names, std::vector<FileAcl> & acls, const OperationStep & step);
 // Properties > Checksum: what the server can calculate (over SFTP mostly in a separate shell session, see shellAvailable), of files and of all
 // the files in directories. result: file (relative to the directory shown), checksum.
 std::vector<std::string> checksumAlgorithms();
@@ -685,7 +707,7 @@ bool heldDuplicate(int held, const std::string & nameUtf8, const std::string & t
 
 // What the active session's protocol/server can do (WinSCP disables what is not available).
 enum class Capability { ChangeMode, ChangeOwner, ChangeGroup, SymbolicLink, HardLink, RemoteCopy, RemoteMove,
-                        SpaceAvailable, Rename, AnyCommand, TimestampChanging, Checksum, ChangePassword };
+                        SpaceAvailable, Rename, AnyCommand, TimestampChanging, Checksum, ChangePassword, ChangeAcl };
 bool remoteCapable(Capability capability);
 bool encryptingFiles();     // the active session encrypts files
 
@@ -824,6 +846,14 @@ struct Endurance
   int reopenTimeout = 0;      // ms: keep reconnecting for this long (0 = unlimited)
 };
 void setEndurance(const Endurance & e);
+// Preferences > Network, for the connections made from now on
+struct NetworkOptions
+{
+  std::string externalIp;     // what an FTP server in active mode is told to connect to; "" = the address the system says
+  int portMin = 0, portMax = 0;       // ... and on which ports (0 = any)
+  bool knockFtp = true;       // an SFTP connection to port 22 is refused: look whether there is an FTP server, and say so
+};
+void setNetworkOptions(const NetworkOptions & n);
 // The engine's upkeep of the open sessions (TTerminal::Idle, as WinSCP runs it when the application is
 // idle): keepalives, and noticing a connection the server or the network has closed. Skipped while
 // the engine is busy (a transfer, or this thread inside an engine call). Returns the sessions found
@@ -858,6 +888,9 @@ void closeSession(int i);           // close + remove session i
 // A tab that is not connected yet (a workspace, a folder of sites): a session that has its options but
 // no connection. reconnect() opens it when its tab is shown. Returns its index; the active one stays.
 int addDormantSession(const ConnectOptions & o);
+// A tab without a server: both panels show this computer (WinSCP's local tab). It has a place among the sessions, and is never connected, dormant or lost.
+int addLocalSession();
+bool sessionLocal(int i = -1);                       // -1: the active one
 bool sessionDormant(int i = -1);    // -1 = the active one. (Not "lost": sessionLost() is false.)
 void disconnectSession();           // closes the active session's connection, the tab stays (dormant)
 void moveSession(int from, int to); // the tab was dragged to another place
@@ -945,6 +978,7 @@ void queueRemove(int id);                 // forget a finished item
 void setQueueLimit(int connections);      // transfers at the same time, per session
 void setQueueEnabled(bool enabled);       // "Process Queue": off = waiting items do not start by themselves
 bool queueBusy(int session = 0);          // unfinished items (0 = of any session)
+int cloudTransfers();                     // how many of them go through rclone
 
 //--- parallel-transfer connection pool (extra connections to the same server) ---
 // Open an additional connection to the primary's server. Returns a handle (>=1) or 0 on failure.
@@ -963,6 +997,8 @@ void closeParallelConnections();
 // should then leave with _exit() so no destructor touches the engine underneath the worker.
 bool shutdown(int timeoutMs);
 
+std::string engineIniFile();              // where the engine keeps its settings
+
 //--- directory synchronization (TSynchronizeChecklist) ---
 struct SyncItem
 {
@@ -977,6 +1013,7 @@ struct SyncItem
   Kind kind = None;
   bool checked = false;
   Side local, remote;
+  bool sizeKnown = true;       // of a directory: only once synchronizeCalculateSize has been there
 };
 // WinSCP's Synchronize dialog.
 struct SyncOptions
@@ -987,7 +1024,12 @@ struct SyncOptions
   bool byTime = true, bySize = false, byChecksum = false, caseSensitive = false;
   bool selectedOnly = false;                // only `selected`: names in the two directories themselves. What is not among them is not looked at, nor deleted
   std::vector<std::string> selected;
+  // Two directories of this computer ("local" is the left one, "remote" the right one); no session is needed. Names are compared as the disks do, so
+  // `caseSensitive` is not used; mode 2 and the transfer settings are not either (WinSCP). Links are compared as links.
+  bool localBoth = false;
 };
+// What the last comparison of two local directories left out: a link on one side only, or another one; names that are the same for one of the disks; pipes
+std::vector<std::string> synchronizeLeftOut();
 // Compares the directories and keeps the checklist; every item WinSCP's checklist shows, also those that are not
 // checked. `progress` is called with the directory being read; it returns false to stop (the result is then empty
 // and `error` too). `settings`: of this synchronization, for the comparison (masks) and synchronizeApply (null = the ones in use).
@@ -1000,6 +1042,13 @@ SyncItem synchronizeSet(int index, bool checked, bool reverse = false);
 // the same side), what is there moves to where `to` would go - at once. If `to` is a directory and `from` are not one directory, they
 // move into it. Nothing that exists is overwritten. `moved`: those of `from` that were moved, also when it fails half-way.
 bool synchronizeMove(const std::vector<int> & from, int to, std::vector<int> & moved, std::string * error);
+// The sizes of these directories (WinSCP's checklist, "Calculate"), as much of them as would be transferred. `step` is called with each one
+// and polled meanwhile; false stops. False: stopped, or `error` - what could not be read completely has no size then, the others have.
+bool synchronizeCalculateSize(const std::vector<int> & indexes, const std::function<bool(const std::string & name)> & step, std::string * error);
+SyncItem synchronizeItem(int index);                      // as it is now
+// An item that is on both sides, for the custom commands: where it is, and a copy of the remote file in `localDir`
+bool synchronizePaths(int index, std::string & local, std::string & remote);
+bool synchronizeFetch(int index, const std::string & localDir, std::string * error);
 struct SyncStatistics { std::int64_t uploaded = 0, uploadedBytes = 0, downloaded = 0, downloadedBytes = 0, deletedLocal = 0, deletedRemote = 0; };
 // Compare localDir vs remoteDir. mode: 0 = mirror local->remote, 1 = mirror remote->local, 2 = both.
 // `del` includes deletions of extra files on the target. Returns the change list and keeps an internal
@@ -1007,7 +1056,7 @@ struct SyncStatistics { std::int64_t uploaded = 0, uploadedBytes = 0, downloaded
 // `subdirs` = false compares the two directories' own files only.
 std::vector<SyncItem> synchronizeCollect(const std::string & localDir, const std::string & remoteDir,
                                          int mode, bool del, std::string * error = nullptr, bool subdirs = true,
-                                         const TransferSettings * settings = nullptr);
+                                         const TransferSettings * settings = nullptr, bool existingOnly = false);
 bool synchronizeApply(std::string * error = nullptr, SyncStatistics * statistics = nullptr);    // execute what is checked
 void synchronizeRelease();                                // free the checklist
 

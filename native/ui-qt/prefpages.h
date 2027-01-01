@@ -33,6 +33,12 @@ void loadInterface(QSettings & s);           // gUi
 PrefPage loggingPage(QDialog * dialog);
 PrefPage integrationPage();                  // sessionurl.cpp
 void loadLogging(QSettings & s);
+// prefwindow.cpp
+PrefPage windowPage();
+PrefPage dragDropPage();                     // (Linux: see there)
+PrefPage networkPage();
+PrefPage storagePage(QDialog * dialog);
+void loadWindow(QSettings & s);              // after loadInterface()
 
 // "10M", "500K", "1G", "1048576" -> bytes (WinSCP's TryStrToSize); -1 if it is none
 qint64 parseSize(const QString & text);

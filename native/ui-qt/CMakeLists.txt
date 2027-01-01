@@ -50,15 +50,15 @@ find_package(OpenSSL REQUIRED)
 set(WINSCP_ICNS ${CMAKE_CURRENT_SOURCE_DIR}/winscp.icns)
 set(CMAKE_AUTORCC ON)
 # Single source of truth for the app version (shown in About + baked into the bundle).
-set(FREESCP_VERSION "0.10.0")
+set(FREESCP_VERSION "0.11.0")
 if(APPLE)
   set(DESKTOP_SOURCES dragout_mac.mm desktopstatus_mac.mm sessionurl_mac.mm)
   set_source_files_properties(${DESKTOP_SOURCES} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 else()
   set(DESKTOP_SOURCES dragout.cpp desktopstatus.cpp)
 endif()
-add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp preferences.cpp prefpages.cpp toolbars.cpp colorbutton.cpp theme.cpp navpages.cpp translate.cpp mnemonics.cpp textcheck.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp cloudstorage.cpp siteadvanced.cpp keytools.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp opwindow.cpp finddialog.cpp diffview.cpp
-  icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp fileclipboard.cpp remotetransfer.cpp sessionurl.cpp editwith.cpp editmask.cpp overwrite.cpp generateurl.cpp power.cpp locations.cpp localnetwork.cpp customcommands.cpp console.cpp queuespeed.cpp resources.qrc ${WINSCP_ICNS})
+add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp preferences.cpp prefpages.cpp prefwindow.cpp tempdirs.cpp toolbars.cpp bardock.cpp colorbutton.cpp theme.cpp navpages.cpp translate.cpp mnemonics.cpp textcheck.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp cloudstorage.cpp siteadvanced.cpp keytools.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp opwindow.cpp finddialog.cpp diffview.cpp
+  icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp fileclipboard.cpp remotetransfer.cpp sessionurl.cpp editwith.cpp editmask.cpp overwrite.cpp generateurl.cpp power.cpp locations.cpp localnetwork.cpp systemproxy.cpp customcommands.cpp console.cpp queuespeed.cpp resources.qrc ${WINSCP_ICNS})
 target_compile_definitions(winscp-qt PRIVATE FREESCP_VERSION="${FREESCP_VERSION}")
 if(APPLE)
   set_source_files_properties(${WINSCP_ICNS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
@@ -91,6 +91,7 @@ if(APPLE)
   target_sources(winscp-qt PRIVATE keychain.cpp)
   target_link_libraries(winscp-qt PRIVATE "-framework Security" "-framework CoreFoundation"   # keychain.cpp
     "-framework Network"   # localnetwork.cpp
+    "-framework SystemConfiguration"   # systemproxy.cpp
     "-framework CoreServices"   # fileclipboard.cpp
     "-framework AppKit" "-framework UniformTypeIdentifiers" "-framework UserNotifications")   # *_mac.mm
 else()
@@ -145,6 +146,11 @@ target_link_libraries(test_nameorder PRIVATE Qt6::Core)
 target_compile_options(test_nameorder PRIVATE -fno-short-wchar)
 set_target_properties(test_nameorder PROPERTIES AUTOMOC OFF)
 add_test(NAME nameorder COMMAND test_nameorder)
+add_executable(test_barlayout tests/barlayout_test.cpp)
+target_link_libraries(test_barlayout PRIVATE Qt6::Core)
+target_compile_options(test_barlayout PRIVATE -fno-short-wchar)
+set_target_properties(test_barlayout PROPERTIES AUTOMOC OFF)
+add_test(NAME barlayout COMMAND test_barlayout)
 add_executable(test_console tests/console_test.cpp)
 target_link_libraries(test_console PRIVATE Qt6::Core)
 target_compile_options(test_console PRIVATE -fno-short-wchar)

@@ -199,7 +199,7 @@ jobs:
           # has to be added here (checked by the step "Every section is in a group")
           - { name: endurance,  suite: features,    sections: "endurance auth ftps proxy" }
           - { name: review,     suite: features,    sections: "review find" }
-          - { name: sync,       suite: features,    sections: "sync ops" }
+          - { name: sync,       suite: features,    sections: "sync twolocal ops" }
           - { name: queue,      suite: features,    sections: "queue custom security selection" }
           - { name: panels,     suite: features,    sections: "panels editor editors terminal keychain" }
           - { name: sites,      suite: features,    sections: "sites update dragout" }
@@ -251,12 +251,15 @@ jobs:
           native/scripts/e2e/servers.sh up "$RUNNER_TEMP/e2e-data"
           native/scripts/e2e-${{ matrix.group.suite }}.sh native/build-linux "$RUNNER_TEMP/e2e-data" ${{ matrix.group.sections }} 2>&1 | tee features.log
           grep -E '^passed|  FAIL |  skip ' features.log >> "$GITHUB_STEP_SUMMARY" || true
+          # (an error in the script ends a section without a word, and what follows says "ALL OK": see BROKEN in test.py)
+          if grep -E '\.sh: line [0-9]+: .*(syntax error|error token|unbound variable|bad substitution|command not found|division by 0)' features.log | tee -a "$GITHUB_STEP_SUMMARY" | grep -q .; then exit 1; fi
           grep -q '^ALL OK' features.log
       - name: State of the servers and the logs
         if: failure()
         run: |
           docker ps -a --format '{{.Names}}  {{.Status}}'
           for c in $(docker ps -a --format '{{.Names}}' | grep '^freescp-e2e'); do echo "--- $c"; docker logs --tail 25 "$c" 2>&1; done
+          tail -n 25 "$RUNNER_TEMP"/e2e-data/run/*.out 2>/dev/null || true
           tail -80 /tmp/freescp-e2e/logs/freescp.log /tmp/freescp-adv/logs/freescp.log 2>/dev/null || true
 
   release:

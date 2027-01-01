@@ -91,7 +91,9 @@ void showFindDialog(QWidget * parent, const FindContext & ctx, const QString & a
   auto * editBtn = new QPushButton(T("&Edit")); auto * downBtn = new QPushButton(T("&Download\xE2\x80\xA6")); auto * delBtn = new QPushButton(T("De&lete"));
   auto * copyBtn = new QPushButton(T("Copy &Results")); copyBtn->setEnabled(false);
   auto * closeBtn = new QPushButton(T("Close"));
-  auto * topBtns = new QVBoxLayout; topBtns->addSpacing(16); topBtns->addWidget(startBtn); topBtns->addWidget(closeBtn); topBtns->addStretch(1);
+  auto * topBtns = new QVBoxLayout; topBtns->addSpacing(16); topBtns->addWidget(startBtn); topBtns->addWidget(closeBtn);
+  auto * helpBtn = new QPushButton; topBtns->addWidget(helpBtn); helpbutton::attach(d, "findfiles", helpBtn);
+  topBtns->addStretch(1);
   auto * sideBtns = new QVBoxLayout;
   for (QPushButton * b : { focusBtn, editBtn, downBtn, delBtn }) sideBtns->addWidget(b);
   sideBtns->addStretch(1); sideBtns->addWidget(copyBtn);

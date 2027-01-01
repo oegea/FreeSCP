@@ -24,3 +24,4 @@ An accepted record is not rewritten. When a decision changes, a new record repla
 | 14 | [A few things WinSCP does not have, where the desktop expects them](0014-what-the-desktop-expects.md) | 2026-12-29 |
 | 15 | [Tests run side by side, and wait for what happens, not for time](0015-tests-side-by-side-without-fixed-waits.md) | 2026-12-30 |
 | 16 | [Cloud storage through rclone, as one more protocol of the engine](0016-cloud-storage-through-rclone.md) | 2026-12-30 |
+| 17 | [The master password can be remembered, in the keychain only](0017-remember-the-master-password.md) | 2026-12-31 |

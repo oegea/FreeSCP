@@ -56,6 +56,10 @@ bool NeonWindowsValidateCertificate(int & Failures, const AnsiString & AsciiCert
 bool NeonWindowsValidateCertificateWithMessage(TNeonCertificateData & Data, UnicodeString & Message);
 UnicodeString NeonCertificateFailuresErrorStr(int Failures, const UnicodeString & HostName);
 void UpdateNeonDebugMask();
+#ifndef _WIN32
+// The bodies that this thread sends and receives are not logged, on no level (they have secrets in them)
+extern thread_local bool NeonHideBody;
+#endif
 void __fastcall RegisterForNeonDebug(TTerminal * Terminal);
 void __fastcall UnregisterFromNeonDebug(TTerminal * Terminal);
 void __fastcall NeonInitialize();
