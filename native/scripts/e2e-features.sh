@@ -1014,7 +1014,15 @@ K
   opts Work/web; chk "...stored with the site" "has 'compression=' && grep -aq 'bufferOpt=false' $OUT"
   SC -batchsettings "Work/web" RemoteDirectory=/tmp; SC Work/web -command pwd exit; chk "...and it connects, with its password, to where the change says" "[ $RC -eq 0 ] && has '^/tmp'"
   SC -batchsettings "k" LocalDirectory=/tmp; SC -command "open k" pwd exit; chk "a site with a key and its passphrase has both afterwards" "[ $RC -eq 0 ] && has '^/config'"
-  SC -batchsettings "enc" Compression=1; SC enc -command "ls" exit; chk "a site that encrypts still has its key" "[ $RC -eq 0 ] || has 'sct-work'"
+  SC -batchsettings "*" Compression=1; chk "every site, also those that encrypt or have a key" "[ $RC -eq 0 ] && has '^enc . Changed' && has '^k . Changed' && has 'Found 9 sites'"
+  mkdir -p "$DATA/sshhome/sct-work"; chmod 777 "$DATA/sshhome/sct-work"; echo "plain text" > "$X/enc2.txt"; SC enc -command "put enc2.txt" "get enc2.txt enc2.back" exit
+  chk "a site that encrypts still has its key" "[ $RC -eq 0 ] && cmp -s $X/enc2.txt $X/enc2.back && ls $DATA/sshhome/sct-work | grep -q 'aesctr.enc'"; rm -rf "$DATA/sshhome/sct-work"
+  # what is switched off stays stored, and nothing is changed that was not asked for
+  SC -batchsettings "bad" ProxyHost=px.corp ProxyPort=1080 TunnelHostName=tun.corp TunnelPortNumber=2200 TunnelUserName=me Note=hello Color=255; places() { gui WINSCP_UITEST="siteplaces|$1"; cat "$W/gui.out" >> "$OUT"; }
+  SC -batchsettings "bad" ProxyMethod=2 Tunnel=1; places bad; chk "a proxy and a tunnel that were switched off are the stored ones when they are switched on" "has '^.siteplaces. proxy=2 px.corp:1080 tunnel=1 me@tun.corp:2200'"
+  SC -batchsettings "bad" ProxyMethod=0 Tunnel=0; places bad; chk "...and kept when they are switched off again" "has '^.siteplaces. proxy=0 px.corp:1080 tunnel=0 me@tun.corp:2200'"
+  SC -batchsettings "bad" Note=hello Color=255; chk "what it is already: not changed" "has 'Changed 0 sites'"
+  SC -batchsettings "bad" Note= Color=0; chk "a setting can be emptied" "has 'Changed 1 sites'"; SC -batchsettings "bad" Note= Color=0; chk "...for good" "has 'Changed 0 sites'"
   for BAD in "Password=x" "TunnelPasswordPlain=x" "EncryptKey=00" "FtpAccount=x"; do SC -batchsettings "*" Compression=0 "$BAD"; chk "a secret (${BAD%%=*}) is refused, and no site is changed" "[ $RC -eq 1 ] && grep -q 'cannot be changed this way' $X/err && ! has 'hanged'"; done
   SC -batchsettings "*" nonsense; R1=$RC; SC -batchsettings "*"; R2=$RC; SC -batchsettings; R3=$RC; SC -ini=nul -batchsettings "*" Compression=1; chk "without a value, settings or a mask, or with -ini: an error" "[ $R1$R2$R3$RC = 1111 ]"
   SC -batchsettings "nosuch*" Compression=1; chk "a mask that matches nothing" "[ $RC -eq 0 ] && has 'Found 0 sites'"
@@ -2970,6 +2978,13 @@ if want custom; then
     chk "sftp, ${CM%%|*}: stopped at once, not tried with the next file; the session and its next command work" \
         "has '^STOPPED 1 ' && has 'lost=0' && [ \$(sed -n 's/^STOPPED 1 late=\([0-9]*\).*/\1/p' $OUT) -lt 5000 ] && [ \$(grep -c 'OK   ls' $OUT) = 2 ] && has 'OUT a needle'"
   done
+  # silent for longer than the server's timeout: the engine is in its question "Host is not communicating" then
+  for CM in 'timeout 50 tail -f /dev/null; echo "!"|names=a.txt,b c.txt' 'timeout 50 tail -f /dev/null'; do
+    TMO=40 run $SSH timeout=5 -- "ls|$CB" "cc|$CM|stop=6500" "ls|$CB" 'cc|cat a.txt'
+    chk "sftp, ${CM%%|*}: stopped after the timeout has passed: the session goes on" "has '^STOPPED 1 ' && has 'lost=0' && [ \$(grep -c 'OK   ls' $OUT) = 2 ] && has 'OUT a needle'"
+  done
+  G=0; for ms in 5 20 40 60 80 100 130 160; do TMO=40 run $SSH -- "ls|$CB" "cc|echo \"!\"|names=a.txt,b c.txt|stop=$ms" "ls|$CB" 'cc|cat a.txt'; has 'lost=0' && [ $(grep -c 'OK   ls' $OUT) = 2 ] && has 'OUT a needle' && G=$((G+1)); done
+  chk "stopped at any moment of a short command, also as it ends: the session goes on ($G of 8)" "[ $G = 8 ]"
   TMO=40 run $SSH proto=scp -- "ls|$CB" 'cc|timeout 50 tail -f /dev/null; echo "!"|names=a.txt,b c.txt|stop=700' reconnect "ls|$CB" 'cc|cat a.txt'
   chk "scp: its shell is the session: stopped, it is closed, and can be opened again" "has '^STOPPED 1 ' && has 'lost=1' && has 'RECONNECT ok=1' && has 'OUT a needle'"
   run $SSH -- "ls|$CB" 'cc|cat "!"|names=a.txt,b c.txt|stop=30000'; chk "a command that ends by itself is not touched" "[ $RC -eq 0 ] && has '^STOPPED 0 ' && has 'OUT a needle' && has 'OUT blank'"

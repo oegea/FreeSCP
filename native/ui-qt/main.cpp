@@ -6285,6 +6285,9 @@ int main(int argc, char ** argv)
     const bool ok = saveSite(a.value(0), o);
     fprintf(stdout, "[savesite] %s ok=%d\n", a.value(0).toUtf8().constData(), ok ? 1 : 0); fflush(stdout);
   };
+  uiCmd["siteplaces"] = [&](const QStringList & a) {    // siteplaces|<name> : its stored proxy and tunnel, also when they are switched off
+    engine::ConnectOptions o; loadSite(a.value(0), o, false);
+    fprintf(stdout, "[siteplaces] proxy=%d %s:%d tunnel=%d %s@%s:%d\n", o.proxyMethod, o.proxyHost.c_str(), o.proxyPort, o.tunnel ? 1 : 0, o.tunnelUser.c_str(), o.tunnelHost.c_str(), o.tunnelPort); fflush(stdout); };
   uiCmd["siteopts"] = [&](const QStringList & a) {    // siteopts|<name>[|key=value...] : what of Advanced Site Settings differs from the defaults (first set some)
     engine::ConnectOptions o; bool ok = loadSite(a.value(0), o);
     if (ok && a.size() > 1)

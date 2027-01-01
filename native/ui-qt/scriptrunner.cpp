@@ -593,14 +593,13 @@ int BatchSettings(TConsole * Console, TStrings * Arguments)
     if (!Mask.Matches(FromU8(Site), false, false) || !g_host->site(Site, false, Stored)) continue;
     Matches++;
     std::unique_ptr<TSessionData> Data(new TSessionData(L""));
-    // (the keys are not prepared for a login: their files stay as they are written)
-    const std::string Key = Stored.keyFile, TunnelKey = Stored.tunnelKeyFile; Stored.keyFile.clear(); Stored.tunnelKeyFile.clear();
-    scriptbridge::configure(Data.get(), Stored, g_keys);
-    Data->PublicKeyFile = FromU8(Key); Data->TunnelPublicKeyFile = FromU8(TunnelKey);
+    scriptbridge::stored(Data.get(), Stored, g_keys);
     std::unique_ptr<TSessionData> Original(new TSessionData(L"")); Original->CopyData(Data.get());
     const engine::ConnectOptions Before = scriptbridge::options(Data.get());
     bool Unsafe;
     Data->ApplyRawSettings(Storage.get(), false, true, Unsafe);
+    // (the engine takes "automatic" from the offset if it is not told, whatever it was)
+    if (!Storage->ValueExists(L"TimeDifference") && !Storage->ValueExists(L"TimeDifferenceAuto")) Data->TimeDifferenceAuto = Original->TimeDifferenceAuto;
     const int Done = g_host->change(Site, Before, scriptbridge::options(Data.get()));
     if (Done < 0) throw Exception(FromU8(T("The settings of FreeSCP cannot be written.")));
     if (Done > 0) Changes++;

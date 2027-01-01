@@ -139,7 +139,7 @@ QWidget * bookmarkPage(QDialog * d, QLineEdit * edit, const QString & site, cons
     for (int i = 0; i < list->count(); ++i) if (pathOf(list->item(i)) == p) { list->setCurrentRow(i); return; }
     keyed->remove(p); list->addItem(item(p)); list->setCurrentRow(list->count() - 1); save();
   });
-  QObject::connect(remove, &QPushButton::clicked, d, [=] { delete list->takeItem(list->currentRow()); save(); update(); });
+  QObject::connect(remove, &QPushButton::clicked, d, [=] { std::unique_ptr<QListWidgetItem> it(list->takeItem(list->currentRow())); if (it != nullptr) keyed->remove(pathOf(it.get())); save(); update(); });
   auto move = [=](int by) { const int r = list->currentRow(); auto * it = list->takeItem(r); list->insertItem(r + by, it); list->setCurrentRow(r + by); save(); };
   QObject::connect(up, &QPushButton::clicked, d, [=] { move(-1); });
   QObject::connect(down, &QPushButton::clicked, d, [=] { move(1); });

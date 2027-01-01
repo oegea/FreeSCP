@@ -586,6 +586,9 @@ struct ConsoleRun
   bool stopped = false;
   std::function<void()> cut;                // no more data from the server
   bool custom = false;                      // a custom command: what the engine asks is answered as for any other operation
+  bool asked = false;                       // the engine is in a question with a timer ("Host is not communicating")
+  std::function<bool()> runs;               // custom: the shell works on the command right now. Else it is the session's own connection that is waited
+                                            // for (the directory is read again), and giving up in the middle of an answer would break that one
   bool wanted() { if (!stopped && *cancelled && (*cancelled)()) { stopped = true; return true; } return false; }
 };
 thread_local ConsoleRun * g_console = nullptr;       // (of this thread only: those of the queue come by here, too)
@@ -599,11 +602,14 @@ unsigned int ConsoleAnswer(ConsoleRun * c, const UnicodeString & Query, TStrings
   if (Params != nullptr && Params->TimerEvent != nullptr)
   {
     // "Host is not communicating": a command may be silent for as long as it likes. Whoever does not want to wait cancels it.
+    struct Asked { ConsoleRun * c; explicit Asked(ConsoleRun * r) : c(r) { c->asked = true; } ~Asked() { c->asked = false; } } asked(c);
     for (unsigned int R = 0;;)
     {
       Params->TimerEvent(R);
       if (R != 0) return R;
-      if (c->stopped || c->wanted()) return GiveUp;
+      // Stopped from in here it would be a fatal error, which takes the session along (see StopCommand): back to waiting, where it is stopped at once
+      if (c->custom && !c->stopped && (Answers & qaRetry)) { if (*c->cancelled && (*c->cancelled)()) return qaRetry; }
+      else if (c->stopped || c->wanted()) return GiveUp;
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
   }
@@ -693,7 +699,7 @@ void StopCommand(ConsoleRun & c)
 void GuiPump()
 {
   // Cancel in the console. A shell without a terminal cannot be sent Ctrl+C: closing its connection is what there is.
-  if (ConsoleRun * c = ConsoleHere()) { if (c->wanted()) StopCommand(*c); return; }
+  if (ConsoleRun * c = ConsoleHere()) { if (!(c->custom && (c->asked || !c->runs())) && c->wanted()) StopCommand(*c); return; }
   if (!g_pumpCb || g_uiInside || (std::this_thread::get_id() != g_pumpThread)) return;
   ++g_pumpCount;
   {
@@ -3940,6 +3946,8 @@ struct LogSwitch { typedef bool TSessionLog::* Type; friend Type MemberOf(LogSwi
 struct ShellOutput { typedef TStrings * TSCPFileSystem::* Type; friend Type MemberOf(ShellOutput); };
 template struct Reveal<LogSwitch, &TSessionLog::FLogging>;
 template struct Reveal<ShellOutput, &TSCPFileSystem::FOutput>;
+struct ShellCapture { typedef TCaptureOutputEvent TSCPFileSystem::* Type; friend Type MemberOf(ShellCapture); };
+template struct Reveal<ShellCapture, &TSCPFileSystem::FOnCaptureOutput>;
 struct FileSystemOf : TTerminal { static TCustomFileSystem * get(TTerminal * t) { return t->*(&FileSystemOf::FFileSystem); } };
 
 struct ShellOfScp { typedef TSecureShell * TSCPFileSystem::* Type; friend Type MemberOf(ShellOfScp); };
@@ -4071,6 +4079,7 @@ bool runRemoteCommand(const std::string & command, const std::vector<std::string
   run.custom = true; run.cancelled = &cancelled;
   run.term = g_terminal->IsCapable[fcShellAnyCommand] ? g_terminal.get() : g_terminal->CommandSession;
   run.cut = [&run] { CutShell(run.term); };
+  run.runs = [&run] { auto * shell = dynamic_cast<TSCPFileSystem *>(FileSystemOf::get(run.term)); return shell != nullptr && (shell->*MemberOf(ShellCapture())) != nullptr; };
   struct Running { explicit Running(ConsoleRun * c) { g_console = c; } ~Running() { g_console = nullptr; } };
   struct Tell { const ConsoleRun & run; bool * to; ~Tell() { if (to != nullptr) *to = run.stopped; } } tell{ run, stopped };
   try
@@ -6857,9 +6866,38 @@ namespace scriptbridge
 {
 void init() { EnsureEngineInited(); }
 void configure(TSessionData * d, const engine::ConnectOptions & o, std::vector<std::string> & temps) { ConfigureSessionData(d, o, temps); }
+// What a site keeps although it is switched off at the moment (a proxy, a tunnel ...) is not in a session made for a login, nor taken from one
+#define KEPT_FIELDS(F) F(ProxyHost, proxyHost) F(ProxyUsername, proxyUser) F(ProxyLocalCommand, proxyLocalCommand) \
+  F(TunnelHostName, tunnelHost) F(TunnelUserName, tunnelUser) F(TunnelPublicKeyFile, tunnelKeyFile) F(PublicKeyFile, keyFile) F(DetachedCertificate, sshCert) \
+  F(TlsCertificateFile, tlsCert) F(RemoteDirectory, remoteDir) F(LocalDirectory, localDir) F(Note, note) \
+  F(S3DefaultRegion, s3Region) F(S3Profile, s3Profile) F(S3RoleArn, s3RoleArn) F(S3RoleSessionName, s3RoleSession)
+#define KEPT_NUMBERS(F) F(ProxyPort, proxyPort) F(TunnelPortNumber, tunnelPort) F(TunnelLocalPortNumber, tunnelLocalPort) F(S3RequesterPays, s3RequesterPays) F(S3CredentialsEnv, s3Env)
+void stored(TSessionData * d, engine::ConnectOptions o, std::vector<std::string> & temps)
+{
+  const engine::ConnectOptions all = o;
+  // (nothing is connected: no key has to be there, and no command has to be confirmed)
+  o.encryptFiles = false; o.commandsUnseen = false; o.keyFile.clear(); o.tunnelKeyFile.clear(); o.sshCert.clear(); o.tlsCert.clear();
+  ConfigureSessionData(d, o, temps);
+#define F(Theirs, ours) d->Theirs = FromU8(all.ours);
+  KEPT_FIELDS(F)
+#undef F
+#define F(Theirs, ours) d->Theirs = all.ours;
+  KEPT_NUMBERS(F)
+#undef F
+  if (!all.proxyTelnetCommand.empty()) d->ProxyTelnetCommand = FromU8(all.proxyTelnetCommand);
+  d->S3UrlStyle = all.s3VirtualHost ? s3usVirtualHost : s3usPath;
+  d->Color = static_cast<int>(((all.color & 0xFF) << 16) | (all.color & 0xFF00) | ((all.color >> 16) & 0xFF));       // 0xBBGGRR
+}
 engine::ConnectOptions options(TSessionData * d)
 {
   engine::ConnectOptions o = engine::SiteOf(d, true).o;
+#define F(Theirs, ours) o.ours = ToU8(d->Theirs);
+  KEPT_FIELDS(F)
+#undef F
+#define F(Theirs, ours) o.ours = d->Theirs;
+  KEPT_NUMBERS(F)
+#undef F
+  o.proxyTelnetCommand = ToU8(d->ProxyTelnetCommand); o.s3VirtualHost = d->S3UrlStyle == s3usVirtualHost;
   for (std::string * secret : { &o.password, &o.proxyPassword, &o.tunnelPassword, &o.s3Token, &o.encryptKey, &o.certPass, &o.ftpAccount }) secret->clear();
   return o;
 }
