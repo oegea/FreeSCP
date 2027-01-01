@@ -42,13 +42,18 @@ def parse_strings(s, start):
     return ''.join(out)
 
 for rc in glob.glob(os.path.join(res_dir, "*.rc")):
-    for line in open(rc, encoding="utf-8", errors="replace"):
+    lines = open(rc, encoding="utf-8", errors="replace").read().split("\n")
+    for n, line in enumerate(lines):
+        # the long texts (help of the script commands) begin on the next line and have one piece in each
+        if re.match(r'^\s*[A-Za-z_]\w*\s*,\s*$', line):
+            while n + 1 < len(lines) and re.match(r'^\s*"', lines[n + 1]):
+                n += 1
+                line = line.rstrip() + " " + lines[n].strip()
         m = str_re.match(line)
         if not m: continue
         name = m.group(1)
         if name not in name_to_id: continue
-        text = parse_strings(line, line.index('"', m.start(2) - 1) if False else line.index('"'))
-        id_to_text[name_to_id[name]] = text
+        id_to_text[name_to_id[name]] = parse_strings(line, line.index('"'))
 
 def cesc(s):
     r = []

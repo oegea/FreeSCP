@@ -92,6 +92,15 @@ static UnicodeString FormatImpl(const UnicodeString & Fmt, const TVarRec * Args,
         char buf[64]; std::snprintf(buf, sizeof(buf), fmt, v);
         piece = UnicodeString(buf); break;
       }
+      case L'n': case L'N':      // with the thousands separated
+      {
+        double v = a ? (a->VType == TVarRec::vtFloat ? a->VF : static_cast<double>(a->VI)) : 0.0;
+        char buf[64]; std::snprintf(buf, sizeof(buf), "%.*f", prec < 0 ? 2 : prec, v);
+        std::string s = buf; size_t p = s.find('.'); if (p == std::string::npos) p = s.size();
+        const size_t first = s[0] == '-' ? 1 : 0;
+        while (p > first + 3) { p -= 3; s.insert(p, 1, ','); }
+        piece = UnicodeString(s.c_str()); break;
+      }
       case L'p': case L'P':
       {
         char buf[32]; std::snprintf(buf, sizeof(buf), "%p", a ? a->VP : nullptr);

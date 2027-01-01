@@ -17,7 +17,7 @@ class QWidget;
 // Site names are "Folder/Subfolder/Name" (see sitelogic.h).
 // Saved sites (QSettings group "sites/<name>").
 QStringList savedSiteNames();
-bool loadSite(const QString & name, engine::ConnectOptions & o);
+bool loadSite(const QString & name, engine::ConnectOptions & o, bool passwords = true);       // `passwords` = false: nobody is asked for anything
 // False if the site was not saved (a master password is set and was not given, or the keychain
 // refused: see secrets.h). `carryFrom`: while a stored password could not be read in this run, an
 // EMPTY password in `o` means "could not be read", not "none": the value stored for that site is

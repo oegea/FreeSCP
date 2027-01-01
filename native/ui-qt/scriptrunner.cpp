@@ -1,0 +1,577 @@
+//---------------------------------------------------------------------------
+// scriptrunner.cpp — see scriptrunner.h. Compiled with the engine's flags.
+//---------------------------------------------------------------------------
+#include <ScriptShim.h>
+#include "scriptrunner.h"
+#include "scriptbridge.h"
+#include "HierarchicalStorage.h"
+#include "PuttyTools.h"
+#include "PuttyIntf.h"
+#include "Cryptography.h"
+#include "FileMasks.h"
+#include "FtpFileSystem.h"     // GetOpenSSLVersionText
+#include "SynchronizeController.h"
+#include <StrUtils.hpp>
+#include <algorithm>
+#include <atomic>
+#include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <termios.h>
+#include <unistd.h>
+
+namespace
+{
+std::string ToU8(const UnicodeString & s) { return std::string(UTF8String(s).c_str()); }
+UnicodeString FromU8(const std::string & s) { return UTF8ToString(RawByteString(s.c_str())); }
+UnicodeString W(const char * english) { return FromU8(scriptbridge::text(english)); }
+
+TScriptApplication g_application;
+std::unique_ptr<TScriptGUIConfiguration> g_guiConfiguration;
+TScriptWinConfiguration g_winConfiguration;
+const scriptrunner::Host * g_host = nullptr;
+std::vector<std::string> g_keys;              // converted private keys, deleted at the end
+std::map<std::string, engine::ConnectOptions> g_sites;       // without passwords
+
+//--- Ctrl+C ---
+// The first one asks the script to stop, which closes its session; whoever presses it again does not want to wait.
+volatile sig_atomic_t g_interrupted = 0;
+struct termios g_terminal; volatile sig_atomic_t g_terminalChanged = 0;
+void Interrupted(int)
+{
+  if (g_interrupted) { if (g_terminalChanged) tcsetattr(STDIN_FILENO, TCSANOW, &g_terminal); _exit(RESULT_ANY_ERROR); }
+  g_interrupted = 1;
+}
+// The terminal without echo, or key by key, and back in every case
+struct TTerminalMode
+{
+  bool Set = false;
+  explicit TTerminalMode(tcflag_t Off)
+  {
+    if (!isatty(STDIN_FILENO) || tcgetattr(STDIN_FILENO, &g_terminal) != 0) return;
+    struct termios Now = g_terminal; Now.c_lflag &= ~Off;
+    Set = true; g_terminalChanged = 1;
+    tcsetattr(STDIN_FILENO, TCSADRAIN, &Now);
+  }
+  ~TTerminalMode() { if (Set) { tcsetattr(STDIN_FILENO, TCSADRAIN, &g_terminal); g_terminalChanged = 0; } }
+  TTerminalMode(const TTerminalMode &) = delete;
+};
+
+enum class TRead { Line, End, TimedOut, Interrupted };
+std::string g_unread;                         // what came after the line
+TRead ReadLine(std::string & Line, unsigned int TimeoutMs)
+{
+  auto Until = std::chrono::steady_clock::now() + std::chrono::milliseconds(TimeoutMs);
+  for (;;)
+  {
+    if (const size_t End = g_unread.find('\n'); End != std::string::npos)
+    {
+      Line = g_unread.substr(0, End); g_unread.erase(0, End + 1);
+      if (!Line.empty() && Line.back() == '\r') Line.pop_back();
+      return TRead::Line;
+    }
+    if (g_interrupted) { g_interrupted = 0; g_unread.clear(); return TRead::Interrupted; }
+    if (TimeoutMs > 0 && std::chrono::steady_clock::now() >= Until) return TRead::TimedOut;
+    struct pollfd P = { STDIN_FILENO, POLLIN, 0 };
+    if (poll(&P, 1, 50) <= 0) continue;
+    char Buffer[4096];
+    const ssize_t Read = ::read(STDIN_FILENO, Buffer, sizeof(Buffer));
+    if (Read < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+    if (Read <= 0)
+    {
+      if (g_unread.empty()) return TRead::End;
+      Line.swap(g_unread); g_unread.clear();   // a last line without an end
+      return TRead::Line;
+    }
+    g_unread.append(Buffer, Read);
+    Until = std::chrono::steady_clock::now() + std::chrono::milliseconds(TimeoutMs);
+  }
+}
+
+//--- the console ---
+class TUnixConsole : public TConsole
+{
+public:
+  TUnixConsole(bool StdOut, bool Chunked, bool StdIn, bool NoInteractiveInput) :
+    FStdOut(StdOut), FChunked(Chunked), FStdIn(StdIn), FNoInput(NoInteractiveInput || StdIn), FMessages(StdOut ? STDERR_FILENO : STDOUT_FILENO), FLive(isatty(FMessages)) {}
+  virtual __fastcall ~TUnixConsole() { Flush(); }
+
+  virtual void __fastcall Print(UnicodeString Str, bool FromBeginning, bool)
+  {
+    // Progress is one line, written again and again. In a file only its last state is of any use (as winscp.com).
+    std::lock_guard<std::mutex> Lock(FMutex);
+    const std::string Text = ToU8(Str);
+    if (FromBeginning && !FLive)
+    {
+      if (!Text.empty() && Text[0] == '\n') { WriteAll(FMessages, FPending + "\n"); FPending = Text.substr(1); }
+      else FPending = Text;
+      const size_t End = FPending.find_last_not_of(" \b"); FPending.erase(End == std::string::npos ? 0 : End + 1);
+      return;
+    }
+    if (!FPending.empty()) { WriteAll(FMessages, FPending); FPending.clear(); }
+    if (FromBeginning && !Text.empty() && Text[0] == '\n') WriteAll(FMessages, "\n\r" + Text.substr(1));
+    else WriteAll(FMessages, (FromBeginning ? "\r" : "") + Text);
+  }
+  virtual bool __fastcall Input(UnicodeString & Str, bool Echo, unsigned int Timer)
+  {
+    Flush();
+    std::string Line;
+    TRead Result;
+    {
+      std::unique_ptr<TTerminalMode> Mode; if (!Echo) Mode.reset(new TTerminalMode(ECHO));
+      Result = ReadLine(Line, Timer);
+    }
+    if (Result != TRead::Line || !Echo) Print(L"\n", false, false);
+    if (Result == TRead::Interrupted) FAbort = true;
+    Str = FromU8(Line);
+    std::fill(Line.begin(), Line.end(), '\0');
+    return Result == TRead::Line;
+  }
+  virtual int __fastcall Choice(UnicodeString Options, int Cancel, int Break, int, int Timeouted, bool Timeouting, unsigned int Timer, UnicodeString)
+  {
+    Flush();
+    const auto Until = std::chrono::steady_clock::now() + std::chrono::milliseconds(Timer);
+    if (!isatty(STDIN_FILENO))
+    {
+      // nobody is there to choose
+      if (!Timeouting) return Break;
+      while (std::chrono::steady_clock::now() < Until) { if (Aborting()) return Break; std::this_thread::sleep_for(std::chrono::milliseconds(20)); }
+      return Timeouted;
+    }
+    TTerminalMode Mode(ICANON | ECHO);
+    for (;;)
+    {
+      if (Aborting()) return Break;
+      if (Timer > 0 && std::chrono::steady_clock::now() >= Until) return Timeouted;
+      struct pollfd P = { STDIN_FILENO, POLLIN, 0 };
+      if (poll(&P, 1, 50) <= 0) continue;
+      char C = 0;
+      const ssize_t Read = ::read(STDIN_FILENO, &C, 1);
+      if (Read == 0) return Break;
+      if (Read < 0) { if (errno == EINTR || errno == EAGAIN) continue; return Break; }
+      if (C == 27) { tcflush(STDIN_FILENO, TCIFLUSH); return Cancel; }       // (Escape, or a key that sends more than one character)
+      if (static_cast<unsigned char>(C) >= 0x80) continue;
+      const int P1 = Options.Pos(AnsiUpperCase(UnicodeString(static_cast<wchar_t>(C), 1)));
+      if (C != ' ' && P1 > 0) return P1;
+    }
+  }
+  virtual bool __fastcall HasFlag(TConsoleFlag Flag) const
+  {
+    switch (Flag)
+    {
+      case cfLimitedOutput: case cfLiveOutput: return FLive;
+      case cfNoInteractiveInput: return FNoInput;
+      case cfInteractive: return isatty(STDIN_FILENO);
+      case cfCommandLineOnly: return true;
+      case cfStdOut: return FStdOut;
+      case cfStdIn: return FStdIn;
+      default: return false;
+    }
+  }
+  virtual bool __fastcall PendingAbort() { const bool R = FAbort || g_interrupted; FAbort = false; g_interrupted = 0; return R; }
+  virtual void __fastcall SetTitle(UnicodeString) {}
+  virtual void __fastcall WaitBeforeExit() {}
+  virtual void __fastcall Progress(TScriptProgress &) {}
+  // (FTP calls these two from another thread)
+  virtual void __fastcall TransferOut(const unsigned char * Data, size_t Len)
+  {
+    if (FChunked)
+    {
+      char Head[32]; snprintf(Head, sizeof(Head), "%zx\r\n", Len);
+      WriteAll(STDOUT_FILENO, Head);
+      if (Len > 0) WriteAll(STDOUT_FILENO, Data, Len);
+      WriteAll(STDOUT_FILENO, "\r\n");
+    }
+    else if (Len > 0) WriteAll(STDOUT_FILENO, Data, Len);
+  }
+  virtual size_t __fastcall TransferIn(unsigned char * Data, size_t Len)
+  {
+    size_t Done = 0;
+    while (Done < Len)
+    {
+      const ssize_t Read = ::read(STDIN_FILENO, Data + Done, Len - Done);
+      if (Read < 0 && errno == EINTR) { if (g_interrupted) Abort(); continue; }
+      if (Read < 0) throw EOSExtException(L"Cannot read the standard input.");
+      if (Read == 0) break;
+      Done += Read;
+    }
+    return Done;
+  }
+  virtual UnicodeString __fastcall FinalLogMessage() { return UnicodeString(); }
+
+private:
+  const bool FStdOut, FChunked, FStdIn, FNoInput;
+  const int FMessages;
+  const bool FLive;
+  bool FAbort = false;
+  std::mutex FMutex;
+  std::string FPending;
+
+  bool Aborting() { if (g_interrupted) { g_interrupted = 0; FAbort = true; } return FAbort; }
+  void Flush() { std::lock_guard<std::mutex> Lock(FMutex); if (!FPending.empty()) { WriteAll(FMessages, FPending); FPending.clear(); } }
+  static void WriteAll(int Fd, const std::string & Text) { WriteAll(Fd, reinterpret_cast<const unsigned char *>(Text.data()), Text.size()); }
+  static void WriteAll(int Fd, const unsigned char * Data, size_t Len)
+  {
+    while (Len > 0)
+    {
+      const ssize_t Written = ::write(Fd, Data, Len);
+      if (Written < 0 && errno == EINTR) continue;
+      if (Written < 0 && errno == EAGAIN) { struct pollfd P = { Fd, POLLOUT, 0 }; poll(&P, 1, 1000); continue; }
+      // A file that goes to the standard output is not complete then. Messages nobody reads are no reason to stop.
+      if (Written < 0) { if (Fd == STDOUT_FILENO) throw EOSExtException(L"Cannot write to the standard output."); return; }
+      Data += Written; Len -= Written;
+    }
+  }
+};
+
+//--- the command line ---
+// WinSCP's switches start with "/" or "-". A path starts with "/" here, so that is a switch only if it is one of these.
+const char * const kSwitches[] = { "script", "command", "parameter", "console", "log", "loglevel", "logsize", "xmllog", "xmlgroups", "xmllogrequired", "ini", "rawconfig",
+  "stdout", "stdin", "nointeractiveinput", "help", "info", "copyid", "identity", "privatekey", "hostkey", "username", "password", "passphrase", "newpassword",
+  "passwordsfromfiles", "clientcert", "certificate", "passive", "implicit", "explicit", "timeout", "rawsettings", "sessionname", "filezilla", "rawtransfersettings" };
+std::string SwitchName(const std::string & Argument)
+{
+  size_t Start = 0;
+  if (Argument.compare(0, 2, "--") == 0) Start = 2; else if (!Argument.empty() && (Argument[0] == '-' || Argument[0] == '/')) Start = 1;
+  if (Start == 0) return std::string();
+  std::string Name = Argument.substr(Start, Argument.find_first_of("=:[", Start) - Start);
+  for (char & C : Name) C = static_cast<char>(tolower(static_cast<unsigned char>(C)));
+  for (const char * Known : kSwitches) if (Name == Known) return Name;
+  return Argument == "/?" || Argument == "-?" ? "help" : std::string();
+}
+class TScriptParams : public TOptions
+{
+public:
+  explicit TScriptParams(const std::vector<std::string> & Arguments)
+  {
+    FSwitchMarks = L"-";
+    for (const std::string & A : Arguments)
+    {
+      const std::string Name = SwitchName(A);
+      if (Name.empty()) { Add(FromU8(A)); continue; }
+      const size_t Value = A.find_first_of("=:[", 1);
+      Add(FromU8("-" + Name + (Value == std::string::npos ? std::string() : A.substr(Value))));
+    }
+  }
+};
+
+UnicodeString g_exeName;
+void Help(TConsole * Console)
+{
+  // (WinSCP's texts speak of its Windows programs)
+  const UnicodeString P = g_exeName;
+  Console->PrintLine(FromU8("FreeSCP " + g_host->version));
+  Console->PrintLine();
+  Console->PrintLine(W("Syntax:"));
+  Console->PrintLine(P + L" -console [site | URL]");
+  Console->PrintLine(P + L" [site | URL] -script=<file> [-parameter // param1 ...]");
+  Console->PrintLine(P + L" [site | URL] -command \"cmd1\" \"cmd2\" ...");
+  Console->PrintLine(P + L" -copyid -identity=<file> <site | URL>");
+  Console->PrintLine(P + L" -info");
+  Console->PrintLine();
+  const std::pair<const wchar_t *, int> Switches[] = {
+    { L"-script=", USAGE_SCRIPT }, { L"-command", USAGE_COMMAND }, { L"-parameter", USAGE_PARAMETER }, { L"-stdout", USAGE_STDOUT }, { L"-stdin", USAGE_STDIN },
+    { L"-nointeractiveinput", USAGE_INTERACTIVEINPUT }, { L"-log=", USAGE_LOG }, { L"-loglevel=", USAGE_LOGLEVEL }, { L"-logsize=", USAGE_LOGSIZE }, { L"-xmllog=", USAGE_XMLLOG },
+    { L"-xmlgroups", USAGE_XMLGROUPS }, { L"-ini=", USAGE_INI }, { L"-rawconfig", USAGE_RAWCONFIG }, { L"-privatekey=", USAGE_PRIVATEKEY }, { L"-hostkey=", USAGE_HOSTKEY },
+    { L"-username", USAGE_USERNAME }, { L"-password", USAGE_PASSWORD }, { L"-passwordsfromfiles", USAGE_PASSWORDSFROMFILES }, { L"-clientcert=", USAGE_CLIENTCERT },
+    { L"-certificate=", USAGE_CERTIFICATE }, { L"-passphrase=", USAGE_PASSPHRASE }, { L"-passive=", USAGE_PASSIVE }, { L"-implicit", USAGE_IMPLICIT }, { L"-explicit", USAGE_EXPLICIT },
+    { L"-timeout=", USAGE_TIMEOUT }, { L"-rawsettings", USAGE_RAWSETTINGS }, { L"-copyid", USAGE_COPYID }, { L"-info", USAGE_INFO }, { L"-help", USAGE_HELP } };
+  for (const auto & S : Switches)
+  {
+    UnicodeString Label = UnicodeString(L" ") + S.first; Label += UnicodeString::StringOfChar(L' ', 23 - Label.Length());
+    UnicodeString Desc = ReplaceText(LoadStr(S.second), L"%APP%", P);
+    // in lines of 80 characters
+    const int Width = 80 - Label.Length() - 1;
+    while (!Desc.IsEmpty())
+    {
+      UnicodeString Line = CutToChar(Desc, L'\n', true);
+      do
+      {
+        int Cut = Line.Length();
+        if (Cut > Width) { Cut = Width; while (Cut > 0 && Line[Cut] != L' ') Cut--; if (Cut == 0) Cut = Width; }
+        Console->PrintLine(Label + Line.SubString(1, Cut).TrimRight());
+        Line.Delete(1, Cut); Line = Line.TrimLeft();
+        Label = UnicodeString::StringOfChar(L' ', 23);
+      }
+      while (!Line.IsEmpty());
+    }
+  }
+  Console->PrintLine();
+  Console->PrintLine(W("The commands are WinSCP's. \"help\" in the console lists them, \"help <command>\" explains one."));
+  Console->PrintLine(L"https://winscp.net/eng/docs/scripting");
+}
+void PrintList(TConsole * Console, const UnicodeString & Caption, TStrings * AList)
+{
+  std::unique_ptr<TStrings> List(AList);
+  Console->PrintLine(Caption);
+  for (int I = 0; I < List->Count; I++) Console->PrintLine(List->Strings[I]);
+  Console->PrintLine();
+}
+void Info(TConsole * Console)
+{
+  Console->PrintLine(FORMAT(L"SSH implementation: PuTTY %s", (GetPuTTYVersion())));
+  Console->PrintLine();
+  PrintList(Console, L"SSH encryption ciphers:", SshCipherList());
+  PrintList(Console, L"SSH key exchange algorithms:", SshKexList());
+  PrintList(Console, L"SSH host key algorithms:", SshHostKeyList());
+  PrintList(Console, L"SSH MAC algorithms:", SshMacList());
+  Console->PrintLine(FORMAT(L"TLS/SSL implementation: %s", (GetOpenSSLVersionText())));
+  Console->PrintLine();
+  PrintList(Console, L"TLS/SSL cipher suites:", TlsCipherList());
+}
+
+// /log, /loglevel, /logsize, /xmllog
+void Logging(TScriptParams & Params)
+{
+  // A name without a directory: here, where the user is, not where the engine would put it
+  auto FileOf = [](UnicodeString Name) { if (!Name.IsEmpty() && Name[1] != L'/' && Name[1] != L'%') Name = IncludeTrailingBackslash(GetCurrentDir()) + Name; return Name; };
+  UnicodeString Value;
+  // (what is no number is passed over, as by WinSCP)
+  if (Params.FindSwitch(L"loglevel", Value))
+  {
+    if (const int P = Value.Pos(L"*"); P > 0)
+    {
+      bool Sensitive = true;
+      Value.Delete(P, 1);
+      if (P <= Value.Length() && Value[P] == L'-') { Sensitive = false; Value.Delete(P, 1); }
+      Value = Value.Trim();
+      Configuration->TemporaryLogSensitive(Sensitive);
+    }
+    int Level = 0;
+    if (!Value.IsEmpty() && TryStrToInt(Value, Level) && Level >= -1) Configuration->TemporaryLogProtocol(Level);
+  }
+  if (Params.FindSwitch(L"logsize", Value))
+  {
+    int Count = 0; __int64 Size = 0;
+    if (const int P = Value.Pos(L"*"); P > 1) { if (!TryStrToInt(Value.SubString(1, P - 1), Count)) Count = -1; Value.Delete(1, P); Value = Value.Trim(); }
+    if (Count >= 0 && !Value.IsEmpty() && TryStrToSize(Value, Size)) { Configuration->TemporaryLogMaxCount(Count); Configuration->TemporaryLogMaxSize(Size); }
+  }
+  if (Params.FindSwitch(L"log", Value) && !Value.IsEmpty()) Configuration->TemporaryLogging(FileOf(Value));
+  if (Params.FindSwitch(L"xmllog", Value) && !Value.IsEmpty())
+  {
+    Configuration->TemporaryActionsLogging(FileOf(Value));
+    if (Params.FindSwitch(L"xmllogrequired")) Configuration->LogActionsRequired = true;
+  }
+}
+
+//--- the saved sites ---
+// Their names and settings are known from the start, as `open <name>` looks for them. A password is read when its site is opened.
+void LoadSites()
+{
+  for (const std::string & Name : g_host->sites)
+  {
+    engine::ConnectOptions O;
+    if (!g_host->site(Name, false, O)) continue;
+    g_sites[Name] = O;
+    std::unique_ptr<TSessionData> Data(new TSessionData(L""));
+    std::vector<std::string> None;
+    O.commandsUnseen = false; O.keyFile.clear(); O.tunnelKeyFile.clear();
+    try { scriptbridge::configure(Data.get(), O, None); } catch (Exception &) { scriptbridge::removeKeys(None); continue; }
+    const engine::ConnectOptions & S = g_sites[Name];
+    if (S.protocol == engine::Protocol::Sftp || S.protocol == engine::Protocol::Scp) Data->PublicKeyFile = FromU8(S.keyFile);
+    if (S.tunnel) Data->TunnelPublicKeyFile = FromU8(S.tunnelKeyFile);
+    Data->RemoteDirectory = FromU8(S.remoteDir); Data->LocalDirectory = FromU8(S.localDir);
+    StoredSessions->NewSession(FromU8(Name), Data.get());
+  }
+}
+void Secrets(TSessionData * Data)
+{
+  const auto Site = g_sites.find(ToU8(Data->Name));
+  if (Site == g_sites.end()) return;
+  const engine::ConnectOptions & S = Site->second;
+  if (S.commandsUnseen && !engine::siteCommands(S).empty())
+    throw Exception(W("This site was imported, and its settings have commands that are run on this computer or on the server. Open it in FreeSCP first, where you can see and confirm them."));
+  // "open <site> -username=other", or an address that only looks like a site: not with this site's passwords
+  const bool Same = SameText(Data->HostName, FromU8(S.host)) && Data->PortNumber == (S.protocol == engine::Protocol::Rclone ? 0 : S.port) && (Data->UserNameExpanded == FromU8(S.user) || Data->S3CredentialsEnv);
+  engine::ConnectOptions O;
+  if (!g_host->site(Site->first, true, O)) return;
+  const bool WithKey = !O.keyFile.empty();
+  if (Same)
+  {
+    if (!O.password.empty() && Data->Password.IsEmpty() && Data->Passphrase.IsEmpty() && !Data->S3CredentialsEnv)
+    {
+      if (!WithKey) Data->Password = FromU8(O.password);
+      else if (Data->PublicKeyFile == FromU8(O.keyFile)) Data->Passphrase = FromU8(O.password);
+    }
+    if (!O.s3Token.empty() && !Data->S3CredentialsEnv) Data->S3SessionToken = FromU8(O.s3Token);
+    if (!O.ftpAccount.empty()) Data->FtpAccount = FromU8(O.ftpAccount);
+    if (!O.certPass.empty() && Data->Passphrase.IsEmpty() && Data->TlsCertificateFile == FromU8(O.tlsCert)) Data->Passphrase = FromU8(O.certPass);
+  }
+  if (O.encryptFiles) Data->EncryptKey = FromU8(O.encryptKey);
+  if (O.tunnel && Data->Tunnel && SameText(Data->TunnelHostName, FromU8(O.tunnelHost)))
+  { if (O.tunnelKeyFile.empty()) Data->TunnelPassword = FromU8(O.tunnelPassword); else Data->TunnelPassphrase = FromU8(O.tunnelPassword); }
+  if (!O.proxyPassword.empty() && SameText(Data->ProxyHost, FromU8(O.proxyHost))) Data->ProxyPassword = FromU8(O.proxyPassword);
+}
+} // namespace
+
+TScriptApplication * Application = &g_application;
+TScriptGUIConfiguration * GUIConfiguration = nullptr;
+TScriptWinConfiguration * WinConfiguration = &g_winConfiguration;
+bool TScriptWinConfiguration::ValidateMasterPassword(const UnicodeString &) { return true; }     // (the master password is the interface's: secrets.h)
+void TScriptWinConfiguration::SetMasterPassword(const UnicodeString &) {}
+UnicodeString __fastcall FormatMainFormCaption(const UnicodeString & Caption) { return Caption; }
+
+// The words of the answers; the accelerators are made by the code below that prints them
+static void __fastcall ScriptAnswerCaption(unsigned int Answer, UnicodeString &, UnicodeString & Caption)
+{
+  const struct { unsigned int A; const char * C; } All[] = { { qaYes, "&Yes" }, { qaNo, "&No" }, { qaOK, "OK" }, { qaCancel, "Cancel" }, { qaAbort, "&Abort" }, { qaRetry, "&Retry" }, { qaIgnore, "&Ignore" },
+    { qaAll, "A&ll" }, { qaNoToAll, "N&o to All" }, { qaYesToAll, "Yes to &All" }, { qaHelp, "&Help" }, { qaSkip, "&Skip" }, { qaReport, "Re&port" } };
+  for (const auto & B : All) if (B.A == Answer) { Caption = W(B.C); return; }
+  Caption = L"?";
+}
+
+void __fastcall TFreeScpScript::ConnectTerminal(TTerminal * ATerminal)
+{
+  TSessionData * Data = ATerminal->SessionData;
+  if (dynamic_cast<TSecondaryTerminal *>(ATerminal) == nullptr)
+  {
+    Secrets(Data);
+    // OpenSSH's keys are converted for PuTTY's code, as the interface does
+    for (const bool Tunnel : { false, true })
+    {
+      const UnicodeString File = Tunnel ? (Data->Tunnel ? Data->TunnelPublicKeyFile : UnicodeString()) : Data->PublicKeyFile;
+      if (File.IsEmpty() || !IsSshProtocol(Data->FSProtocol)) continue;
+      const TKeyType Type = KeyType(File);
+      if (Type != ktOpenSSHPEM && Type != ktOpenSSHNew && Type != ktSSHCom) continue;
+      UnicodeString Passphrase = Tunnel ? Data->TunnelPassphrase : Data->Passphrase, Comment;
+      UnicodeString Ready;
+      for (int Attempt = 0; Ready.IsEmpty(); Attempt++)
+      {
+        if (Passphrase.IsEmpty() && IsKeyEncrypted(Type, File, Comment))
+        {
+          std::unique_ptr<TStrings> Prompts(new TStringList()), Results(new TStringList());
+          Prompts->Add(FMTLOAD(PROMPT_KEY_PASSPHRASE, (Comment))); Results->Add(L"");
+          bool Given = false;
+          if (OnTerminalPromptUser) OnTerminalPromptUser(ATerminal, pkPassphrase, UnicodeString(), UnicodeString(), Prompts.get(), Results.get(), Given, nullptr);
+          Passphrase = Results->Strings[0];
+          if (!Given || Passphrase.IsEmpty()) Abort();
+        }
+        const UnicodeString Tried = Passphrase;
+        try { Ready = scriptbridge::prepareKey(ToU8(File), Passphrase, g_keys); }
+        catch (Exception & E)
+        {
+          if (Attempt >= 2 || Tried.IsEmpty() || Batch != TScript::BatchOff) throw;
+          PrintLine(FromU8(scriptbridge::explain(E)), true); Passphrase = UnicodeString();
+        }
+      }
+      if (Tunnel) { Data->TunnelPublicKeyFile = Ready; Data->TunnelPassphrase = Passphrase; }
+      else { Data->PublicKeyFile = Ready; Data->Passphrase = Passphrase; }
+    }
+  }
+  TManagementScript::ConnectTerminal(ATerminal);
+}
+
+//--- WinSCP's own (see CMakeLists.txt) ---
+#define TManagementScript TFreeScpScript
+#define AnswerNameAndCaption ScriptAnswerCaption
+#include "ConsoleRunnerPart.cpp"
+#undef AnswerNameAndCaption
+#undef TManagementScript
+
+namespace scriptrunner
+{
+bool wanted(const std::vector<std::string> & arguments)
+{
+  for (const std::string & A : arguments)
+  {
+    const std::string Name = SwitchName(A);
+    for (const char * Mode : { "script", "command", "console", "help", "info", "copyid" }) if (Name == Mode) return true;
+  }
+  return false;
+}
+
+bool askHidden(const std::string & prompt, std::string & answer)
+{
+  if (!isatty(STDIN_FILENO)) return false;
+  fprintf(stderr, "%s ", prompt.c_str()); fflush(stderr);
+  TRead Result;
+  { TTerminalMode Mode(ECHO); Result = ReadLine(answer, 0); }
+  fputs("\n", stderr);
+  return Result == TRead::Line && !answer.empty();
+}
+
+int run(const std::vector<std::string> & arguments, const Host & host)
+{
+  g_host = &host;
+  signal(SIGPIPE, SIG_IGN);
+  struct sigaction Act = {}; Act.sa_handler = Interrupted; sigemptyset(&Act.sa_mask); sigaction(SIGINT, &Act, nullptr);
+
+  int Result = RESULT_SUCCESS;
+  std::unique_ptr<TUnixConsole> Console;
+  try
+  {
+    scriptbridge::init();
+    FormatSettings.ShortDateFormat = L"yyyy-mm-dd"; FormatSettings.ShortTimeFormat = L"hh:nn:ss";      // `lls`
+    TScriptParams Params(arguments);
+    g_exeName = FromU8(host.program);
+    UnicodeString Value;
+    bool StdOut = Params.FindSwitch(L"stdout", Value); const bool Chunked = SameText(Value, L"chunked");
+    if (StdOut && !Value.IsEmpty() && !Chunked && !SameText(Value, L"binary")) throw Exception(FMTLOAD(SCRIPT_VALUE_UNKNOWN, (Value, L"stdout")));
+    const bool StdIn = Params.FindSwitch(L"stdin", Value);
+    if (StdIn && !Value.IsEmpty() && !SameText(Value, L"binary")) throw Exception(FMTLOAD(SCRIPT_VALUE_UNKNOWN, (Value, L"stdin")));
+    Console.reset(new TUnixConsole(StdOut, Chunked, StdIn, Params.FindSwitch(L"nointeractiveinput")));
+
+    if (Params.FindSwitch(L"help")) { Help(Console.get()); return RESULT_SUCCESS; }
+    if (Params.FindSwitch(L"info")) { Info(Console.get()); return RESULT_SUCCESS; }
+
+    // "nul": nothing is read and nothing remembered, no saved sites and no known servers
+    bool Sites = true;
+    if (Params.FindSwitch(L"ini", Value) && !Value.IsEmpty())
+    {
+      Sites = false;
+      if (SameText(Value, INI_NUL)) Configuration->SetNulStorage();
+      else
+      {
+        if (Value[1] != L'/') Value = IncludeTrailingBackslash(GetCurrentDir()) + Value;
+        Configuration->SetExplicitIniFileStorageName(Value);
+        bool SessionList = true;
+        std::unique_ptr<THierarchicalStorage> Storage(Configuration->CreateScpStorage(SessionList));
+        if (Storage->OpenSubKey(Configuration->StoredSessionsSubKey, false)) StoredSessions->Load(Storage.get());
+      }
+    }
+    std::unique_ptr<TStrings> RawConfig(new TStringList());
+    if (Params.FindSwitch(L"rawconfig", RawConfig.get())) 
+    {
+      Configuration->OptionsStorage = RawConfig.get();
+      std::unique_ptr<THierarchicalStorage> Storage(Configuration->CreateConfigStorage());
+      Configuration->Load(Storage.get());
+    }
+    if (Sites) LoadSites();
+    g_guiConfiguration.reset(new TScriptGUIConfiguration()); GUIConfiguration = g_guiConfiguration.get();
+
+    std::unique_ptr<TStrings> Commands(new TStringList()), ScriptParameters(new TStringList());
+    const bool CopyId = Params.FindSwitch(L"copyid");
+    if (CopyId)
+    {
+      UnicodeString File;
+      if (!Params.FindSwitch(L"identity", File) || File.IsEmpty()) throw Exception(LoadStr(COPYID_IDETITY_MISSING));
+      Commands->Add(FORMAT(L"%s \"%s\"", (COPYID_COMMAND, File))); Commands->Add(EXIT_COMMAND);
+    }
+    else if (Params.FindSwitch(L"script", Value) && !Value.IsEmpty()) LoadScriptFromFile(Value, Commands.get());
+    Params.FindSwitch(COMMAND_SWITCH, Commands.get());
+    Params.FindSwitch(L"parameter", ScriptParameters.get());
+
+    std::unique_ptr<TConsoleRunner> Runner(new TConsoleRunner(Console.get()));
+    try
+    {
+      Logging(Params);
+      UnicodeString Session;
+      if (Params.ParamCount >= 1) Session = Params.Param[1];
+      Result = Runner->Run(Session, &Params, Commands.get(), ScriptParameters.get(), !CopyId && ((Commands->Count > 0) || !Console->HasFlag(cfInteractive)));
+    }
+    catch (Exception & E) { Runner->ShowException(&E); Result = RESULT_ANY_ERROR; }
+  }
+  catch (Exception & E)
+  {
+    fprintf(stderr, "%s\n", scriptbridge::explain(E).c_str());
+    Result = RESULT_ANY_ERROR;
+  }
+  scriptbridge::removeKeys(g_keys);
+  return Result;
+}
+} // namespace scriptrunner

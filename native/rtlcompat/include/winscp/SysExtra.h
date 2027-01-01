@@ -104,6 +104,7 @@ UnicodeString __fastcall ExcludeTrailingBackslash(const UnicodeString & S);
 UnicodeString __fastcall ExpandFileName(const UnicodeString & FileName);
 UnicodeString __fastcall ExtractShortPathName(const UnicodeString & FileName);
 UnicodeString __fastcall GetCurrentDir();
+bool __fastcall SetCurrentDir(const UnicodeString & Dir);
 bool __fastcall DirectoryExists(const UnicodeString & Dir);
 bool __fastcall FileExists(const UnicodeString & FileName);
 bool __fastcall DeleteFile(const UnicodeString & FileName);
@@ -125,6 +126,7 @@ void __fastcall FindClose(TSearchRec & F);
 UnicodeString __fastcall UTF8ToString(const RawByteString & S);
 UnicodeString __fastcall UTF8ArrayToString(const char * Str, int High);
 UnicodeString __fastcall AnsiLowerCase(const UnicodeString & S);
+UnicodeString __fastcall AnsiUpperCase(const UnicodeString & S);
 UnicodeString __fastcall AnsiReplaceStr(const UnicodeString & Text, const UnicodeString & From, const UnicodeString & To);
 UnicodeString __fastcall RightStr(const UnicodeString & S, int Count);
 

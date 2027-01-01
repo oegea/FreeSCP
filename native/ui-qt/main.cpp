@@ -148,6 +148,7 @@
 #include "overwrite.h"
 #include "fileclipboard.h"
 #include "remotetransfer.h"
+#include "scriptmain.h"
 #include "sessionurl.h"
 #include "urllogic.h"
 #include "editor.h"
@@ -179,6 +180,7 @@ int main(int argc, char ** argv)
   // before anything else: an update tries a new version with it (updateinstall.h)
   if (argc == 2 && strcmp(argv[1], "--version") == 0) { printf("FreeSCP %s\n", FREESCP_VERSION); return 0; }
   engine::installCrashHandler();   // dump a backtrace to the log on a hard crash (BEFORE anything else)
+  if (scriptmain::wanted(argc, argv)) return scriptmain::run(argc, argv);      // WinSCP's scripting: no window, and no screen needed
   QApplication app(argc, argv);
   // Names from servers and files are shown in many places, also in labels Qt makes itself (forms, input boxes, progress windows). A label that
   // guesses reads "<img src=...>" in them as markup: it showed local pictures, and with /dev/zero never came back. So none guesses: it is

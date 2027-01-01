@@ -107,7 +107,7 @@ QMap<QString, QVariant> changedSiteOptions(const engine::ConnectOptions & o)
   return changed;
 }
 
-bool loadSite(const QString & name, engine::ConnectOptions & o)
+bool loadSite(const QString & name, engine::ConnectOptions & o, bool passwords)
 {
   const QString key = siteKey(name);
   QSettings s;
@@ -117,6 +117,7 @@ bool loadSite(const QString & name, engine::ConnectOptions & o)
   o = engine::ConnectOptions();
   o.siteName = s8(name);
   readFields(s, o);
+  if (!passwords) { s.endGroup(); return true; }
   // encrypted values need the master password: asked for once per run; without it the password is
   // simply not filled in (the connection then asks for it, as for a site saved without one)
   QWidget * top = QApplication::activeWindow();

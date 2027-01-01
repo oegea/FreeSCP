@@ -113,6 +113,7 @@ struct TVarRec
   TVarRec(unsigned long long v)   : VType(vtInt64),   VI(static_cast<__int64>(v)) {}
   TVarRec(bool v)                 : VType(vtBoolean), VI(v) {}
   TVarRec(double v)               : VType(vtFloat),   VF(v) {}
+  TVarRec(long double v)          : VType(vtFloat),   VF(static_cast<double>(v)) {}
   TVarRec(wchar_t v)              : VType(vtString),  VS(UnicodeString(static_cast<char16_t>(v), 1)) {}
   TVarRec(const wchar_t * v)      : VType(vtString),  VS(v) {}
   TVarRec(const char * v)         : VType(vtString),  VS(v) {}

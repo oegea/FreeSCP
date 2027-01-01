@@ -135,6 +135,14 @@ int main()
     bool refused = false;
     try { s.Add(L"d"); } catch (Exception &) { refused = true; }
     assert(refused && s.Count == 6);
+
+    TStringList v;
+    v.Values[L"a"] = L"1"; v.Values[L"none"] = L""; assert(v.Count == 1);       // no value: no line
+    assert(v.Values[L"A"] == L"1"); v.Values[L"a"] = L""; assert(v.Count == 0);
+    v.CaseSensitive = true; v.Values[L"/Dir"] = L"1"; v.Values[L"/dir"] = L"2";
+    assert(v.Count == 2 && v.Values[L"/Dir"] == L"1" && v.IndexOfName(L"/DIR") == -1);
+
+    assert(TPath::Combine(L"", L"x") == L"x" && TPath::Combine(L"a", L"x") == L"a/x" && TPath::Combine(L"/", L"x") == L"/x");
   }
 
   std::printf("rtlcompat: all assertions passed\n");

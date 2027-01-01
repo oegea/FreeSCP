@@ -11,13 +11,14 @@
 #include "NeonIntf.h"
 #include "S3FileSystem.h"
 #include "Terminal.h"
+#include "TextsCore.h"
 
 //--- engine-wide globals (CoreMain owns these in the VCL app; the harness sets Configuration) ---
 TConfiguration * Configuration = nullptr;
 TStoredSessionList * StoredSessions = nullptr;
 bool AnySession = false;
 TApplicationLog * ApplicationLog = nullptr;
-const wchar_t * ToggleNames[] = { L"off", L"on" };
+// (ToggleNames is Script.cpp's)
 
 //--- Interface.h: app identity / registry ---
 UnicodeString __fastcall AppNameString() { return L"WinSCP"; }
@@ -72,10 +73,11 @@ void __fastcall AnswerNameAndCaption(unsigned int, UnicodeString & Name, Unicode
 //--- Interface.h: TQueryButtonAlias ---
 TQueryButtonAlias::TQueryButtonAlias() :
   Button(0), OnSubmit(nullptr), GroupWith(-1), ElevationRequired(false), MenuButton(false) {}
+// (the interface has its own words for these two; the console has WinSCP's)
 TQueryButtonAlias TQueryButtonAlias::CreateYesToAllGrouppedWithYes() { return TQueryButtonAlias(); }
 TQueryButtonAlias TQueryButtonAlias::CreateNoToAllGrouppedWithNo() { return TQueryButtonAlias(); }
-TQueryButtonAlias TQueryButtonAlias::CreateAllAsYesToNewerGrouppedWithYes() { return TQueryButtonAlias(); }
-TQueryButtonAlias TQueryButtonAlias::CreateIgnoreAsRenameGrouppedWithNo() { return TQueryButtonAlias(); }
+TQueryButtonAlias TQueryButtonAlias::CreateAllAsYesToNewerGrouppedWithYes() { TQueryButtonAlias A; if (!Configuration->Scripting) return A; A.Button = qaAll; A.Alias = LoadStr(YES_TO_NEWER_BUTTON); return A; }
+TQueryButtonAlias TQueryButtonAlias::CreateIgnoreAsRenameGrouppedWithNo() { TQueryButtonAlias A; if (!Configuration->Scripting) return A; A.Button = qaIgnore; A.Alias = LoadStr(RENAME_BUTTON); return A; }
 
 //--- Interface.h: TQueryParams ---
 TQueryParams::TQueryParams(unsigned int AParams, UnicodeString AHelpKeyword) :

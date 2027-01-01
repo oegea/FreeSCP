@@ -30,6 +30,8 @@ bool gLeftWarned = false;      // the user was told once that an item could not 
 bool gKeychainLost = false;    // a password could not be read in this run (until one is read again):
                                // a form filled now lacks it - saving it must not delete the item
 
+std::function<bool(const QString &, QString &)> gConsole;      // see setConsole
+
 const char * const kVerifierKey = "security/masterVerifier";
 const char * const kUseKeychainKey = "security/useKeychain";
 const char * const kKeychainUsedKey = "security/keychainUsed";   // a password was put in it: see secrets.h
@@ -110,7 +112,7 @@ void keychainRefused(const QString & error, QWidget * parent)
   gKeychainFailed = true;
   gKeychainLost = true;
   fprintf(stderr, "[keychain] %s\n", error.toUtf8().constData());
-  if (!gKeychainWarned && !uiScripted())
+  if (!gKeychainWarned && !gConsole && !uiScripted())
     appWarning(parent, T("Saved passwords"), T("The saved password could not be read from %1. Type the password when you connect.\n\n%2",
                                                 keychain::configured() ? keychain::describe() : T("the keychain"), sentence(error)));
   gKeychainWarned = true;
@@ -124,7 +126,7 @@ void removeItem(const keychain::Item & item, QWidget * parent)
   else if (keychain::remove(item, &error)) return;
   gKeychainRefusedWrite = true;
   fprintf(stderr, "[keychain] the item \"%s\" was not deleted: %s\n", item.label.toUtf8().constData(), error.toUtf8().constData());
-  if (!gLeftWarned && !uiScripted())
+  if (!gLeftWarned && !gConsole && !uiScripted())
     appWarning(parent, T("Saved passwords"), T("A password that is not needed any more could not be deleted from %1. You can delete it there (\"%2\").\n\n%3", keychain::describe(), item.label, sentence(error)));
   gLeftWarned = true;
 }
@@ -396,6 +398,8 @@ void startup(QWidget * parent)
   }
 }
 
+void setConsole(const std::function<bool(const QString &, QString &)> & ask) { gConsole = ask; }
+
 bool unlock(QWidget * parent)
 {
   if (!masterEnabled() || gHaveMaster) return true;
@@ -410,6 +414,18 @@ bool unlock(QWidget * parent)
   if (gDeclined) return false;
   QString lost;
   if (recallMaster(v, parent, &lost)) return true;
+  if (gConsole)
+  {
+    for (int attempt = 0; attempt < 3; ++attempt)
+    {
+      QString given;
+      if (!gConsole(attempt == 0 ? T("Master password:") : T("That is not the master password.") + " " + T("Master password:"), given)) break;
+      if (engine::masterVerify(s8(given), s8(v))) { gMaster = given; gHaveMaster = true; return true; }
+    }
+    fprintf(stderr, "%s\n", T("The master password is needed for the passwords of the saved sites, and was not given.").toUtf8().constData());
+    gDeclined = true;
+    return false;
+  }
   if (uiScripted() && !qEnvironmentVariable("WINSCP_DIALOG_ACCEPT").split(',').contains("masterprompt")) { fprintf(stderr, "[master] the master password is needed and was not given\n"); return false; }
   if (!lost.isEmpty()) lost = T("The remembered master password could not be read from %1. %2", keychain::describe(), lost) + "\n\n";
   const bool was = masterRemembered(); bool remember = was;

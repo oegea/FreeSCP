@@ -33,8 +33,23 @@ add_custom_command(OUTPUT ${GEN_WIN_DIR}/CopyParamPresets.cpp
           "__fastcall TGUIConfiguration::TGUIConfiguration"
   DEPENDS ${WIN_DIR}/GUIConfiguration.cpp ${GENPROPS} COMMENT "genprops GUIConfiguration.cpp (presets)" VERBATIM)
 
-add_library(enginebridge STATIC enginebridge.cpp rclonefs.cpp ../rclone/rclonedaemon.cpp ${GEN_WIN_DIR}/CopyParamPresets.cpp ${GEN_WIN_DIR}/GUIConfiguration.h)
+# Scripting (scriptrunner.cpp): the class that runs a script is WinSCP's own, TConsoleRunner in source/windows/ConsoleRunner.cpp, without the Windows
+# consoles before it; "keepuptodate" is its SynchronizeController.
+add_custom_command(OUTPUT ${GEN_WIN_DIR}/ConsoleRunnerPart.cpp
+  COMMAND ${Python3_EXECUTABLE} ${GENPROPS} ${WIN_DIR}/ConsoleRunner.cpp ${GEN_WIN_DIR}/ConsoleRunnerPart.cpp
+          "static UnicodeString __fastcall GetExeBaseName" "static UnicodeString TimestampVarName"
+  DEPENDS ${WIN_DIR}/ConsoleRunner.cpp ${GENPROPS} COMMENT "genprops ConsoleRunner.cpp (TConsoleRunner)" VERBATIM)
+foreach(name SynchronizeController.h SynchronizeController.cpp)
+  add_custom_command(OUTPUT ${GEN_WIN_DIR}/${name}
+    COMMAND ${Python3_EXECUTABLE} ${GENPROPS} ${WIN_DIR}/${name} ${GEN_WIN_DIR}/${name}
+    DEPENDS ${WIN_DIR}/${name} ${GENPROPS} COMMENT "genprops ${name}" VERBATIM)
+endforeach()
+set_source_files_properties(${GEN_WIN_DIR}/SynchronizeController.cpp PROPERTIES COMPILE_OPTIONS "-include;ScriptShim.h")
+set_source_files_properties(scriptrunner.cpp PROPERTIES OBJECT_DEPENDS "${GEN_WIN_DIR}/ConsoleRunnerPart.cpp;${GEN_WIN_DIR}/SynchronizeController.h")
+
+add_library(enginebridge STATIC enginebridge.cpp scriptrunner.cpp ${GEN_WIN_DIR}/SynchronizeController.cpp ${GEN_WIN_DIR}/SynchronizeController.h ${GEN_WIN_DIR}/ConsoleRunnerPart.cpp rclonefs.cpp ../rclone/rclonedaemon.cpp ${GEN_WIN_DIR}/CopyParamPresets.cpp ${GEN_WIN_DIR}/GUIConfiguration.h)
 add_dependencies(enginebridge winscpcore_genheaders)
+set_source_files_properties(${GEN_WIN_DIR}/ConsoleRunnerPart.cpp PROPERTIES HEADER_FILE_ONLY ON)      # (included)
 target_include_directories(enginebridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/winpch ${GEN_WIN_DIR})
 target_link_libraries(enginebridge PRIVATE winscpcore_flags)
 target_compile_definitions(enginebridge PRIVATE WINSCP)
@@ -57,7 +72,7 @@ if(APPLE)
 else()
   set(DESKTOP_SOURCES dragout.cpp desktopstatus.cpp)
 endif()
-add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp preferences.cpp prefpages.cpp prefwindow.cpp tempdirs.cpp toolbars.cpp bardock.cpp colorbutton.cpp theme.cpp navpages.cpp translate.cpp mnemonics.cpp textcheck.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp cloudstorage.cpp siteadvanced.cpp keytools.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp opwindow.cpp finddialog.cpp diffview.cpp
+add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp scriptmain.cpp preferences.cpp prefpages.cpp prefwindow.cpp tempdirs.cpp toolbars.cpp bardock.cpp colorbutton.cpp theme.cpp navpages.cpp translate.cpp mnemonics.cpp textcheck.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp cloudstorage.cpp siteadvanced.cpp keytools.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp opwindow.cpp finddialog.cpp diffview.cpp
   icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp fileclipboard.cpp remotetransfer.cpp sessionurl.cpp editwith.cpp editmask.cpp overwrite.cpp generateurl.cpp power.cpp locations.cpp localnetwork.cpp systemproxy.cpp customcommands.cpp console.cpp queuespeed.cpp resources.qrc ${WINSCP_ICNS})
 target_compile_definitions(winscp-qt PRIVATE FREESCP_VERSION="${FREESCP_VERSION}")
 if(APPLE)

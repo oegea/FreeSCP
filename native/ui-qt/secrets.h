@@ -29,6 +29,7 @@
 
 #include <QList>
 #include <QString>
+#include <functional>
 
 class QWidget;
 
@@ -60,6 +61,8 @@ bool unlocked();
 // Ask for the master password if it is needed and was not given yet. False if the user cancelled
 // or it was wrong three times. Scripted runs take it from WINSCP_MASTER_PASSWORD and never ask.
 bool unlock(QWidget * parent);
+// Without a window (scripting): `ask` asks for the master password instead of the dialog, and nothing else is shown. False: not given.
+void setConsole(const std::function<bool(const QString & prompt, QString & given)> & ask);
 // Forget the master password given in this run (the next use asks again).
 void lock();
 // After the user cancelled the prompt (or the keychain refused) it is not tried again for every

@@ -213,6 +213,8 @@ void CrashHandler(int sig)
   if (g_logFp) { fprintf(g_logFp, "\n*** CRASH: %s ***\n", name); fflush(g_logFp);
                  backtrace_symbols_fd(bt, n, fileno(g_logFp)); fflush(g_logFp); }
   backtrace_symbols_fd(bt, n, 2);
+  // Test runs end at once: where macOS's crash reporter does not answer, a crashed process stays until the next start of the computer, with its icon
+  if (getenv("FREESCP_LOG_DIR") != nullptr) _exit(128 + sig);
   signal(sig, SIG_DFL); raise(sig);   // re-raise for the default handler / core
 }
 
@@ -6740,3 +6742,15 @@ ImportedKeys importHostKeys(const std::string & iniFile, const std::vector<std::
 }
 
 } // namespace engine
+
+//--- for scriptrunner.cpp ---
+#include "scriptbridge.h"
+namespace scriptbridge
+{
+void init() { EnsureEngineInited(); }
+void configure(TSessionData * d, const engine::ConnectOptions & o, std::vector<std::string> & temps) { ConfigureSessionData(d, o, temps); }
+UnicodeString prepareKey(const std::string & file, UnicodeString & passphrase, std::vector<std::string> & temps) { return PrepareKey(file, passphrase, temps); }
+void removeKeys(std::vector<std::string> & temps) { RemoveTempKeys(temps); }
+std::string text(const char * english) { return T(english); }
+std::string explain(Exception & E) { return ExceptionToU8(E); }
+}
