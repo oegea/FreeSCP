@@ -23,6 +23,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QPushButton>
 #include <QSettings>
 #include <QTimer>
@@ -33,7 +34,9 @@
 
 #include "enginebridge.h"
 #include "keeplogic.h"
+#include "minimizer.h"
 #include "uicommon.h"
+#include "uioptions.h"
 #include "transferdialog.h"
 
 namespace {
@@ -116,8 +119,17 @@ public:
     FStart = new QPushButton(T("&Start")); FStart->setDefault(true);
     FStop = new QPushButton(T("S&top")); FStop->setEnabled(false);
     FClose = new QPushButton(T("&Close"));
+    // (WinSCP: while it watches; the menu only if the main window does not go to the tray anyway)
+    FMinimize = new QPushButton(T("&Minimize")); FMinimize->setObjectName("minimize"); FMinimize->setVisible(false);
+    if (minimizer::trayPossible() && !gUi.minimizeToTray)
+    {
+      auto * menu = new QMenu(FMinimize); FMinimize->setMenu(menu);
+      menu->addAction(T("&Minimize"), this, [this] { minimizer::minimize(this, false); });
+      menu->addAction(T("Minimize to System &Tray"), this, [this] { minimizer::minimize(this, true); });
+    }
+    else connect(FMinimize, &QPushButton::clicked, this, [this] { minimizer::minimize(this, false); });
     for (QPushButton * b : FTransfer->buttons()) btns->addWidget(b);
-    btns->addStretch(1); btns->addWidget(FStart); btns->addWidget(FStop); btns->addWidget(FClose);
+    btns->addStretch(1); btns->addWidget(FStart); btns->addWidget(FStop); btns->addWidget(FMinimize); btns->addWidget(FClose);
     auto * help = new QPushButton; btns->addWidget(help); helpbutton::attach(*this, "keepuptodate", help);
     lay->addLayout(btns);
 
@@ -163,7 +175,7 @@ public:
     if (FCtx.started) FCtx.started(FRoot);
     history::remember(history::LocalDirectory, FLocal->text()); history::remember(history::RemoteDirectory, FRemote->text());
     enable(false);
-    FStop->setEnabled(true);
+    FStop->setEnabled(true); FMinimize->setVisible(true);
     int n = 0;
     FSnapshot = takeSnapshot(FRoot, FSubdirs->isChecked(), &n, only());
     line(said("Watching %1 (%2 entries) -> %3", FRoot, n, FRemoteRoot));
@@ -179,7 +191,7 @@ public:
     if (FBusy) { FStopping = true; FStatus->setText(T("Stopping after the current synchronization\xE2\x80\xA6")); FStop->setEnabled(false); return; }
     FWatching = false; FStopping = false;
     enable(true);
-    FStop->setEnabled(false);
+    FStop->setEnabled(false); FMinimize->setVisible(false);
     line(said("Stopped."));
     setStatus();
     if (FCloseWhenStopped) accept();
@@ -199,6 +211,7 @@ protected:
   {
     if (FWatching) { FCloseWhenStopped = true; stop(); if (FWatching) { e->ignore(); return; } }
     e->accept();
+    emit finished(result());                     // (minimizer::run waits for it)
   }
   void reject() override { close(); }      // Escape: stop first
 
@@ -370,7 +383,7 @@ private:
   std::vector<std::string> FOnly;       // "Selected files only": their names
   QListWidget * FLog;
   QLabel * FStatus;
-  QPushButton * FStart, * FStop, * FClose;
+  QPushButton * FStart, * FStop, * FMinimize, * FClose;
   QTimer * FTimer;
   QString FRoot, FRemoteRoot;
   keeplogic::Snapshot FSnapshot, FPending;
@@ -409,7 +422,7 @@ void showKeepUpToDateDialog(QWidget * parent, const KeepUpToDateContext & contex
         QTimer::singleShot(1500, &d, [&d] { d.stopAndClose(); });
       } };
     QTimer look; QObject::connect(&look, &QTimer::timeout, &d, print); look.start(50);
-    d.exec();
+    minimizer::run(d);
     look.stop(); print();
     return;
   }
@@ -417,5 +430,5 @@ void showKeepUpToDateDialog(QWidget * parent, const KeepUpToDateContext & contex
   {
     QTimer::singleShot(250, &d, [&d, dir] { if (!dir.isEmpty()) d.grab().save(dir + "/keepuptodate.png"); d.close(); });
   }
-  d.exec();
+  minimizer::run(d);
 }

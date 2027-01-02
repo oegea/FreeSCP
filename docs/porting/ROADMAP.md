@@ -56,7 +56,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ✅ **Queue**: Once Empty, Show / Hide when Empty / Hide, file list of an item.
 - ✅ **Panels**: sort menu, columns, a tab with two local panels (*Local Tab*, *Default to Remote Tab*).
 - ✅ **Synchronize**: moved files (*Find Move Candidate*, *Move*); unlike WinSCP it refuses to overwrite.
-- 🟡 Location profiles are done (without keyboard shortcuts of their own). Not there: extensions (`.WinSCPextension`).
+- ✅ Location profiles. Extensions ([extensions.md](../extensions.md)): WinSCP's format, run by a shell; its own ones need Windows.
 
 ## High value, next
 - 🟡 **Drag OUT** — files and folders. macOS: file promises, downloaded by the queue after the drop. Linux: local copies made when the
@@ -65,7 +65,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ✅ **Synchronize two local directories** (new in WinSCP 6.6). What differs: names are compared as the disks do it; links are compared as links,
   and what is not clear (names that differ only in case, if one disk does not tell them apart) is left out and named; a directory and one inside it are refused; what was changed after the comparison is kept; a file gets its name when it is complete.
 - 🟡 **Keep remote directory up to date**: done (delete files, subdirectories, synchronize on start).
-  Existing files only, selected files only, continue on error, too. Not there: minimising to the tray, starting in a new window.
+  Existing files only, selected files only, continue on error, too. Minimized, to the tray, too. Not there: starting in a new window.
 
 ## Auth / connection (fidelity gaps)
 - ✅ Time zone offset / DST mode per site.
@@ -86,9 +86,9 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   VMS options. Left out on purpose:
   PuTTY terminal settings.
 - 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Window, network, storage and drag & drop
-  (Linux), too. Not there: system tray, tips, random seed file. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
+  (Linux), too. Not there: tips, random seed file. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
-  directories. Not there: the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
+  directories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
 - ✅ **Synchronize**: selected files only, moved files, size calculation and custom commands (for pairs of files) in the checklist.
 - 🟡 **Properties**: the checksum tab is done.
 - 🟡 Drop-down histories in the dialogs are done where WinSCP has them for targets and masks. Help buttons and F1 open WinSCP's page (not in message boxes).
@@ -103,10 +103,10 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ✅ Queue (2026-12-28): WinSCP's own, in the background; suspend / resume, order, cancel, execute now per file.
   Progress on the Dock icon / launcher and a notification when it is empty (2026-12-29), speed limit per item (2026-12-30). It is not kept across a restart, as in WinSCP.
 - ✅ From one server to another (2026-12-29): Duplicate with a target session, drop on a tab, paste; via a temporary copy in the queue, as in
-  WinSCP (which does not move files between servers either). Local files dropped on a tab are uploaded there. Not there: the drop-down history of the target path.
+  WinSCP (which does not move files between servers either). Local files dropped on a tab are uploaded there.
 
 ## Navigation / panels
-- 🟡 **Explorer interface** (one panel + tree): done (Preferences > Environment > Interface). Large and small icons, list, details. Not there: thumbnails, *Open in PuTTY*.
+- 🟡 **Explorer interface** (one panel + tree): done (Preferences > Environment > Interface). Large and small icons, list, details, thumbnails (the Commander has the last two, as WinSCP's). Of pictures Qt can read: not SVG; WebP and HEIC where Qt has the plugin. Not there: *Open in PuTTY*.
 - ✅ Workspaces, with passwords and *Connect all sessions* (one after the other, each shown while it connects; WinSCP connects them in the background). Not there: a desktop shortcut.
 - ✅ Bookmarks: of the site and shared ones (these with keyboard shortcuts), Open Directory dialog (Ctrl+O) and the Local / Remote > Bookmarks menus, the list below the button *Open Directory/Bookmark* (WinSCP has no toolbar for them).
 - ✅ Marks and focus as in WinSCP's lists (`filelist.h`), "Explorer-style selection" with two of its three choices ("Never" is not there).
@@ -117,22 +117,21 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   shell script (WinSCP: batch file, PowerShell).
 
 ## Operations
-- 🟡 Owner / group: by name or id (SFTP-3 sends ids only: a name must be one the session has seen); no
-  drop-down of the server's users and groups.
+- 🟡 Owner / group: by name or id (SFTP-3 sends ids only: a name must be one the session has seen), from a drop-down of those the server
+  has named.
 - ✅ Touch: a custom command, as in WinSCP (it has no dialog for it).
 - ✅ The *Checksum* tab of Properties (remote files; calculated when asked for, WinSCP does it when the tab is opened).
 - ✅ Progress window for deleting, moving, duplicating and properties (`opwindow.h`); local files go to the recycle bin.
 - ✅ Duplicate: by the server, in a separate shell session (directories over SFTP) or via a local temporary copy; Move To has still our own
   dialog with two fields instead of WinSCP's path with a mask.
 - ✅ Custom commands (2026-12-28): remote and local, WinSCP's patterns and default list, prompts, results,
-  Enter... / Last, keyboard shortcuts, Preferences > Commands. Not there: extensions (`.WinSCPextension`),
-  seeing what a remote command prints while it runs (the console shows it).
+  Enter... / Last, keyboard shortcuts, Preferences > Commands. Not there: seeing what a remote command prints while it runs (the console shows it).
 - ✅ Internal editor: encodings detected (UTF-8 / BOM / UTF-16 / ISO-8859-1), and the Encoding button with WinSCP's two (read again and
   saved in it). As in WinSCP, a file is not converted from one to the other.
 - ✅ Editor list (0.6.0): Preferences > Editors as in WinSCP - internal editor, an external editor's
   command (`!.!`, a macOS `.app` opened with `open -a`) or the associated application, chosen by
   file mask; F4 uses the first match, a remote file is uploaded on every save; Edit With. Not done: text-only editors, the external editor option "opens each file in separate window (process)" (WinSCP needs it to know when the editor is closed; here the copy is watched until FreeSCP ends).
-- 🟡 Compare Files: read-only side-by-side view done; no merge / external diff tool hook (WinSCP does this through extensions).
+- 🟡 Compare Files: read-only side-by-side view done; no merge / external diff tool hook (WinSCP does this through extensions, which are there).
 
 ## UI / polish
 - ✅ Theme (automatic, light, dark), fonts of the panels and the editor (2026-12-29).
@@ -165,8 +164,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 portable INI mode.
 
 ## Known deltas vs WinSCP (intentional/simplifications)
-- The question before files are deleted has Yes and No, and No is the default (WinSCP: OK and Cancel, OK is the default). The progress window has no *Minimize*,
-  *Proceed in Background* and *Once Finished*; after *Cancel* it says how much has been done.
+- The question before files are deleted has Yes and No, and No is the default (WinSCP: OK and Cancel, OK is the default). *Proceed in Background* is there for deleting: transfers are in the queue
+  from the start. After *Cancel* it says how much has been done.
 - Local custom commands run with `/bin/sh`; what a pattern stands for is passed in an environment
   variable, not written into the command, so a file name is never run as code. The default "Print"
   command is `lpr`. Results of a remote command open in a plain window, not in a console.

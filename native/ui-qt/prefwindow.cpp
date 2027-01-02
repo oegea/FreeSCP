@@ -22,6 +22,7 @@
 #include <QSpinBox>
 #include <QVBoxLayout>
 
+#include "minimizer.h"
 #include "secrets.h"
 #include "sites.h"
 #include "tempdirs.h"
@@ -54,6 +55,7 @@ void loadWindow(QSettings & s)
   gUi.toolbarsLocked = s.value("toolbars/locked", u.toolbarsLocked).toBool();
   gUi.pathInTitle = qBound(0, s.value("window/pathInTitle", u.pathInTitle).toInt(), 2);
   gUi.urlInExistingWindow = s.value("window/urlInExistingWindow", u.urlInExistingWindow).toBool();
+  gUi.minimizeToTray = s.value("window/minimizeToTray", u.minimizeToTray).toBool();
   gUi.keepOpen = s.value("window/keepOpen", u.keepOpen).toBool();
   gUi.loginWhenNoSession = s.value("window/loginWhenNoSession", u.loginWhenNoSession).toBool();
   gUi.truncateTabs = s.value("window/truncateTabs", u.truncateTabs).toBool();
@@ -81,11 +83,13 @@ PrefPage windowPage()
 #else
   existing->setParent(page); existing->hide();            // (macOS gives an address to the application that is running, always)
 #endif
+  auto * tray = box(T("&Minimize main window to taskbar status area (system tray)"), "minimizeToTray", gUi.minimizeToTray);
+  if (!minimizer::trayPossible()) { tray->setEnabled(false); tray->setToolTip(T("This desktop does not show icons of applications.")); }
   auto * keep = box(T("&Keep main window open when the last session is closed"), "keepOpen", gUi.keepOpen);
   auto * login = box(T("&Show Login dialog on startup and when the last session is closed"), "loginWhenNoSession", gUi.loginWhenNoSession);
   auto * truncate = box(T("&Truncate tab titles when they do not fit to window"), "truncateTabs", gUi.truncateTabs);
   auto * silent = box(T("Do not p&opup error message when idle session is disconnected"), "silentDisconnect", gUi.silentDisconnect);
-  for (QCheckBox * c : { login, keep, silent, truncate }) ml->addWidget(c);
+  for (QCheckBox * c : { tray, login, keep, silent, truncate }) ml->addWidget(c);
   auto * work = new QGroupBox(T("Workspaces")); auto * wl = new QGridLayout(work);
   QSettings st;
   auto * automatic = box(T("&Automatically save workspace when closing, and open it at startup"), "workspaceAuto", st.value("workspace/auto", false).toBool());
@@ -112,6 +116,7 @@ PrefPage windowPage()
   p.apply = [=](QSettings & s) {
     gUi.pathInTitle = full->isChecked() ? UiOptions::PathFull : none->isChecked() ? UiOptions::PathNone : UiOptions::PathShort; s.setValue("window/pathInTitle", gUi.pathInTitle);
     gUi.urlInExistingWindow = existing->isChecked(); s.setValue("window/urlInExistingWindow", gUi.urlInExistingWindow);
+    gUi.minimizeToTray = tray->isChecked(); s.setValue("window/minimizeToTray", gUi.minimizeToTray);
     gUi.keepOpen = keep->isChecked(); s.setValue("window/keepOpen", gUi.keepOpen);
     gUi.loginWhenNoSession = login->isChecked(); s.setValue("window/loginWhenNoSession", gUi.loginWhenNoSession);
     gUi.truncateTabs = truncate->isChecked(); s.setValue("window/truncateTabs", gUi.truncateTabs);

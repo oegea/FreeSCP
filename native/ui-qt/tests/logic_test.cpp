@@ -2,15 +2,17 @@
 // Unit tests for the UI's pure logic: text comparison (textdiff) and Compare Directories
 // (panelcompare). No Qt and no engine needed.
 //---------------------------------------------------------------------------
-#undef NDEBUG   // these tests ARE the asserts
-#include <cassert>
 #include <cstdio>
+#include <cstdlib>
+// These tests ARE the asserts. Not those of the library: they end in abort(), and macOS then writes a crash report first, for minutes.
+#define assert(...) ((__VA_ARGS__) ? (void)0 : (std::fprintf(stderr, "%s:%d: failed: %s\n", __FILE__, __LINE__, #__VA_ARGS__), std::exit(1)))
 #include <random>
 #include <string>
 #include <vector>
 #include "../textdiff.h"
 #include "../panelcompare.h"
 #include "../panellogic.h"
+#include "../extensionlogic.h"
 #include "../keeplogic.h"
 #include "../scriptcode.h"
 #include "../startlogic.h"
@@ -789,6 +791,56 @@ int main()
            && url("advanced", "Security") == "https://winscp.net/eng/docs/ui_login_advanced" && url("advanced", "TLS/SSL") == "https://winscp.net/eng/docs/ui_login_tls" && url("copy", "x") == "https://winscp.net/eng/docs/ui_copy");
     assert(url("cloudstorage").empty() && url("").empty());
     for (const helppages::Page & p : helppages::kPages) for (const char * c = p.keyword; *c; ++c) assert((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_');
+  }
+
+  // extensionlogic: reading an extension, and its command
+  {
+    using namespace extensionlogic;
+    assert(idOf("Sum.WinSCPextension.sh") == "Sum" && idOf("a b.winscpEXTENSION") == "a b" && idOf("x.WinSCPextensions").empty() && idOf(".WinSCPextension").empty() && idOf("x.sh").empty());
+    auto words = [](std::string s) { std::string r, w; while (cutToken(s, w)) r += "<" + w + ">"; return r; };
+    assert(words("a \"b c\" \"\" \"say \"\"x\"\"\" d") == "<a><b c><><say \"x\"><d>" && words(" \t ").empty() && words("-x=\"a b\"c") == "<-x=a bc>");
+
+    Extension e;
+    const std::string text = "\xEF\xBB\xBF#!/bin/sh\r\n# @name &Compare ^\r\n#   Files...\r\n# @command sh \"%EXTENSION_PATH%\" %Mode% \"%Out%\" %Pause% !&\r\n# @side Local\r\n# @flag RemoteFiles\r\n# @flag ShowResultsInMsgBox\r\n"
+      "# @description What it does\r\n# @require WinSCP 6.5\r\n# @shortcut Ctrl+Alt+S\r\n# @homepage https://example.com/\r\n# @unknown thing\r\n# @option - -config group \"Main\"\r\n"
+      "# @option Mode -config dropdownlist \"&Mode:\" \"-fast\" \"-fast=Quick one\" -slow=Slow\r\n# @option Out -run -site textbox \"Out:\" \"!/\"\r\n# @option Pause -config -run pausecheckbox\r\n# @option Later -config slider \"x\"\r\n\r\n"
+      "echo run\r\n# @name Not any more\r\n";
+    assert(parse(text, e).kind == Problem::None);
+    assert(e.name == "&Compare Files..." && e.command == "sh \"%EXTENSION_PATH%\" %Mode% \"%Out%\" %Pause% !&" && e.local && e.remoteFiles && e.messageResults && !e.copyResults && e.description == "What it does" && e.shortcut == "Ctrl+Alt+S");
+    assert(e.require.size() == 1 && e.require[0].first == "winscp" && e.require[0].second == "6.5" && e.options.size() == 5 && e.any(Option::Run) && e.any(Option::Site));
+    assert(e.options[0].kind == Option::Group && e.options[1].params.size() == 2 && entry(e.options[1].params[0]).second == "Quick one" && e.options[2].flags == (Option::Run | Option::Site) && e.options[3].pause && e.options[3].byDefault == "-pause" && e.options[4].kind == Option::Unknown);
+    auto problem = [&](const std::string & s) { const Problem p = parse(s, e); return std::to_string((int)p.kind) + p.value + p.directive; };
+    assert(problem("echo hello") == "1" && problem("# nothing here\n") == "1" && problem("# @command x") == "3@name" && problem("# @name x\n") == "3@command" && problem("") == "1");
+    assert(problem("// @name x\n; @side Both") == "2Both@side" && problem("rem @flag Fast") == "2Fast@flag" && problem("@option X label \"a\"") == "2X label \"a\"@option" && problem("@option - textbox \"a\"") == "2- textbox \"a\"@option" && problem("@option X -fast textbox \"a\"")[0] == '2');
+    assert(problem("@name x\n@command y ^\nz") == "0" && e.command == "y");
+
+    assert(versionEnough("6.5.3", "6.5") && versionEnough("6.5", "6.5.0") && !versionEnough("6.5.3", "6.10") && !versionEnough("", "1") && versionEnough("7", ""));
+
+    // the command: what the extension brings is its script; anything else is assigned to a variable before it
+    parse(text, e);
+    auto with = [&](std::map<std::string, std::string> m, bool foreign = false) { return expand(e, "/a b/$x!.sh", [m, foreign](const Option & o, Value & v) { const auto i = m.find(o.id); if (i == m.end()) return false; v = { i->second, foreign }; return true; }); };
+    const std::string own = "FREESCP_OPTION_1='/a b/$x'\"$(printf '\\041')\"'.sh'; ";
+    assert(with({}) == own + "sh \"${FREESCP_OPTION_1}\" -fast \"!/\" -pause !&");
+    assert(with({ { "Mode", "-slow" }, { "Out", "a'b!" }, { "Pause", "" } }) == own + "FREESCP_OPTION_2='a'\\''b'\"$(printf '\\041')\"''; sh \"${FREESCP_OPTION_1}\" -slow \"${FREESCP_OPTION_2}\"  !&");
+    assert(with({ { "Out", "%Mode%" } }).find("='%Mode%'; ") != std::string::npos);
+    e.command = "%Out%"; e.options[2].byDefault = "$(x)"; assert(with({ { "Out", "$(x)" } }) == "$(x)" && with({ { "Out", "$(x)" } }, true) == "FREESCP_OPTION_1='$(x)'; \"${FREESCP_OPTION_1}\"");
+    e.command = "!`a \"%EXTENSION_PATH%\"` !! !?What's %Nothing%?x! '%Out%'"; assert(with({ { "Out", "1" } }) == "FREESCP_OPTION_1='1'; !`a \"%EXTENSION_PATH%\"` !! !?What's %Nothing%?x! ''\"${FREESCP_OPTION_1}\"''");
+    assert(expand(e, "/p/x.sh", [](const Option &, Value &) { return false; }).find("!`a \"/p/x.sh\"` ") == 0);
+    assert(optionKey("Sum", e.options[2], "me@host:22") == "Sum/Out/me@host:22" && optionKey("Sum", e.options[3], "me@host") == "Sum/Pause");
+    // ...read by a shell, wherever the option is: always the text, never run
+    auto shell = [](std::string cmd) { std::string got; for (size_t i; (i = cmd.find("!!")) != std::string::npos;) cmd.erase(i, 1); FILE * p = popen(cmd.c_str(), "r"); assert(p != nullptr); for (int c; (c = fgetc(p)) != EOF;) got += (char)c; assert(pclose(p) == 0); return got; };
+    e.options[2].byDefault.clear();
+    for (const std::string & nasty : { std::string("$(echo no) `echo no` $HOME \"q\" 'r' \\ ;echo no & * ? [a] {a,b} ~ #c | < > (x) ! %Mode%"), std::string("a'&echo no&'"), std::string("a`&echo no&#"), std::string("a\"&echo no&\""), std::string("a)&echo no&(") })
+    {
+      for (const char * place : { "printf '%s' \"%Out%\"", "printf '%s' '%Out%'", "printf '%s' \"$(printf '%s' '%Out%')\"", "printf '%s' \"$(printf '%s' \"%Out%\")\"", "printf '%s' \"`printf '%s' '%Out%'`\"", "printf '%s' \"$(echo \"$(printf '%s' \"%Out%\")\")\"", "(printf '%s' \"%Out%\")", "echo \"it's\" > /dev/null; printf '%s' \"%Out%\"" })
+      { e.command = place; assert(shell(with({ { "Out", nasty } })) == nasty); }
+      e.command = "printf '%s|' %Out%"; assert(shell(with({ { "Out", nasty } }, true)) == nasty + "|" && shell(with({ { "Out", nasty } })).find("no") == (nasty.find("no")));
+    }
+    e.command = "printf '<%s>' %Out%"; assert(shell(with({ { "Out", "-a -b" } })) == "<-a><-b>" && shell(with({ { "Out", "a b" } }, true)) == "<a b>");
+    for (const char * c : { "echo !`basename '%M%'`", "echo !?Which %M%?\?! x", "echo !?W?%M%!" }) { const std::string s = std::string("@name x\n@option M textbox \"m\"\n@command ") + c; assert(parse(s, e).kind == Problem::BadValue); }
+    assert(parse("@name x\n@option M textbox \"m\"\n@command echo !!`basename \"%M%\"` !?a?b! !?Pattern! \"%M%\" !?Other?def!", e).kind == Problem::None);
+    assert(keepsPatterns("!P") && keepsPatterns("x!s") && keepsPatterns("!e") && keepsPatterns("!?a?b!") && keepsPatterns("!`x`") && !keepsPatterns("!/") && !keepsPatterns("!!P") && !keepsPatterns("a!") && !keepsPatterns("!@!U"));
+    assert(shortcutAllowed("Ctrl+Alt+Y") && shortcutAllowed("Ctrl+5") && shortcutAllowed("Shift+Alt+A") && !shortcutAllowed("F5") && !shortcutAllowed("Ctrl+C") && !shortcutAllowed("A") && !shortcutAllowed("") && !shortcutAllowed("Ctrl+Del") && !shortcutAllowed("Ctrl+Alt+Y, A"));
   }
 
   std::printf("ui logic: all assertions passed\n");

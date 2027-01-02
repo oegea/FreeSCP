@@ -697,6 +697,7 @@ struct ManyResult
   std::vector<std::string> failed;      // these could not be done; `error` is why (the last one)
   std::string error;
   bool cancelled = false;               // neither done nor failed: not begun, or stopped in the middle
+  std::vector<std::string> finished;    // the names of those that are done
 };
 ManyResult remoteDeleteMany(const std::vector<std::string> & names, bool alternative, const OperationStep & step);
 ManyResult remoteSetPropertiesMany(const std::vector<std::string> & names, const RemoteProps & props, const OperationStep & step);
@@ -732,6 +733,9 @@ struct CommandTraits
   bool session = false;     // needs a session ("!@", "!U", "!S", ...)
 };
 CommandTraits commandTraits(const std::string & command, bool local);
+// The patterns of a text that stand for the session and the directories, filled in to be shown (an extension's option)
+std::string completeForShow(const std::string & text, const std::string & localDir);
+const char * winscpVersion();             // the one this is a port of
 // "!?prompt?default!": what has to be asked before the command runs, in order
 struct CommandPrompt { std::string prompt, value; };
 std::vector<CommandPrompt> commandPrompts(const std::string & command, bool local);
@@ -912,7 +916,7 @@ int addDormantSession(const ConnectOptions & o);
 int addLocalSession();
 bool sessionLocal(int i = -1);                       // -1: the active one
 bool sessionDormant(int i = -1);    // -1 = the active one. (Not "lost": sessionLost() is false.)
-void disconnectSession();           // closes the active session's connection, the tab stays (dormant)
+void disconnectSession(int i = -1); // closes the connection of session i (-1: the active one), the tab stays (dormant)
 void moveSession(int from, int to); // the tab was dragged to another place
 void setSiteName(const std::string & name);  // the active session has been saved as this site
 ConnectOptions sessionOptions(int i = -1);   // what tab i was opened with, a password typed at its prompt included
@@ -927,6 +931,7 @@ struct QueueItem
   int id = 0;
   int session = 0;              // activeSessionId() of the session it belongs to
   bool upload = false, move = false;
+  bool remove = false;          // a deletion (queueDelete): `source` is the directory the files are in
   bool copy = false;            // from one server to another (queueCopy): `upload` is set, `source` is a remote path, `session` the target
   std::string source, target;   // full path, and the directory it goes to
   State state = Waiting;
@@ -935,6 +940,7 @@ struct QueueItem
   std::int64_t transferred = 0, cps = 0, secondsLeft = 0;
   std::string error;
   bool folder = false;          // the source is a directory
+  bool hidden = false;          // not the user's (thumbnailFetch): it does not count as a transfer
   bool kept = false;            // (Skipped) because an existing file was not to be overwritten
 };
 // False for a login that cannot be repeated without the user (one-time codes): transfers then use
@@ -947,6 +953,10 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
 // session: for uploads, of whichever session (0 = the active one). plain: this exact file, whatever the transfer settings are.
 // confirm: a file that exists is asked about (queueQuestion), else it is overwritten.
 // (held: names of entries kept by dragPrepare instead, of whichever session they are.)
+// Downloads this file of the directory shown for the view Thumbnails, exactly as it is. An item of the queue that is not for the user; its id, or 0.
+int thumbnailFetch(const std::string & dir, const std::string & name, const std::string & targetDir, std::string * error = nullptr);
+// WinSCP's "Proceed in Background" of a deletion: these entries of the current remote directory are deleted by one item of the queue. Its id, or 0.
+int queueDelete(const std::vector<std::string> & names, bool alternative, std::string * error = nullptr);
 // Which of these transfers would write to (or read) what an unfinished one is still writing: two
 // connections writing one file would mix them - the second even "resumes" the first one's partial file.
 std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, const TransferSettings * settings = nullptr);

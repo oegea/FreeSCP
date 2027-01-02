@@ -111,7 +111,7 @@ if [ -s "${2:-}/ports.sed" ] && [ -z "${E2E_SCRIPT:-}" ]; then
   export E2E_SCRIPT; bash "$E2E_SCRIPT" "$@"; R=$?; rm -f "$E2E_SCRIPT"; exit $R
 fi
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync twolocal script gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites workspaces advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses language keys daily console tls}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync twolocal script gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites workspaces advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses language keys daily console tls background extensions thumbnails}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -232,7 +232,7 @@ atkeys() {
     cat > "$X/script"
     # (the variable for the loader is set last: macOS takes it away from the programs of the system on the way)
     ( unset XDG_CONFIG_HOME XDG_DATA_HOME; tmo "${TMO:-120}" env HOME="$KH" FREESCP_TRASH="$X/trash" FREESCP_KEYCHAIN=off WINSCP_UPDATE_URL=http://127.0.0.1:9/ QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_SETTINGS_ORG="$org" \
-        FREESCP_KEYS="$X/script" "$@" perl -e 'my ($so, $run, $app) = @ARGV; if ($run) { exec(split(" ", $run), "-e", "DYLD_INSERT_LIBRARIES=$so", $app) } $ENV{DYLD_INSERT_LIBRARIES} = $ENV{LD_PRELOAD} = $so; exec($app)' \
+        FREESCP_KEYS="$X/script" FREESCP_AT_KEYS=1 "$@" perl -e 'my ($so, $run, $app) = @ARGV; if ($run) { exec(split(" ", $run), "-e", "DYLD_INSERT_LIBRARIES=$so", $app) } $ENV{DYLD_INSERT_LIBRARIES} = $ENV{LD_PRELOAD} = $so; exec($app)' \
         "$KSO" "${E2E_RUN:-}" "$APPBIN" ) 2>&1 | grep -v 'propagateSizeHints\|qt.qpa\|This plugin does not' > "$OUT"
   }
   # The script has come to its end, and nothing in it waited in vain
@@ -6047,7 +6047,8 @@ if want between; then
   echo "== between: from one server to another, both sides compared"
   for p in "sftp jump" "sftp ftp" "ftp scp" "scp dav" "dav s3" "s3 sftp" "ftp dav" "jump s3"; do
     set -- $p; PAIR $1 $2
-    gui $E $EC WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="$OPEN;select|right|*;droptab|0;waitidle;queueprint;tab|0;print|right"
+    # (it is not about time-outs: on a busy computer a test server was 20 s about one file)
+    gui WINSCP_AC_TIMEOUT=90 $E $EC WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="$OPEN;select|right|*;droptab|0;waitidle;queueprint;tab|0;print|right"
     chk "$1 -> $2: dropped on the tab: files, directories, names that are not ASCII; the source as it was, no temporary copy left" \
         "ghas 'droptab. accepted' && [ \$(grep -ao '=done' $GO | wc -l) = 4 ] && ! ghas 'list.*failed' && same $2 dst $X/f && untouched $1 && clean"
   done
@@ -8241,6 +8242,275 @@ K
 fi
 
 #==============================================================================================
+if want background; then
+  # parts: delete local minimize question once
+  GO="$W/gui.out"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"; SH="$W/shots"
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  B="$DATA/sshhome/e2e-bg"; BL="$W/bg"
+  # twelve files, a directory with one in it, and one that is not to be touched
+  fill() { chmod -R u+rwX "$1" 2>/dev/null; rm -rf "${1:?}"; mkdir -p "$1/x-dir/in"; echo d > "$1/x-dir/in/d.txt"; for i in 01 02 03 04 05 06 07 08 09 10 11 12; do echo $i > "$1/x$i.txt"; done; echo k > "$1/keep.txt"; chmod -R 777 "$1"; }
+  left() { ls "$1" | tr '\n' ' '; }
+  ND="nav|right|/config/e2e-bg;select|right|x*"
+  # (each file takes 100 ms: the window is there after half a second, and there is something left)
+  SLOW="FREESCP_OPERATION_MS=100"
+
+  if part delete; then
+  echo "== background: a deletion that goes on in the queue"
+  fill "$B"; gui $AC $SLOW WINSCP_UITEST="$ND;opbutton|Background;delete|right;say;waitidle;queuetext;untilsaid|deleted in the background.|9000;print|right"
+  chk "Proceed in Background: the rest is an item of the queue, everything marked is gone, nothing else" \
+    "[ $RC -eq 0 ] && ghas '^.opbutton. .*Deleting: Minimize,Background,Once' && ghas '^.say. [0-9]* item(s) are being deleted in the background' && ghas 'Delete/Completed' && ghas '^.untilsaid. said' && [ \"\$(left $B)\" = 'keep.txt ' ] && ! ghas 'x12.txt\$'"
+  for p in "$SSH" "$SSH proto=scp" "$FTP"; do
+    case "$p" in *ftp*) D="$DATA/ftphome/e2e-bg"; RD=/home/winscp/e2e-bg;; *) D="$B"; RD=/config/e2e-bg;; esac
+    fill "$D"; run $p -- "ls|$RD" "qdelete|x01.txt,x02.txt,x-dir,gone.txt" "qwait|30" qlist
+    chk "${p##*=}: files and a directory with something in it; a name that has gone meanwhile does no harm" "[ $RC -eq 0 ] && has '^Q 1 done delete .*e2e-bg ' && [ \"\$(left $D)\" = 'keep.txt x03.txt x04.txt x05.txt x06.txt x07.txt x08.txt x09.txt x10.txt x11.txt x12.txt ' ]"
+  done
+  fill "$B"; chmod 555 "$B/x-dir/in"; run $SSH -- "ls|/config/e2e-bg" "qdelete|x-dir,x01.txt" "qwait|30" qlist
+  chk "one cannot be deleted: it is said, and the others are" "has '^Q 1 failed delete .*x-dir/in/d.txt' && has 'ermission denied' && [ -e $B/x-dir/in/d.txt ] && [ ! -e $B/x01.txt ]"
+  fill "$B"; run $SSH -- "ls|/config/e2e-bg" "qenabled|0" "qdelete|x01.txt,x02.txt" "qcancel|1" "qenabled|1" "qwait|30" qlist
+  chk "cancelled while it waits: nothing is deleted" "has '^Q 1 cancelled' && [ -e $B/x01.txt ] && [ -e $B/x02.txt ]"
+  run $SSH -- "ls|/config/e2e-bg" "qenabled|0" "qdelete|x01.txt" "qconflicts|x01.txt,x02.txt|$W" "qenabled|1" "qwait|30"
+  chk "a file that is going to be deleted is not downloaded meanwhile" "has '^CONFLICTS x01.txt\$'"
+  chmod -R u+rwX "$B"; rm -rf "$B" "$DATA/ftphome/e2e-bg"
+  fi
+
+  if part local; then
+  echo "== background: local files"
+  fill "$BL"; gui $SLOW WINSCP_UITEST="nav|left|$BL;select|left|x*;opbutton|Background;delete|left|alt;waitidle;queuetext;print|left"
+  chk "the same without a session" "[ $RC -eq 0 ] && ghas '^.opbutton. .*: Minimize,Background\$' && ghas 'Delete/Completed' && [ \"\$(left $BL)\" = 'keep.txt ' ]"
+  fill "$BL"; gui $SLOW WINSCP_UITEST="nav|left|$BL;select|left|x*;stopwindow|700;delete|left|alt;print|left"
+  chk "Cancel is still Cancel: the rest stays" "[ -e $BL/x12.txt ] && ghas 'was cancelled' && ! ghas 'in the background'"
+  fill "$BL"; gui $SLOW WINSCP_UITEST="nav|left|$BL;select|left|x*;opbutton|Background;delete|left|alt;cancelxfer;waitidle;queuetext;print|left"
+  chk "Cancel in the queue stops it at once, with nothing selected there" "ghas 'Delete/Cancelled' && [ -e $BL/x12.txt ]"
+  fill "$BL"; gui $SLOW FREESCP_TRASH=none WINSCP_UITEST="nav|left|$BL;select|left|x*;opbutton|Background;delete|left;waitidle;untilsaid|Not all files|9000"
+  chk "no recycle bin: nothing is deleted for good, and no file is handed on that has been refused" "[ \$(ls $BL | wc -l) -eq 14 ] && ghas 'Delete: [0-9]* item(s) could not be moved' && ghas 'Delete: [0-9]* item(s) could not be deleted' && [ \$(sed -n 's/.*Delete: \([0-9]*\) item(s) could not be.*/\1/p' $GO | paste -sd+ - | bc) -eq 13 ]"
+  rm -rf "$BL"
+  fi
+
+  if part minimize; then
+  echo "== background: Minimize, and the icon in the system tray"
+  fill "$B"; gui $AC $SLOW WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="$ND;opbutton|Minimize;delete|right;restore"
+  chk "the progress window goes with the main window; the work goes on, and its end is notified" \
+    "[ $RC -eq 0 ] && ghas '^.minimizer. minimized' && ghas '^.notification. Operation was completed' && ghas '^.restore. visible=1 minimized=0' && [ \"\$(left $B)\" = 'keep.txt ' ] && [ -s $SH/operation.png ]"
+  gui FREESCP_TEST_TRAY=1 WINSCP_DIALOG_SET="preferences.minimizeToTray=1" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs;minimize;restore;minimize;prefs;restore"
+  chk "Preferences > Window: to the tray, and back" "[ $RC -eq 0 ] && ghas '^.minimizer. tray' && ghas '^.minimize. visible=0 minimized=1' && ghas '^.restore. visible=1 minimized=0'"
+  chk "a dialog brings the window back" "[ \$(grep -ac '^.minimizer. restored' $GO) = 2 ]"
+  head -c 400000 /dev/urandom > "$B/big.bin"; mkdir -p "$BL"; rm -f "$BL"/*; settle
+  gui $AC FREESCP_TEST_TRAY=1 WINSCP_UITEST="setting|window/minimizeToTray|true"
+  gui $AC FREESCP_TEST_TRAY=1 WINSCP_UITEST="setxfer|speed=100;nav|left|$BL;nav|right|/config/e2e-bg;select|right|big.bin;xfer|right;minimize;quitevent;waitidle"
+  chk "Quit while it is in the tray: asked about the transfers, as always" "ghas 'still some background transfers in queue' && ghas '^.quitevent. accepted=0 visible=1' && cmp -s $B/big.bin $BL/big.bin"
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "${HOME:?}/.config/$ORG"
+  gui ${AC%sftp}scp FREESCP_OPERATION_MS=900 WINSCP_DIALOG_SET="properties.calculate=1" WINSCP_UITEST="nav|right|/config/e2e-bg;select|right|*.txt;opbutton||;props|right"
+  chk "not from a dialog, which would stay and could be used meanwhile" "ghas '^.opbutton. .*checksum: \$'"
+  gui WINSCP_UITEST="minimize;restore"; chk "a desktop without icons: minimized as always" "[ $RC -eq 0 ] && ghas '^.minimize. visible=1 minimized=1' && ghas '^.restore. visible=1 minimized=0'"
+  for how in "" "|tray"; do
+    fill "$B"; rm -rf "$BL"; mkdir -p "$BL"; defaults delete "$DOM" >/dev/null 2>&1; rm -rf "${HOME:?}/.config/$ORG"
+    { until_true 40 "grep -aq '^.keepminimize. menu' $GO"; echo new > "$BL/new.txt"; } &
+    : > "$GO"; gui $AC FREESCP_TEST_TRAY=1 WINSCP_KEEP_UNTIL="Upload  new.txt" WINSCP_KEEP_MS=40000 WINSCP_UITEST="nav|left|$BL;nav|right|/config/e2e-bg;keepminimize$how;keepuptodate;restore"; wait
+    chk "Keep Remote Directory up to Date, minimized${how:+ to the tray}: it goes on watching" "[ $RC -eq 0 ] && ghas '^.keepminimize. menu=2' && ghas 'Upload  new.txt' && [ \"\$(cat $B/new.txt)\" = new ] && ghas '^.restore. visible=1' && $([ -z "$how" ] && echo '!') ghas 'minimizer. tray'"
+  done
+  rm -rf "$B" "$BL"
+  fi
+
+  if part question; then
+  echo "== background: a question while it is minimized (by keyboard and mouse)"
+  atkeys "$W/bgk"; mkdir -p "$W/bgk"
+  fill "$B"; mkdir -p "$B/zz"; echo old > "$B/zz/x10.txt"; chmod -R 777 "$B"; settle
+  { login; printf '%s\n' "until @127.0.0.1 –"; goto right /config/e2e-bg; printf '%s\n' "untilrow x01.txt" "clickrow x01.txt" "key Shift+Down*11" "key Shift+F6" "until Move" "type zz" "key Return" "until Moving" "click operationMinimize" "until already exists" "click No" "gone already exists" "until Moving" "mark back" "until could not be moved" "key Return" "gone could not" "where"; } > "$X/q" 
+  kb FREESCP_OPERATION_MS=150 < "$X/q"
+  chk "the question is in front, and can be answered; then the window of the operation is back" "kend && [ \$(ls $B/zz | wc -l) -eq 12 ] && [ \"\$(cat $B/zz/x10.txt)\" = old ] && [ -e $B/x10.txt ]"
+  rm -rf "$B"
+  fi
+
+  if part once; then
+  echo "== background: Once Finished"
+  fill "$B"; gui $AC $SLOW WINSCP_UITEST="$ND;opbutton||1;delete|right;untilsaid|Connection was closed|9000;mainstatus"
+  chk "Disconnect Session, when everything has been deleted" "[ $RC -eq 0 ] && ghas '^.untilsaid. said' && ! ghas \"protocol='SFTP-3'\" && [ \"\$(left $B)\" = 'keep.txt ' ]"
+  fill "$B"; gui $AC $SLOW FREESCP_COUNTDOWN_MS=300 WINSCP_UITEST="$ND;opbutton||2;delete|right;untilsaid|Connection was closed|9000"
+  chk "Sleep Computer: announced first" "ghas 'query. The computer is going to sleep' && ghas '^.power. sleep'"
+  fill "$B"; gui $AC $SLOW WINSCP_UITEST="$ND;opbutton|Cancel|3;delete|right;mainstatus"
+  chk "cancelled: the computer stays on, and the session open" "! ghas '^.power' && ! ghas 'going to be shut down' && ghas \"protocol='SFTP-3'\" && [ -e $B/x12.txt ]"
+  fill "$B"; chmod 555 "$B/x-dir/in"; gui $AC $SLOW WINSCP_UITEST="$ND;opbutton||3;delete|right;untilsaid|Connection was closed|1500;mainstatus"; chmod -R u+rwX "$B"
+  chk "one file could not be deleted: the computer stays on, and the session open" "! ghas '^.power' && ! ghas 'going to be shut down' && ghas \"protocol='SFTP-3'\" && [ ! -e $B/x12.txt ]"
+  fill "$B"; head -c 300000 /dev/urandom > "$B/big.bin"; rm -rf "$BL"; mkdir -p "$BL"; settle
+  gui $AC $SLOW WINSCP_UITEST="setxfer|speed=60;nav|left|$BL;nav|right|/config/e2e-bg;select|right|big.bin;xfer|right;select|right|x*;opbutton||1;delete|right;connect|127.0.0.1:2223:winscp:winscp123:scp;waitidle;untilsaid|Connection was closed|9000;mainstatus;tab|0;mainstatus"
+  # (its tab, shown again, connects: the third login)
+  chk "Disconnect Session is for the session of the operation, whichever is shown when its transfers have ended" "ghas \"protocol='SCP'\" && ghas '^.untilsaid. said' && [ \$(grep -ac 'Session started' $GO) = 3 ] && cmp -s $B/big.bin $BL/big.bin"
+  rm -rf "$BL"
+  rm -rf "$B"
+  fi
+fi
+
+if want extensions; then
+  # parts: add run remote
+  GO="$W/gui.out"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"; SH="$W/shots"
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  X="$W/ext"; export FREESCP_EXTENSIONS="$X/installed"; RX="$DATA/sshhome/e2e-ext"
+  fresh() { rm -rf "${X:?}"; mkdir -p "$X/l"; echo one > "$X/l/a.txt"; echo two > "$X/l/b ñ.txt"; defaults delete "$DOM" >/dev/null 2>&1; rm -rf "${HOME:?}/.config/$ORG"; }
+  # writes down what it is given: each argument, and the files' contents
+  cat > "$W/tell.sh" <<'K'
+#!/bin/sh
+# @name &Tell Arguments...
+# @command sh "%EXTENSION_PATH%" %Mode% "%Text%" %Pause% -- !&
+# @description Writes down what it is given
+# @flag ShowResultsInMsgBox
+# @shortcut Ctrl+Alt+Y
+# @require WinSCP 6.0
+# @option - -config group "Main"
+# @option Mode -config dropdownlist "&Mode:" "-fast" "-fast=Quick one" "-slow=Slow one"
+# @option Text -config -site textbox "&Text:" "none"
+# @option Pause -config pausecheckbox
+
+for a in "$@"; do printf '<%s>' "$a"; done
+K
+  sed 's/&Tell Arguments.../\&Ask First/; s/"%Text%"/"%Text%" "%Where%"/; s/^# @shortcut.*//; s/-config -site textbox.*/-run textbox "\&Text:" "none"/; s/^# @option Pause.*/# @option Where -run textbox "W\&here:" "!\/"/; s/ %Pause%//' "$W/tell.sh" > "$W/asks.sh"
+  PREFS="WINSCP_DIALOG_ACCEPT=preferences,addextension,extension"
+  added() { gui $PREFS WINSCP_DIALOG_SET="preferences.addExtension=1;addextension.extension=$1" WINSCP_UITEST="prefs;custommenu|left"; }
+
+  if part add; then
+  echo "== extensions: added, configured and removed in Preferences > Commands"
+  fresh; gui $PREFS WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="preferences.addExtension=1;addextension.extension=$W/tell.sh" WINSCP_UITEST="prefs;nav|left|$X/l;select|left|a.txt;custommenu|left"
+  chk "from a file: it is copied to the directory of the extensions, and is in the menu of the custom commands" "[ $RC -eq 0 ] && cmp -s $W/tell.sh '$X/installed/tell.WinSCPextension.sh' && ghas 'Tell Arguments' && [ -s $SH/addextension.png ]"
+  added "$W/tell.sh"; chk "a second one of this name: refused" "ghas 'already an extension with the name .*Tell Arguments' && [ \$(ls $X/installed | wc -l) -eq 1 ]"
+  N=6      # (the six commands of the beginning are before it)
+  gui $PREFS WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="preferences.customCommandList=$N;preferences.commandEdit=1;extension.Mode=1;extension.Text=say \"x\" \$(touch $X/no) \`touch $X/no\`;extension.Pause=0" \
+    WINSCP_UITEST="prefs;nav|left|$X/l;select|left|*.txt;custom|left|Tell Arguments..."
+  chk "its options are asked for, kept and given to it; what has been typed is never run" \
+    "ghas '<-slow><say \"x\" \$(touch $X/no) .touch $X/no.><--><$X/l/a.txt><$X/l/b' && [ ! -e $X/no ] && [ -s $SH/extension.png ]"
+  gui WINSCP_UITEST="nav|left|$X/l;select|left|a.txt;custom|left|Tell Arguments..."; chk "...also after a restart" "ghas '<-slow><say '"
+  gui $PREFS WINSCP_DIALOG_SET="preferences.customCommandList=$N;preferences.commandRemove=1" WINSCP_UITEST="prefs;custommenu|left"
+  chk "removed: the file is in the recycle bin" "[ -z \"\$(ls $X/installed)\" ] && ghas '^.trash. .*tell.WinSCPextension.sh' && ! ghas 'Tell Arguments'"
+  gui WINSCP_DIALOG_ACCEPT=addextension WINSCP_DIALOG_SET="preferences.addExtension=1;addextension.extension=$W/tell.sh" WINSCP_UITEST="prefs;custommenu|left"
+  chk "Preferences cancelled: nothing stays" "[ -z \"\$(ls $X/installed)\" ] && ! ghas 'Tell Arguments'"
+  echo "echo hello" > "$X/none.sh"; added "$X/none.sh"; chk "a file that is no extension: said" "ghas 'No extension found in the document' && [ -z \"\$(ls $X/installed)\" ]"
+  sed 's/WinSCP 6.0/PowerShell 3.0/' "$W/tell.sh" > "$X/ps.ps1"; added "$X/ps.ps1"; chk "one that needs PowerShell for Windows: said" "ghas 'The extension requires powershell 3.0' && [ -z \"\$(ls $X/installed)\" ]"
+  mkdir -p "$X/installed"; printf '#@name Broken\n#@command x\n#@side Both\n' > "$X/installed/broken.WinSCPextension"; cp "$W/tell.sh" "$X/installed/good.WinSCPextension.sh"
+  gui WINSCP_UITEST="custommenu|left"; chk "a broken one in the directory does not disturb the others" "[ $RC -eq 0 ] && ghas 'Tell Arguments' && ! ghas 'Broken' && grep -rq 'broken.WinSCPextension: Invalid value .Both' $FREESCP_LOG_DIR"
+  # a name that is a file mask, too
+  rm -rf "$X/installed"; mkdir -p "$X/installed"; sed 's/Tell Arguments/Mine/' "$W/tell.sh" > "$X/installed/tool[1].WinSCPextension.sh"; cp "$W/tell.sh" "$X/tool[1].sh"; cp "$X/installed/tool[1].WinSCPextension.sh" "$X/mine"
+  added "$X/tool[1].sh"; chk "a file that is there already is never replaced" "cmp -s $X/mine '$X/installed/tool[1].WinSCPextension.sh' && [ \$(ls $X/installed | wc -l) -eq 2 ]"
+  rm -rf "$X/installed"; mkdir -p "$X/installed"; cp "$W/tell.sh" "$X/installed/"m.WinSCPextension.sh
+  gui $PREFS WINSCP_DIALOG_SET="preferences.customCommandList=$N;preferences.commandRemove=1;preferences.addExtension=1;addextension.extension=$X/l/../installed/m.WinSCPextension.sh" WINSCP_UITEST="prefs;custommenu|left"
+  chk "removed and added again at once: it stays" "[ -e $X/installed/m.WinSCPextension.sh ] && ghas 'Tell Arguments'"
+  if [ -e "$X/installed/M.winscpextension.SH" ]; then       # (a disk that does not tell them apart)
+    gui $PREFS WINSCP_DIALOG_SET="preferences.customCommandList=$N;preferences.commandRemove=1;preferences.addExtension=1;addextension.extension=$X/installed/M.winscpextension.SH" WINSCP_UITEST="prefs;custommenu|left"
+    chk "...its name in capitals, too" "[ -e $X/installed/m.WinSCPextension.sh ] && ghas 'Tell Arguments' && ! ghas '^.trash'"
+  fi
+  sed 's/Ctrl+Alt+Y/F5/' "$W/tell.sh" > "$X/f5.sh"; rm -rf "$X/installed"; added "$X/f5.sh"; chk "a keyboard shortcut that would take one of the window's: refused" "ghas 'Invalid value .F5. of extension directive @shortcut' && [ -z \"\$(ls $X/installed 2>/dev/null)\" ]"
+  # from the web: a program of somebody else
+  rm -rf "$X/installed"; mkdir -p "$X/web"; cp "$W/tell.sh" "$X/web/get.sh"; WP=$(freeport); (cd "$X/web" && exec python3 -m http.server --bind 127.0.0.1 $WP > /dev/null 2>&1) & WPID=$!; listening $WP
+  gui $PREFS WINSCP_MESSAGE_OK=1 WINSCP_DIALOG_SET="preferences.addExtension=1;addextension.extension=http://127.0.0.1:$WP/get.sh" WINSCP_UITEST="prefs"
+  chk "from an address: asked about first" "ghas 'does not come from a trusted source' && cmp -s $W/tell.sh $X/installed/get.WinSCPextension.sh"
+  rm -rf "$X/installed"; added "http://127.0.0.1:$WP/get.sh"; chk "...and not installed without an OK" "ghas 'does not come from a trusted source' && [ -z \"\$(ls $X/installed 2>/dev/null)\" ]"
+  added "http://127.0.0.1:$WP/gone.sh"; chk "...an address that does not exist" "ghas 'Error loading an extension from' && [ -z \"\$(ls $X/installed 2>/dev/null)\" ]"
+  kill $WPID; wait $WPID 2>/dev/null
+  fi
+
+  if part run; then
+  echo "== extensions: run on local files"
+  fresh; mkdir -p "$X/installed"; cp "$W/tell.sh" "$X/installed/tell.WinSCPextension.sh"
+  printf '#!/bin/sh\n# @name Count Lines\n# @command cat !& | wc -l | tr -d " "; echo end\n# @flag ShowResults\n# @flag CopyResults\n' > "$X/installed/Count.WinSCPextension"
+  printf '// @name Hello\n// @command echo hello > "!\\/said.txt"\n' > "$X/installed/hello.WinSCPextension.js"
+  gui WINSCP_UITEST="nav|left|$X/l;select|left|a.txt;custom|left|Tell Arguments..."
+  chk "defaults; its own path, with what it prints in a message" "ghas '<-fast><none><-pause><--><$X/l/a.txt>'"
+  gui WINSCP_UITEST="nav|left|$X/l;select|left|*.txt;custom|left|Count Lines"; chk "Show results, for several files at once" "ghas '^.result. 2' && ghas '^.result. end'"
+  sed 's/Tell Arguments.../Taken/; s/Ctrl+Alt+Y/Ctrl+Shift+S/' "$W/tell.sh" > "$X/installed/taken.WinSCPextension.sh"; gui WINSCP_UITEST="press|Ctrl+Shift+S;press|Ctrl+Alt+Y"
+  chk "a key of the window stays the window's" "ghas '^.press. Ctrl+Shift+S 1' && ghas '^.press. Ctrl+Alt+Y 1' && grep -rq 'taken: the keyboard shortcut Ctrl+Shift+S is in use' $FREESCP_LOG_DIR"
+  rm -f "$X/l/typed"; gui WINSCP_DIALOG_ACCEPT=customcommand WINSCP_DIALOG_SET="customcommand.local=1;customcommand.command=touch typed" WINSCP_UITEST="nav|left|$X/l;select|left|a.txt;custom|left|Tell Arguments...;customenter|left"
+  chk "Enter... after an extension: what has been typed is run, not the extension again" "until_true 5 '[ -e $X/l/typed ]' && [ \$(grep -ac '<-fast><none>' $GO) = 1 ]"; rm -f "$X/l/typed"
+  gui WINSCP_UITEST="nav|left|$X/l;custommenu|left|static;custom|left|Hello;untilname|left|nothing|1500"; chk "one that takes no files" "until_true 5 '[ -s $X/l/said.txt ]'"
+  gui WINSCP_UITEST="nav|left|$X/l;select|left|a.txt;press|Ctrl+Alt+Y"; chk "its keyboard shortcut" "ghas '<-fast><none>'"
+  sed -n '/^#!\/bin\/sh/,/^```/p' "$(dirname "$0")/../../docs/extensions.md" | sed '$d' > "$X/installed/checksum.WinSCPextension.sh"
+  SUM="$(python3 -c 'import hashlib; print(hashlib.sha512(b"one\n").hexdigest())')"
+  gui WINSCP_DIALOG_ACCEPT=extension WINSCP_DIALOG_SET="extension.Kind=1" WINSCP_UITEST="nav|left|$X/l;select|left|a.txt;custom|left|Checksums..."; chk "the example of docs/extensions.md" "ghas '^.result. $SUM .*a.txt'"
+  gui WINSCP_DIALOG_ACCEPT=preferences,extension WINSCP_DIALOG_SET="preferences.customCommandList=10;preferences.commandEdit=1;extension.Text=Hi! !/ !&" WINSCP_UITEST="prefs;nav|left|$X/l;select|left|*.txt;custom|left|Tell Arguments..."
+  chk "an exclamation mark in a value is one" "ghas '<-fast><Hi! !/ !&><-pause><--><$X/l/a.txt><'"
+  fi
+
+  if part remote; then
+  echo "== extensions: on remote files"
+  fresh; mkdir -p "$X/installed"; cp "$W/tell.sh" "$X/installed/tell.WinSCPextension.sh"; cp "$W/asks.sh" "$X/installed/asks.WinSCPextension.sh"
+  printf '#!/bin/sh\n# @name Upper Case\n# @command tr a-z A-Z < "!" > "!.new" && mv "!.new" "!"\n' > "$X/installed/upper.WinSCPextension.sh"
+  printf '# @name On the Server\n# @command wc -c "!" "%%Text%%"\n# @side Remote\n# @flag ShowResults\n# @option Text -run textbox "T:" "/dev/null"\n' > "$X/installed/server.WinSCPextension"
+  rm -rf "$RX"; EVIL="$RX/\$(touch no)"; mkdir -p "$EVIL"; echo abc > "$RX/f.txt"; echo abc > "$EVIL/f.txt"; chmod -R 777 "$RX"; settle
+  gui $AC WINSCP_DIALOG_ACCEPT=extension WINSCP_UITEST="nav|left|$X/l;nav|right|/config/e2e-ext/\$(touch no);select|right|f.txt;custom|right|Ask First"
+  chk "asked before it runs; the directory's name fills in the field, and is not run ('\$(touch no)')" "ghas '<-fast><none></config/e2e-ext/\$(touch no).*><-->' && [ ! -e $X/l/no ] && [ ! -e no ] && ! ls \"\$EVIL\" | grep -q '^no'"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-ext;select|right|f.txt;custom|right|Ask First"; chk "Cancel: not run" "! ghas '<-fast>'"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-ext;select|right|f.txt;custom|right|Upper Case"; settle; chk "a copy of a remote file is given to it, and goes back changed" "[ \"\$(cat $RX/f.txt)\" = ABC ]"
+  gui $AC WINSCP_QUERY_ANSWER=OK WINSCP_MESSAGE_OK=1 WINSCP_DIALOG_ACCEPT=extension WINSCP_DIALOG_SET="extension.Text=\$(touch no)" WINSCP_UITEST="nav|right|/config/e2e-ext;select|right|f.txt;custom|right|On the Server"
+  settle; chk "a remote one: what was typed stays text there, too" "ghas '4 .*f.txt' && [ ! -e $RX/no ] && [ ! -e $DATA/sshhome/no ]"
+  printf '# @name Says\n# @command echo from the server\n# @side Remote\n# @flag ShowResultsInMsgBox\n' > "$X/installed/says.WinSCPextension"
+  gui $AC WINSCP_QUERY_ANSWER=OK WINSCP_MESSAGE_OK=1 WINSCP_UITEST="nav|right|/config/e2e-ext;custom|right|Says"; chk "...its results as a message" "ghas '^.dialog. Says: from the server'"
+  # !P, and the address with the password in it
+  printf '# @name Secret\n# @command echo "%%A%%" "%%B%%" "%%C%%" > /dev/null\n# @option A -run textbox "A:" "!p"\n# @option B -run textbox "B:" "!S"\n# @option C -run textbox "C:" "!@"\n' > "$X/installed/secret.WinSCPextension"
+  gui $AC WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_ACCEPT=extension WINSCP_UITEST="nav|right|/config/e2e-ext;custom|right|Secret"
+  chk "a default with the password in it is not shown, and not kept" "ghas 'extension.A=<!p>' && ghas 'extension.B=<!S>' && ghas 'extension.C=<127.0.0.1>' && ! ghas winscp123 && ! { defaults read $DOM 2>/dev/null; cat ${HOME}/.config/$ORG/* 2>/dev/null; } | grep -q winscp123"
+  # the same server at another port is another site
+  OP=$(freeport); echo 127.0.0.1:2223 > "$X/to"; python3 "$(dirname "$0")/e2e/switchfwd.py" $OP "$X/to" > /dev/null 2>&1 & OPID=$!; listening $OP
+  gui $AC $(echo WINSCP_DIALOG_ACCEPT=preferences,extension) WINSCP_DIALOG_SET="preferences.customCommandList=10;preferences.commandEdit=1;extension.Text=here" WINSCP_UITEST="nav|right|/config/e2e-ext;prefs;select|right|f.txt;custom|right|Tell Arguments...;connect|127.0.0.1:$OP:winscp:winscp123:sftp;nav|right|/config/e2e-ext;select|right|f.txt;custom|right|Tell Arguments..."
+  chk "a value kept for each site: not that of another port" "[ \$(grep -ac '<-fast><here>' $GO) = 1 ] && [ \$(grep -ac '<-fast><none>' $GO) = 1 ]"
+  kill $OPID; wait $OPID 2>/dev/null
+  rm -rf "$RX"
+  fi
+  unset FREESCP_EXTENSIONS
+fi
+
+if want thumbnails; then
+  # parts: both visible history
+  E2E="$(cd "$(dirname "$0")" && pwd)/e2e"
+  GO="$W/gui.out"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  P="$DATA/sshhome/e2e-thumbs"; PL="$W/thumbs"; rm -rf "${P:?}" "${PL:?}"; python3 "$E2E/pictures.py" "$P"; python3 "$E2E/pictures.py" "$PL"; chmod -R a+rwX "$P"; settle
+  FOUR='really.jpg=96x96 small.png=20x10 tall ñ.png=32x96 wide.png=96x48'; ND="nav|left|$PL;nav|right|/config/e2e-thumbs"
+
+  if part both; then
+  echo "== thumbnails: local and remote pictures"
+  gui $AC WINSCP_UITEST="$ND;viewas|left|4;viewas|right|4;pictures|left|4|9000;pictures|right|4|30000;queuetext;viewas|right|3;pictures|right|9|1"
+  chk "of both panels: pictures as they are, by their content; what is none, pretends to be one or claims to be huge keeps its icon" "[ $RC -eq 0 ] && [ \$(grep -acx '.pictures. $FOUR' $GO) -ge 2 ]"
+  chk "the downloads are not transfers of the user" "ghas '^.queuetext. <Queue> .* | \$' && ! ghas 'notification'"
+  for p in "127.0.0.1:21:winscp:winscp123:ftp /home/winscp ftphome" "127.0.0.1:2223:winscp:winscp123:scp /config sshhome"; do set -- $p
+    mkdir -p "$DATA/$3"; rm -rf "$DATA/$3/e2e-thumbs2"; cp -R "$PL" "$DATA/$3/e2e-thumbs2"; chmod -R a+rwX "$DATA/$3/e2e-thumbs2"; settle
+    gui WINSCP_AC_UTF8=on WINSCP_AUTOCONNECT=$1 WINSCP_UITEST="nav|right|$2/e2e-thumbs2;viewas|right|4;pictures|right|4|30000"; chk "${1##*:}" "ghas '^.pictures. $FOUR'"; rm -rf "$DATA/$3/e2e-thumbs2"
+  done
+  : > "$LOG"; : > "$FREESCP_LOG_DIR/freescp.log"; gui $AC WINSCP_UITEST="$ND;say"; chk "in the other views nothing is downloaded" "! grep -aq 'wide.png.*ownload\|thumbnails' $LOG $FREESCP_LOG_DIR/freescp.log"
+  fi
+
+  if part history; then
+  echo "== thumbnails: what was entered before, in the fields where WinSCP offers it"
+  gui WINSCP_DIALOG_ACCEPT=customcommand WINSCP_DIALOG_SET="customcommand.local=1;customcommand.command=echo one" WINSCP_UITEST="customenter|left"
+  gui WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="customenter|left"; chk "the custom command" "ghas '^.field. customcommand.commandHistory=.* items=<echo one>'"
+  gui WINSCP_DIALOG_ACCEPT=customcommand WINSCP_DIALOG_SET="customcommand.local=1;customcommand.command=echo mysql -pSecret1 >/dev/null" WINSCP_UITEST="customenter|left"
+  gui WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="customenter|left"; chk "...not one with a password in it" "ghas '^.field. customcommand.commandHistory=.* items=<echo one>'"
+  gui WINSCP_DIALOG_ACCEPT=transfersettings WINSCP_DIALOG_SET="transfersettings.modeAuto=1;transfersettings.fileMask=*.html;transfersettings.textMask=*.cfg" WINSCP_UITEST="xfersettings"
+  gui WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="xfersettings"; chk "the masks of the transfer settings, each its own" "ghas '^.field. transfersettings.fileMaskHistory=.* items=<\\*.html>' && ghas '^.field. transfersettings.textMaskHistory=.* items=<\\*.cfg>'"
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "${HOME:?}/.config/$ORG"
+  fi
+
+  if part visible; then
+  echo "== thumbnails: only of what can be seen, and nothing is left behind"
+  for i in $(seq 100 199); do cp "$PL/wide.png" "$P/n$i.png"; done; chmod -R a+rwX "$P"; settle
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-thumbs;viewas|right|4;pictures|right|8|30000;pictures|right|99|1500"
+  N=$(grep -a '^.pictures' "$GO" | tail -1 | grep -o '=' | wc -l | tr -d ' '); chk "of 104 pictures those in view ($N)" "[ $N -ge 8 ] && [ $N -lt 60 ]"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-thumbs;viewas|right|4;pictures|right|1|30000;nav|right|/config;nav|right|/config/e2e-thumbs;pictures|right|3|30000;closetab|0;say"
+  chk "the directory and the session left while they are loaded: no question, no message" "[ $RC -eq 0 ] && [ \$(grep -ac '^.pictures. .*=' $GO) -eq 2 ] && ! ghas 'background transfers in queue' && ! ghas '^.dialog'"
+  chk "no downloaded picture stays on the disk" "[ -z \"\$(find \"\${TMPDIR:-/tmp}\" /tmp -maxdepth 6 -path '*thumbnails*' -name '*.png' 2>/dev/null)\" ]"
+  rm -f "$P"/n[0-9]* "$P/draw.svg" "$P/empty.png" "$P/text.jpg" "$P/huge.png"; ln -s /dev/zero "$P/a-zero.png"; ln -s wide.png "$P/b-link.png"; chmod 000 "$P/small.png"; settle; : > "$FREESCP_LOG_DIR/freescp.log"
+  gui $AC WINSCP_UITEST="setting|prefs/parallelMax|1;nav|right|/config/e2e-thumbs;viewas|right|4;pictures|right|3|30000;nav|left|$W;select|right|notes.txt;xfer|right;waitidle;pictures|right|9|500"
+  chk "a link, which may lead to a device without an end, is not followed; what cannot be read keeps its icon; a transfer of the user gets through" \
+    "[ \$(grep -ac '^.pictures. really.jpg=96x96 tall ñ.png=32x96 wide.png=96x48\$' $GO) -eq 2 ] && ! grep -q 'a-zero\|b-link' $FREESCP_LOG_DIR/freescp.log && cmp -s $P/notes.txt $W/notes.txt"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-thumbs;viewas|right|4;pictures|right|3|30000;pictures|right|9|700;chmodfile|$P/small.png;nav|right|/config;nav|right|/config/e2e-thumbs;pictures|right|4|9000"
+  chk "once it can be read, and the directory is read again, it is there" "ghas '^.pictures. $FOUR'"
+  gui WINSCP_UITEST="setting|view/commander/lookLeft|4"; gui WINSCP_UITEST="nav|left|$PL;pictures|left|4|9000"; chk "the view is kept" "ghas '^.pictures. $FOUR'"
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "${HOME:?}/.config/$ORG"
+  fi
+  rm -rf "$P" "$PL"
+fi
+
 if want daily; then
   # parts: to-sftp to-scp to-ftp to-dav to-noqueue to-local itself site target closing message numbers renaming narrow
   keyboard daily

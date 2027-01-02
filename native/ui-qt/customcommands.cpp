@@ -3,6 +3,8 @@
 //---------------------------------------------------------------------------
 #include "customcommands.h"
 #include "enginebridge.h"
+#include "extensions.h"
+#include "history.h"
 #include "uicommon.h"
 
 #include <QApplication>
@@ -19,6 +21,7 @@
 #include <QKeySequenceEdit>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPlainTextEdit>
 #include <QProcess>
 #include <QProgressDialog>
@@ -44,7 +47,7 @@ List defaults()
   return { execute, touch, tar, untar, grep, print };
 }
 
-List load()
+static List own()
 {
   QSettings s;
   if (!s.contains("customCommands/size")) return defaults();
@@ -65,8 +68,11 @@ List load()
   return list;
 }
 
-void save(const List & list)
+List load() { List list = own(); for (const Command & c : extensions::load()) list.push_back(c); return list; }
+
+void save(const List & all)
 {
+  List list; for (const Command & c : all) if (c.extension.isEmpty()) list.push_back(c);
   QSettings s;
   s.remove("customCommands");
   s.beginWriteArray("customCommands", (int)list.size());
@@ -120,7 +126,7 @@ bool editDialog(QWidget * parent, Command & c, Mode mode, const List & list, con
   copy->setChecked(c.copyResults); remoteFiles->setChecked(c.remoteFiles);
   int r = 0;
   if (mode != Mode::AdHoc) { grid->addWidget(nameLabel, r++, 0, 1, 2); grid->addWidget(name, r++, 0, 1, 2); }
-  grid->addWidget(commandLabel, r++, 0, 1, 2); grid->addWidget(command, r++, 0, 1, 2);
+  grid->addWidget(commandLabel, r++, 0, 1, 2); grid->addWidget(history::dropDown(&d, command, "CustomCommand"), r++, 0, 1, 2);
   grid->addWidget(hint, r++, 1, Qt::AlignRight);
   grid->addWidget(remote, r, 0); grid->addWidget(local, r++, 1);
   grid->addWidget(dirs, r, 0); grid->addWidget(recursive, r++, 1);
@@ -181,7 +187,7 @@ bool editDialog(QWidget * parent, Command & c, Mode mode, const List & list, con
   return true;
 }
 
-QWidget * preferencesPage(QDialog * dialog, const std::shared_ptr<List> & items, const QStringList & taken)
+QWidget * preferencesPage(QDialog * dialog, const std::shared_ptr<List> & items, const std::shared_ptr<extensions::Changes> & changes, const QString & site, const QStringList & taken)
 {
   auto * page = new QWidget; auto * lay = new QVBoxLayout(page);
   auto * box = new QGroupBox(T("Custom commands")); auto * boxLay = new QVBoxLayout(box);
@@ -191,42 +197,60 @@ QWidget * preferencesPage(QDialog * dialog, const std::shared_ptr<List> & items,
   auto fill = [view, items](int select) {
     view->clear();
     for (const Command & c : *items)
-      view->addTopLevelItem(new QTreeWidgetItem({ QString(c.name).remove('&'), c.command, c.local ? "L" : "R" }));
+    {
+      auto * item = new QTreeWidgetItem({ QString(c.name).remove('&'), c.command, c.local ? "L" : "R" });
+      if (!c.extension.isEmpty()) item->setToolTip(0, plainTip(QString(c.name).remove('&') + (c.details->description.empty() ? QString() : "\n" + u8(c.details->description)) + "\n" + c.file));
+      view->addTopLevelItem(item);
+    }
     if (select >= 0 && select < view->topLevelItemCount()) view->setCurrentItem(view->topLevelItem(select));
   };
   fill(0);
   auto * btns = new QGridLayout;
-  auto * add = new QPushButton(T("&Add\xE2\x80\xA6")); auto * edit = new QPushButton(T("&Edit\xE2\x80\xA6")); auto * remove = new QPushButton(T("&Remove"));
+  auto * add = new QPushButton(T("&Add\xE2\x80\xA6")); auto * edit = new QPushButton(T("&Edit\xE2\x80\xA6")); edit->setObjectName("commandEdit"); auto * remove = new QPushButton(T("&Remove")); remove->setObjectName("commandRemove");
   auto * up = new QPushButton(T("&Up")); auto * down = new QPushButton(T("&Down"));
   btns->addWidget(add, 0, 0); btns->addWidget(edit, 0, 1); btns->addWidget(up, 0, 3); btns->addWidget(remove, 1, 0); btns->addWidget(down, 1, 3); btns->setColumnStretch(2, 1);
   boxLay->addWidget(view, 1); boxLay->addLayout(btns);
   auto current = [view] { return view->indexOfTopLevelItem(view->currentItem()); };
   auto sync = [=] {
     const int i = current(), n = (int)items->size();
-    edit->setEnabled(i >= 0); remove->setEnabled(i >= 0); up->setEnabled(i > 0); down->setEnabled(i >= 0 && i < n - 1);
+    const auto isExtension = [&](int k) { return k >= 0 && k < n && !(*items)[(size_t)k].extension.isEmpty(); };
+    edit->setEnabled(i >= 0); edit->setText(isExtension(i) ? T("&Configure\xE2\x80\xA6") : T("&Edit\xE2\x80\xA6")); remove->setEnabled(i >= 0);
+    up->setEnabled(i > 0 && isExtension(i) == isExtension(i - 1)); down->setEnabled(i >= 0 && i < n - 1 && isExtension(i) == isExtension(i + 1));
   };
   sync();
   QObject::connect(view, &QTreeWidget::currentItemChanged, dialog, sync);
-  QObject::connect(add, &QPushButton::clicked, dialog, [=] {
+  // the commands are the first ones, the extensions the last
+  auto own = [items] { return (int)std::count_if(items->begin(), items->end(), [](const Command & c) { return c.extension.isEmpty(); }); };
+  auto * kinds = new QMenu(add); add->setMenu(kinds);
+  kinds->addAction(T("&Custom Command\xE2\x80\xA6"), dialog, [=] {
     Command c;
     if (!editDialog(dialog, c, Mode::Add, *items, taken)) return;
-    int i = current(); if (i < 0) i = (int)items->size();
+    int i = current(); if (i < 0 || i > own()) i = own();
     items->insert(items->begin() + i, c); fill(i); sync();
   });
+  auto * addExtension = kinds->addAction(T("E&xtension\xE2\x80\xA6"), dialog, [=] {
+    Command c;
+    if (!changes->add(dialog, *items, c)) return;
+    const int i = current() >= own() ? current() : (int)items->size();
+    items->insert(items->begin() + i, c); fill(i); sync();
+  });
+  addExtension->setObjectName("addExtension");
   auto change = [=] {
     const int i = current(); if (i < 0) return;
     Command c = (*items)[(size_t)i];
+    if (!c.extension.isEmpty()) { if (changes->configure(dialog, c, site, *items, taken)) { (*items)[(size_t)i] = c; fill(i); sync(); } return; }
     if (editDialog(dialog, c, Mode::Edit, *items, taken)) { (*items)[(size_t)i] = c; fill(i); sync(); }
   };
   QObject::connect(edit, &QPushButton::clicked, dialog, change);
   QObject::connect(view, &QTreeWidget::itemDoubleClicked, dialog, change);
   QObject::connect(remove, &QPushButton::clicked, dialog, [=] {
     const int i = current(); if (i < 0) return;
+    if (const Command & c = (*items)[(size_t)i]; !c.extension.isEmpty()) changes->remove(c);
     items->erase(items->begin() + i); fill(qMin(i, (int)items->size() - 1)); sync();
   });
   auto move = [=](int by) {
     const int i = current(), j = i + by;
-    if (i < 0 || j < 0 || j >= (int)items->size()) return;
+    if (i < 0 || j < 0 || j >= (int)items->size() || (*items)[(size_t)i].extension.isEmpty() != (*items)[(size_t)j].extension.isEmpty()) return;
     std::swap((*items)[(size_t)i], (*items)[(size_t)j]); fill(j); sync();
   };
   QObject::connect(up, &QPushButton::clicked, dialog, [=] { move(-1); });

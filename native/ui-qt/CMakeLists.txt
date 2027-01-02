@@ -76,8 +76,8 @@ if(APPLE)
 else()
   set(DESKTOP_SOURCES dragout.cpp desktopstatus.cpp)
 endif()
-add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp scriptmain.cpp preferences.cpp prefpages.cpp prefwindow.cpp tempdirs.cpp toolbars.cpp bardock.cpp colorbutton.cpp theme.cpp navpages.cpp translate.cpp mnemonics.cpp textcheck.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp cloudstorage.cpp siteadvanced.cpp keytools.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp opwindow.cpp finddialog.cpp diffview.cpp
-  icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp fileclipboard.cpp remotetransfer.cpp sessionurl.cpp editwith.cpp editmask.cpp overwrite.cpp generateurl.cpp power.cpp locations.cpp localnetwork.cpp systemproxy.cpp customcommands.cpp console.cpp queuespeed.cpp resources.qrc ${WINSCP_ICNS})
+add_executable(winscp-qt MACOSX_BUNDLE ${DESKTOP_SOURCES} main.cpp scriptmain.cpp preferences.cpp prefpages.cpp prefwindow.cpp tempdirs.cpp toolbars.cpp bardock.cpp colorbutton.cpp theme.cpp navpages.cpp translate.cpp mnemonics.cpp textcheck.cpp i18n/i18n.qrc updatecheck.cpp updateinstall.cpp logindialog.cpp cloudstorage.cpp siteadvanced.cpp keytools.cpp sites.cpp siteimport.cpp syncdialog.cpp transferdialog.cpp opwindow.cpp minimizer.cpp thumbnails.cpp finddialog.cpp diffview.cpp
+  icons.cpp propsdialog.cpp keepuptodate.cpp editor.cpp secrets.cpp fileclipboard.cpp remotetransfer.cpp sessionurl.cpp editwith.cpp editmask.cpp overwrite.cpp generateurl.cpp power.cpp locations.cpp localnetwork.cpp systemproxy.cpp customcommands.cpp extensions.cpp console.cpp queuespeed.cpp resources.qrc ${WINSCP_ICNS})
 target_compile_definitions(winscp-qt PRIVATE FREESCP_VERSION="${FREESCP_VERSION}")
 if(APPLE)
   set_source_files_properties(${WINSCP_ICNS} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)

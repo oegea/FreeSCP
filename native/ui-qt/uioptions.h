@@ -25,6 +25,7 @@ struct UiOptions
   enum { PathNone, PathShort, PathFull };
   int pathInTitle = PathShort;                       // the remote directory in the title of the window
   bool urlInExistingWindow = true;                   // a session URL goes to the application that is running (macOS: always)
+  bool minimizeToTray = false;                       // minimized, the window is an icon in the menu bar or the system tray
   bool keepOpen = true;                              // when the last session is closed
   bool loginWhenNoSession = true;                    // the Login dialog at the start, and when the last session has been closed
   bool truncateTabs = true;

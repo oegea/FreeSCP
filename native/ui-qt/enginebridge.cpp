@@ -2838,6 +2838,22 @@ protected:
   }
 };
 
+// The rest of a deletion, in the background
+struct DeleteItem : TRemoteDeleteQueueItem
+{
+  using TRemoteDeleteQueueItem::TRemoteDeleteQueueItem;
+  std::vector<UnicodeString> paths;
+  std::shared_ptr<FileLog> files = std::make_shared<FileLog>();
+protected:
+  void __fastcall DoExecute(TTerminal * Terminal) override
+  {
+    TNames names(Terminal, paths, true);
+    struct Progress { TTerminal * term; TFileOperationProgressEvent was; ~Progress() { term->OnProgress = was; } } progress{ Terminal, Terminal->OnProgress };
+    Terminal->OnProgress = [files = files, was = progress.was](TFileOperationProgressType & P) { files->add(P.FullFileName); if (was) was(P); };
+    TRemoteDeleteQueueItem::DoExecute(Terminal);
+  }
+};
+
 // settings: only whether the file is text is taken from them (an external editor's "Force text transfer mode")
 void FillPlainCopyParam(TCopyParamType & cp, const TransferSettings * settings = nullptr)
 {
@@ -3549,7 +3565,7 @@ ManyResult Many(const std::vector<std::string> & names, const OperationStep & st
     const auto n = many.names.find(ToU8(FileName));
     if (n == many.names.end() || !over.insert(n->first).second) return;
     if (!NotCancelled) r.cancelled = true;
-    if (Success && g_lastTransferError.empty() && !g_userDeclined) ++r.done;
+    if (Success && g_lastTransferError.empty() && !g_userDeclined) { ++r.done; r.finished.push_back(n->second); }
     else if (!g_lastTransferError.empty()) failed(n->second, many.first.empty() ? g_lastTransferError : many.first);
     else if (g_userDeclined && NotCancelled) failed(n->second, T("\"%1\" already exists there and was kept.", n->second));
     // (else: cancelled in the middle of it)
@@ -3879,6 +3895,27 @@ CommandTraits commandTraits(const std::string & command, bool local)
   }
   catch (Exception & E) { r.error = ExceptionToU8(E); }
   return r;
+}
+
+const char * winscpVersion() { return "6.7.2"; }        // (changed with the merge of a new version: docs/porting/UPSTREAM-PATCHES.md)
+
+std::string completeForShow(const std::string & text, const std::string & localDir)
+{
+  ENGINE_LOCK;
+  // (as it is, not quoted for a shell: TFileCustomCommand delimits what it puts in)
+  struct TShown : TShellCustomCommand
+  {
+    using TShellCustomCommand::TShellCustomCommand;
+    virtual bool __fastcall PatternReplacement(int Index, const UnicodeString & Pattern, UnicodeString & Replacement, bool & Delimit)
+    {
+      bool Result = true;
+      if (Pattern == L"!\\") Replacement = FromU8(Local); else Result = Pattern != L"!&" && Pattern != L"!^!" && TFileCustomCommand::PatternReplacement(Index, Pattern, Replacement, Delimit);
+      Delimit = false; return Result;
+    }
+    std::string Local;
+  };
+  try { TShown c(CommandData(), CommandPath(), FromU8(localDir), L"", L"", {}, nullptr); c.Local = localDir; return ToU8(c.Complete(FromU8(text), true)); }
+  catch (...) { return text; }
 }
 
 std::vector<CommandPrompt> commandPrompts(const std::string & command, bool local)
@@ -4968,6 +5005,7 @@ struct QueueEntry
   engine::TransferQuestion question; Asks asks = Asks::No; unsigned int asksAnswers = 0;
   engine::TransferAnswer answer;
   std::string as;               // the name it gets there
+  std::vector<std::string> deleting;            // full paths (item.remove)
   std::string deleteTried;      // see g_deleteTried
   int prompts = 0;
   RecoverState recover;
@@ -5032,7 +5070,7 @@ unsigned int AnswerTimed(QueueEntry * e, unsigned int Answers, const TQueryParam
 // Questions of a background transfer, as the parallel connections have always answered them.
 void HookQueue(SessionQueue * q)
 {
-  q->queue->OnQueryUser = [](TObject * Sender, const UnicodeString Query, TStrings *, unsigned int Answers, const TQueryParams * Params, unsigned int & Answer, TQueryType Type, void *)
+  q->queue->OnQueryUser = [](TObject * Sender, const UnicodeString Query, TStrings * More, unsigned int Answers, const TQueryParams * Params, unsigned int & Answer, TQueryType Type, void *)
   {
     QueueEntry * e = g_askingEntry;
     if (const Asks what = TransferQuery(Params); what != Asks::No && e != nullptr)
@@ -5085,7 +5123,8 @@ void HookQueue(SessionQueue * q)
     }
     if (Type != qtError) { Answer = (Answers & qaYes) ? qaYes : (Answers & qaOK) ? qaOK : Answers; return; }
     if ((Answers & qaYes) && e != nullptr && RecoverWithYes(ToU8(Query), e->recover)) { Answer = qaYes; return; }
-    if (e != nullptr) e->item.error = ToU8(Query);
+    // (of a directory that cannot be deleted the first error says why: a file in it)
+    if (e != nullptr && !(e->item.remove && !e->item.error.empty())) e->item.error = ToU8(Query) + (More != nullptr && More->Count > 0 ? "\n" + ToU8(More->Strings[0]) : std::string());      // (why: "Permission denied")
     // "OK | Cancel" is the queue's own question after a failed login: OK would try again for ever
     Answer = (Answers & qaSkip) ? qaSkip : (Answers & qaCancel) ? qaCancel : (Answers & qaAbort) ? qaAbort : Answers;
   };
@@ -5390,6 +5429,77 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
   return ids;
 }
 
+int thumbnailFetch(const std::string & dir, const std::string & name, const std::string & targetDir, std::string * error)
+{
+  ENGINE_LOCK;
+  auto fail = [&](const std::string & m) { if (error) *error = m; return 0; };
+  if (!queueSupported() || ToU8(UnixExcludeTrailingBackslash(g_terminal->CurrentDirectory)) != dir) return fail(T("not connected"));
+  TRemoteFile * rf = FindInListing(FromU8(name));
+  if (rf == nullptr || rf->IsDirectory) return fail(T("file not in current listing"));
+  WatchedItem<TDownloadQueueItem> * item = nullptr;
+  try
+  {
+    SessionQueue * q = AcceptingQueue(AS());
+    TCopyParamType cp; FillPlainCopyParam(cp);
+    const UnicodeString full = UnixExcludeTrailingBackslash(rf->FullFileName);
+    std::unique_ptr<TStrings> files(new TStringList()); files->AddObject(full, rf);
+    item = new WatchedItem<TDownloadQueueItem>(g_terminal.get(), files.get(), IncludeTrailingBackslash(FromU8(targetDir)), &cp, cpNoConfirmation, false);
+    item->remotePath = full;
+    std::unique_ptr<QueueEntry> e(new QueueEntry());
+    const int id = g_nextQueueId++;
+    e->skipped = item->skipped; e->files = item->files;
+    e->item.id = id; e->item.session = AS().id; e->item.source = ToU8(full); e->item.target = targetDir; e->item.hidden = true;
+    RefreshQueue(q);                                      // as in queueAdd
+    q->queue->Enabled = false;
+    q->queue->AddItem(item); item = nullptr;
+    g_queueIndex[id] = e.get(); g_queueEntries.push_back(std::move(e));
+    RefreshQueue(q, { id });
+    q->queue->Enabled = g_queueEnabled;
+    return id;
+  }
+  catch (Exception & E) { delete item; return fail(ExceptionToU8(E)); }
+  catch (...) { delete item; return fail(T("unknown error")); }
+}
+
+int queueDelete(const std::vector<std::string> & names, bool alternative, std::string * error)
+{
+  ENGINE_LOCK;
+  auto fail = [&](const std::string & m) { if (error) *error = m; return 0; };
+  if (!remoteConnected() || !AS().params.valid) return fail(T("not connected"));
+  DeleteItem * item = nullptr;
+  try
+  {
+    TTerminal * const term = g_terminal.get();
+    std::unique_ptr<TStrings> files(new TStringList());
+    std::unique_ptr<QueueEntry> e(new QueueEntry());
+    std::vector<UnicodeString> paths;
+    for (const std::string & n : names)
+    {
+      TRemoteFile * rf = FindInListing(FromU8(n));
+      if (rf == nullptr) continue;                        // (it has gone meanwhile)
+      const UnicodeString full = UnixExcludeTrailingBackslash(rf->FullFileName);
+      files->AddObject(full, rf); paths.push_back(full); e->deleting.push_back(ToU8(full));
+    }
+    if (files->Count == 0) return fail(T("file not in current listing"));
+    SessionQueue * q = AcceptingQueue(AS());
+    item = new DeleteItem(term, files.get(), alternative ? dfAlternative : 0);
+    item->paths = paths; item->paths.push_back(term->SessionData->RecycleBinPath);
+    const int id = g_nextQueueId++;
+    e->files = item->files;
+    e->item.id = id; e->item.session = AS().id; e->item.remove = true; e->item.source = ToU8(UnixExcludeTrailingBackslash(term->CurrentDirectory));
+    LogLine("queue: delete " + std::to_string(files->Count) + " in " + e->item.source);
+    RefreshQueue(q);                                      // as in queueAdd
+    q->queue->Enabled = false;
+    q->queue->AddItem(item); item = nullptr;
+    g_queueIndex[id] = e.get(); g_queueEntries.push_back(std::move(e));
+    RefreshQueue(q, { id });
+    q->queue->Enabled = g_queueEnabled;
+    return id;
+  }
+  catch (Exception & E) { delete item; return fail(ExceptionToU8(E)); }
+  catch (...) { delete item; return fail(T("unknown error")); }
+}
+
 // `session`, `dir`: where the remote files are
 namespace {
 std::string ServerOf(const ConnectOptions & o)
@@ -5414,6 +5524,7 @@ std::vector<std::string> BusyPlaces()
     if (!e->ended)
     {
       if (e->relay) { busy.push_back(e->relay->writes); continue; }
+      if (e->item.remove) { for (const std::string & p : e->deleting) busy.push_back(servers[e->item.session] + ":" + p); continue; }
       std::string source = e->item.source; while (source.size() > 1 && source.back() == '/') source.pop_back();
       const std::string to = JoinRemote(e->item.target, !e->as.empty() ? e->as : source.substr(source.find_last_of('/') + 1));
       busy.push_back(e->item.upload ? servers[e->item.session] + ":" + to : LocalPlace(to));
@@ -5892,7 +6003,7 @@ bool queueSpeed(int id, int & limitKB)
   limitKB = 0;
   TQueueItemProxy * p;
   QueueEntry * e = FindEntry(id);
-  if (e == nullptr || e->ended) return false;
+  if (e == nullptr || e->ended || e->item.remove) return false;
   unsigned long limit = 0;
   if (e->relay && e->relay->downloaded && !e->relay->uploading) limit = e->relay->upload.CPSLimit;      // between its two steps
   else if (QueueOf(id, &p) == nullptr || !p->GetCPSLimit(limit)) return false;
@@ -5903,7 +6014,7 @@ bool queueSetSpeed(int id, int limitKB)
 {
   TQueueItemProxy * p;
   QueueEntry * e = FindEntry(id);
-  if (e == nullptr || e->ended) return false;
+  if (e == nullptr || e->ended || e->item.remove) return false;
   const unsigned long limit = static_cast<unsigned long>(std::max(0, std::min(limitKB, INT_MAX / 1024))) * 1024UL;
   if (e->relay && !e->relay->uploading)
   {
@@ -5965,7 +6076,7 @@ bool setLogging(const LogSettings & settings)
 bool queueBusy(int session)
 {
   for (auto & e : g_queueEntries)
-    if (!e->ended && (session == 0 || e->item.session == session || (e->relay && !e->relay->uploading && e->relay->from == session))) return true;
+    if (!e->ended && !e->item.hidden && (session == 0 || e->item.session == session || (e->relay && !e->relay->uploading && e->relay->from == session))) return true;
   return false;
 }
 
@@ -5978,7 +6089,7 @@ int cloudTransfers()
     for (const auto & s : g_sess) if (s->id == session && s->params.o.protocol == Protocol::Rclone) return true;
     return false; };
   int n = 0;
-  for (const auto & e : g_queueEntries) if (!e->ended && (cloud(e->item.session) || (e->relay && (cloud(e->relay->from) || cloud(e->relay->to))))) ++n;
+  for (const auto & e : g_queueEntries) if (!e->ended && !e->item.hidden && (cloud(e->item.session) || (e->relay && (cloud(e->relay->from) || cloud(e->relay->to))))) ++n;
   return n;
 }
 
@@ -6041,16 +6152,17 @@ bool sessionLocal(int i)
 { SESSIONS_LOCK; if (i < 0) i = g_active; return i >= 0 && i < (int)g_sess.size() && g_sess[i]->local; }
 bool sessionDormant(int i)
 { SESSIONS_LOCK; if (i < 0) i = g_active; return i >= 0 && i < (int)g_sess.size() && g_sess[i]->dormant; }
-void disconnectSession()
+void disconnectSession(int i)
 {
   ENGINE_LOCK;
-  if (g_active < 0 || g_active >= (int)g_sess.size() || g_sess[g_active]->dormant || g_sess[g_active]->local) return;
+  if (i < 0) i = g_active;
+  if (i < 0 || i >= (int)g_sess.size() || g_sess[i]->dormant || g_sess[i]->local) return;
   std::unique_ptr<Sess> s(new Sess());
-  Sess * old = g_sess[g_active].get();
+  Sess * old = g_sess[i].get();
   s->id = old->id; s->label = old->label; s->params = old->params; s->password = old->password;
   s->dormant = true;
-  std::unique_ptr<Sess> last = std::move(g_sess[g_active]);
-  g_sess[g_active] = std::move(s);
+  std::unique_ptr<Sess> last = std::move(g_sess[i]);
+  g_sess[i] = std::move(s);
   bool queued = false;
   for (auto & q : g_queues) queued = queued || (q->session == last->id && q->accepts);
   if (queued) DropQueues(last->id, std::move(last));      // its queue refers to it: they go together

@@ -100,3 +100,5 @@ When asked to "update to the latest WinSCP", follow this:
 - If a security fix touches code we've guarded, the guard must be reconciled, not blindly kept.
 - The vendored libs (`libs/openssl|neon|expat|libs3`, `source/putty`, `source/filezilla`) get their
   OWN native CMake builds under `native/`; an upstream lib bump may need those build files refreshed.
+
+The number of the version is also in `engine::winscpVersion()` (`native/ui-qt/enginebridge.cpp`): what an extension's `@require WinSCP ...` is compared with.
