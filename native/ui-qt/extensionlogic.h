@@ -175,11 +175,12 @@ inline bool ownValue(const Option & o, const std::string & value)
   return std::any_of(o.params.begin(), o.params.end(), [&](const std::string & p) { return value == (o.kind == Option::CheckBox ? p : entry(p).first); });
 }
 inline std::string escapePatterns(const std::string & s) { std::string r; for (const char c : s) { r += c; if (c == '!') r += '!'; } return r; }
-// `text` as one word of a shell, whatever is in it. (Of several lines one is made: a command for a server is a line.)
+// `text` as one word of a shell, whatever is in it. (Of several lines one is made: a command for a server is a line.) There is no "!" in it: the
+// engine reads those before the shell does, and takes even "!!" for the name of a file.
 inline std::string quoted(const std::string & text)
 {
   std::string r = "'";
-  for (const char c : text) if (c == '\'') r += "'\\''"; else if (c == '\n' || c == '\r') r += ' '; else if (c != '\0') r += c;
+  for (const char c : text) if (c == '\'') r += "'\\''"; else if (c == '!') r += std::string("'\"$(") + "printf" + " '\\041')\"'"; else if (c == '\n' || c == '\r') r += ' '; else if (c != '\0') r += c;
   return r + "'";
 }
 
@@ -201,14 +202,13 @@ public:
 private:
   std::string FIn;
 };
-// The length of "!`command`" or "!?prompt?default!" at s[i], 0 if there is none. WinSCP runs or asks these before the command.
+// The length of "!`command`" or "!?prompt?default!" (or "!?prompt!") at s[i], 0 if there is none. WinSCP runs or asks these before the command.
 inline size_t askedFirst(const std::string & s, size_t i)
 {
   if (s[i] != '!' || i + 1 >= s.size()) return 0;
   if (s[i + 1] == '`') { const size_t end = s.find('`', i + 2); return end == std::string::npos ? 0 : end + 1 - i; }
   if (s[i + 1] != '?') return 0;
-  const size_t second = s.find('?', i + 2); if (second == std::string::npos) return 0;
-  const size_t end = s.find('!', second + 1); return end == std::string::npos ? 0 : end + 1 - i;
+  const size_t end = s.find('!', i + 2); return end == std::string::npos ? 0 : end + 1 - i;
 }
 // Is there an option at command[i]? `end`: its second "%"
 inline const Option * optionAt(const Extension & e, size_t i, size_t & end)
@@ -241,7 +241,7 @@ inline std::string expand(const Extension & e, const std::string & path, const s
   std::string r, before; Place place; int n = 0;
   const auto variable = [&](const std::string & value, bool oneWord) {
     const std::string name = "FREESCP_OPTION_" + std::to_string(++n), ref = "${" + name + "}";
-    before += name + "=" + escapePatterns(quoted(value)) + "; ";
+    before += name + "=" + quoted(value) + "; ";
     return place.quote() == '"' ? ref : place.quote() == '\'' ? "'\"" + ref + "\"'" : oneWord ? "\"" + ref + "\"" : ref; };
   const std::string own = "%EXTENSION_PATH%";
   for (size_t i = 0; i < e.command.size();)

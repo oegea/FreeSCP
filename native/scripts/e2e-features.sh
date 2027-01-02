@@ -6047,7 +6047,8 @@ if want between; then
   echo "== between: from one server to another, both sides compared"
   for p in "sftp jump" "sftp ftp" "ftp scp" "scp dav" "dav s3" "s3 sftp" "ftp dav" "jump s3"; do
     set -- $p; PAIR $1 $2
-    gui $E $EC WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="$OPEN;select|right|*;droptab|0;waitidle;queueprint;tab|0;print|right"
+    # (it is not about time-outs: on a busy computer a test server was 20 s about one file)
+    gui WINSCP_AC_TIMEOUT=90 $E $EC WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="$OPEN;select|right|*;droptab|0;waitidle;queueprint;tab|0;print|right"
     chk "$1 -> $2: dropped on the tab: files, directories, names that are not ASCII; the source as it was, no temporary copy left" \
         "ghas 'droptab. accepted' && [ \$(grep -ao '=done' $GO | wc -l) = 4 ] && ! ghas 'list.*failed' && same $2 dst $X/f && untouched $1 && clean"
   done
@@ -8300,6 +8301,8 @@ if want background; then
   gui $AC FREESCP_TEST_TRAY=1 WINSCP_UITEST="setxfer|speed=100;nav|left|$BL;nav|right|/config/e2e-bg;select|right|big.bin;xfer|right;minimize;quitevent;waitidle"
   chk "Quit while it is in the tray: asked about the transfers, as always" "ghas 'still some background transfers in queue' && ghas '^.quitevent. accepted=0 visible=1' && cmp -s $B/big.bin $BL/big.bin"
   defaults delete "$DOM" >/dev/null 2>&1; rm -rf "${HOME:?}/.config/$ORG"
+  gui ${AC%sftp}scp FREESCP_OPERATION_MS=900 WINSCP_DIALOG_SET="properties.calculate=1" WINSCP_UITEST="nav|right|/config/e2e-bg;select|right|*.txt;opbutton||;props|right"
+  chk "not from a dialog, which would stay and could be used meanwhile" "ghas '^.opbutton. .*checksum: \$'"
   gui WINSCP_UITEST="minimize;restore"; chk "a desktop without icons: minimized as always" "[ $RC -eq 0 ] && ghas '^.minimize. visible=1 minimized=1' && ghas '^.restore. visible=1 minimized=0'"
   for how in "" "|tray"; do
     fill "$B"; rm -rf "$BL"; mkdir -p "$BL"; defaults delete "$DOM" >/dev/null 2>&1; rm -rf "${HOME:?}/.config/$ORG"
@@ -8331,8 +8334,9 @@ if want background; then
   fill "$B"; chmod 555 "$B/x-dir/in"; gui $AC $SLOW WINSCP_UITEST="$ND;opbutton||3;delete|right;untilsaid|Connection was closed|1500;mainstatus"; chmod -R u+rwX "$B"
   chk "one file could not be deleted: the computer stays on, and the session open" "! ghas '^.power' && ! ghas 'going to be shut down' && ghas \"protocol='SFTP-3'\" && [ ! -e $B/x12.txt ]"
   fill "$B"; head -c 300000 /dev/urandom > "$B/big.bin"; rm -rf "$BL"; mkdir -p "$BL"; settle
-  gui $AC $SLOW WINSCP_UITEST="setxfer|speed=60;nav|left|$BL;nav|right|/config/e2e-bg;select|right|big.bin;xfer|right;select|right|x*;opbutton||1;delete|right;connect|127.0.0.1:2223:winscp:winscp123:scp;waitidle;mainstatus;tab|0;untilsaid|Connection was closed|9000;mainstatus"
-  chk "Disconnect Session is for the session of the operation, whichever is shown when its transfers have ended" "ghas \"protocol='SCP'\" && ghas '^.untilsaid. said' && cmp -s $B/big.bin $BL/big.bin"
+  gui $AC $SLOW WINSCP_UITEST="setxfer|speed=60;nav|left|$BL;nav|right|/config/e2e-bg;select|right|big.bin;xfer|right;select|right|x*;opbutton||1;delete|right;connect|127.0.0.1:2223:winscp:winscp123:scp;waitidle;untilsaid|Connection was closed|9000;mainstatus;tab|0;mainstatus"
+  # (its tab, shown again, connects: the third login)
+  chk "Disconnect Session is for the session of the operation, whichever is shown when its transfers have ended" "ghas \"protocol='SCP'\" && ghas '^.untilsaid. said' && [ \$(grep -ac 'Session started' $GO) = 3 ] && cmp -s $B/big.bin $BL/big.bin"
   rm -rf "$BL"
   rm -rf "$B"
   fi
@@ -8391,6 +8395,10 @@ K
   rm -rf "$X/installed"; mkdir -p "$X/installed"; cp "$W/tell.sh" "$X/installed/"m.WinSCPextension.sh
   gui $PREFS WINSCP_DIALOG_SET="preferences.customCommandList=$N;preferences.commandRemove=1;preferences.addExtension=1;addextension.extension=$X/l/../installed/m.WinSCPextension.sh" WINSCP_UITEST="prefs;custommenu|left"
   chk "removed and added again at once: it stays" "[ -e $X/installed/m.WinSCPextension.sh ] && ghas 'Tell Arguments'"
+  if [ -e "$X/installed/M.winscpextension.SH" ]; then       # (a disk that does not tell them apart)
+    gui $PREFS WINSCP_DIALOG_SET="preferences.customCommandList=$N;preferences.commandRemove=1;preferences.addExtension=1;addextension.extension=$X/installed/M.winscpextension.SH" WINSCP_UITEST="prefs;custommenu|left"
+    chk "...its name in capitals, too" "[ -e $X/installed/m.WinSCPextension.sh ] && ghas 'Tell Arguments' && ! ghas '^.trash'"
+  fi
   sed 's/Ctrl+Alt+Y/F5/' "$W/tell.sh" > "$X/f5.sh"; rm -rf "$X/installed"; added "$X/f5.sh"; chk "a keyboard shortcut that would take one of the window's: refused" "ghas 'Invalid value .F5. of extension directive @shortcut' && [ -z \"\$(ls $X/installed 2>/dev/null)\" ]"
   # from the web: a program of somebody else
   rm -rf "$X/installed"; mkdir -p "$X/web"; cp "$W/tell.sh" "$X/web/get.sh"; WP=$(freeport); (cd "$X/web" && exec python3 -m http.server --bind 127.0.0.1 $WP > /dev/null 2>&1) & WPID=$!; listening $WP
@@ -8409,6 +8417,8 @@ K
   gui WINSCP_UITEST="nav|left|$X/l;select|left|a.txt;custom|left|Tell Arguments..."
   chk "defaults; its own path, with what it prints in a message" "ghas '<-fast><none><-pause><--><$X/l/a.txt>'"
   gui WINSCP_UITEST="nav|left|$X/l;select|left|*.txt;custom|left|Count Lines"; chk "Show results, for several files at once" "ghas '^.result. 2' && ghas '^.result. end'"
+  sed 's/Tell Arguments.../Taken/; s/Ctrl+Alt+Y/Ctrl+Shift+S/' "$W/tell.sh" > "$X/installed/taken.WinSCPextension.sh"; gui WINSCP_UITEST="press|Ctrl+Shift+S;press|Ctrl+Alt+Y"
+  chk "a key of the window stays the window's" "ghas '^.press. Ctrl+Shift+S 1' && ghas '^.press. Ctrl+Alt+Y 1' && grep -rq 'taken: the keyboard shortcut Ctrl+Shift+S is in use' $FREESCP_LOG_DIR"
   rm -f "$X/l/typed"; gui WINSCP_DIALOG_ACCEPT=customcommand WINSCP_DIALOG_SET="customcommand.local=1;customcommand.command=touch typed" WINSCP_UITEST="nav|left|$X/l;select|left|a.txt;custom|left|Tell Arguments...;customenter|left"
   chk "Enter... after an extension: what has been typed is run, not the extension again" "until_true 5 '[ -e $X/l/typed ]' && [ \$(grep -ac '<-fast><none>' $GO) = 1 ]"; rm -f "$X/l/typed"
   gui WINSCP_UITEST="nav|left|$X/l;custommenu|left|static;custom|left|Hello;untilname|left|nothing|1500"; chk "one that takes no files" "until_true 5 '[ -s $X/l/said.txt ]'"
@@ -8416,6 +8426,8 @@ K
   sed -n '/^#!\/bin\/sh/,/^```/p' "$(dirname "$0")/../../docs/extensions.md" | sed '$d' > "$X/installed/checksum.WinSCPextension.sh"
   SUM="$(python3 -c 'import hashlib; print(hashlib.sha512(b"one\n").hexdigest())')"
   gui WINSCP_DIALOG_ACCEPT=extension WINSCP_DIALOG_SET="extension.Kind=1" WINSCP_UITEST="nav|left|$X/l;select|left|a.txt;custom|left|Checksums..."; chk "the example of docs/extensions.md" "ghas '^.result. $SUM .*a.txt'"
+  gui WINSCP_DIALOG_ACCEPT=preferences,extension WINSCP_DIALOG_SET="preferences.customCommandList=10;preferences.commandEdit=1;extension.Text=Hi! !/ !&" WINSCP_UITEST="prefs;nav|left|$X/l;select|left|*.txt;custom|left|Tell Arguments..."
+  chk "an exclamation mark in a value is one" "ghas '<-fast><Hi! !/ !&><-pause><--><$X/l/a.txt><'"
   fi
 
   if part remote; then

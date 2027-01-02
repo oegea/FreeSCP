@@ -916,7 +916,7 @@ int addDormantSession(const ConnectOptions & o);
 int addLocalSession();
 bool sessionLocal(int i = -1);                       // -1: the active one
 bool sessionDormant(int i = -1);    // -1 = the active one. (Not "lost": sessionLost() is false.)
-void disconnectSession();           // closes the active session's connection, the tab stays (dormant)
+void disconnectSession(int i = -1); // closes the connection of session i (-1: the active one), the tab stays (dormant)
 void moveSession(int from, int to); // the tab was dragged to another place
 void setSiteName(const std::string & name);  // the active session has been saved as this site
 ConnectOptions sessionOptions(int i = -1);   // what tab i was opened with, a password typed at its prompt included

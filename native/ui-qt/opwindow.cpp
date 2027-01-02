@@ -61,7 +61,8 @@ opwindow::Outcome opwindow::run(QWidget * parent, const QString & title, const Q
 {
   auto state = std::make_shared<State>();
   const std::shared_ptr<State> outer = current; current = state;
-  if (QWidget * front = QApplication::activeModalWidget()) parent = front;        // (from a dialog)
+  bool fromDialog = false;
+  if (QWidget * front = QApplication::activeModalWidget()) { parent = front; fromDialog = true; }
   Window w(parent); w.state = state; w.setWindowTitle(title); w.setMinimumWidth(440); w.setModal(true);
   auto * grid = new QGridLayout(&w); grid->setColumnStretch(2, 1); grid->setHorizontalSpacing(10); grid->setVerticalSpacing(10);
   auto * picture = new QLabel; picture->setPixmap(appIcon(icon).pixmap(32, 32)); grid->addWidget(picture, 0, 0, 2, 1, Qt::AlignTop);
@@ -71,8 +72,8 @@ opwindow::Outcome opwindow::run(QWidget * parent, const QString & title, const Q
   auto * buttons = new QHBoxLayout; buttons->addStretch(1);
   auto button = [&](const QString & text, const char * name) { auto * b = new QPushButton(text); b->setObjectName(name); b->setAutoDefault(false); buttons->addWidget(b); return b; };
   auto * cancel = button(T("Cancel"), "operationCancel");
-  auto * small = button(T("&Minimize"), "operationMinimize");
-  QObject::connect(small, &QPushButton::clicked, &w, [&w] { minimizer::minimize(&w, false); });
+  // (not from a dialog: that would stay, and could be used while the work goes on)
+  if (!fromDialog) QObject::connect(button(T("&Minimize"), "operationMinimize"), &QPushButton::clicked, &w, [&w] { minimizer::minimize(&w, false); });
   if (options.background)
   {
     auto * background = button(T("Proceed in &Background"), "operationBackground");

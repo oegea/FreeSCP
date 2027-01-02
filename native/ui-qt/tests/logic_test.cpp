@@ -819,9 +819,9 @@ int main()
     // the command: what the extension brings is its script; anything else is assigned to a variable before it
     parse(text, e);
     auto with = [&](std::map<std::string, std::string> m, bool foreign = false) { return expand(e, "/a b/$x!.sh", [m, foreign](const Option & o, Value & v) { const auto i = m.find(o.id); if (i == m.end()) return false; v = { i->second, foreign }; return true; }); };
-    const std::string own = "FREESCP_OPTION_1='/a b/$x!!.sh'; ";
+    const std::string own = "FREESCP_OPTION_1='/a b/$x'\"$(printf '\\041')\"'.sh'; ";
     assert(with({}) == own + "sh \"${FREESCP_OPTION_1}\" -fast \"!/\" -pause !&");
-    assert(with({ { "Mode", "-slow" }, { "Out", "a'b!" }, { "Pause", "" } }) == own + "FREESCP_OPTION_2='a'\\''b!!'; sh \"${FREESCP_OPTION_1}\" -slow \"${FREESCP_OPTION_2}\"  !&");
+    assert(with({ { "Mode", "-slow" }, { "Out", "a'b!" }, { "Pause", "" } }) == own + "FREESCP_OPTION_2='a'\\''b'\"$(printf '\\041')\"''; sh \"${FREESCP_OPTION_1}\" -slow \"${FREESCP_OPTION_2}\"  !&");
     assert(with({ { "Out", "%Mode%" } }).find("='%Mode%'; ") != std::string::npos);
     e.command = "%Out%"; e.options[2].byDefault = "$(x)"; assert(with({ { "Out", "$(x)" } }) == "$(x)" && with({ { "Out", "$(x)" } }, true) == "FREESCP_OPTION_1='$(x)'; \"${FREESCP_OPTION_1}\"");
     e.command = "!`a \"%EXTENSION_PATH%\"` !! !?What's %Nothing%?x! '%Out%'"; assert(with({ { "Out", "1" } }) == "FREESCP_OPTION_1='1'; !`a \"%EXTENSION_PATH%\"` !! !?What's %Nothing%?x! ''\"${FREESCP_OPTION_1}\"''");
@@ -837,8 +837,8 @@ int main()
       e.command = "printf '%s|' %Out%"; assert(shell(with({ { "Out", nasty } }, true)) == nasty + "|" && shell(with({ { "Out", nasty } })).find("no") == (nasty.find("no")));
     }
     e.command = "printf '<%s>' %Out%"; assert(shell(with({ { "Out", "-a -b" } })) == "<-a><-b>" && shell(with({ { "Out", "a b" } }, true)) == "<a b>");
-    for (const char * c : { "echo !`basename '%M%'`", "echo !?Which %M%??! x", "echo !?W?%M%!" }) { const std::string s = std::string("@name x\n@option M textbox \"m\"\n@command ") + c; assert(parse(s, e).kind == Problem::BadValue); }
-    assert(parse("@name x\n@option M textbox \"m\"\n@command echo !!`basename \"%M%\"` !?a?b! %M%", e).kind == Problem::None);
+    for (const char * c : { "echo !`basename '%M%'`", "echo !?Which %M%?\?! x", "echo !?W?%M%!" }) { const std::string s = std::string("@name x\n@option M textbox \"m\"\n@command ") + c; assert(parse(s, e).kind == Problem::BadValue); }
+    assert(parse("@name x\n@option M textbox \"m\"\n@command echo !!`basename \"%M%\"` !?a?b! !?Pattern! \"%M%\" !?Other?def!", e).kind == Problem::None);
     assert(keepsPatterns("!P") && keepsPatterns("x!s") && keepsPatterns("!e") && keepsPatterns("!?a?b!") && keepsPatterns("!`x`") && !keepsPatterns("!/") && !keepsPatterns("!!P") && !keepsPatterns("a!") && !keepsPatterns("!@!U"));
     assert(shortcutAllowed("Ctrl+Alt+Y") && shortcutAllowed("Ctrl+5") && shortcutAllowed("Shift+Alt+A") && !shortcutAllowed("F5") && !shortcutAllowed("Ctrl+C") && !shortcutAllowed("A") && !shortcutAllowed("") && !shortcutAllowed("Ctrl+Del") && !shortcutAllowed("Ctrl+Alt+Y, A"));
   }

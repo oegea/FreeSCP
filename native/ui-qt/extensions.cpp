@@ -27,6 +27,8 @@
 #include <QUrl>
 #include <QVBoxLayout>
 
+#include <filesystem>
+
 #include "history.h"
 #include "localops.h"
 #include "uicommon.h"
@@ -315,7 +317,9 @@ bool extensions::Changes::add(QWidget * parent, const customcommands::List & lis
   if (!parsed(text, e, error)) return fail(error);
   const QString dir = directory();
   const bool there = !web && QFileInfo(from).canonicalPath() == QFileInfo(dir).canonicalFilePath() && !extensionlogic::idOf(s8(name)).empty();
-  if (there) for (const customcommands::Command & c : list) if (QFileInfo(c.file) == QFileInfo(from)) { appMessage(parent, title, T("The extension is installed already.")); return false; }
+  // (the same file, however its name was written: the disk of a Mac does not tell "A" from "a")
+  const auto same = [](const QString & a, const QString & b) { std::error_code ec; return std::filesystem::equivalent(s8(a), s8(b), ec); };
+  if (there) for (const customcommands::Command & c : list) if (same(c.file, from)) { appMessage(parent, title, T("The extension is installed already.")); return false; }
   for (const customcommands::Command & c : list)
     if (plainName(c.name).compare(plainName(u8(e.name)), Qt::CaseInsensitive) == 0) { appMessage(parent, title, T("There is already an extension with the name \"%1\".", plainName(u8(e.name)))); return false; }
   // WinSCP trusts the files on the computer and its own site's. It is a program that is going to be run: of one from the web the user decides.
@@ -323,8 +327,8 @@ bool extensions::Changes::add(QWidget * parent, const customcommands::List & lis
   QString path = from;
   if (there)
   {
-    path = dir + "/" + name;             // (however it was written)
-    FRemoved.removeIf([&](const QString & f) { return QFileInfo(f).fileName() == name; });
+    for (const QFileInfo & f : QDir(dir).entryInfoList(QDir::Files | QDir::Hidden)) if (f.fileName() == name || same(f.filePath(), from)) path = f.filePath();
+    FRemoved.removeIf([&](const QString & f) { return same(f, from); });
   }
   else
   {

@@ -43,6 +43,8 @@ The lines are comments (`#`, `//`, `;`, `'` or `rem`), or begin with `@`. The fi
 - The command is run by `/bin/sh`. WinSCP's own extensions are for PowerShell and its .NET assembly: they say so, and are not added.
 - What is typed into an option, and what comes from the server, is text: `$(...)` in it is not run. It is assigned to a variable before the command, and the command names that. Put quotes around a
   `%Id%` that may have blanks or a `*` in it.
+- A command that is a program for another interpreter has to hand the option on as an argument, `sh -c 'echo "$1"' x "%Text%"`: what is written into the program is run by that one.
+- A `@side Remote` command with options needs a server whose shell for the account is like `sh` (bash, zsh, dash ...; not csh or fish).
 - An option cannot stand in `` !`...` `` or `!?...!`, which are run or asked before the command.
 - A default with the password in it (`!P`, `!S`) is not filled in where it would be seen.
 - `@shortcut` can be Ctrl and a number, or a letter with two of Ctrl, Alt and Shift. If the key is in use already, it does nothing.

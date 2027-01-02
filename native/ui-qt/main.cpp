@@ -2335,6 +2335,7 @@ int main(int argc, char ** argv)
   static bool onceOperation = false;             // chosen in the progress window of an operation ("Once Finished"), which has ended
   auto anythingQueued = [] { return engine::queueBusy() || !erasing.empty() || gTransferRunning.load() || !exportsWaiting.isEmpty() || !batches.isEmpty(); };
   std::function<void()> disconnectNow;           // set below
+  std::function<void(int)> disconnectOther;      // a session that is not the one shown, by its id
   auto checkOnceEmpty = [&, anythingQueued] {
     static bool deciding = false;
     if (onceEmpty == OnceIdle || deciding || engine::insideEngine() || QApplication::activeModalWidget() != nullptr) return;
@@ -2343,7 +2344,12 @@ int main(int argc, char ** argv)
     {
       if (gTransferRunning.load() || engine::queueBusy(onceSession)) return;
       if (!engine::sessionReady(onceSession)) { onceEmpty = OnceIdle; onceOperation = false; return; }
-      if (engine::shownSessionId() != onceSession) return;       // (when its tab is shown again)
+      if (engine::shownSessionId() != onceSession)
+      {
+        if (!engine::engineFree()) return;
+        onceEmpty = OnceIdle; onceOperation = false; if (disconnectOther) disconnectOther(onceSession);
+        return;
+      }
     }
     else if (anythingQueued()) return;
     deciding = true;
@@ -2444,6 +2450,9 @@ int main(int argc, char ** argv)
     readSessionStatus(); refreshPanelRoles(); updateTabs();
     window.statusBar()->showMessage(T("Disconnected")); log("Disconnected.");
   };
+  disconnectOther = [&](int id) {
+    for (int i = 0; i < tabBar->count(); ++i) if (engine::sessionIdAt(i) == id) { engine::disconnectSession(i); lostTabs.remove(id); updateTabs(); }
+    log("Operation was successfully completed. Connection was closed."); window.statusBar()->showMessage(T("Operation was successfully completed. Connection was closed.")); };
   disconnectNow = [&, doDisconnectSession] { if (engine::remoteConnected()) doDisconnectSession(); };
   auto doReconnectSession = [&] {
     if (busy() || curTab < 0) return;
@@ -5699,6 +5708,7 @@ int main(int argc, char ** argv)
 
   engine::logLine("[ui] " + engine::banner());
   if (!explorer) window.statusBar()->showMessage(T("Ready"));
+  commandsChanged();              // (again: now every key of the window is known, and an extension does not take one)
   minimizer::install(&window);
   window.show();
   secrets::startup(&window);   // passwords saved as typed -> into the keychain
@@ -5969,6 +5979,7 @@ int main(int argc, char ** argv)
     o.protocol = pr=="scp"?engine::Protocol::Scp : pr=="dav"?engine::Protocol::WebDav
                : pr=="s3"?engine::Protocol::S3 : pr=="rclone"?engine::Protocol::Rclone : pr=="ftp"?engine::Protocol::Ftp : engine::Protocol::Sftp;
     if (a.value(1) == "utf8") o.utf8Names = 1;
+    if (!qEnvironmentVariableIsEmpty("WINSCP_AC_TIMEOUT")) o.timeout = qEnvironmentVariableIntValue("WINSCP_AC_TIMEOUT");
     if (a.value(1).startsWith("encrypt=")) { o.encryptFiles = true; o.encryptKey = s8(a.value(1).mid(8)); }
     connectWith(o);
   };

@@ -6120,16 +6120,17 @@ bool sessionLocal(int i)
 { SESSIONS_LOCK; if (i < 0) i = g_active; return i >= 0 && i < (int)g_sess.size() && g_sess[i]->local; }
 bool sessionDormant(int i)
 { SESSIONS_LOCK; if (i < 0) i = g_active; return i >= 0 && i < (int)g_sess.size() && g_sess[i]->dormant; }
-void disconnectSession()
+void disconnectSession(int i)
 {
   ENGINE_LOCK;
-  if (g_active < 0 || g_active >= (int)g_sess.size() || g_sess[g_active]->dormant || g_sess[g_active]->local) return;
+  if (i < 0) i = g_active;
+  if (i < 0 || i >= (int)g_sess.size() || g_sess[i]->dormant || g_sess[i]->local) return;
   std::unique_ptr<Sess> s(new Sess());
-  Sess * old = g_sess[g_active].get();
+  Sess * old = g_sess[i].get();
   s->id = old->id; s->label = old->label; s->params = old->params; s->password = old->password;
   s->dormant = true;
-  std::unique_ptr<Sess> last = std::move(g_sess[g_active]);
-  g_sess[g_active] = std::move(s);
+  std::unique_ptr<Sess> last = std::move(g_sess[i]);
+  g_sess[i] = std::move(s);
   bool queued = false;
   for (auto & q : g_queues) queued = queued || (q->session == last->id && q->accepts);
   if (queued) DropQueues(last->id, std::move(last));      // its queue refers to it: they go together
