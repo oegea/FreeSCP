@@ -57,15 +57,17 @@ public:
     QObject::connect(selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] { if (FHeld == 0 && onMarks) onMarks(); });
   }
   //--- the views of WinSCP's Explorer interface. All but the details show names only, in tiles (tilelayout.h); what is focused and marked stays the same ---
-  enum Look { LargeIcons, SmallIcons, List, Details };
+  enum Look { LargeIcons, SmallIcons, List, Details, Thumbnails };      // (the numbers are in the settings)
+  std::function<QImage(int row, int side)> onPicture;      // Thumbnails: of this file, null if there is none (yet)
   Look look() const { return FLook; }
+  bool nameBelow() const { return FLook == LargeIcons || FLook == Thumbnails; }
   void setLook(Look l)
   {
     if (l == FLook) return;
     FLook = l;
     horizontalHeader()->setVisible(l == Details);
     setVerticalScrollBarPolicy(l == List ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
-    setHorizontalScrollBarPolicy(l == LargeIcons || l == SmallIcons ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+    setHorizontalScrollBarPolicy(l == LargeIcons || l == SmallIcons || l == Thumbnails ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
     FWidest = -1; horizontalScrollBar()->setValue(0); verticalScrollBar()->setValue(0);
     scheduleDelayedItemsLayout(); viewport()->update();
     if (currentIndex().isValid()) QTimer::singleShot(0, this, [this] { scrollTo(currentIndex()); });
@@ -76,7 +78,7 @@ public:
   QRect nameRect(const QModelIndex & ix) const
   {
     const QRect r = visualRect(ix);
-    return FLook == LargeIcons ? QRect(r.left() + 2, r.top() + kLargeIcon + 8, r.width() - 4, r.height() - kLargeIcon - 8) : r.adjusted(iconSize().width() + 5, 0, 0, 0);
+    return nameBelow() ? QRect(r.left() + 2, r.top() + picture() + 8, r.width() - 4, r.height() - picture() - 8) : r.adjusted(iconSize().width() + 5, 0, 0, 0);
   }
   int rowAtPoint(const QPoint & p) const
   {
@@ -301,12 +303,13 @@ private:
   { return QColor::fromRgbF(float(a.redF() * (1 - part) + b.redF() * part), float(a.greenF() * (1 - part) + b.greenF() * part), float(a.blueF() * (1 - part) + b.blueF() * part)); }
   QRect rowRect(int row) const { return FLook != Details ? tileRect(row) : QRect(0, rowViewportPosition(row), viewport()->width(), rowHeight(row)); }
   void updateRow(int row) { if (row >= 0 && row < model()->rowCount()) viewport()->update(rowRect(row)); }
-  static constexpr int kLargeIcon = 32;
+  static constexpr int kLargeIcon = 32, kThumbnail = 96;
+  int picture() const { return FLook == Thumbnails ? kThumbnail : kLargeIcon; }
   TileLayout tiles() const
   {
     const QFontMetrics fm = fontMetrics(); const int line = verticalHeader()->defaultSectionSize();
     TileLayout t; t.viewWidth = viewport()->width(); t.viewHeight = viewport()->height(); t.count = model() ? model()->rowCount() : 0;
-    if (FLook == LargeIcons) { t.width = qMax(96, fm.averageCharWidth() * 15); t.height = kLargeIcon + 2 * fm.height() + 14; return t; }
+    if (nameBelow()) { t.width = qMax(picture() + (FLook == Thumbnails ? 24 : 64), fm.averageCharWidth() * 15); t.height = picture() + 2 * fm.height() + 14; return t; }
     t.downwards = FLook == List; t.height = line;
     // as wide as the longest name, within reason: a longer one is shortened in the middle, as the details do it
     if (FWidest < 0) { FWidest = 0; for (int i = 0; i < t.count; ++i) FWidest = qMax(FWidest, fm.horizontalAdvance(model()->index(i, FNameColumn).data().toString())); }
@@ -328,7 +331,7 @@ private:
       if (!o.rect.intersects(ev->rect())) continue;
       if (marked(row)) o.state |= QStyle::State_Selected;
       const QModelIndex ix = model()->index(row, FNameColumn);
-      if (FLook == LargeIcons) paintLarge(p, o, ix); else itemDelegateForIndex(ix)->paint(&p, o, ix);
+      if (nameBelow()) paintLarge(p, o, ix); else itemDelegateForIndex(ix)->paint(&p, o, ix);
     }
   }
   // The icon, and the name below it in two lines at the most (Qt's delegate writes as many as there are, into the next tile)
@@ -336,7 +339,18 @@ private:
   {
     const bool on = o.state & QStyle::State_Selected;
     if (on) p.fillRect(o.rect, o.palette.brush(QPalette::Active, QPalette::Highlight));
-    ix.data(Qt::DecorationRole).value<QIcon>().paint(&p, QRect(o.rect.center().x() - kLargeIcon / 2, o.rect.top() + 5, kLargeIcon, kLargeIcon), Qt::AlignCenter, on ? QIcon::Selected : QIcon::Normal);
+    const QRect at(o.rect.center().x() - picture() / 2, o.rect.top() + 5, picture(), picture());
+    QImage seen; if (FLook == Thumbnails && onPicture) seen = onPicture(ix.row(), qRound(picture() * devicePixelRatioF()));
+    if (!seen.isNull())
+    {
+      const QSize size = (QSizeF(seen.size()) / devicePixelRatioF()).toSize().expandedTo(QSize(1, 1));
+      p.drawImage(QRect(at.center() - QPoint(size.width() / 2, size.height() / 2), size), seen);
+    }
+    else
+    {
+      const int icon = qMin(picture(), 48); const QRect in(at.center().x() - icon / 2, at.center().y() - icon / 2, icon, icon);
+      ix.data(Qt::DecorationRole).value<QIcon>().paint(&p, FLook == Thumbnails ? in : at, Qt::AlignCenter, on ? QIcon::Selected : QIcon::Normal);
+    }
     const QRect r = nameRect(ix); const QString text = ix.data().toString();
     const QVariant own = ix.data(Qt::ForegroundRole);
     p.setPen(on ? o.palette.color(QPalette::Active, QPalette::HighlightedText) : own.canConvert<QBrush>() ? own.value<QBrush>().color() : o.palette.color(QPalette::Text));

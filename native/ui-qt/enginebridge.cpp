@@ -5429,6 +5429,38 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
   return ids;
 }
 
+int thumbnailFetch(const std::string & dir, const std::string & name, const std::string & targetDir, std::string * error)
+{
+  ENGINE_LOCK;
+  auto fail = [&](const std::string & m) { if (error) *error = m; return 0; };
+  if (!queueSupported() || ToU8(UnixExcludeTrailingBackslash(g_terminal->CurrentDirectory)) != dir) return fail(T("not connected"));
+  TRemoteFile * rf = FindInListing(FromU8(name));
+  if (rf == nullptr || rf->IsDirectory) return fail(T("file not in current listing"));
+  WatchedItem<TDownloadQueueItem> * item = nullptr;
+  try
+  {
+    SessionQueue * q = AcceptingQueue(AS());
+    TCopyParamType cp; FillPlainCopyParam(cp);
+    const UnicodeString full = UnixExcludeTrailingBackslash(rf->FullFileName);
+    std::unique_ptr<TStrings> files(new TStringList()); files->AddObject(full, rf);
+    item = new WatchedItem<TDownloadQueueItem>(g_terminal.get(), files.get(), IncludeTrailingBackslash(FromU8(targetDir)), &cp, cpNoConfirmation, false);
+    item->remotePath = full;
+    std::unique_ptr<QueueEntry> e(new QueueEntry());
+    const int id = g_nextQueueId++;
+    e->skipped = item->skipped; e->files = item->files;
+    e->item.id = id; e->item.session = AS().id; e->item.source = ToU8(full); e->item.target = targetDir; e->item.hidden = true;
+    RefreshQueue(q);                                      // as in queueAdd
+    q->queue->Enabled = false;
+    q->queue->AddItem(item); item = nullptr;
+    g_queueIndex[id] = e.get(); g_queueEntries.push_back(std::move(e));
+    RefreshQueue(q, { id });
+    q->queue->Enabled = g_queueEnabled;
+    return id;
+  }
+  catch (Exception & E) { delete item; return fail(ExceptionToU8(E)); }
+  catch (...) { delete item; return fail(T("unknown error")); }
+}
+
 int queueDelete(const std::vector<std::string> & names, bool alternative, std::string * error)
 {
   ENGINE_LOCK;
@@ -6044,7 +6076,7 @@ bool setLogging(const LogSettings & settings)
 bool queueBusy(int session)
 {
   for (auto & e : g_queueEntries)
-    if (!e->ended && (session == 0 || e->item.session == session || (e->relay && !e->relay->uploading && e->relay->from == session))) return true;
+    if (!e->ended && !e->item.hidden && (session == 0 || e->item.session == session || (e->relay && !e->relay->uploading && e->relay->from == session))) return true;
   return false;
 }
 
@@ -6057,7 +6089,7 @@ int cloudTransfers()
     for (const auto & s : g_sess) if (s->id == session && s->params.o.protocol == Protocol::Rclone) return true;
     return false; };
   int n = 0;
-  for (const auto & e : g_queueEntries) if (!e->ended && (cloud(e->item.session) || (e->relay && (cloud(e->relay->from) || cloud(e->relay->to))))) ++n;
+  for (const auto & e : g_queueEntries) if (!e->ended && !e->item.hidden && (cloud(e->item.session) || (e->relay && (cloud(e->relay->from) || cloud(e->relay->to))))) ++n;
   return n;
 }
 

@@ -33,6 +33,7 @@ inline QComboBox * dropDown(QDialog * dialog, QLineEdit * edit, const QString & 
   box->setMinimumWidth(edit->minimumWidth()); box->setMaximumWidth(edit->maximumWidth()); box->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed); box->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
   edit->setMinimumWidth(0); edit->setMaximumWidth(QWIDGETSIZE_MAX);       // (it would lie over the arrow)
   box->setLineEdit(edit); box->setCompleter(nullptr);
+  if (!edit->objectName().isEmpty()) box->setObjectName(edit->objectName() + "History");       // (for the tests)
   box->addItems(list(key)); box->setCurrentIndex(-1); box->setEditText(text);
   if (dialog != nullptr) QObject::connect(dialog, &QDialog::accepted, box, [edit, key] { if (edit->isEnabled() && !edit->isReadOnly()) remember(key, edit->text()); });
   return box;

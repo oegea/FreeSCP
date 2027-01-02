@@ -338,8 +338,12 @@ int main(int argc, char ** argv)
   left->setFindButton(false);
   left->view()->setAlternatingRowColors(gAltColors); right->view()->setAlternatingRowColors(gAltColors);
   if (explorer) { left->setParent(&window); left->setStandIn(); right->setExplorer(); }
-  if (explorer) right->setLook(static_cast<FileList::Look>(qBound(0, QSettings().value("explorer/look", 3).toInt(), 3)));
-  else splitter->addWidget(left);
+  if (explorer) right->setLook(static_cast<FileList::Look>(qBound(0, QSettings().value("explorer/look", 3).toInt(), 4)));
+  else
+  {
+    splitter->addWidget(left);
+    for (FilePanel * p : { left, right }) if (QSettings().value(p == left ? "view/commander/lookLeft" : "view/commander/lookRight", 3).toInt() == FileList::Thumbnails) p->setLook(FileList::Thumbnails);
+  }
   splitter->addWidget(right);
   if (explorer)
   {
@@ -4840,6 +4844,13 @@ int main(int argc, char ** argv)
       QObject::connect(bm, &QMenu::aboutToShow, [bm, pn, fillBookmarks]{ fillBookmarks(bm, pn); });
       m->addSeparator();
       auto * sort = m->addMenu(T("&Sort"));
+      // (WinSCP's Commander has these two)
+      auto * style = new QMenu(T("&View"), m); m->insertMenu(sort->menuAction(), style);
+      auto fillStyle = [style, pn, left] {
+        style->clear();
+        for (const FileList::Look l : { FileList::Details, FileList::Thumbnails })
+        { QAction * a = style->addAction(l == FileList::Details ? T("&Details") : T("&Thumbnails"), [pn, left, l] { pn->setLook(l); QSettings().setValue(pn == left ? "view/commander/lookLeft" : "view/commander/lookRight", (int)l); }); a->setCheckable(true); a->setChecked(pn->look() == l); } };
+      fillStyle(); QObject::connect(style, &QMenu::aboutToShow, fillStyle);
       fillSortMenu(sort, pn); QObject::connect(sort, &QMenu::aboutToShow, [sort, pn, fillSortMenu]{ fillSortMenu(sort, pn); });
       auto * cols = m->addMenu(T("&Columns"));
       fillColumnsMenu(cols, pn); QObject::connect(cols, &QMenu::aboutToShow, [cols, pn, fillColumnsMenu]{ fillColumnsMenu(cols, pn); });
@@ -5130,9 +5141,9 @@ int main(int argc, char ** argv)
       auto * filter = v->addAction(appIcon("filter"), T("&Filter\xE2\x80\xA6\tCtrl+Alt+F"), doFilter); filter->setCheckable(true);
       v->addAction(actHidden);
       v->addSeparator();
-      static const char * const looks[] = { TN("&Large Icons"), TN("&Small Icons"), TN("Lis&t"), TN("&Details") };
+      static const char * const looks[] = { TN("&Large Icons"), TN("&Small Icons"), TN("Lis&t"), TN("&Details"), TN("&Thumbnails") };
       auto * lookGroup = new QActionGroup(v); QList<QAction *> lookActions;
-      for (int i = 0; i < 4; ++i)
+      for (int i = 0; i < 5; ++i)
       { auto * a = v->addAction(T(looks[i]), [&, i] { right->setLook(static_cast<FileList::Look>(i)); QSettings().setValue("explorer/look", i); }); a->setCheckable(true); lookGroup->addAction(a); lookActions << a; }
       v->addSeparator();
       logMenu(v);
@@ -5929,6 +5940,11 @@ int main(int argc, char ** argv)
   uiCmd["pumpcount"] = [&](const QStringList &) { fprintf(stdout, "[pump] %ld\n", engine::pumpCount()); fflush(stdout); };
   // tiles|key|<key>|... : pressed in the list
   // tiles : how the files stand, the focused one and the marks; tiles|click|<name>[|<name>] : with the mouse, one or from one to the other
+  uiCmd["pictures"] = [&](const QStringList & a) {   // pictures|<side>|<n>|<ms> : until so many files have their thumbnail; which ones, and their sizes
+    FilePanel * p = a.value(0) == "left" ? left : right; QElapsedTimer t; t.start(); QStringList l;
+    while ((l = p->pictures()).size() < a.value(1).toInt() && t.elapsed() < a.value(2).toInt()) QApplication::processEvents(QEventLoop::WaitForMoreEvents, 50);
+    fprintf(stdout, "[pictures] %s\n", l.join(" ").toUtf8().constData()); fflush(stdout); };
+  uiCmd["viewas"] = [&](const QStringList & a) { (a.value(0) == "left" ? left : right)->setLook(static_cast<FileList::Look>(a.value(1).toInt())); };
   uiCmd["tiles"] = [&](const QStringList & a) {
     auto * v = static_cast<FileList *>(right->view());
     QCoreApplication::sendPostedEvents(); QApplication::processEvents();        // (the layout, and the way to the focused one, come a moment later)

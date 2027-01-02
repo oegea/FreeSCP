@@ -111,7 +111,7 @@ if [ -s "${2:-}/ports.sed" ] && [ -z "${E2E_SCRIPT:-}" ]; then
   export E2E_SCRIPT; bash "$E2E_SCRIPT" "$@"; R=$?; rm -f "$E2E_SCRIPT"; exit $R
 fi
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync twolocal script gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites workspaces advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses language keys daily console tls background extensions}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync twolocal script gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites workspaces advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses language keys daily console tls background extensions thumbnails}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -8456,6 +8456,51 @@ K
   rm -rf "$RX"
   fi
   unset FREESCP_EXTENSIONS
+fi
+
+if want thumbnails; then
+  # parts: both visible history
+  E2E="$(cd "$(dirname "$0")" && pwd)/e2e"
+  GO="$W/gui.out"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  P="$DATA/sshhome/e2e-thumbs"; PL="$W/thumbs"; rm -rf "${P:?}" "${PL:?}"; python3 "$E2E/pictures.py" "$P"; python3 "$E2E/pictures.py" "$PL"; chmod -R a+rwX "$P"; settle
+  FOUR='really.jpg=96x96 small.png=20x10 tall ñ.png=32x96 wide.png=96x48'; ND="nav|left|$PL;nav|right|/config/e2e-thumbs"
+
+  if part both; then
+  echo "== thumbnails: local and remote pictures"
+  gui $AC WINSCP_UITEST="$ND;viewas|left|4;viewas|right|4;pictures|left|4|9000;pictures|right|4|30000;queuetext;viewas|right|3;pictures|right|9|1"
+  chk "of both panels: pictures as they are, by their content; what is none, pretends to be one or claims to be huge keeps its icon" "[ $RC -eq 0 ] && [ \$(grep -acx '.pictures. $FOUR' $GO) -ge 2 ]"
+  chk "the downloads are not transfers of the user" "ghas '^.queuetext. <Queue> .* | \$' && ! ghas 'notification'"
+  for p in "21:winscp:winscp123:ftp /home/winscp ftphome" "2223:winscp:winscp123:scp /config sshhome"; do set -- $p
+    mkdir -p "$DATA/$3"; rm -rf "$DATA/$3/e2e-thumbs2"; cp -R "$PL" "$DATA/$3/e2e-thumbs2"; chmod -R a+rwX "$DATA/$3/e2e-thumbs2"; settle
+    gui WINSCP_AC_UTF8=on WINSCP_AUTOCONNECT=127.0.0.1:$1 WINSCP_UITEST="nav|right|$2/e2e-thumbs2;viewas|right|4;pictures|right|4|30000"; chk "${1##*:}" "ghas '^.pictures. $FOUR'"; rm -rf "$DATA/$3/e2e-thumbs2"
+  done
+  : > "$LOG"; : > "$FREESCP_LOG_DIR/freescp.log"; gui $AC WINSCP_UITEST="$ND;say"; chk "in the other views nothing is downloaded" "! grep -aq 'wide.png.*ownload\|thumbnails' $LOG $FREESCP_LOG_DIR/freescp.log"
+  fi
+
+  if part history; then
+  echo "== thumbnails: what was entered before, in the fields where WinSCP offers it"
+  gui WINSCP_DIALOG_ACCEPT=customcommand WINSCP_DIALOG_SET="customcommand.local=1;customcommand.command=echo one" WINSCP_UITEST="customenter|left"
+  gui WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="customenter|left"; chk "the custom command" "ghas '^.field. customcommand.commandHistory=.* items=<echo one>'"
+  gui WINSCP_DIALOG_ACCEPT=transfersettings WINSCP_DIALOG_SET="transfersettings.modeAuto=1;transfersettings.fileMask=*.html;transfersettings.textMask=*.cfg" WINSCP_UITEST="xfersettings"
+  gui WINSCP_DIALOG_DUMP=1 WINSCP_UITEST="xfersettings"; chk "the masks of the transfer settings, each its own" "ghas '^.field. transfersettings.fileMaskHistory=.* items=<\\*.html>' && ghas '^.field. transfersettings.textMaskHistory=.* items=<\\*.cfg>'"
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "${HOME:?}/.config/$ORG"
+  fi
+
+  if part visible; then
+  echo "== thumbnails: only of what can be seen, and nothing is left behind"
+  for i in $(seq 100 199); do cp "$PL/wide.png" "$P/n$i.png"; done; chmod -R a+rwX "$P"; settle
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-thumbs;viewas|right|4;pictures|right|8|30000;pictures|right|99|1500"
+  N=$(grep -a '^.pictures' "$GO" | tail -1 | grep -o '=' | wc -l | tr -d ' '); chk "of 104 pictures those in view ($N)" "[ $N -ge 8 ] && [ $N -lt 60 ]"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-thumbs;viewas|right|4;pictures|right|1|30000;nav|right|/config;nav|right|/config/e2e-thumbs;pictures|right|3|30000;closetab|0;say"
+  chk "the directory and the session left while they are loaded: no question, no message" "[ $RC -eq 0 ] && [ \$(grep -ac '^.pictures. .*=' $GO) -eq 2 ] && ! ghas 'background transfers in queue' && ! ghas '^.dialog'"
+  chk "no downloaded picture stays on the disk" "[ -z \"\$(find \"\${TMPDIR:-/tmp}\" /tmp -maxdepth 6 -path '*thumbnails*' -name '*.png' 2>/dev/null)\" ]"
+  gui WINSCP_UITEST="setting|view/commander/lookLeft|4"; gui WINSCP_UITEST="nav|left|$PL;pictures|left|4|9000"; chk "the view is kept" "ghas '^.pictures. $FOUR'"
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "${HOME:?}/.config/$ORG"
+  fi
+  rm -rf "$P" "$PL"
 fi
 
 if want daily; then

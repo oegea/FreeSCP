@@ -4,6 +4,7 @@
 #include "customcommands.h"
 #include "enginebridge.h"
 #include "extensions.h"
+#include "history.h"
 #include "uicommon.h"
 
 #include <QApplication>
@@ -125,7 +126,7 @@ bool editDialog(QWidget * parent, Command & c, Mode mode, const List & list, con
   copy->setChecked(c.copyResults); remoteFiles->setChecked(c.remoteFiles);
   int r = 0;
   if (mode != Mode::AdHoc) { grid->addWidget(nameLabel, r++, 0, 1, 2); grid->addWidget(name, r++, 0, 1, 2); }
-  grid->addWidget(commandLabel, r++, 0, 1, 2); grid->addWidget(command, r++, 0, 1, 2);
+  grid->addWidget(commandLabel, r++, 0, 1, 2); grid->addWidget(history::dropDown(&d, command, "CustomCommand"), r++, 0, 1, 2);
   grid->addWidget(hint, r++, 1, Qt::AlignRight);
   grid->addWidget(remote, r, 0); grid->addWidget(local, r++, 1);
   grid->addWidget(dirs, r, 0); grid->addWidget(recursive, r++, 1);

@@ -14,6 +14,7 @@
 #include <QPushButton>
 #include <QVBoxLayout>
 
+#include "history.h"
 #include "uicommon.h"
 
 bool showEditWithDialog(QWidget * parent, exteditor::Editor & editor, bool & remember)
@@ -31,7 +32,7 @@ bool showEditWithDialog(QWidget * parent, exteditor::Editor & editor, bool & rem
 #endif
   auto * label = new QLabel(T("&External editor:")); label->setBuddy(command);
   auto * browse = new QPushButton(T("B&rowse\xE2\x80\xA6")); browse->setAutoDefault(false);
-  auto * row = new QHBoxLayout; row->addWidget(command, 1); row->addWidget(browse);
+  auto * row = new QHBoxLayout; row->addWidget(history::dropDown(&d, command, "ExternalEditor"), 1); row->addWidget(browse);
   v->addWidget(label); v->addLayout(row);
   auto * keep = new QCheckBox(T("&Remember this editor")); keep->setObjectName("remember"); keep->setChecked(remember);
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);

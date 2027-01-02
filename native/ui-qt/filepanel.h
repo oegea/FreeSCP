@@ -62,6 +62,7 @@
 #include "panellogic.h"
 #include "nameorder.h"
 #include "filelist.h"
+#include "thumbnails.h"
 #include "nameedit.h"
 #include "localops.h"
 
@@ -610,7 +611,7 @@ public:
       const QModelIndex ix = FView->indexAt(at); const int column = columnIndex(ColName);
       if (!ix.isValid() || column < 0 || ix.column() != column) return false;
       const QRect name = FView->nameRect(ix);
-      return name.contains(at) && (FView->look() == FileList::LargeIcons || at.x() <= name.left() + FView->fontMetrics().horizontalAdvance(ix.data().toString()) + 4); };
+      return name.contains(at) && (FView->nameBelow() || at.x() <= name.left() + FView->fontMetrics().horizontalAdvance(ix.data().toString()) + 4); };
     FView->onNameClicked = [this](int) { if (onRenameWanted) onRenameWanted(); };
     for (QScrollBar * b : { FView->verticalScrollBar(), FView->horizontalScrollBar() }) QObject::connect(b, &QScrollBar::valueChanged, this, [this] { placeRename(); });
     QObject::connect(FView->horizontalHeader(), &QHeaderView::geometriesChanged, this, [this] { placeRename(); });
@@ -697,8 +698,32 @@ public:
   }
   // The Explorer's views: as icons, as a list, or the details (WinSCP: View > Large Icons ...)
   FileList::Look look() const { return FView->look(); }
-  void setLook(FileList::Look l) { endRename(false); FView->setLook(l); }
+  void setLook(FileList::Look l)
+  {
+    endRename(false);
+    if (l == FileList::Thumbnails && FThumbnails == nullptr)
+    {
+      FThumbnails = new Thumbnails(this);
+      FThumbnails->changed = [this] { FView->viewport()->update(); };
+      FThumbnails->wanted = [this](const Thumbnails::File & f) {
+        if (FView->look() != FileList::Thumbnails || !isVisible() || f.remote != FRemote || f.dir != FPath || (FRemote && f.session != engine::shownSessionId())) return false;
+        const int r = rowOf(f.name);
+        return r >= 0 && FView->visualRect(FModel->index(r, 0)).intersects(FView->viewport()->rect()); };
+      FView->onPicture = [this](int row, int side) {
+        if (row < 0 || row >= (int)FEntries.size() || FEntries[(size_t)row].isDir || FEntries[(size_t)row].undecryptable) return QImage();
+        const engine::DirEntry & e = FEntries[(size_t)row]; Thumbnails::File f;
+        f.remote = FRemote; f.session = FRemote ? engine::shownSessionId() : 0; f.dir = FPath; f.name = u8(e.name); f.size = e.size; f.time = e.mtimeSecs;
+        return FThumbnails->of(f, side); };
+    }
+    FView->setLook(l);
+  }
   QComboBox * addressBox() const { return FDirCombo; }
+  QStringList pictures() const      // (for the tests)
+  {
+    QStringList l; if (!FView->onPicture) return l;
+    for (int r = 0; r < (int)FEntries.size(); ++r) if (const QImage i = FView->onPicture(r, 96); !i.isNull()) l << QString("%1=%2x%3").arg(u8(FEntries[(size_t)r].name)).arg(i.width()).arg(i.height());
+    return l;
+  }
   QSplitter * splitter() const { return FSplit; }
   QString addressText() const { return gUi.explorerFullPath || FPath == "/" ? FPath : FPath.section('/', -1); }
   void refreshAddress() { fillDirCombo(); }
@@ -1468,7 +1493,7 @@ private:
     const int row = rowOf(FNameOf), column = columnIndex(ColName);
     if (!sameListing(FNameDir, FNameLabel, FNameRemote, FNameSession) || row < 0 || column < 0 || row >= FModel->rowCount()) { endRename(false); return; }
     QRect r = FView->nameRect(FModel->index(row, column));
-    if (FView->look() == FileList::LargeIcons) r.setHeight(FView->fontMetrics().height() + 4);
+    if (FView->nameBelow()) r.setHeight(FView->fontMetrics().height() + 4);
     const int left = r.left(), wanted = FNameEdit->fontMetrics().horizontalAdvance(FNameEdit->text()) + 24;
     // as wide as the name, but within what is seen
     const int right = qMin(FView->viewport()->width(), qMax(r.right(), left + wanted));
@@ -1766,6 +1791,7 @@ private:
   int FHistIdx = -1;
   std::vector<Column> FColumns;
   std::vector<engine::DirEntry> FAll;       // the directory as listed
+  Thumbnails * FThumbnails = nullptr;        // made when that view is chosen
   std::vector<engine::DirEntry> FEntries;   // what the panel shows (after hidden files + filter), sorted
   QHash<QString, qint64> FDirSizes;   // name -> calculated total size, for FListedPath
   QString FListedPath;

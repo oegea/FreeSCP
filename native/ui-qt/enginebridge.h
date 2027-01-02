@@ -940,6 +940,7 @@ struct QueueItem
   std::int64_t transferred = 0, cps = 0, secondsLeft = 0;
   std::string error;
   bool folder = false;          // the source is a directory
+  bool hidden = false;          // not the user's (thumbnailFetch): it does not count as a transfer
   bool kept = false;            // (Skipped) because an existing file was not to be overwritten
 };
 // False for a login that cannot be repeated without the user (one-time codes): transfers then use
@@ -952,6 +953,8 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
 // session: for uploads, of whichever session (0 = the active one). plain: this exact file, whatever the transfer settings are.
 // confirm: a file that exists is asked about (queueQuestion), else it is overwritten.
 // (held: names of entries kept by dragPrepare instead, of whichever session they are.)
+// Downloads this file of the directory shown for the view Thumbnails, exactly as it is. An item of the queue that is not for the user; its id, or 0.
+int thumbnailFetch(const std::string & dir, const std::string & name, const std::string & targetDir, std::string * error = nullptr);
 // WinSCP's "Proceed in Background" of a deletion: these entries of the current remote directory are deleted by one item of the queue. Its id, or 0.
 int queueDelete(const std::vector<std::string> & names, bool alternative, std::string * error = nullptr);
 // Which of these transfers would write to (or read) what an unfinished one is still writing: two

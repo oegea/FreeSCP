@@ -10,6 +10,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
   [docs/extensions.md](docs/extensions.md).
 - **The progress window has WinSCP's other buttons**: *Minimize*; *Proceed in Background* while files are deleted - the transfer queue goes on with the rest, and the session is free again;
   *Once Finished* - disconnect, sleep or shut down when it is done.
+- **Thumbnails** of pictures, local and remote: View > Thumbnails in the Explorer interface, Local / Remote > View in the Commander. Only then pictures are downloaded for them, those in view (up to 50 MB each).
+- The fields for masks in the transfer settings, for a custom command and for an external editor offer what was entered before.
 - **Minimize to the system tray** (Linux) or the menu bar (macOS): Preferences > Window, and *Minimize* in *Keep Remote Directory up to Date*. A question or an error brings the window back. On GNOME it needs
   an extension that shows such icons.
 

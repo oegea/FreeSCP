@@ -88,7 +88,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Window, network, storage and drag & drop
   (Linux), too. Not there: tips, random seed file. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
-  directories. Not there: the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
+  directories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
 - ✅ **Synchronize**: selected files only, moved files, size calculation and custom commands (for pairs of files) in the checklist.
 - 🟡 **Properties**: the checksum tab is done.
 - 🟡 Drop-down histories in the dialogs are done where WinSCP has them for targets and masks. Help buttons and F1 open WinSCP's page (not in message boxes).
@@ -103,10 +103,10 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ✅ Queue (2026-12-28): WinSCP's own, in the background; suspend / resume, order, cancel, execute now per file.
   Progress on the Dock icon / launcher and a notification when it is empty (2026-12-29), speed limit per item (2026-12-30). It is not kept across a restart, as in WinSCP.
 - ✅ From one server to another (2026-12-29): Duplicate with a target session, drop on a tab, paste; via a temporary copy in the queue, as in
-  WinSCP (which does not move files between servers either). Local files dropped on a tab are uploaded there. Not there: the drop-down history of the target path.
+  WinSCP (which does not move files between servers either). Local files dropped on a tab are uploaded there.
 
 ## Navigation / panels
-- 🟡 **Explorer interface** (one panel + tree): done (Preferences > Environment > Interface). Large and small icons, list, details. Not there: thumbnails, *Open in PuTTY*.
+- 🟡 **Explorer interface** (one panel + tree): done (Preferences > Environment > Interface). Large and small icons, list, details, thumbnails (the Commander has the last two, as WinSCP's). Of pictures Qt can read: not SVG; WebP and HEIC where Qt has the plugin. Not there: *Open in PuTTY*.
 - ✅ Workspaces, with passwords and *Connect all sessions* (one after the other, each shown while it connects; WinSCP connects them in the background). Not there: a desktop shortcut.
 - ✅ Bookmarks: of the site and shared ones (these with keyboard shortcuts), Open Directory dialog (Ctrl+O) and the Local / Remote > Bookmarks menus, the list below the button *Open Directory/Bookmark* (WinSCP has no toolbar for them).
 - ✅ Marks and focus as in WinSCP's lists (`filelist.h`), "Explorer-style selection" with two of its three choices ("Never" is not there).
@@ -117,8 +117,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   shell script (WinSCP: batch file, PowerShell).
 
 ## Operations
-- 🟡 Owner / group: by name or id (SFTP-3 sends ids only: a name must be one the session has seen); no
-  drop-down of the server's users and groups.
+- 🟡 Owner / group: by name or id (SFTP-3 sends ids only: a name must be one the session has seen), from a drop-down of those the server
+  has named.
 - ✅ Touch: a custom command, as in WinSCP (it has no dialog for it).
 - ✅ The *Checksum* tab of Properties (remote files; calculated when asked for, WinSCP does it when the tab is opened).
 - ✅ Progress window for deleting, moving, duplicating and properties (`opwindow.h`); local files go to the recycle bin.

@@ -3,6 +3,7 @@
 //---------------------------------------------------------------------------
 #include "preferences.h"
 #include "extensions.h"
+#include "history.h"
 
 #include <QCheckBox>
 #include <QDialog>
@@ -86,7 +87,7 @@ bool editEditorDialog(QWidget * parent, exteditor::Editor & e, bool adding)
   auto * browse = new QPushButton(T("B&rowse\xE2\x80\xA6"));
   edGrid->addWidget(rbInternal, 0, 0, 1, 3);
   edGrid->addWidget(rbExternal, 1, 0, 1, 3);
-  auto * cmdRow = new QHBoxLayout; cmdRow->addSpacing(20); cmdRow->addWidget(cmd, 1); cmdRow->addWidget(browse);
+  auto * cmdRow = new QHBoxLayout; cmdRow->addSpacing(20); auto * cmdBox = history::dropDown(&d, cmd, "ExternalEditor"); cmdRow->addWidget(cmdBox, 1); cmdRow->addWidget(browse);
   edGrid->addLayout(cmdRow, 2, 0, 1, 3);
   auto * cmdHint = new QLabel(T("The file is passed at the end of the command, or where !.! is written.")
 #ifdef __APPLE__
@@ -111,7 +112,7 @@ bool editEditorDialog(QWidget * parent, exteditor::Editor & e, bool adding)
   lay->addWidget(edBox); lay->addWidget(maskBox); lay->addWidget(outBox);
   auto * bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
   lay->addWidget(bb);
-  auto sync = [=] { cmd->setEnabled(rbExternal->isChecked()); browse->setEnabled(rbExternal->isChecked()); outBox->setEnabled(rbExternal->isChecked()); };
+  auto sync = [=] { cmdBox->setEnabled(rbExternal->isChecked()); cmd->setEnabled(rbExternal->isChecked()); browse->setEnabled(rbExternal->isChecked()); outBox->setEnabled(rbExternal->isChecked()); };
   sync();
   for (QRadioButton * r : { rbInternal, rbExternal, rbAssoc }) QObject::connect(r, &QRadioButton::toggled, &d, sync);
   QObject::connect(browse, &QPushButton::clicked, &d, [&d, cmd] {
