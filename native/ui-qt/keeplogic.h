@@ -38,6 +38,14 @@ inline bool covers(const std::string & dir, const std::string & path)
   return path.size() == dir.size() || path[dir.size()] == '/';
 }
 
+// Is `rel` one of these names of the directory itself, or in one of them? ("Selected files only")
+inline bool among(const std::vector<std::string> & names, const std::string & rel)
+{
+  const std::string top = rel.substr(0, rel.find('/'));
+  for (const std::string & n : names) if (n == top) return true;
+  return false;
+}
+
 // The directories to synchronize so that every difference between the two snapshots is taken
 // care of: the parent of each entry that appeared, disappeared or changed - a directory is listed
 // only if none of its ancestors is (synchronizing the ancestor does it). Sorted. Empty = no change.

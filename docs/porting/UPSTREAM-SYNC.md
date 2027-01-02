@@ -8,10 +8,10 @@ later upstream changes in safely.
 
 | | |
 |---|---|
-| **Upstream commit** | `75955d70a` — `Issue 2509 – Increase maximum username length` (= tag `6.7.2` + 2 commits) |
+| **Upstream commit** | `3407f494c` — `Issue 2510 – Prevent loading agent forwarding settings ... from handled URLs` (= tag `6.7.2` + 3 commits) |
 | Upstream version | WinSCP **6.7.2** (stable) |
-| Author / date | Martin Přikryl — 2026-12-26 |
-| Merged into the port | 2026-12-28, merge of `winscp/master` (the previous one: 2026-11-25) |
+| Author / date | Martin Přikryl — 2026-12-31 |
+| Merged into the port | 2027-01-01, merge of `winscp/master` (the previous one: 2026-12-28) |
 | Bundled libraries at this base | PuTTY 0.85 · neon 0.37.1 · Expat 2.11.0 · OpenSSL 3.5.10 (vendored copy; the native build links the system/Homebrew OpenSSL 3, the macOS bundle its own static build of the same version: `deps-macos.sh`) |
 | Upstream repo | https://github.com/winscp/winscp (official mirror) — remote `winscp` |
 
@@ -24,6 +24,7 @@ History of bases:
 
 | `b56534410` | 2026-11-25 | 9 upstream commits, 3 of them in the engine: Issue 2492 (SCP upload failure), Issue 2487 (failed configuration save; replaced our destructor patch, needed a new guard - see UPSTREAM-PATCHES.md), a double free in `FtpControlSocket.cpp`. `winscp/dev` (6.8, unreleased) was NOT merged. |
 | `75955d70a` | 2026-12-28 | 21 upstream commits (6.7.2). 🔴 Issue 2500: FTPS data connections accepted any certificate. 🟠 SFTP: a failed write at the end of an upload was reported as success / the upload hung on a full disk (`b1f79369a`, issue 2498). OpenSSL 3.5.10, Expat 2.11.0, OpenSSH import (issues 2493, 2494). One conflict: our guard in `HierarchicalStorage.cpp` (Issue 2487), kept. `winscp/dev` NOT merged. |
+| `3407f494c` | 2027-01-01 | 1 upstream commit: 🔴 Issue 2510, agent forwarding and Kerberos delegation from session URLs. No conflict. |
 
 Everything in `source/`, `libs/`, `dotnet/`, `deployment/` is WinSCP's; the port lives in `native/` +
 `docs/porting/`. The only edits inside `source/`/`libs/` are the small guarded patches listed in

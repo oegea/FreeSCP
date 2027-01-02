@@ -6,8 +6,10 @@
 #define WINSCP_UIQT_LOCATIONS_H
 
 #include <QList>
+#include <QMap>
 #include <QString>
 #include <QStringList>
+#include <functional>
 
 class QWidget;
 namespace locations
@@ -15,6 +17,9 @@ namespace locations
 // `site`: whose bookmarks ("user@host:port"; it does not change when the site is renamed), "" = the shared ones
 QStringList bookmarks(const QString & site = QString());
 void setBookmarks(const QString & site, const QStringList & list);
+// Keyboard shortcuts of the shared bookmarks (QKeySequence::PortableText), by their path. Only of those that are in the list.
+QMap<QString, QString> shortcuts();
+inline std::function<QStringList()> shortcutsTaken;          // those of everything else; set by the window
 
 struct Profile { QString folder, name, local, remote; bool operator==(const Profile & o) const { return folder == o.folder && name == o.name && local == o.local && remote == o.remote; } };
 QList<Profile> profiles(const QString & site = QString());

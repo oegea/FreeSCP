@@ -3,6 +3,40 @@
 What users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/); the
 [releases](https://github.com/oegea/FreeSCP/releases) have the full notes and the downloads.
 
+## 0.12.0 - 2027-01-02
+
+### Added
+- **WinSCP's scripting**: `open`, `get`, `put`, `synchronize`, `keepuptodate` and the other commands from a script file, the command line, a pipe or typed at a terminal, without a window
+  and without a screen. With the saved sites, WinSCP's exit codes, `-log`, `-xmllog`, `-stdin` and `-stdout`, *Install Public Key* (`-copyid`), keys converted (`-keygen`) and the fingerprints of a
+  server (`-fingerprintscan`). See [docs/scripting.md](docs/scripting.md).
+- **Command line of the window**, as WinSCP's: a saved site, a site folder or a workspace by its name, `-synchronize [local] [remote]`, `-keepuptodate`, `-edit <file>`, `-newinstance`.
+- **Generate Code** of an upload or download (*Transfer settings* > the small button with the list), and of a session: as a script file, command-line arguments or a shell script.
+- **Explorer interface: large icons, small icons and list** (*View*), besides the details.
+- **Kerberos for WebDAV** over TLS: with a ticket no password is asked for.
+- **S3 tags** in *Properties* of a file. If they may not be read there is no page for them, so that they are not lost by saving.
+- *Keep Remote Directory up to Date*: **Selected files only**, **Continue on error**, and *Use same options next time*.
+- Workspaces: **Save passwords** of sessions that are not saved sites, kept as those of sites are (keychain or master password); **Connect all sessions of opened workspace or site
+  folder** (Preferences > Window).
+- The synchronization checklist shows the icons of the files.
+- `-batchsettings <mask> <setting=value> ...` changes many saved sites at once, as WinSCP's. Passwords are neither read nor changed.
+- **Copy Key** and **Paste key** in the question about an unknown or changed server: with the fingerprint you were given in the clipboard, *Paste key* connects only if it is that server.
+- Command line of the window: `-upload <file> ...` (with `-defaults` without the dialog) and `-refresh [directory]`, which makes an open window read the directory again.
+- Scripts use the *Default* transfer settings of Preferences, as in WinSCP, and say so if they are not the factory's. With `-ini=nul` they are the factory's.
+- Explorer interface: the speed limit of a transfer in the *Queue* menu.
+- **Keyboard shortcuts for shared bookmarks** (*Open Directory* > Shared bookmarks > *Shortcut...*).
+- A **remote custom command can be stopped** (*Cancel* in its window). The shell it runs in is closed; the session goes on, except with SCP, where that is the session itself.
+- **Local files dropped on the tab of a session** (from the local panel, Finder or a file manager) are uploaded there.
+- External editors: **Force text transfer mode for files edited in external editor**.
+
+### Changed
+- *Keep Remote Directory up to Date* stops at an error and says so, as WinSCP, unless *Continue on error* is ticked. It is, for who has used this window before. Its options are kept for the
+  next time only if that is ticked.
+
+### Fixed
+- macOS: *Synchronize* with *Selected files only* took a file with an accent in its name for another one if the server writes it differently, and uploaded it a second time.
+- *Keep Remote Directory up to Date* wrote "Upload" in its log also for a file that could not be uploaded.
+- WinSCP's fix for its issue 2510: a session URL cannot turn on agent forwarding (FreeSCP has not let URLs change settings before, either).
+
 ## 0.11.0 - 2027-01-01
 
 ### Added

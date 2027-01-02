@@ -141,6 +141,9 @@ struct QueryView
   int timeoutMs = 0, timeoutIndex = -1;
   int pollMs = 0;
   std::function<bool()> poll;
+  // Buttons that do something and leave the question open; >= 0: that one of `buttons` is the answer (engine::ServerQuery::extras)
+  struct Extra { QString label; std::function<int(QString & said)> press; };
+  QList<Extra> extras;
 };
 // Tooltips are drawn as rich text when they look like it: for names from a server, or from a file somebody sent
 inline QString plainTip(const QString & text) { return Qt::mightBeRichText(text) ? "<span>" + text.toHtmlEscaped().replace('\n', "<br>") + "</span>" : text; }
@@ -181,6 +184,20 @@ inline int askQuery(QWidget * parent, const QueryView & q)
   else if (!pushed.isEmpty()) box.setDefaultButton(pushed[0]);
   if (q.cancelIndex >= 0) box.setEscapeButton(pushed[q.cancelIndex]); else if (pushed.size() == 1) box.setEscapeButton(pushed[0]);
   int result = -1;
+  auto press = [&](int i) -> int {
+    QString said; const int a = q.extras[i].press(said);
+    if (a < 0 && !said.isEmpty())
+    {
+      if (uiScripted()) fprintf(stderr, "[query] %s\n", said.toUtf8().constData());
+      else { QMessageBox why(QMessageBox::Critical, T("Error"), said, QMessageBox::Ok, &box); why.setTextFormat(Qt::PlainText); why.exec(); }
+    }
+    return a; };
+  for (int i = 0; i < q.extras.size(); i++)
+  {
+    auto * b = box.addButton(q.extras[i].label, QMessageBox::ActionRole); b->setAutoDefault(false);
+    b->disconnect();                       // (a message box closes with any of its buttons)
+    QObject::connect(b, &QPushButton::clicked, &box, [&, i] { if (const int a = press(i); a >= 0) { result = a; box.done(0); } });
+  }
   // the countdown on the button that presses itself, and the poll that can close the question
   QTimer countdown, poller;
   int left = q.timeoutMs;
@@ -219,6 +236,7 @@ inline int askQuery(QWidget * parent, const QueryView & q)
       chosen = -1;
       for (int i = 0; i < q.buttons.size(); i++)
         if (sameLabel(q.buttons[i], want)) chosen = i;
+      for (int i = 0; i < q.extras.size(); i++) if (sameLabel(q.extras[i].label, want)) chosen = press(i);
       if (chosen < 0) chosen = q.cancelIndex;
     }
   }
@@ -300,6 +318,21 @@ inline void keepTextsVisible(QDialog & d)
 inline int columnFor(const QWidget * view, const QString & title, int width)
 { return translate::current() == "EN" ? width : qMax(width, view->fontMetrics().horizontalAdvance(title) + 18); }
 
+// What is selected, for a filter that compares names byte by byte. macOS takes "é" in one character and in two for the same name, and its programs
+// write either: both, or the file on the other side would not be recognized as the same one.
+inline std::vector<std::string> selectedNames(const QStringList & names)
+{
+  std::vector<std::string> r;
+  for (const QString & n : names)
+  {
+    r.push_back(s8(n));
+#ifdef Q_OS_MACOS
+    for (const QString & x : { n.normalized(QString::NormalizationForm_C), n.normalized(QString::NormalizationForm_D) }) if (x != n) r.push_back(s8(x));
+#endif
+  }
+  return r;
+}
+
 inline int execDialog(QDialog & d, const QString & name)
 {
   helpbutton::attach(d, name);
@@ -331,10 +364,10 @@ inline int execDialog(QDialog & d, const QString & name)
           if (!e->objectName().isEmpty())
             fprintf(stdout, "[field] %s.%s=<%s>\n", name.toUtf8().constData(), e->objectName().toUtf8().constData(), e->toPlainText().replace('\n', "\\n").toUtf8().constData());
         for (QTreeWidget * t : d.findChildren<QTreeWidget *>())
-          if (t->objectName() == "checksums")
+          if (t->objectName() == "checksums" || t->objectName() == "tags")
           {
             QStringList l; for (int i = 0; i < t->topLevelItemCount(); ++i) l << t->topLevelItem(i)->text(0) + " " + t->topLevelItem(i)->text(1);
-            fprintf(stdout, "[field] %s.checksums=<%s>\n", name.toUtf8().constData(), l.join("|").toUtf8().constData());
+            fprintf(stdout, "[field] %s.%s=<%s>\n", name.toUtf8().constData(), t->objectName().toUtf8().constData(), l.join("|").toUtf8().constData());
           }
         for (QCheckBox * c : d.findChildren<QCheckBox *>())
           if (!c->objectName().isEmpty())

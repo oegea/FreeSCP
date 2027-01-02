@@ -17,7 +17,7 @@ class QWidget;
 // Site names are "Folder/Subfolder/Name" (see sitelogic.h).
 // Saved sites (QSettings group "sites/<name>").
 QStringList savedSiteNames();
-bool loadSite(const QString & name, engine::ConnectOptions & o);
+bool loadSite(const QString & name, engine::ConnectOptions & o, bool passwords = true);       // `passwords` = false: nobody is asked for anything
 // False if the site was not saved (a master password is set and was not given, or the keychain
 // refused: see secrets.h). `carryFrom`: while a stored password could not be read in this run, an
 // EMPTY password in `o` means "could not be read", not "none": the value stored for that site is
@@ -26,6 +26,11 @@ bool loadSite(const QString & name, engine::ConnectOptions & o);
 // `ask` = false: one of many (import): a keychain that refused, or a master password that was not given,
 // is not asked for again for each.
 bool saveSite(const QString & name, const engine::ConnectOptions & o, const QString & carryFrom = QString(), bool ask = true);
+// Writes what differs between the two, and nothing else, into the stored site (-batchsettings). Its passwords are neither read nor touched.
+// WouldMix: nothing was written. What is stored is the passphrase of a key and would be sent as the password of the account from then on, or the
+// other way round (there is one field for both).
+enum class SiteUpdate { Same, Changed, Failed, WouldMix };
+SiteUpdate updateSite(const QString & name, const engine::ConnectOptions & before, const engine::ConnectOptions & after);
 QString siteNotSaved();              // ...and why it was not, as a sentence
 void deleteSite(const QString & name);
 // Save under `to`, then delete `from` (Login > Manage > Rename). False: nothing was changed.
@@ -52,11 +57,14 @@ QStringList sitesIn(const QString & folder);     // also those in its subfolders
 bool moveSiteFolder(const QString & from, const QString & to, QString * error);
 
 // A workspace: the tabs that were open, with their directories, names and colors. A tab of a saved site
-// refers to it; one of another session is stored without its passwords.
+// refers to it; one of another session has all of its own settings.
 struct WorkspaceTab { engine::ConnectOptions o; QString title; bool local = false; };       // local: two local panels, o.localDir and o.remoteDir
 QStringList workspaceNames();
-void saveWorkspace(const QString & name, const QList<WorkspaceTab> & tabs);
-QList<WorkspaceTab> loadWorkspace(const QString & name);
+// `passwords`: also those of sessions that are not saved sites, kept like the ones of sites (secrets.h). Otherwise they are asked for.
+void saveWorkspace(const QString & name, const QList<WorkspaceTab> & tabs, bool passwords = false);
+QList<WorkspaceTab> loadWorkspace(const QString & name, bool passwords = true);       // false: nobody is asked for anything
+bool workspaceHasPasswords(const QString & name);
+bool renameWorkspace(const QString & from, const QString & to);       // with its passwords. False: they could not be moved, nothing was changed
 void deleteWorkspace(const QString & name);
 
 // "Save session as site" (WinSCP: site name, folder, Save password). `name` is the proposal and the

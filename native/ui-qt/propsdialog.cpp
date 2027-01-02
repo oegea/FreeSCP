@@ -60,6 +60,36 @@ QDialogButtonBox * okCancel(QDialog & d, const QString & okText = QString())
 } // namespace
 
 //===========================================================================
+// Properties > Tags: one of them (WinSCP: TTagDialog)
+//===========================================================================
+static bool showTagDialog(QWidget * parent, bool add, const QStringList & others, QString & key, QString & value)
+{
+  QDialog d(parent); d.setWindowTitle(add ? T("Add tag") : T("Edit tag")); d.setMinimumWidth(340);
+  auto * lay = new QVBoxLayout(&d); auto * f = new QFormLayout; lay->addLayout(f);
+  auto * k = new QLineEdit(key), * v = new QLineEdit(value); k->setObjectName("key"); v->setObjectName("value");
+  k->setMaxLength(qMax(128, (int)key.size())); v->setMaxLength(qMax(256, (int)value.size()));
+  f->addRow(T("&Key:"), k); f->addRow(T("&Value:"), v);
+  auto * bb = okCancel(d); lay->addWidget(bb);
+  auto sync = [=] { bb->button(QDialogButtonBox::Ok)->setEnabled(!k->text().isEmpty()); };
+  QObject::connect(k, &QLineEdit::textChanged, &d, sync); sync();
+  QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
+    if (others.contains(k->text())) { appMessage(&d, d.windowTitle(), T("Keys must be unique.")); k->setFocus(); return; }
+    for (QLineEdit * e : { k, v })
+      for (const QChar c : e->text())
+        if (c.category() == QChar::Other_Control || QString::fromUtf8("!\"#$%&'()*,;<>?[\\]^`{|}~").contains(c))
+        {
+          // (S3 itself refuses them; another server may not)
+          if (appMessage(&d, d.windowTitle(), T("Character \"%1\" is not allowed in tags.", QString(c)), QMessageBox::Ignore | QMessageBox::Abort, QMessageBox::Abort) != QMessageBox::Ignore) { e->setFocus(); return; }
+          break;
+        }
+    d.accept();
+  });
+  if (execDialog(d, "tag") != QDialog::Accepted) return false;
+  key = k->text(); value = v->text();
+  return true;
+}
+
+//===========================================================================
 // Properties
 //===========================================================================
 PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & rq)
@@ -240,6 +270,33 @@ PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & rq)
     });
   }
 
+  // --- Tags ---
+  QTreeWidget * tags = nullptr;
+  auto tagsNow = [&] { QList<QPair<QString, QString>> l; for (int i = 0; tags != nullptr && i < tags->topLevelItemCount(); ++i) l << qMakePair(tags->topLevelItem(i)->text(0), tags->topLevelItem(i)->text(1)); return l; };
+  if (rq.hasTags)
+  {
+    auto * page = new QWidget; tabs->addTab(page, T("Tags"));
+    auto * v = new QVBoxLayout(page);
+    tags = new QTreeWidget; tags->setObjectName("tags"); tags->setHeaderLabels({ T("Key"), T("Value") }); tags->setRootIsDecorated(false); tags->setUniformRowHeights(true); v->addWidget(tags, 1);
+    for (const auto & t : rq.tags) new QTreeWidgetItem(tags, { t.first, t.second });
+    tags->resizeColumnToContents(0);
+    auto * row = new QHBoxLayout; v->addLayout(row); row->addStretch(1);
+    auto button = [&](const QString & text, const char * name) { auto * b = new QPushButton(text); b->setObjectName(name); b->setAutoDefault(false); row->addWidget(b); return b; };
+    auto * add = button(T("&Add\xE2\x80\xA6"), "addTag"), * change = button(T("&Edit\xE2\x80\xA6"), "editTag"), * gone = button(T("&Remove"), "removeTag");
+    auto sync = [=] { const bool any = tags->currentItem() != nullptr; change->setEnabled(any); gone->setEnabled(any); };
+    auto ask = [&d, tags](QTreeWidgetItem * it) {
+      QStringList others; for (int i = 0; i < tags->topLevelItemCount(); ++i) if (tags->topLevelItem(i) != it) others << tags->topLevelItem(i)->text(0);
+      QString key = it ? it->text(0) : QString(), value = it ? it->text(1) : QString();
+      if (!showTagDialog(&d, it == nullptr, others, key, value)) return;
+      if (it == nullptr) it = new QTreeWidgetItem(tags);
+      it->setText(0, key); it->setText(1, value); tags->setCurrentItem(it); tags->resizeColumnToContents(0); };
+    QObject::connect(add, &QPushButton::clicked, &d, [ask] { ask(nullptr); });
+    QObject::connect(change, &QPushButton::clicked, &d, [ask, tags] { if (tags->currentItem() != nullptr) ask(tags->currentItem()); });
+    QObject::connect(tags, &QTreeWidget::itemDoubleClicked, &d, [ask](QTreeWidgetItem * it) { ask(it); });
+    QObject::connect(gone, &QPushButton::clicked, &d, [tags] { delete tags->currentItem(); });
+    QObject::connect(tags, &QTreeWidget::currentItemChanged, &d, sync); sync();
+  }
+
   auto * bb = okCancel(d);
   outer->addWidget(bb);
   QObject::connect(bb, &QDialogButtonBox::accepted, &d, [&] {
@@ -250,6 +307,7 @@ PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & rq)
 
   if (execDialog(d, "properties") != QDialog::Accepted) return res;
   res.accepted = true;
+  if (rq.hasTags) { res.tags = tagsNow(); res.tagsChanged = res.tags != rq.tags; }
   res.octal = octEdit->text();
   res.recursive = cbRec->isVisibleTo(&d) ? cbRec->isChecked() : false;
   res.addXToDirs = cbAddX->isChecked() && rq.anyDirectory;

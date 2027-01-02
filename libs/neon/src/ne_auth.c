@@ -498,7 +498,9 @@ static int continue_negotiate(auth_session *sess, const char *token,
             return -1;
         }
         input.value = bintoken;
+#ifdef _WIN32  /* WINSCP-NATIVE-PORT: a token is a secret, and this goes to the session log */
         NE_DEBUG(NE_DBG_HTTPAUTH, "gssapi: Continuation token [%s]\n", token);
+#endif
     }
     else if (sess->gssctx != GSS_C_NO_CONTEXT) {
         NE_DEBUG(NE_DBG_HTTPAUTH, "gssapi: Reset incomplete context.\n");
@@ -541,8 +543,10 @@ static int continue_negotiate(auth_session *sess, const char *token,
 
     if (output.length) {
         sess->gssapi_token = ne_base64(output.value, output.length);
+#ifdef _WIN32  /* WINSCP-NATIVE-PORT: see above */
         NE_DEBUG(NE_DBG_HTTPAUTH, "gssapi: Output token: [%s]\n", 
                  sess->gssapi_token);
+#endif
         gss_release_buffer(&minor, &output);
     } else {
         NE_DEBUG(NE_DBG_HTTPAUTH, "gssapi: No output token.\n");
@@ -600,7 +604,9 @@ static int verify_negotiate_response(struct auth_request *req, auth_session *ses
     if ((sep = strchr(ptr, ' ')) != NULL)
         *sep = '\0';
 
+#ifdef _WIN32  /* WINSCP-NATIVE-PORT: see above */
     NE_DEBUG(NE_DBG_HTTPAUTH, "gssapi: Negotiate response token [%s]\n", ptr);
+#endif
     ret = continue_negotiate(sess, ptr, &errmsg);
     if (ret) {
         ne_set_error(sess->sess, _("Negotiate response verification failure: %s"),

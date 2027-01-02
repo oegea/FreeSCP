@@ -34,12 +34,13 @@ AFFECTS = [
     (r"native/scripts/e2e/servers\.sh", "quick"),
     (r"native/ui-qt/tests/(?!bridgecli)", ""),
     (r"native/ui-qt/(editor|editwith|externaleditor|textmark|consoletext)", "editor editors review losses.edited console"),
+    (r"native/ui-qt/(script|winpch)|native/scripts/e2e/scriptpty|source/core/Script|source/windows/(ConsoleRunner|SynchronizeController)", "script"),
     (r"native/ui-qt/console", "console"),
     (r"native/ui-qt/(terminallogic|launcherenv)", "terminal"),
     (r"native/ui-qt/(siteimport)", "sites advanced.commands tls.import leaks.said"),
-    (r"native/ui-qt/(sites|sitelogic|logindialog|connectwindow)", "sites security keychain leaks daily.site gui urls authtools endurance"),
+    (r"native/ui-qt/(sites|sitelogic|logindialog|connectwindow)", "sites workspaces security keychain leaks daily.site gui urls authtools endurance"),
     (r"native/ui-qt/siteadvanced", "advanced tls agent.the encrypt.the kerberos.application authtools"),
-    (r"native/ui-qt/(secrets|keychain|keyring)", "security keychain leaks advanced.s3 tls.dialog encrypt.the"),
+    (r"native/ui-qt/(secrets|keychain|keyring)", "security workspaces keychain leaks advanced.s3 tls.dialog encrypt.the"),
     (r"native/ui-qt/agentkeys", "agent.the"),
     (r"native/ui-qt/(keytools|keys)", "authtools terminal conn agent.the"),
     (r"native/ui-qt/customcommands", "custom"),
@@ -51,12 +52,12 @@ AFFECTS = [
     (r"native/ui-qt/finddialog", "find gui keys.find"),
     (r"native/ui-qt/(preferences|prefpages|prefwindow|navpages|uioptions|colorbutton|theme)", "prefs presets editors endurance toolbars"),
     (r"native/ui-qt/(toolbars|bardock|barlayout|icons)", "toolbars explorer commands"),
-    (r"native/ui-qt/(filepanel|filelist|panellogic|editmask|nameedit|history|keeplogic|locations)", "panels selection commands keys daily explorer"),
-    (r"native/ui-qt/keepuptodate", "panels.keep review"),
-    (r"native/ui-qt/propsdialog", "panels.properties ops keys.properties leaks.names advanced.s3-acl"),
+    (r"native/ui-qt/(filepanel|filelist|tilelayout|panellogic|editmask|nameedit|history|keeplogic|locations)", "panels selection commands keys daily explorer"),
+    (r"native/ui-qt/keepuptodate", "panels.keep panels.keep-options review"),
+    (r"native/ui-qt/propsdialog", "panels.properties ops keys.properties leaks.names advanced.s3-acl advanced.s3-tags"),
     (r"native/ui-qt/(systemproxy|proxylogic)", "advanced.ftp-proxy"),
     (r"native/ui-qt/(update|versioncmp)", "update"),
-    (r"native/ui-qt/(sessionurl|urllogic|generateurl)", "urls tls.import"),
+    (r"native/ui-qt/(sessionurl|urllogic|startlogic|generateurl)", "urls tls.import"),
     (r"native/ui-qt/(translate|mnemonics|i18n|textcheck|messagetext)", "language"),
     (r"native/ui-qt/(diffview|textdiff)", "gui"),
     (r"native/ui-qt/(localops|tempdirs|fileclipboard)", "twolocal commands gui losses prefs.storage"),
@@ -66,6 +67,7 @@ AFFECTS = [
     (r"source/core/Ftp|native/filezilla|source/filezilla", "conn ftps xfer resume ops advanced.ftp tls losses queue proxy advanced.ftp-proxy console"),
     (r"source/core/(WebDAV|Neon)|native/neon", "conn xfer ops tls proxy tunnel queue answers advanced.s3-role"),
     (r"source/core/S3|native/libs3|libs/libs3", "conn xfer ops advanced.s3 advanced.s3-acl advanced.s3-role queue answers"),
+    (r"libs/neon|native/neon|source/core/(WebDAV|Neon|Http)", "conn kerberos.webdav tls proxy ops xfer advanced.s3 tunnel"),
     (r"source/core/(SecureShell|Putty)|native/putty|source/putty", "conn auth agent tunnel proxy hostkey endurance kerberos tls advanced.ssh advanced.proxies"),
     (r"source/core/(Cryptography|Security)", "encrypt security keychain"),
     (r"native/scripts/e2e/keys\.cpp", "keys daily"),
@@ -228,6 +230,9 @@ def main():
     if not os.path.isdir(o.build): sys.exit("no such directory: " + o.build)
     wrong = starts(os.path.abspath(o.build), o.run)
     if wrong: sys.exit("the program does not start, nothing was tested: " + wrong)
+    # The quick ones first, a few seconds: unit tests, texts without a translation, waits that are too long. They are what CI ends with otherwise.
+    quick = subprocess.run(["ctest", "--test-dir", o.build, "-j8", "--output-on-failure"], capture_output=True, text=True)
+    if quick.returncode: sys.exit("the unit tests failed, nothing else was tested:\n" + quick.stdout[-3000:])
     o.build = os.path.abspath(o.build); found, where = read_suite()
     known_file = os.path.join(o.root, "times.json")
     try: known = json.load(open(known_file))

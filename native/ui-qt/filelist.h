@@ -23,12 +23,15 @@
 #include <QScrollBar>
 #include <QStyleHints>
 #include <QStyledItemDelegate>
+#include <QHeaderView>
 #include <QTableView>
+#include <QTextLayout>
 #include <QTimer>
 #include <QWheelEvent>
 #include <algorithm>
 #include <functional>
 #include <vector>
+#include "tilelayout.h"
 
 class FileList : public QTableView
 {
@@ -53,6 +56,52 @@ public:
     QTableView::setModel(m);
     QObject::connect(selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] { if (FHeld == 0 && onMarks) onMarks(); });
   }
+  //--- the views of WinSCP's Explorer interface. All but the details show names only, in tiles (tilelayout.h); what is focused and marked stays the same ---
+  enum Look { LargeIcons, SmallIcons, List, Details };
+  Look look() const { return FLook; }
+  void setLook(Look l)
+  {
+    if (l == FLook) return;
+    FLook = l;
+    horizontalHeader()->setVisible(l == Details);
+    setVerticalScrollBarPolicy(l == List ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+    setHorizontalScrollBarPolicy(l == LargeIcons || l == SmallIcons ? Qt::ScrollBarAlwaysOff : Qt::ScrollBarAsNeeded);
+    FWidest = -1; horizontalScrollBar()->setValue(0); verticalScrollBar()->setValue(0);
+    scheduleDelayedItemsLayout(); viewport()->update();
+    if (currentIndex().isValid()) QTimer::singleShot(0, this, [this] { scrollTo(currentIndex()); });
+  }
+  void contentsChanged() { if (FLook != Details) { FWidest = -1; updateGeometries(); viewport()->update(); } }       // other names
+  void setNameColumn(int column) { FNameColumn = column; }
+  // where the name stands in the tile or the cell of this index
+  QRect nameRect(const QModelIndex & ix) const
+  {
+    const QRect r = visualRect(ix);
+    return FLook == LargeIcons ? QRect(r.left() + 2, r.top() + kLargeIcon + 8, r.width() - 4, r.height() - kLargeIcon - 8) : r.adjusted(iconSize().width() + 5, 0, 0, 0);
+  }
+  int rowAtPoint(const QPoint & p) const
+  {
+    if (FLook == Details) return rowAt(p.y());
+    return tiles().at(p.x() + horizontalScrollBar()->value(), p.y() + verticalScrollBar()->value());
+  }
+  QRect visualRect(const QModelIndex & ix) const override { return FLook == Details || !ix.isValid() ? QTableView::visualRect(ix) : tileRect(ix.row()); }
+  QModelIndex indexAt(const QPoint & p) const override
+  {
+    if (FLook == Details) return QTableView::indexAt(p);
+    const int row = rowAtPoint(p); return row < 0 ? QModelIndex() : model()->index(row, FNameColumn);
+  }
+  void scrollTo(const QModelIndex & ix, ScrollHint hint = EnsureVisible) override
+  {
+    if (FLook == Details) { QTableView::scrollTo(ix, hint); return; }
+    if (!ix.isValid()) return;
+    updateGeometries();
+    const QRect r = tileRect(ix.row());
+    const auto into = [hint](QScrollBar * bar, int from, int to, int seen) {
+      if (hint == PositionAtCenter) bar->setValue(bar->value() + (from + to - seen) / 2);
+      else if (from < 0 || to - from >= seen) bar->setValue(bar->value() + from);
+      else if (to > seen) bar->setValue(bar->value() + to - seen); };
+    if (FLook == List) into(horizontalScrollBar(), r.left(), r.right() + 1, viewport()->width()); else into(verticalScrollBar(), r.top(), r.bottom() + 1, viewport()->height());
+  }
+
   void setExplorerStyle(bool on) { FExplorer = on; }
   bool explorerStyle() const { return FExplorer; }
   void setParentRow(bool on) { FFirst = on ? 1 : 0; }          // row 0 is ".."
@@ -108,7 +157,34 @@ protected:
   { QTableView::currentChanged(now, before); updateRow(before.row()); updateRow(now.row()); forgetName(); }
   void focusInEvent(QFocusEvent * ev) override { FFocusedFor.start(); QTableView::focusInEvent(ev); }
   void focusOutEvent(QFocusEvent * ev) override { forgetName(); QTableView::focusOutEvent(ev); }
-  void wheelEvent(QWheelEvent * ev) override { forgetName(); QTableView::wheelEvent(ev); }
+  void wheelEvent(QWheelEvent * ev) override
+  {
+    forgetName();
+    // (the list has nothing above or below: the wheel goes sideways)
+    if (FLook == List && ev->angleDelta().x() == 0) { horizontalScrollBar()->setValue(horizontalScrollBar()->value() - (ev->pixelDelta().isNull() ? ev->angleDelta().y() : ev->pixelDelta().y())); ev->accept(); return; }
+    QTableView::wheelEvent(ev);
+  }
+  void updateGeometries() override
+  {
+    if (FLook == Details) { QTableView::updateGeometries(); return; }
+    // (not the table's own: it sets the scroll bars for its rows first, and cut the position off - the list jumped at every click)
+    QAbstractItemView::updateGeometries();
+    if (!viewportMargins().isNull()) setViewportMargins(0, 0, 0, 0);       // where the header was
+    const TileLayout t = tiles();
+    const auto range = [](QScrollBar * bar, int whole, int seen, int step) { bar->setRange(0, qMax(0, whole - seen)); bar->setPageStep(seen); bar->setSingleStep(step); };
+    range(verticalScrollBar(), t.contentHeight(), viewport()->height(), t.height); range(horizontalScrollBar(), t.contentWidth(), viewport()->width(), t.width);
+  }
+  void scrollContentsBy(int dx, int dy) override { if (FLook == Details) QTableView::scrollContentsBy(dx, dy); else viewport()->update(); }
+  // What is painted again when the marks change: the table would think of its rows
+  QRegion visualRegionForSelection(const QItemSelection & s) const override
+  {
+    if (FLook == Details) return QTableView::visualRegionForSelection(s);
+    const TileLayout t = tiles(); const int n = t.perLine(), first = (t.downwards ? horizontalScrollBar()->value() / t.width : verticalScrollBar()->value() / t.height) * n, last = first + t.page() + 2 * n;
+    QRegion region;
+    for (const QItemSelectionRange & x : s) for (int i = qMax(first, x.top()); i <= qMin(last, x.bottom()); ++i) region += tileRect(i);
+    return region;
+  }
+  void rowsInserted(const QModelIndex & parent, int first, int last) override { FWidest = -1; QTableView::rowsInserted(parent, first, last); }
 
   void keyPressEvent(QKeyEvent * ev) override
   {
@@ -119,12 +195,13 @@ protected:
     int to = -1;
     switch (ev->key())
     {
-      case Qt::Key_Up: to = row - 1; break;
-      case Qt::Key_Down: to = row + 1; break;
+      case Qt::Key_Up: to = FLook == Details ? row - 1 : tiles().moved(row, 0, -1); break;
+      case Qt::Key_Down: to = FLook == Details ? row + 1 : tiles().moved(row, 0, 1); break;
       case Qt::Key_Home: to = 0; break;
       case Qt::Key_End: to = n - 1; break;
       case Qt::Key_PageUp: case Qt::Key_PageDown:
       {
+        if (FLook != Details) { to = row + (ev->key() == Qt::Key_PageDown ? 1 : -1) * tiles().page(); break; }
         // to the edge of what is seen first, then a page further (as Windows' lists)
         const int height = viewport()->height();
         int top = qMax(0, rowAt(0)), bottom = rowAt(height - 1); if (bottom < 0) bottom = n - 1;
@@ -134,6 +211,7 @@ protected:
         break;
       }
       case Qt::Key_Left: case Qt::Key_Right:
+        if (FLook != Details) { to = tiles().moved(row, ev->key() == Qt::Key_Left ? -1 : 1, 0); break; }
         if (horizontalScrollBar()->maximum() > 0)
         { horizontalScrollBar()->setValue(horizontalScrollBar()->value() + (ev->key() == Qt::Key_Left ? -40 : 40)); return; }
         if (FExplorer) return;
@@ -151,7 +229,7 @@ protected:
   {
     if (ev->button() != Qt::LeftButton && ev->button() != Qt::RightButton) { ev->ignore(); return; }
     const bool left = ev->button() == Qt::LeftButton, ctrl = left && (ev->modifiers() & Qt::ControlModifier), shift = left && (ev->modifiers() & Qt::ShiftModifier);
-    const int row = rowAt(ev->position().toPoint().y());
+    const int row = rowAtPoint(ev->position().toPoint());
     // (not the click that brings the keyboard to the list: WinSCP waits 750 ms, too)
     const bool again = left && !ctrl && !shift && !(ev->modifiers() & (Qt::AltModifier | Qt::MetaModifier)) && row >= FFirst && row == currentIndex().row() && marked(row) && markedCount() == 1 && FFocusedFor.elapsed() > 750
                        && onName && onName(ev->position().toPoint());
@@ -167,7 +245,7 @@ protected:
     if (row < FFirst)                           // beside the files: what the mouse passes now is marked
     {
       if (!ctrl && !shift) setMarks(QItemSelection(), true);
-      if (left) { FBanding = true; FBandFrom = row < 0 ? model()->rowCount() : row; FBandKept = marks(); }
+      if (left) { FBanding = true; FBandFrom = row < 0 ? bandRow(ev->position().toPoint()) : row; FBandKept = marks(); }
       return;
     }
     // (on a marked file nothing changes before the button is up again: it may be the beginning of a drag)
@@ -180,7 +258,7 @@ protected:
   {
     if (ev->button() != Qt::LeftButton) return;
     FScroller.stop(); FBanding = false;
-    if (FNameRow >= 0 && FNameRow == rowAt(ev->position().toPoint().y())) FNameTimer.start(QGuiApplication::styleHints()->mouseDoubleClickInterval()); else forgetName();
+    if (FNameRow >= 0 && FNameRow == rowAtPoint(ev->position().toPoint())) FNameTimer.start(QGuiApplication::styleHints()->mouseDoubleClickInterval()); else forgetName();
     const Pending what = FPending; FPending = Nothing;
     if (what == OnlyThis) setMarks(rows(FPressed, FPressed), true); else if (what == Unmark) toggle(FPressed);
   }
@@ -201,7 +279,7 @@ protected:
   }
   void paintEvent(QPaintEvent * ev) override
   {
-    QTableView::paintEvent(ev);
+    if (FLook == Details) QTableView::paintEvent(ev); else paintTiles(ev);
     const int row = currentIndex().row(); if (row < 0) return;
     QPainter p(viewport());
     const QColor base = palette().color(QPalette::Base), text = palette().color(QPalette::Text), mark = palette().color(QPalette::Active, QPalette::Highlight);
@@ -221,8 +299,57 @@ private:
   };
   static QColor blend(const QColor & a, const QColor & b, double part)
   { return QColor::fromRgbF(float(a.redF() * (1 - part) + b.redF() * part), float(a.greenF() * (1 - part) + b.greenF() * part), float(a.blueF() * (1 - part) + b.blueF() * part)); }
-  QRect rowRect(int row) const { return QRect(0, rowViewportPosition(row), viewport()->width(), rowHeight(row)); }
+  QRect rowRect(int row) const { return FLook != Details ? tileRect(row) : QRect(0, rowViewportPosition(row), viewport()->width(), rowHeight(row)); }
   void updateRow(int row) { if (row >= 0 && row < model()->rowCount()) viewport()->update(rowRect(row)); }
+  static constexpr int kLargeIcon = 32;
+  TileLayout tiles() const
+  {
+    const QFontMetrics fm = fontMetrics(); const int line = verticalHeader()->defaultSectionSize();
+    TileLayout t; t.viewWidth = viewport()->width(); t.viewHeight = viewport()->height(); t.count = model() ? model()->rowCount() : 0;
+    if (FLook == LargeIcons) { t.width = qMax(96, fm.averageCharWidth() * 15); t.height = kLargeIcon + 2 * fm.height() + 14; return t; }
+    t.downwards = FLook == List; t.height = line;
+    // as wide as the longest name, within reason: a longer one is shortened in the middle, as the details do it
+    if (FWidest < 0) { FWidest = 0; for (int i = 0; i < t.count; ++i) FWidest = qMax(FWidest, fm.horizontalAdvance(model()->index(i, FNameColumn).data().toString())); }
+    t.width = qBound(fm.averageCharWidth() * 14, FWidest, fm.averageCharWidth() * (FLook == SmallIcons ? 26 : 45)) + iconSize().width() + 18;
+    return t;
+  }
+  QRect tileRect(int row) const
+  { const TileLayout t = tiles(); const TileLayout::Point p = t.place(row); return QRect(p.x - horizontalScrollBar()->value(), p.y - verticalScrollBar()->value(), t.width, t.height); }
+  void paintTiles(QPaintEvent * ev)
+  {
+    QPainter p(viewport());
+    const TileLayout t = tiles(); const int dx = horizontalScrollBar()->value(), dy = verticalScrollBar()->value(), n = t.perLine();
+    const int from = t.downwards ? dx / t.width * n : dy / t.height * n, to = qMin(t.count, from + t.page() + 2 * n);
+    for (int row = from; row < to; ++row)
+    {
+      const TileLayout::Point at = t.place(row);
+      QStyleOptionViewItem o; initViewItemOption(&o);
+      o.rect = QRect(at.x - dx, at.y - dy, t.width, t.height);
+      if (!o.rect.intersects(ev->rect())) continue;
+      if (marked(row)) o.state |= QStyle::State_Selected;
+      const QModelIndex ix = model()->index(row, FNameColumn);
+      if (FLook == LargeIcons) paintLarge(p, o, ix); else itemDelegateForIndex(ix)->paint(&p, o, ix);
+    }
+  }
+  // The icon, and the name below it in two lines at the most (Qt's delegate writes as many as there are, into the next tile)
+  void paintLarge(QPainter & p, const QStyleOptionViewItem & o, const QModelIndex & ix) const
+  {
+    const bool on = o.state & QStyle::State_Selected;
+    if (on) p.fillRect(o.rect, o.palette.brush(QPalette::Active, QPalette::Highlight));
+    ix.data(Qt::DecorationRole).value<QIcon>().paint(&p, QRect(o.rect.center().x() - kLargeIcon / 2, o.rect.top() + 5, kLargeIcon, kLargeIcon), Qt::AlignCenter, on ? QIcon::Selected : QIcon::Normal);
+    const QRect r = nameRect(ix); const QString text = ix.data().toString();
+    const QVariant own = ix.data(Qt::ForegroundRole);
+    p.setPen(on ? o.palette.color(QPalette::Active, QPalette::HighlightedText) : own.canConvert<QBrush>() ? own.value<QBrush>().color() : o.palette.color(QPalette::Text));
+    p.setFont(o.font);
+    QTextLayout l(text, o.font); QTextOption how(Qt::AlignHCenter); how.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere); l.setTextOption(how);
+    l.beginLayout(); QTextLine first = l.createLine(); if (first.isValid()) first.setLineWidth(r.width()); l.endLayout();
+    const int split = first.isValid() ? first.textLength() : (int)text.size(), line = fontMetrics().height();
+    p.drawText(QRect(r.left(), r.top(), r.width(), line), Qt::AlignHCenter | Qt::AlignTop | Qt::TextSingleLine, text.left(split));
+    if (split < text.size()) p.drawText(QRect(r.left(), r.top() + line, r.width(), line), Qt::AlignHCenter | Qt::AlignTop | Qt::TextSingleLine, fontMetrics().elidedText(text.mid(split), Qt::ElideMiddle, r.width()));
+  }
+  // For marking with the mouse from or to a place beside the files. In the details that is below the last one.
+  int bandRow(const QPoint & at) const
+  { return FLook == Details ? model()->rowCount() : tiles().upTo(at.x() + horizontalScrollBar()->value(), at.y() + verticalScrollBar()->value()); }
   QItemSelection rows(int a, int b) const
   {
     if (a > b) std::swap(a, b);
@@ -269,13 +396,15 @@ private:
   {
     const int n = model()->rowCount(), height = viewport()->height();
     if (!FBanding || n == 0) { FScroller.stop(); return; }
-    int row = at.y() < 0 ? qMax(0, rowAt(0) - 1) : rowAt(qMin(at.y(), height - 1)); if (row < 0) row = n;
-    if (at.y() < 0 || at.y() >= height) { verticalScrollBar()->setValue(verticalScrollBar()->value() + (at.y() < 0 ? -1 : 1)); if (!FScroller.isActive()) FScroller.start(); } else FScroller.stop();
+    int row = FLook != Details ? bandRow(at) : at.y() < 0 ? qMax(0, rowAt(0) - 1) : rowAt(qMin(at.y(), height - 1)); if (row < 0) row = FLook != Details ? 0 : n;
+    if (FLook == List && (at.x() < 0 || at.x() >= viewport()->width())) { horizontalScrollBar()->setValue(horizontalScrollBar()->value() + (at.x() < 0 ? -24 : 24)); if (!FScroller.isActive()) FScroller.start(); }
+    else if (at.y() < 0 || at.y() >= height) { verticalScrollBar()->setValue(verticalScrollBar()->value() + (at.y() < 0 ? -1 : 1) * (FLook == Details ? 1 : 12)); if (!FScroller.isActive()) FScroller.start(); } else FScroller.stop();
     std::vector<char> m = FBandKept; m.resize((size_t)n, 0);
     for (int i = qMax(FFirst, qMin(FBandFrom, row)); i <= qMin(n - 1, qMax(FBandFrom, row)); ++i) m[(size_t)i] = 1;
     if (m != marks()) setMarks(selectionOf(m), false);
   }
 
+  Look FLook = Details; int FNameColumn = 0; mutable int FWidest = -1;
   bool FExplorer = false, FActive = true, FImplicit = false;
   int FFirst = 0, FAnchor = 0, FHeld = 0;
   enum Pending { Nothing, OnlyThis, Unmark } FPending = Nothing;

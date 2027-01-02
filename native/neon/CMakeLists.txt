@@ -20,4 +20,6 @@ target_include_directories(neon PUBLIC
   ${NEON_DIR}
   ${LIBS_DIR}/expat/lib)             # expat.h (XML parser)
 target_link_libraries(neon PUBLIC expat OpenSSL::SSL OpenSSL::Crypto)
+# Kerberos ("Negotiate"): through the library native/putty/src/uxgss.c loads
+set_source_files_properties(${NEON_DIR}/ne_auth.c PROPERTIES COMPILE_DEFINITIONS "HAVE_GSSAPI" COMPILE_OPTIONS "-I${CMAKE_CURRENT_SOURCE_DIR}/gss")
 target_compile_options(neon PRIVATE -w -Wno-everything)

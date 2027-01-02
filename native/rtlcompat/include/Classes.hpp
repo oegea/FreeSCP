@@ -102,6 +102,7 @@ public:
   virtual void __fastcall Clear() = 0;
   virtual int __fastcall IndexOf(const UnicodeString & S);
   int __fastcall IndexOfName(const UnicodeString & Name);
+  virtual bool SameName(const UnicodeString & S1, const UnicodeString & S2) const;      // (TStringList: as CaseSensitive says)
   void __fastcall Move(int CurIndex, int NewIndex);
   void __fastcall Exchange(int Index1, int Index2);
   int __fastcall Append(const UnicodeString & S) { return Add(S); }
@@ -187,6 +188,7 @@ private:
   struct TItem { UnicodeString FString; TObject * FObject; };
   std::vector<TItem> FList;
   int CompareStrings(const UnicodeString & S1, const UnicodeString & S2) const;
+  virtual bool SameName(const UnicodeString & S1, const UnicodeString & S2) const;
 };
 
 // Delphi TSeekOrigin + legacy integer constants (engine uses soFromBeginning/soCurrent/soEnd).

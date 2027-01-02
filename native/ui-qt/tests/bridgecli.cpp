@@ -498,9 +498,9 @@ int main(int argc, char ** argv)
       for (const engine::QueueItem & i : engine::queueItems())
         std::printf("Q %d %s %s %d%% %s -> %s %s\n", i.id, stateNames[i.state], i.upload ? "up" : "down", i.percent, i.source.c_str(), i.target.c_str(), i.error.c_str());
     }
-    else if (cmd == "cc")      // cc|<command>[|names=a,b][|answers=x,y][|dirs][|recursive] : a remote custom command
+    else if (cmd == "cc")      // cc|<command>[|names=a,b][|answers=x,y][|dirs][|recursive][|stop=ms] : a remote custom command
     {
-      std::vector<std::string> names, answers, out; engine::CommandScope sc; std::string done;
+      std::vector<std::string> names, answers, out; engine::CommandScope sc; std::string done; int stopAfter = 0; bool stopped = false;
       auto split = [](const std::string & s) { std::vector<std::string> r; std::stringstream ss(s); std::string x; while (std::getline(ss, x, ',')) r.push_back(x); return r; };
       for (size_t i = 2; i < a.size(); ++i)
       {
@@ -508,12 +508,16 @@ int main(int argc, char ** argv)
         else if (a[i].rfind("answers=", 0) == 0) answers = split(a[i].substr(8));
         else if (a[i] == "dirs") sc.directories = true;
         else if (a[i] == "recursive") sc.recursive = true;
+        else if (a[i].rfind("stop=", 0) == 0) stopAfter = std::atoi(a[i].c_str() + 5);       // as Cancel after so many ms
       }
       engine::listRemoteDir(std::string());
       std::printf("SHELL now=%d possible=%d\n", engine::shellAvailable() ? 1 : 0, engine::shellPossible() ? 1 : 0);
       ok = engine::openShellSession(&err) &&
-           engine::answerCommand(arg(a, 1), false, answers, "", [](const engine::LocalCommandLine &, std::string &) { return false; }, done, &err) &&
-           engine::runRemoteCommand(done, names, sc, out, &err);
+           engine::answerCommand(arg(a, 1), false, answers, "", [](const engine::LocalCommandLine &, std::string &) { return false; }, done, &err);
+      const auto began = std::chrono::steady_clock::now();
+      auto ms = [&] { return (int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count(); };
+      ok = ok && engine::runRemoteCommand(done, names, sc, out, &err, [&] { return stopAfter > 0 && ms() >= stopAfter; }, &stopped);
+      if (stopAfter > 0) std::printf("STOPPED %d late=%d lost=%d\n", stopped ? 1 : 0, ms() - stopAfter, engine::sessionLost() ? 1 : 0);
       for (const std::string & l : out) std::printf("OUT %s\n", l.c_str());
     }
     else if (cmd == "installkey")   // installkey|<key file>[|<passphrase>]

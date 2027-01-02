@@ -12,6 +12,9 @@
 #include "../panelcompare.h"
 #include "../panellogic.h"
 #include "../keeplogic.h"
+#include "../scriptcode.h"
+#include "../startlogic.h"
+#include "../tilelayout.h"
 #include "../editorlogic.h"
 #include "../terminallogic.h"
 #include "../sitelogic.h"
@@ -167,10 +170,78 @@ static void testPanelLogic()
 }
 
 
+static void testTileLayout()
+{
+  TileLayout t; t.width = 100; t.height = 50; t.viewWidth = 350; t.viewHeight = 120; t.count = 8;      // 0 1 2 / 3 4 5 / 6 7
+  assert(t.perLine() == 3 && t.lines() == 3 && t.contentHeight() == 150 && t.contentWidth() == 0);
+  assert(t.place(4).x == 100 && t.place(4).y == 50 && t.at(150, 60) == 4 && t.at(320, 60) == -1 && t.at(250, 110) == -1 && t.at(-1, 0) == -1);
+  assert(t.moved(4, 0, -1) == 1 && t.moved(4, 0, 1) == 7 && t.moved(5, 0, 1) == 5 && t.moved(0, -1, 0) == 0 && t.moved(2, 1, 0) == 3);
+  assert(t.upTo(320, 10) == 2 && t.upTo(10, 999) == 7 && t.upTo(10, -5) == -1 && t.upTo(-5, 60) == 3);
+  t.downwards = true;                                                                                   // 0 2 4 6 / 1 3 5 7
+  assert(t.perLine() == 2 && t.lines() == 4 && t.contentWidth() == 400 && t.contentHeight() == 0);
+  assert(t.place(5).x == 200 && t.place(5).y == 50 && t.at(210, 60) == 5 && t.at(210, 110) == -1);
+  assert(t.moved(5, -1, 0) == 3 && t.moved(5, 1, 0) == 7 && t.moved(5, 0, -1) == 4 && t.moved(7, 1, 0) == 7);
+  for (int n : { 0, 1, 100000 }) { t.count = n; for (int i = 0; i < n; i += 997) { const TileLayout::Point p = t.place(i); assert(t.at(p.x, p.y) == i); } }
+  t.viewWidth = t.viewHeight = 1; assert(t.perLine() == 1 && t.page() == 1);
+  std::printf("tiles: ok\n");
+}
+
+static void testStartLogic()
+{
+  using namespace startlogic;
+  typedef std::vector<std::string> V;
+  Start s = parse({ "Work/web", "-synchronize", "/home/me/web", "/srv/web" });
+  assert(s.session == "Work/web" && s.command == Synchronize && s.parameters == (V{ "/home/me/web", "/srv/web" }) && !s.newInstance);
+  s = parse({ "/KeepUpToDate", "dir", "-newinstance", "Work/web" });
+  assert(s.session == "Work/web" && s.command == KeepUpToDate && s.parameters == V{ "dir" } && s.newInstance);
+  s = parse({ "sftp://u@h/", "--edit", "/edit" });                 // (the second one is a switch again, so there is nothing to edit)
+  assert(s.session == "sftp://u@h/" && s.command == None);
+  s = parse({ "x", "-edit", "/etc/hosts" }); assert(s.command == Edit && s.parameters == V{ "/etc/hosts" });
+  s = parse({ "-psn_0_1234", "-AppleLanguages", "(es)" }); assert(s.command == None && s.session.empty());
+  s = parse({}); assert(s.session.empty() && s.command == None);
+  s = parse({ "a", "-synchronize", "l", "r", "more" }); assert(s.parameters.size() == 2 && s.session == "a");
+  s = parse({ "Work/web", "-upload", "a b.txt", "/etc/hosts", "-odd", "-defaults" });
+  assert(s.session == "Work/web" && s.command == Upload && s.parameters == (V{ "a b.txt", "/etc/hosts", "-odd" }) && s.defaults);
+  s = parse({ "-Upload", "x", "-newinstance", "site" }); assert(s.command == Upload && s.parameters == V{ "x" } && s.session == "site" && !s.defaults);
+  s = parse({ "site", "-upload" }); assert(s.command == None);
+  s = parse({ "site", "-defaults=5", "-upload", "f" }); assert(!s.defaults && s.session == "site" && s.parameters == V{ "f" });
+  s = parse({ "site", "-refresh", "/srv" }); assert(s.command == Refresh && s.parameters == V{ "/srv" } && s.session == "site");
+  s = parse({ "-refresh" }); assert(s.command == Refresh && s.parameters.empty() && s.session.empty());
+  std::printf("command line: ok\n");
+}
+
+// "Generate Code": what the shell makes of it. The program is one that prints its arguments.
+static void testScriptCode()
+{
+  using namespace scriptcode;
+  assert(parameter("a") == "a" && parameter("a b") == "\"a b\"" && parameter("a\"b") == "\"a\"\"b\"" && parameter("-x") == "\"-x\"" && parameter("") == "\"\"");
+  assert(literalMask("a[1]*?<") == "a[[]1][*][?]<<" && literalMask("a.txt") == "a.txt" && literalMask("%HOME%") == "[%]HOME[%]");
+  assert(fileName("-delete") == "./-delete" && fileName("a-b") == "a-b" && writable("a b") && !writable("a\necho x") && !writable("a\rb"));
+  const std::vector<std::string> commands = { "# remark", "open x", "", "put \"it's $(touch /tmp/never) `id` \\ %A\"", "exit" };
+  auto run = [](const std::string & text) {
+    std::string out; FILE * p = popen(text.c_str(), "r"); assert(p != nullptr);
+    char b[256]; while (size_t n = fread(b, 1, sizeof(b), p)) out.append(b, n);
+    pclose(p); return out; };
+  const std::string expected = "<remark><open x><put \"it's $(touch /tmp/never) `id` \\ %A\"><exit>";
+  for (Format f : { CommandLine, ShellScript })
+  {
+    const std::string text = make(f, commands, "print arguments", "how");
+    const std::string shown = run("show() { for a; do case $a in -*) ;; *) printf '<%s>' \"$a\";; esac; done; }\n" + (f == CommandLine ? "show " + text : text.substr(text.find('\n')).replace(text.substr(text.find('\n')).find("'print arguments'"), 17, "show").substr(0, std::string::npos)));
+    assert(shown.compare(0, expected.size(), expected) == 0);
+  }
+  const std::string file = make(ScriptFile, commands, "/a b/c", "Like this:");
+  assert(file.find("open x\n\nput ") != std::string::npos && file.find("# Like this:\n# '/a b/c' -log=") != std::string::npos);
+  std::printf("script code: ok\n");
+}
+
 // "Keep remote directory up to date": which directories a change between two snapshots touches.
 static void testKeepLogic()
 {
   using namespace keeplogic;
+  {
+    const std::vector<std::string> names = { "a.txt", "dir" };       // "Selected files only"
+    assert(among(names, "a.txt") && among(names, "dir") && among(names, "dir/sub/x") && !among(names, "a.txt2") && !among(names, "other/a.txt") && !among(names, "di"));
+  }
   auto file = [](std::int64_t size, std::int64_t t) { Stamp s; s.size = size; s.mtimeMs = t; return s; };
   auto dir = [](std::int64_t t = 0) { Stamp s; s.isDir = true; s.mtimeMs = t; return s; };
   typedef std::vector<std::string> V;
@@ -424,6 +495,9 @@ int main()
   siteTests();
   testPanelLogic();
   testKeepLogic();
+  testScriptCode();
+  testStartLogic();
+  testTileLayout();
   testEditorLogic();
   testTerminalLogic();
   if (versionTests() != 0) return 1;

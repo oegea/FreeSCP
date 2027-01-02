@@ -63,9 +63,10 @@ int __fastcall TStrings::IndexOf(const UnicodeString & S)
   for (int i = 0; i < GetCount(); ++i) if (Get(i) == S) return i;
   return -1;
 }
+bool TStrings::SameName(const UnicodeString & S1, const UnicodeString & S2) const { return SameText(S1, S2); }
 int __fastcall TStrings::IndexOfName(const UnicodeString & Name)
 {
-  for (int i = 0; i < GetCount(); ++i) if (SameText(GetName(i), Name)) return i;
+  for (int i = 0; i < GetCount(); ++i) if (SameName(GetName(i), Name)) return i;
   return -1;
 }
 UnicodeString __fastcall TStrings::GetText()
@@ -113,7 +114,10 @@ UnicodeString __fastcall TStrings::GetValue(const UnicodeString & Name)
 }
 void __fastcall TStrings::SetValue(const UnicodeString & Name, const UnicodeString & Value)
 {
+  // No value: the line goes, as in Delphi. The engine's cache of directory changes reads a name that is not there and writes the result back:
+  // it stood in the list from then on, and the same change, tried again, led nowhere without an error.
   int i = IndexOfName(Name);
+  if (Value.IsEmpty()) { if (i >= 0) Delete(i); return; }
   UnicodeString line = Name + UnicodeString(L"=") + Value;
   if (i < 0) Add(line); else Put(i, line);
 }
@@ -178,6 +182,7 @@ void __fastcall TStringList::Delete(int Index) { FList.erase(FList.begin() + Ind
 void __fastcall TStringList::Clear() { FList.clear(); }
 int TStringList::CompareStrings(const UnicodeString & S1, const UnicodeString & S2) const
 { return CaseSensitive ? S1.Compare(S2) : S1.CompareIC(S2); }
+bool TStringList::SameName(const UnicodeString & S1, const UnicodeString & S2) const { return CaseSensitive ? S1 == S2 : SameText(S1, S2); }
 int __fastcall TStringList::IndexOf(const UnicodeString & S)
 {
   if (Sorted) { int Index; return Find(S, Index) ? Index : -1; }

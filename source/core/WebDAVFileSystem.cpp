@@ -349,6 +349,9 @@ bool TWebDAVFileSystem::IsTlsSession(ne_session * Session)
 void __fastcall TWebDAVFileSystem::NeonAddAuthentication(TSessionContext * SessionContext, bool UseNegotiate)
 {
   unsigned int NeonAuthTypes = NE_AUTH_BASIC | NE_AUTH_DIGEST;
+#ifndef _WIN32  // WINSCP-NATIVE-PORT: as with SSH, a site can be told not to use Kerberos
+  UseNegotiate = UseNegotiate && FTerminal->SessionData->AuthGSSAPI;
+#endif
   if (UseNegotiate)
   {
     NeonAuthTypes |= NE_AUTH_NEGOTIATE;
@@ -1549,6 +1552,9 @@ void __fastcall TWebDAVFileSystem::HttpAuthenticationFailed(TSessionContext * Se
   // NTLM/GSSAPI failed
   if (IsNtlmAuthentication(SessionContext))
   {
+#ifndef _WIN32  // WINSCP-NATIVE-PORT: here it is Kerberos, which has sent all there is to send: refused, so on with the password
+    SessionContext->NtlmAuthenticationFailed = true;
+#endif
     if (SessionContext->NtlmAuthenticationFailed)
     {
       // Next time do not try Negotiate (NTLM/GSSAPI),

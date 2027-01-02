@@ -29,6 +29,8 @@ struct PropsRequest
   // S3: `rights` has the permissions all of them have (engine::FileAcl::bits), `aclMixed` what only some have
   bool acl = false; int aclMixed = 0;
   bool canChangeRights = true, canChangeOwner = false, canChangeGroup = false;
+  // S3, one file: its tags (key, value)
+  bool hasTags = false; QList<QPair<QString, QString>> tags;
   // The Checksum page, if the server can calculate them. `checksum` fills in file and checksum of each; "" or what went wrong
   QStringList algorithms;
   std::function<QString(const QString & algorithm, QList<QPair<QString, QString>> & result)> checksum;
@@ -40,8 +42,9 @@ struct PropsResult
   int aclSet = 0, aclUnset = 0;               // S3: instead of `octal`, what was ticked and unticked
   bool ownerChanged = false;  QString owner;
   bool groupChanged = false;  QString group;
+  bool tagsChanged = false; QList<QPair<QString, QString>> tags;
   bool recursive = false;
-  bool anything() const { return rightsChanged || ownerChanged || groupChanged; }
+  bool anything() const { return rightsChanged || ownerChanged || groupChanged || tagsChanged; }
 };
 PropsResult showPropertiesDialog(QWidget * parent, const PropsRequest & request);
 

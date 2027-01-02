@@ -38,7 +38,18 @@ namespace
 std::function<void(const QString &)> gHandler;
 QString gWaiting;                          // arrived before there was a handler: the last one
 
-void arrived(const QString & url) { if (gHandler) gHandler(url); else gWaiting = url; }
+std::function<void(const QString &, const QString &)> gRefresh;
+const QString kRefresh = QStringLiteral("refresh ");      // (no address begins like that)
+void arrived(const QString & url)
+{
+  if (url.startsWith(kRefresh))
+  {
+    const QStringList p = url.mid(kRefresh.size()).split('|');
+    if (gRefresh && p.size() == 2) gRefresh(QUrl::fromPercentEncoding(p[0].toUtf8()), QUrl::fromPercentEncoding(p[1].toUtf8()));
+    return;
+  }
+  if (gHandler) gHandler(url); else gWaiting = url;
+}
 
 struct UrlEvents : QObject
 {
@@ -107,6 +118,10 @@ bool handOver(const QString & url)
   while (!s.canReadLine()) if (!s.waitForReadyRead(kWait)) return false;
   return s.readLine().trimmed() == "ok";
 }
+
+bool handOverRefresh(const QString & session, const QString & path)
+{ return handOver(kRefresh + QString::fromLatin1(QUrl::toPercentEncoding(session)) + "|" + QString::fromLatin1(QUrl::toPercentEncoding(path))); }
+void setRefresh(const std::function<void(const QString &, const QString &)> & handler) { gRefresh = handler; }
 
 void listen()
 {
