@@ -65,7 +65,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ✅ **Synchronize two local directories** (new in WinSCP 6.6). What differs: names are compared as the disks do it; links are compared as links,
   and what is not clear (names that differ only in case, if one disk does not tell them apart) is left out and named; a directory and one inside it are refused; what was changed after the comparison is kept; a file gets its name when it is complete.
 - 🟡 **Keep remote directory up to date**: done (delete files, subdirectories, synchronize on start).
-  Existing files only, selected files only, continue on error, too. Not there: minimising to the tray, starting in a new window.
+  Existing files only, selected files only, continue on error, too. Minimized, to the tray, too. Not there: starting in a new window.
 
 ## Auth / connection (fidelity gaps)
 - ✅ Time zone offset / DST mode per site.
@@ -86,7 +86,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
   VMS options. Left out on purpose:
   PuTTY terminal settings.
 - 🟡 **Preferences**: search box, logging, theme, fonts, size format, internal editor, double-click, confirmations, beep, queue list and file colors are there (2026-12-29). Window, network, storage and drag & drop
-  (Linux), too. Not there: system tray, tips, random seed file. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
+  (Linux), too. Not there: tips, random seed file. Of the confirmations, "Continue on error", "Transfer resuming" and "Exiting on completion" have nothing here they would change.
 - ✅ **Transfer settings**: presets with autoselection rules, BOM / EOF marks, ignore permission errors, calculate total size, empty
   directories. Not there: the drop-down histories. Left out, Windows only: replace invalid characters, 'Archive' attribute.
 - ✅ **Synchronize**: selected files only, moved files, size calculation and custom commands (for pairs of files) in the checklist.
@@ -165,8 +165,8 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 portable INI mode.
 
 ## Known deltas vs WinSCP (intentional/simplifications)
-- The question before files are deleted has Yes and No, and No is the default (WinSCP: OK and Cancel, OK is the default). The progress window has no *Minimize*,
-  *Proceed in Background* and *Once Finished*; after *Cancel* it says how much has been done.
+- The question before files are deleted has Yes and No, and No is the default (WinSCP: OK and Cancel, OK is the default). *Proceed in Background* is there for deleting: transfers are in the queue
+  from the start. After *Cancel* it says how much has been done.
 - Local custom commands run with `/bin/sh`; what a pattern stands for is passed in an environment
   variable, not written into the command, so a file name is never run as code. The default "Print"
   command is `lpr`. Results of a remote command open in a plain window, not in a console.

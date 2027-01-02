@@ -697,6 +697,7 @@ struct ManyResult
   std::vector<std::string> failed;      // these could not be done; `error` is why (the last one)
   std::string error;
   bool cancelled = false;               // neither done nor failed: not begun, or stopped in the middle
+  std::vector<std::string> finished;    // the names of those that are done
 };
 ManyResult remoteDeleteMany(const std::vector<std::string> & names, bool alternative, const OperationStep & step);
 ManyResult remoteSetPropertiesMany(const std::vector<std::string> & names, const RemoteProps & props, const OperationStep & step);
@@ -927,6 +928,7 @@ struct QueueItem
   int id = 0;
   int session = 0;              // activeSessionId() of the session it belongs to
   bool upload = false, move = false;
+  bool remove = false;          // a deletion (queueDelete): `source` is the directory the files are in
   bool copy = false;            // from one server to another (queueCopy): `upload` is set, `source` is a remote path, `session` the target
   std::string source, target;   // full path, and the directory it goes to
   State state = Waiting;
@@ -947,6 +949,8 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
 // session: for uploads, of whichever session (0 = the active one). plain: this exact file, whatever the transfer settings are.
 // confirm: a file that exists is asked about (queueQuestion), else it is overwritten.
 // (held: names of entries kept by dragPrepare instead, of whichever session they are.)
+// WinSCP's "Proceed in Background" of a deletion: these entries of the current remote directory are deleted by one item of the queue. Its id, or 0.
+int queueDelete(const std::vector<std::string> & names, bool alternative, std::string * error = nullptr);
 // Which of these transfers would write to (or read) what an unfinished one is still writing: two
 // connections writing one file would mix them - the second even "resumes" the first one's partial file.
 std::vector<size_t> queueConflicts(bool upload, const std::vector<std::string> & sources, const std::string & targetDir, const TransferSettings * settings = nullptr);

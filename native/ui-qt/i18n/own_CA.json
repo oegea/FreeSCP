@@ -1226,6 +1226,12 @@
 "Choose a shortcut with Ctrl, Alt or Command, or a function key.": "Trieu una drecera amb Ctrl, Alt o Ordre, o una tecla de funció.",
 "Keyboard Shortcut": "Drecera de teclat",
 "Nothing was uploaded. These files do not exist:\n\n%1": "No s'ha pujat res. Aquests fitxers no existeixen:\n\n%1",
-"The stored passphrase of its key would be sent to the server as a password, or the other way round. Change this site in FreeSCP.": "La contrasenya desada de la seva clau s'enviaria al servidor com si fos la del compte, o al revés. Canvieu aquest lloc al FreeSCP."
+"The stored passphrase of its key would be sent to the server as a password, or the other way round. Change this site in FreeSCP.": "La contrasenya desada de la seva clau s'enviaria al servidor com si fos la del compte, o al revés. Canvieu aquest lloc al FreeSCP.",
+"The files were deleted in the background.": "Els fitxers s'han esborrat en segon pla.",
+"Not all files were deleted in the background.": "No s'han esborrat tots els fitxers en segon pla.",
+"Not all files were deleted in the background.\n\n%1": "No s'han esborrat tots els fitxers en segon pla.\n\n%1",
+"%1 item(s) are being deleted in the background": "%1 element(s) s'estan esborrant en segon pla",
+"%1 item(s) could not be deleted:\n\n%2\n\n%3": "No s'han pogut esborrar %1 element(s):\n\n%2\n\n%3",
+"This desktop does not show icons of applications.": "Aquest escriptori no mostra icones d'aplicacions."
 }
 }

@@ -111,7 +111,7 @@ if [ -s "${2:-}/ports.sed" ] && [ -z "${E2E_SCRIPT:-}" ]; then
   export E2E_SCRIPT; bash "$E2E_SCRIPT" "$@"; R=$?; rm -f "$E2E_SCRIPT"; exit $R
 fi
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync twolocal script gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites workspaces advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses language keys daily console tls}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync twolocal script gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites workspaces advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses language keys daily console tls background}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -8241,6 +8241,78 @@ K
 fi
 
 #==============================================================================================
+if want background; then
+  # parts: delete local minimize once
+  GO="$W/gui.out"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"; SH="$W/shots"
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  B="$DATA/sshhome/e2e-bg"; BL="$W/bg"
+  # twelve files, a directory with one in it, and one that is not to be touched
+  fill() { chmod -R u+rwX "$1" 2>/dev/null; rm -rf "${1:?}"; mkdir -p "$1/x-dir/in"; echo d > "$1/x-dir/in/d.txt"; for i in 01 02 03 04 05 06 07 08 09 10 11 12; do echo $i > "$1/x$i.txt"; done; echo k > "$1/keep.txt"; chmod -R 777 "$1"; }
+  left() { ls "$1" | tr '\n' ' '; }
+  ND="nav|right|/config/e2e-bg;select|right|x*"
+  # (each file takes 100 ms: the window is there after half a second, and there is something left)
+  SLOW="FREESCP_OPERATION_MS=100"
+
+  if part delete; then
+  echo "== background: a deletion that goes on in the queue"
+  fill "$B"; gui $AC $SLOW WINSCP_UITEST="$ND;opbutton|Background;delete|right;say;waitidle;queuetext;untilsaid|deleted in the background.|9000;print|right"
+  chk "Proceed in Background: the rest is an item of the queue, everything marked is gone, nothing else" \
+    "[ $RC -eq 0 ] && ghas '^.opbutton. .*Deleting: Minimize,Background,Once' && ghas '^.say. [0-9]* item(s) are being deleted in the background' && ghas 'Delete/Completed' && ghas '^.untilsaid. said' && [ \"\$(left $B)\" = 'keep.txt ' ] && ! ghas 'x12.txt\$'"
+  for p in "$SSH" "$SSH proto=scp" "$FTP"; do
+    case "$p" in *ftp*) D="$DATA/ftphome/e2e-bg"; RD=/home/winscp/e2e-bg;; *) D="$B"; RD=/config/e2e-bg;; esac
+    fill "$D"; run $p -- "ls|$RD" "qdelete|x01.txt,x02.txt,x-dir,gone.txt" "qwait|30" qlist
+    chk "${p##*=}: files and a directory with something in it; a name that has gone meanwhile does no harm" "[ $RC -eq 0 ] && has '^Q 1 done delete .*e2e-bg ' && [ \"\$(left $D)\" = 'keep.txt x03.txt x04.txt x05.txt x06.txt x07.txt x08.txt x09.txt x10.txt x11.txt x12.txt ' ]"
+  done
+  fill "$B"; chmod 555 "$B/x-dir/in"; run $SSH -- "ls|/config/e2e-bg" "qdelete|x-dir,x01.txt" "qwait|30" qlist
+  chk "one cannot be deleted: it is said, and the others are" "has '^Q 1 failed delete .*x-dir/in/d.txt' && has 'ermission denied' && [ -e $B/x-dir/in/d.txt ] && [ ! -e $B/x01.txt ]"
+  fill "$B"; run $SSH -- "ls|/config/e2e-bg" "qenabled|0" "qdelete|x01.txt,x02.txt" "qcancel|1" "qenabled|1" "qwait|30" qlist
+  chk "cancelled while it waits: nothing is deleted" "has '^Q 1 cancelled' && [ -e $B/x01.txt ] && [ -e $B/x02.txt ]"
+  run $SSH -- "ls|/config/e2e-bg" "qenabled|0" "qdelete|x01.txt" "qconflicts|x01.txt,x02.txt|$W" "qenabled|1" "qwait|30"
+  chk "a file that is going to be deleted is not downloaded meanwhile" "has '^CONFLICTS x01.txt\$'"
+  chmod -R u+rwX "$B"; rm -rf "$B" "$DATA/ftphome/e2e-bg"
+  fi
+
+  if part local; then
+  echo "== background: local files"
+  fill "$BL"; gui $SLOW WINSCP_UITEST="nav|left|$BL;select|left|x*;opbutton|Background;delete|left|alt;waitidle;queuetext;print|left"
+  chk "the same without a session" "[ $RC -eq 0 ] && ghas '^.opbutton. .*: Minimize,Background\$' && ghas 'Delete/Completed' && [ \"\$(left $BL)\" = 'keep.txt ' ]"
+  fill "$BL"; gui $SLOW WINSCP_UITEST="nav|left|$BL;select|left|x*;stopwindow|700;delete|left|alt;print|left"
+  chk "Cancel is still Cancel: the rest stays" "[ -e $BL/x12.txt ] && ghas 'was cancelled' && ! ghas 'in the background'"
+  rm -rf "$BL"
+  fi
+
+  if part minimize; then
+  echo "== background: Minimize, and the icon in the system tray"
+  fill "$B"; gui $AC $SLOW WINSCP_DIALOG_SHOTS=$SH WINSCP_UITEST="$ND;opbutton|Minimize;delete|right;restore"
+  chk "the progress window goes with the main window; the work goes on, and its end is notified" \
+    "[ $RC -eq 0 ] && ghas '^.minimizer. minimized' && ghas '^.notification. Operation was completed' && ghas '^.restore. visible=1 minimized=0' && [ \"\$(left $B)\" = 'keep.txt ' ] && [ -s $SH/operation.png ]"
+  gui FREESCP_TEST_TRAY=1 WINSCP_DIALOG_SET="preferences.minimizeToTray=1" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs;minimize;restore;minimize;prefs;restore"
+  chk "Preferences > Window: to the tray, and back" "[ $RC -eq 0 ] && ghas '^.minimizer. tray' && ghas '^.minimize. visible=0 minimized=1' && ghas '^.restore. visible=1 minimized=0'"
+  chk "a dialog brings the window back" "[ \$(grep -ac '^.minimizer. restored' $GO) = 2 ]"
+  gui WINSCP_UITEST="minimize;restore"; chk "a desktop without icons: minimized as always" "[ $RC -eq 0 ] && ghas '^.minimize. visible=1 minimized=1' && ghas '^.restore. visible=1 minimized=0'"
+  for how in "" "|tray"; do
+    fill "$B"; rm -rf "$BL"; mkdir -p "$BL"; defaults delete "$DOM" >/dev/null 2>&1; rm -rf "${HOME:?}/.config/$ORG"
+    { until_true 40 "grep -aq '^.keepminimize. menu' $GO"; echo new > "$BL/new.txt"; } &
+    : > "$GO"; gui $AC FREESCP_TEST_TRAY=1 WINSCP_KEEP_UNTIL="Upload  new.txt" WINSCP_KEEP_MS=40000 WINSCP_UITEST="nav|left|$BL;nav|right|/config/e2e-bg;keepminimize$how;keepuptodate;restore"; wait
+    chk "Keep Remote Directory up to Date, minimized${how:+ to the tray}: it goes on watching" "[ $RC -eq 0 ] && ghas '^.keepminimize. menu=2' && ghas 'Upload  new.txt' && [ \"\$(cat $B/new.txt)\" = new ] && ghas '^.restore. visible=1' && $([ -z "$how" ] && echo '!') ghas 'minimizer. tray'"
+  done
+  rm -rf "$B" "$BL"
+  fi
+
+  if part once; then
+  echo "== background: Once Finished"
+  fill "$B"; gui $AC $SLOW WINSCP_UITEST="$ND;opbutton||1;delete|right;untilsaid|Connection was closed|9000;mainstatus"
+  chk "Disconnect Session, when everything has been deleted" "[ $RC -eq 0 ] && ghas '^.untilsaid. said' && ! ghas \"protocol='SFTP-3'\" && [ \"\$(left $B)\" = 'keep.txt ' ]"
+  fill "$B"; gui $AC $SLOW FREESCP_COUNTDOWN_MS=300 WINSCP_UITEST="$ND;opbutton||2;delete|right;untilsaid|Connection was closed|9000"
+  chk "Sleep Computer: announced first" "ghas 'query. The computer is going to sleep' && ghas '^.power. sleep'"
+  fill "$B"; gui $AC $SLOW WINSCP_UITEST="$ND;opbutton|Cancel|3;delete|right;mainstatus"
+  chk "cancelled: the computer stays on, and the session open" "! ghas '^.power' && ! ghas 'going to be shut down' && ghas \"protocol='SFTP-3'\" && [ -e $B/x12.txt ]"
+  rm -rf "$B"
+  fi
+fi
+
 if want daily; then
   # parts: to-sftp to-scp to-ftp to-dav to-noqueue to-local itself site target closing message numbers renaming narrow
   keyboard daily

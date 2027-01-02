@@ -1356,6 +1356,12 @@
 "Choose a shortcut with Ctrl, Alt or Command, or a function key.": "Elige un atajo con Ctrl, Alt o Comando, o una tecla de función.",
 "Keyboard Shortcut": "Atajo de teclado",
 "Nothing was uploaded. These files do not exist:\n\n%1": "No se ha subido nada. Estos archivos no existen:\n\n%1",
-"The stored passphrase of its key would be sent to the server as a password, or the other way round. Change this site in FreeSCP.": "La contraseña guardada de su clave se enviaría al servidor como si fuera la de la cuenta, o al revés. Cambia este sitio en FreeSCP."
+"The stored passphrase of its key would be sent to the server as a password, or the other way round. Change this site in FreeSCP.": "La contraseña guardada de su clave se enviaría al servidor como si fuera la de la cuenta, o al revés. Cambia este sitio en FreeSCP.",
+"The files were deleted in the background.": "Los archivos se han borrado en segundo plano.",
+"Not all files were deleted in the background.": "No se han borrado todos los archivos en segundo plano.",
+"Not all files were deleted in the background.\n\n%1": "No se han borrado todos los archivos en segundo plano.\n\n%1",
+"%1 item(s) are being deleted in the background": "%1 elemento(s) se están borrando en segundo plano",
+"%1 item(s) could not be deleted:\n\n%2\n\n%3": "No se han podido borrar %1 elemento(s):\n\n%2\n\n%3",
+"This desktop does not show icons of applications.": "Este escritorio no muestra iconos de aplicaciones."
 }
 }

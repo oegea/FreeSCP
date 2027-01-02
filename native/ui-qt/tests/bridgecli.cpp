@@ -456,6 +456,11 @@ int main(int argc, char ** argv)
     }
     else if (cmd == "certcheck") { bool enc = false; ok = engine::checkClientCertificate(arg(a, 1), &enc, &err); std::printf("CERT encrypted=%d\n", enc ? 1 : 0); }
     else if (cmd == "qexec") ok = engine::queueExecute(std::atoi(arg(a, 1).c_str()));
+    else if (cmd == "qconflicts") // qconflicts|<name>,<name>...|<local directory> : which of these downloads would meet an unfinished item of the queue
+    { std::vector<std::string> names; std::stringstream ss(arg(a, 1)); std::string x; while (std::getline(ss, x, ',')) names.push_back(x);
+      std::printf("CONFLICTS"); for (size_t i : engine::queueConflicts(false, names, arg(a, 2))) std::printf(" %s", names[i].c_str()); std::printf("\n"); }
+    else if (cmd == "qdelete")    // qdelete|<name>,<name>... : of the current directory
+    { std::vector<std::string> names; std::stringstream ss(arg(a, 1)); std::string x; while (std::getline(ss, x, ',')) names.push_back(x); const int id = engine::queueDelete(names, false, &err); ok = id != 0; std::printf("QID %d\n", id); }
     else if (cmd == "qmove") ok = engine::queueMove(std::atoi(arg(a, 1).c_str()), arg(a, 2) == "up");
     else if (cmd == "qremove") engine::queueRemove(std::atoi(arg(a, 1).c_str()));
     else if (cmd == "qlimit") engine::setQueueLimit(std::atoi(arg(a, 1).c_str()));
@@ -496,7 +501,7 @@ int main(int argc, char ** argv)
     else if (cmd == "qlist")
     {
       for (const engine::QueueItem & i : engine::queueItems())
-        std::printf("Q %d %s %s %d%% %s -> %s %s\n", i.id, stateNames[i.state], i.upload ? "up" : "down", i.percent, i.source.c_str(), i.target.c_str(), i.error.c_str());
+        std::printf("Q %d %s %s %d%% %s -> %s %s\n", i.id, stateNames[i.state], i.remove ? "delete" : i.upload ? "up" : "down", i.percent, i.source.c_str(), i.target.c_str(), i.error.c_str());
     }
     else if (cmd == "cc")      // cc|<command>[|names=a,b][|answers=x,y][|dirs][|recursive][|stop=ms] : a remote custom command
     {
