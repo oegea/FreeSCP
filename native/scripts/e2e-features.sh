@@ -149,12 +149,16 @@ chk()  { if eval "$2"; then ok "$1"; else bad "$1"; fi; }
 # agent) must take turns, or each finds the other's files. The lock names the process, so one left by a killed run does not count.
 TURN=""
 # A port for a helper of this run (not of those FreeSCP takes for tunnels, 30000-32700). Not a fixed one: two sections that had chosen the same number got each other's servers.
+# Nor one given before in this run, though its helper may have ended: FreeSCP remembers the host key of that port, and refuses the next server on it.
 freeport() { python3 -c '
-import random, socket
+import os, random, socket, sys
+given = open(sys.argv[1]).read().split() if os.path.exists(sys.argv[1]) else []
 while True:
     port = random.randrange(22000, 29900); s = socket.socket()
-    try: s.bind(("127.0.0.1", port)); print(port); break
-    except OSError: pass'; }
+    if str(port) in given: continue
+    try: s.bind(("127.0.0.1", port)); break
+    except OSError: pass
+print(port, file=open(sys.argv[1], "a")); print(port)' "$W/ports-given"; }
 turn() {   # turn [section] : give back the last one, take this one
   [ -n "$TURN" ] && [ "$(cat "$TURN" 2>/dev/null)" = $$ ] && rm -f "$TURN"; TURN=""
   [ -n "${1:-}" ] || return 0
