@@ -198,7 +198,7 @@ bool showSynchronizeChecklist(QWidget * parent, std::vector<I> items, const Sync
     filling = true;
     const bool noLocal = i.kind == I::DeleteRemote, noRemote = i.kind == I::DeleteLocal;
     const QString base = u8(i.name).section('/', -1);
-    it->setText(0, base + (i.isDir ? "/" : ""));
+    it->setText(0, base + (i.isDir ? "/" : "")); it->setIcon(0, entryIcon(base, i.isDir));
     it->setCheckState(0, i.checked ? Qt::Checked : Qt::Unchecked);
     auto side = [&](int c, const I::Side & s, bool nothing, bool isNew) {
       it->setText(c, nothing ? QString() : s.dir.empty() ? QString("./") : "./" + u8(s.dir) + "/");

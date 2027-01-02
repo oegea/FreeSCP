@@ -27,7 +27,8 @@ namespace fs = std::filesystem;
 
 const UnicodeString sLineBreak = UnicodeString(L"\n");
 void * HInstance = nullptr;
-void * LibModuleList = nullptr;
+static TLibModule TheModule;        // (HInstance is null, and so is its Instance)
+void * LibModuleList = &TheModule;
 
 //=== path conversion helpers ===
 static std::string ToU8(const UnicodeString & s) { return std::string(UTF8String(s).c_str()); }
@@ -267,6 +268,7 @@ UnicodeString __fastcall ExpandFileName(const UnicodeString & FileName)
 { std::error_code ec; auto p = fs::absolute(ToU8(FileName), ec); return ec ? FileName : FromU8(p.string()); }
 UnicodeString __fastcall ExtractShortPathName(const UnicodeString & FileName) { return FileName; }
 UnicodeString __fastcall GetCurrentDir() { std::error_code ec; auto p = fs::current_path(ec); return FromU8(p.string()); }
+bool __fastcall SetCurrentDir(const UnicodeString & Dir) { std::error_code ec; fs::current_path(ToU8(Dir), ec); return !ec; }
 bool __fastcall winscp_is_symlink(const UnicodeString & Path)
 { std::error_code ec; return fs::is_symlink(fs::symlink_status(ToU8(ExcludeTrailingBackslash(Path)), ec)); }
 // Does the link lead back to a directory it is in ("self -> .")? Whoever follows it never comes to an end.
@@ -497,6 +499,7 @@ UnicodeString __fastcall UTF8ToString(const RawByteString & S)
   return UnicodeString(w);
 }
 UnicodeString __fastcall AnsiLowerCase(const UnicodeString & S) { return S.LowerCase(); }
+UnicodeString __fastcall AnsiUpperCase(const UnicodeString & S) { return S.UpperCase(); }
 UnicodeString __fastcall AnsiReplaceStr(const UnicodeString & Text, const UnicodeString & From, const UnicodeString & To)
 { return ReplaceStr(Text, From, To); }
 UnicodeString __fastcall RightStr(const UnicodeString & S, int Count)
@@ -580,7 +583,8 @@ System::DynamicArray<System::Byte> __fastcall DecodeBase64(const UnicodeString &
 
 //=== TPath ===
 UnicodeString __fastcall TPath::GetTempPath() { const char * t = ::getenv("TMPDIR"); return FromU8(t ? t : "/tmp"); }
-UnicodeString __fastcall TPath::Combine(const UnicodeString & A, const UnicodeString & B) { return IncludeTrailingBackslash(A) + B; }
+UnicodeString __fastcall TPath::Combine(const UnicodeString & A, const UnicodeString & B)
+{ return A.IsEmpty() ? B : IncludeTrailingBackslash(A) + B; }       // (a name without a directory is one in the current directory, not in "/")
 UnicodeString __fastcall TPath::GetFileName(const UnicodeString & P)
 { return ExtractFileName(P); }
 UnicodeString __fastcall TPath::GetDirectoryName(const UnicodeString & P) { return ExtractFileDir(P); }
@@ -763,7 +767,16 @@ BOOL  __fastcall EnumProcessModules(HANDLE, HMODULE *, DWORD, DWORD * Needed) { 
 BOOL  __fastcall IsWow64Process(HANDLE, BOOL * w) { if (w) *w = FALSE; return TRUE; }
 void  __fastcall GlobalFree(void *) {}
 long  __fastcall FindMimeFromData(void *, const wchar_t *, void *, DWORD, const wchar_t *, DWORD, wchar_t **, DWORD) { return -1; }
-int   __fastcall LoadString(HINSTANCE, UINT, wchar_t *, int) { return 0; }
+// The texts are in one table, whatever the module. (Common.cpp's LoadStr with a length comes here, for the long helps of the script commands.)
+int   __fastcall LoadString(HINSTANCE, UINT Id, wchar_t * Buffer, int Max)
+{
+  const UnicodeString Text = ::LoadStr(static_cast<int>(Id));
+  const int Len = std::min(Text.Length(), Max - 1);
+  if (Len <= 0) return 0;
+  for (int i = 0; i < Len; i++) Buffer[i] = Text[i + 1];
+  Buffer[Len] = 0;
+  return Len;
+}
 
 DWORD __fastcall GetTempPath(DWORD, wchar_t * buf) { if (buf) buf[0] = 0; return 0; }
 BOOL  __fastcall GetCPInfoEx(UINT, DWORD, CPINFOEX * info) { if (info) info->MaxCharSize = 1; return TRUE; }

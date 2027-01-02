@@ -22,7 +22,7 @@
   "ftps": 1.0,
   "gui": 14.7,
   "hostkey": 30.0,
-  "kerberos": 25.2,
+  "kerberos": 25.0,
   "keychain": 11.1,
   "keys": 2.1,
   "language": 0.7,

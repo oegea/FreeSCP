@@ -11,13 +11,14 @@
 #include "NeonIntf.h"
 #include "S3FileSystem.h"
 #include "Terminal.h"
+#include "TextsCore.h"
 
 //--- engine-wide globals (CoreMain owns these in the VCL app; the harness sets Configuration) ---
 TConfiguration * Configuration = nullptr;
 TStoredSessionList * StoredSessions = nullptr;
 bool AnySession = false;
 TApplicationLog * ApplicationLog = nullptr;
-const wchar_t * ToggleNames[] = { L"off", L"on" };
+// (ToggleNames is Script.cpp's)
 
 //--- Interface.h: app identity / registry ---
 UnicodeString __fastcall AppNameString() { return L"WinSCP"; }
@@ -36,8 +37,16 @@ bool __fastcall ProcessGUI(bool) { if (FreeSCPGuiPump != nullptr) FreeSCPGuiPump
 // Cloud storage: set by the interface's engine bridge (native/ui-qt/rclonefs.cpp)
 TCustomFileSystem * (*FreeSCPCreateRcloneFileSystem)(TTerminal *) = nullptr;
 void SystemRequired() {}
-void __fastcall CopyToClipboard(UnicodeString) {}
-bool __fastcall TextFromClipboard(UnicodeString &, bool) { return false; }
+// The clipboard: set by the interface's engine bridge (engine::setClipboard)
+std::function<void(const UnicodeString &)> FreeSCPCopyText;
+std::function<bool(UnicodeString &)> FreeSCPPasteText;
+void __fastcall CopyToClipboard(UnicodeString Text) { if (FreeSCPCopyText) FreeSCPCopyText(Text); }
+bool __fastcall TextFromClipboard(UnicodeString & Text, bool Trim)
+{
+  if (!FreeSCPPasteText || !FreeSCPPasteText(Text)) return false;
+  if (Trim) Text = Text.Trim();
+  return true;
+}
 
 //--- Interface.h: diagnostics ---
 // 6.6+ signatures (stack traces are a Windows/JCL debugging aid; nothing to add here)
@@ -72,10 +81,11 @@ void __fastcall AnswerNameAndCaption(unsigned int, UnicodeString & Name, Unicode
 //--- Interface.h: TQueryButtonAlias ---
 TQueryButtonAlias::TQueryButtonAlias() :
   Button(0), OnSubmit(nullptr), GroupWith(-1), ElevationRequired(false), MenuButton(false) {}
+// (the interface has its own words for these two; the console has WinSCP's)
 TQueryButtonAlias TQueryButtonAlias::CreateYesToAllGrouppedWithYes() { return TQueryButtonAlias(); }
 TQueryButtonAlias TQueryButtonAlias::CreateNoToAllGrouppedWithNo() { return TQueryButtonAlias(); }
-TQueryButtonAlias TQueryButtonAlias::CreateAllAsYesToNewerGrouppedWithYes() { return TQueryButtonAlias(); }
-TQueryButtonAlias TQueryButtonAlias::CreateIgnoreAsRenameGrouppedWithNo() { return TQueryButtonAlias(); }
+TQueryButtonAlias TQueryButtonAlias::CreateAllAsYesToNewerGrouppedWithYes() { TQueryButtonAlias A; if (!Configuration->Scripting) return A; A.Button = qaAll; A.Alias = LoadStr(YES_TO_NEWER_BUTTON); return A; }
+TQueryButtonAlias TQueryButtonAlias::CreateIgnoreAsRenameGrouppedWithNo() { TQueryButtonAlias A; if (!Configuration->Scripting) return A; A.Button = qaIgnore; A.Alias = LoadStr(RENAME_BUTTON); return A; }
 
 //--- Interface.h: TQueryParams ---
 TQueryParams::TQueryParams(unsigned int AParams, UnicodeString AHelpKeyword) :

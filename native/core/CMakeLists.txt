@@ -96,6 +96,7 @@ set(CORE_SSH_NAMES
   Terminal.cpp
   SessionInfo.cpp
   SessionData.cpp
+  Script.cpp
 )
 set(CORE_SSH_GEN_SOURCES "")
 foreach(name ${CORE_SSH_NAMES})

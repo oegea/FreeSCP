@@ -86,11 +86,12 @@ public:
   QList<QPushButton *> buttons() const { return { FButton, FList }; }
   const engine::TransferSettings & settings() const { return FSettings; }
   void refresh();                    // the limits have changed
+  void onGenerate(const std::function<void()> & f) { FGenerate = f; fillMenu(); }      // "Generate Code..." in the list
   void accepted();                   // the dialog was confirmed: keeps them as the default if that was wanted
 private:
   void fillMenu();
   void custom();
-  QDialog * FDialog; bool FCanSetDefault, FSetDefault = false; std::function<int()> FLimits;
+  QDialog * FDialog; bool FCanSetDefault, FSetDefault = false; std::function<int()> FLimits; std::function<void()> FGenerate;
   engine::TransferSettings FSettings; QString FPreset;
   QGroupBox * FBox; QLabel * FText; QPushButton * FButton, * FList; QMenu * FMenu;
 };

@@ -22,6 +22,7 @@ namespace {
 
 QString gMaster;            // the master password given in this run
 bool gHaveMaster = false;
+QString gMasterOf;           // the verifier it was checked against
 bool gDeclined = false;     // the user cancelled the prompt: do not ask again until askAgain()
 bool gKeychainFailed = false;  // the keychain refused in this run: not tried again until askAgain()
 bool gKeychainRefusedWrite = false;  // ...it did not store or delete: the same, but reading goes on
@@ -30,12 +31,30 @@ bool gLeftWarned = false;      // the user was told once that an item could not 
 bool gKeychainLost = false;    // a password could not be read in this run (until one is read again):
                                // a form filled now lacks it - saving it must not delete the item
 
+std::function<bool(const QString &, QString &)> gConsole;      // see setConsole
+
 const char * const kVerifierKey = "security/masterVerifier";
 const char * const kUseKeychainKey = "security/useKeychain";
 const char * const kKeychainUsedKey = "security/keychainUsed";   // a password was put in it: see secrets.h
 const char * const kRememberedKey = "security/masterRemembered";     // ...by the keychain, as the user wants it
 const char * const kKeychainMarker = "keychain:";
 const QStringList kPasswordKeys = { "pass", "proxyPass", "tunnelPass", "s3Token", "encryptKey", "ftpAccount", "certPass" };
+
+// Who has passwords: a saved site (by its key, which has no "/"), or a tab of a workspace that is no saved site ("workspaces/<name>/<number>").
+QString groupOf(const QString & owner) { return owner.contains('/') ? owner : "sites/" + owner; }
+bool isSite(const QString & owner) { return !owner.contains('/'); }
+QStringList owners(QSettings & s)
+{
+  s.beginGroup("sites"); QStringList all = s.childGroups(); s.endGroup();
+  s.beginGroup("workspaces"); const QStringList names = s.childGroups(); s.endGroup();
+  for (const QString & w : names)
+  {
+    const QString group = "workspaces/" + w;
+    s.beginGroup(group); const QStringList tabs = s.childGroups(); s.endGroup();
+    for (const QString & t : tabs) all << group + "/" + t;
+  }
+  return all;
+}
 
 QString verifier() { return QSettings().value(kVerifierKey).toString(); }
 
@@ -110,7 +129,7 @@ void keychainRefused(const QString & error, QWidget * parent)
   gKeychainFailed = true;
   gKeychainLost = true;
   fprintf(stderr, "[keychain] %s\n", error.toUtf8().constData());
-  if (!gKeychainWarned && !uiScripted())
+  if (!gKeychainWarned && !gConsole && !uiScripted())
     appWarning(parent, T("Saved passwords"), T("The saved password could not be read from %1. Type the password when you connect.\n\n%2",
                                                 keychain::configured() ? keychain::describe() : T("the keychain"), sentence(error)));
   gKeychainWarned = true;
@@ -124,7 +143,7 @@ void removeItem(const keychain::Item & item, QWidget * parent)
   else if (keychain::remove(item, &error)) return;
   gKeychainRefusedWrite = true;
   fprintf(stderr, "[keychain] the item \"%s\" was not deleted: %s\n", item.label.toUtf8().constData(), error.toUtf8().constData());
-  if (!gLeftWarned && !uiScripted())
+  if (!gLeftWarned && !gConsole && !uiScripted())
     appWarning(parent, T("Saved passwords"), T("A password that is not needed any more could not be deleted from %1. You can delete it there (\"%2\").\n\n%3", keychain::describe(), item.label, sentence(error)));
   gLeftWarned = true;
 }
@@ -155,17 +174,16 @@ bool recodeAll(Form to, const QString & newMaster, bool haveOld, const QString &
 {
   struct Change { QString site, key, path, plain, who; Form from; };
   QSettings s;
-  s.beginGroup("sites");
   QList<Change> changes;
-  for (const QString & site : s.childGroups())
+  for (const QString & site : owners(s))
     for (const QString & key : kPasswordKeys)
     {
-      const QString path = site + "/" + key;
+      const QString path = groupOf(site) + "/" + key;
       const QString stored = s.value(path).toString();
       if (stored.isEmpty()) continue;
       const Form from = formOf(stored);
       if ((from == to) && !all) continue;
-      Change c{ site, key, path, QString(), storedWho(s, site, key), from };
+      Change c{ site, key, path, QString(), storedWho(s, groupOf(site), key), from };
       if (from == Form::Plain) c.plain = unescapePlain(stored);
       else if (from == Form::Master)
       {
@@ -229,7 +247,6 @@ bool recodeAll(Form to, const QString & newMaster, bool haveOld, const QString &
   {
     if (v.second.isEmpty()) s.remove(v.first); else s.setValue(v.first, v.second);
   }
-  s.endGroup();
   s.sync();
   if (s.status() != QSettings::NoError)      // the keychain may hold the only copy
   {
@@ -245,11 +262,10 @@ bool recodeAll(Form to, const QString & newMaster, bool haveOld, const QString &
 bool anyStoredAs(Form form)
 {
   QSettings s;
-  s.beginGroup("sites");
-  for (const QString & site : s.childGroups())
+  for (const QString & site : owners(s))
     for (const QString & key : kPasswordKeys)
     {
-      const QString stored = s.value(site + "/" + key).toString();
+      const QString stored = s.value(groupOf(site) + "/" + key).toString();
       if (!stored.isEmpty() && formOf(stored) == form) return true;
     }
   return false;
@@ -396,10 +412,16 @@ void startup(QWidget * parent)
   }
 }
 
+void setConsole(const std::function<bool(const QString &, QString &)> & ask) { gConsole = ask; }
+
 bool unlock(QWidget * parent)
 {
-  if (!masterEnabled() || gHaveMaster) return true;
+  { QSettings fresh; fresh.sync(); }
   const QString v = verifier();
+  // Another window of FreeSCP has set a new one: what is encrypted with the old one now could never be read again
+  if (gHaveMaster && v != gMasterOf && !v.isEmpty() && !engine::masterVerify(s8(gMaster), s8(v))) { gMaster.clear(); gHaveMaster = false; }
+  gMasterOf = v;
+  if (v.isEmpty() || gHaveMaster) return true;
   if (!qEnvironmentVariableIsEmpty("WINSCP_MASTER_PASSWORD"))      // scripted runs
   {
     const QString given = qEnvironmentVariable("WINSCP_MASTER_PASSWORD");
@@ -410,6 +432,18 @@ bool unlock(QWidget * parent)
   if (gDeclined) return false;
   QString lost;
   if (recallMaster(v, parent, &lost)) return true;
+  if (gConsole)
+  {
+    for (int attempt = 0; attempt < 3; ++attempt)
+    {
+      QString given;
+      if (!gConsole(attempt == 0 ? T("Master password:") : T("That is not the master password.") + " " + T("Master password:"), given)) break;
+      if (engine::masterVerify(s8(given), s8(v))) { gMaster = given; gHaveMaster = true; return true; }
+    }
+    fprintf(stderr, "%s\n", T("The master password is needed for the passwords of the saved sites, and was not given.").toUtf8().constData());
+    gDeclined = true;
+    return false;
+  }
   if (uiScripted() && !qEnvironmentVariable("WINSCP_DIALOG_ACCEPT").split(',').contains("masterprompt")) { fprintf(stderr, "[master] the master password is needed and was not given\n"); return false; }
   if (!lost.isEmpty()) lost = T("The remembered master password could not be read from %1. %2", keychain::describe(), lost) + "\n\n";
   const bool was = masterRemembered(); bool remember = was;
@@ -447,7 +481,7 @@ QString toStored(const QString & site, const QString & key, const QString & plai
   {
     const keychain::Item item = keychainItem(site, key, who);
     QString error;
-    const bool had = isInKeychain(QSettings().value("sites/" + site + "/" + key).toString());
+    const bool had = isInKeychain(QSettings().value(groupOf(site) + "/" + key).toString());
     if (plain.isEmpty() && !had) return QString();        // nothing to store or delete: the keychain is not needed
     const bool refused = gKeychainFailed || gKeychainRefusedWrite;
     QByteArray old;
@@ -462,7 +496,7 @@ QString toStored(const QString & site, const QString & key, const QString & plai
     // never as plain text because the keychain refused: the site is not saved
     fprintf(stderr, "[keychain] %s\n", error.toUtf8().constData());
     if (!uiScripted())
-      appMessage(parent, T("Saved passwords"), T("The password could not be stored in %1, so the site was not saved.\n\n%2\n\nTo store passwords without it, turn it off in Preferences > Security.", keychain::describe(), sentence(error)));
+      appMessage(parent, T("Saved passwords"), !isSite(site) ? T("The passwords of the workspace could not be stored in %1. You are asked for them when you connect.\n\n%2", keychain::describe(), sentence(error)) : T("The password could not be stored in %1, so the site was not saved.\n\n%2\n\nTo store passwords without it, turn it off in Preferences > Security.", keychain::describe(), sentence(error)));
     if (ok) *ok = false;
     return QString();
   }
@@ -515,12 +549,13 @@ QString fromStored(const QString & site, const QString & key, const QString & st
   }
 }
 
+void forgetItem(const QString & site, const QString & key, QWidget * parent) { if (keychain::configured()) removeItem(keychainItem(site, key, QString()), parent); }
 void forgetSite(const QString & site, QWidget * parent)
 {
   if (!keychain::configured()) return;
   QSettings s;
   for (const QString & key : kPasswordKeys)
-    if (isInKeychain(s.value("sites/" + site + "/" + key).toString()))
+    if (isInKeychain(s.value(groupOf(site) + "/" + key).toString()))
       removeItem(keychainItem(site, key, QString()), parent);
 }
 

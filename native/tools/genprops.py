@@ -440,10 +440,23 @@ def _fileoploop(m):
 # 6) Classes that inherit a VCL class PRIVATELY (`class X : private TStringList`) would also make
 #    TObject's class-level operator new/delete private (rtlcompat zero-fills TObject allocations,
 #    see Object.h), so `new X()` / `delete p` outside the class stops compiling. Re-export them.
-PRIVATE_BASE_RE = re.compile(r'(class\s+\w+\s*:\s*private\s+T\w+\s*\{)')
+PRIVATE_BASE_RE = re.compile(r'(class\s+\w+\s*:\s*(?:private\s+)?T\w+\s*\{)')      # (a class without the word inherits privately, too)
 def _private_base(m):
     return (m.group(1) + ' public: using ::TObject::operator new; using ::TObject::operator delete;'
             ' private:')
+
+
+# 7) Script.cpp: FCommands->Register(L"cd", ..., &CdProc, 0, 1, false) - the address of a bound member as an argument
+REGISTER_RE = re.compile(r'(?P<head>\bFCommands->Register\([^;]*?,\s*)&(?P<meth>[A-Za-z_]\w*)(?=\s*,)')
+def _register(m):
+    return m.group('head') + _mc_this(m.group('meth'))
+
+# 8) Script.cpp, ConsoleRunner.cpp: these methods are passed on as events, with or without "&"
+BARE_METHODS = ['TerminalCaptureLog', 'LogOption', 'SynchronizeControllerSynchronize', 'SynchronizeControllerSynchronizeInvalid',
+                'SynchronizeControllerTooManyDirectories', 'SynchronizeControllerAbort', 'SynchronizeControllerLog']
+BARE_METHOD_RE = re.compile(r'(?<=[(,\s])&?(?P<meth>' + '|'.join(BARE_METHODS) + r')(?=\s*[,)])')
+def _bare_method(m):
+    return _mc_this(m.group('meth'))
 
 
 def process(text):
@@ -456,6 +469,8 @@ def process(text):
     for regex, sub in SLOT_RULES:
         text = regex.sub(sub, text)
     text = FILEOPLOOP_RE.sub(_fileoploop, text)
+    text = REGISTER_RE.sub(_register, text)
+    text = BARE_METHOD_RE.sub(_bare_method, text)
     text = PRIVATE_BASE_RE.sub(_private_base, text)
     text = EVENTEX_CAST_RE.sub(_eventex_cast, text)
     text = EVENT_CAST_RE.sub(_event_cast, text)
@@ -464,15 +479,21 @@ def process(text):
 
 
 def main():
-    if len(sys.argv) not in (3, 4):
-        sys.stderr.write('usage: genprops.py <in> <out> [<only what comes before the line that starts with this>]\n')
+    if len(sys.argv) not in (3, 4, 5):
+        sys.stderr.write('usage: genprops.py <in> <out> [<only what comes before the line that starts with this> [<and from the line on that starts with this>]]\n')
         return 2
     out_dir = os.path.dirname(sys.argv[2])
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
     with open(sys.argv[1], 'r', encoding='utf-8', errors='surrogateescape') as f:
         src = f.read()
-    if len(sys.argv) == 4:
+    if len(sys.argv) == 5:
+        start = src.find('\n' + sys.argv[4])
+        if start < 0:
+            sys.stderr.write('genprops.py: %s has no line "%s"\n' % (sys.argv[1], sys.argv[4]))
+            return 1
+        src = src[start:]
+    if len(sys.argv) >= 4:
         end = src.find('\n' + sys.argv[3])
         if end < 0:
             sys.stderr.write('genprops.py: %s has no line "%s"\n' % (sys.argv[1], sys.argv[3]))

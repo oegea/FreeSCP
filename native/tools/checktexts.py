@@ -36,6 +36,8 @@ IDENTIFIERS = {('bars.add', 1), ('button', 2)}
 
 # (file, pattern of the text, reason)
 EXCEPTIONS = [
+    ('scriptcode.h', r'^-log=|^\n\nresult=', 'code'),
+    ('scriptrunner.cpp', r'^ (-|\[site)|^(KeyGen|Output|Comment|ChangePassphrase|Certificate|FingerprintScan)$|^(SSH|TLS/SSL) |^Cannot (read|write)', 'the syntax of the command line; -info as in WinSCP, which has it in English only'),
     ('*', r'^[ \u2013-]*(FreeSCP|WinSCP|PuTTY|OpenSSH|FileZilla|Amazon|Google (Cloud|Drive API|Drive|Photos|Cloud Storage)|google cloud storage|Dropbox|Box|iCloud Drive|Proton Drive|Windows / SMB|Backblaze B2|Azure Blob Storage|Kerberos|Qt|Fusion|Terminal|Finder)$', 'names'),
     ('*', r'^(</?[a-z][^>]*>|%\d|[^A-Za-z<%])*$', 'markup without words'),
     ('cloudstorage.cpp', r'^(Name|Sensitive|Description|Hide|Help|Required|Advanced|Type|Exclusive|Provider|Examples|Value|Options|State|Error|Option|google photos)$', "members of rclone's answers, a type of it"),
@@ -50,7 +52,7 @@ EXCEPTIONS = [
     ('main.cpp', r'^command -v|^#!/bin/bash|^trap |EXIT HUP INT TERM', 'a shell script'),
     ('main.cpp', r'\(incomplete\)', 'the name of a directory'), ('main.cpp', r'^%1 at %2%$', 'for scripted runs'),
     ('filepanel.h', r'^(Filter|Back|Forward|Refresh|Tree|Transfer|Edit|Delete|Rename|Properties|New|Select|Unselect)$', 'identifiers of toolbar buttons; what is shown is beside them'),
-    ('locations.cpp', r'^(Add|Remove|Rename|Move|Up|Down)$', 'parts of object names; what is shown is beside them'),
+    ('locations.cpp', r'^(Add|Remove|Rename|Move|Up|Down|Keys)$', 'parts of object names; what is shown is beside them'),
     ('siteadvanced.cpp', r'^((Environment|Connection|SSH)(/[A-Z].*)?|Note|Label)$', 'pages by their identifiers (NavPages::arrange), part of an object name'),
     ('helppages.h', r'.', 'pages by their identifiers (NavPages::arrange), and those of the documentation'),
     ('transferdialog.cpp', r'^Default$', 'part of an object name'), ('overwrite.cpp', r'^Yes$', "a scripted run's answer"),

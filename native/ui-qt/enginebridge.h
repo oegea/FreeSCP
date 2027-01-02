@@ -441,6 +441,7 @@ std::string remoteCurrentDir();
 // The session's directory caches (WinSCP's Commands > Clear Caches)
 bool cachesEmpty();
 void clearCaches();
+void clearCachesOf(int tab);               // ...of whichever session
 // The active session was open and its connection is gone (dropped by the server, the network, a
 // sleeping laptop): every remote call now fails with "not connected".
 bool sessionLost();
@@ -487,7 +488,13 @@ struct ServerQuery
   int timeoutIndex = -1;
   int pollMs = 0;                     // > 0: call poll() that often; true = the question is answered
   std::function<bool()> poll;         //       by itself - return -2 then
+  // Buttons that do not answer: WinSCP's "Copy Key" and "Paste key". On the thread that shows the question. Returns the button (of `buttons`)
+  // that is answered with by that, or -1: the question stays. `said` is then what to tell the user ("" = nothing).
+  struct Extra { std::string label; std::function<int(std::string & said)> press; };
+  std::vector<Extra> extras;
 };
+// The system's clipboard, for those. Called on the thread that shows the question.
+void setClipboard(const std::function<void(const std::string &)> & copy, const std::function<std::string()> & paste);
 void setQueryCallback(const std::function<int(const ServerQuery &)> & cb);
 // List the remote directory (empty path = current/home). Sorted dirs-first; includes "..".
 // On failure (cannot change to / read the directory) returns what could be read - usually nothing -
@@ -650,6 +657,7 @@ struct RemoteProps
   bool recursive = false;                          // apply to a directory's contents too
   // S3, files only: the permissions (see FileAcl) to give and to take away. What is in neither stays, as do those of other accounts.
   bool setAcl = false;     int aclSet = 0, aclUnset = 0;
+  bool setTags = false;    std::vector<std::pair<std::string, std::string>> tags;     // S3, one file: all of its tags from now on
 };
 // The permissions of a file on S3 (ACL) as WinSCP keeps them, in the bits of Unix permissions: owner, group = users of AWS, others =
 // everyone; r = read, x = read the ACL, and set UID, set GID, sticky = write the ACL of the owner, the users, everyone.
@@ -694,6 +702,8 @@ ManyResult remoteDeleteMany(const std::vector<std::string> & names, bool alterna
 ManyResult remoteSetPropertiesMany(const std::vector<std::string> & names, const RemoteProps & props, const OperationStep & step);
 // The permissions of these files of the current directory, asked for one by one (a listing does not have them). result.failed: not known.
 ManyResult remoteAclMany(const std::vector<std::string> & names, std::vector<FileAcl> & acls, const OperationStep & step);
+// The tags of a file on S3 (key, value), asked for. False: not known - the server has none, or does not say
+bool remoteTags(const std::string & nameUtf8, std::vector<std::pair<std::string, std::string>> & tags, std::string * error);
 // Properties > Checksum: what the server can calculate (over SFTP mostly in a separate shell session, see shellAvailable), of files and of all
 // the files in directories. result: file (relative to the directory shown), checksum.
 std::vector<std::string> checksumAlgorithms();
@@ -707,7 +717,7 @@ bool heldDuplicate(int held, const std::string & nameUtf8, const std::string & t
 
 // What the active session's protocol/server can do (WinSCP disables what is not available).
 enum class Capability { ChangeMode, ChangeOwner, ChangeGroup, SymbolicLink, HardLink, RemoteCopy, RemoteMove,
-                        SpaceAvailable, Rename, AnyCommand, TimestampChanging, Checksum, ChangePassword, ChangeAcl };
+                        SpaceAvailable, Rename, AnyCommand, TimestampChanging, Checksum, ChangePassword, ChangeAcl, Tags };
 bool remoteCapable(Capability capability);
 bool encryptingFiles();     // the active session encrypts files
 
@@ -741,10 +751,11 @@ bool shellAvailable();
 bool shellPossible();
 bool openShellSession(std::string * error = nullptr);
 // Runs an answered command in the current remote directory on the given entries of it (none: a command
-// that takes no files). `output` gets what it printed, also when it failed. UI thread.
+// that takes no files). `output` gets what it printed, also when it failed. `cancelled` is asked about ten times a second: the shell it runs
+// in is closed then, and with SCP that is the session itself. `stopped`: it was.
 struct CommandScope { bool directories = false, recursive = false; };
 bool runRemoteCommand(const std::string & command, const std::vector<std::string> & names, const CommandScope & scope,
-                      std::vector<std::string> & output, std::string * error);
+                      std::vector<std::string> & output, std::string * error, const std::function<bool()> & cancelled = nullptr, bool * stopped = nullptr);
 
 //--- the console (WinSCP's TConsoleDialog) ---
 // Any command, in the current remote directory: of the shell, with FTP one of the protocol. consoleReady: it can run now; else
@@ -881,7 +892,16 @@ struct UrlParts { bool userName = false, password = false, hostKey = false, remo
 UrlParts urlParts();
 // `paths`: files (one URL per line) instead of the session
 std::string generateUrl(const UrlParts & parts, const std::vector<std::string> & paths, std::string * error);
-std::string generateScript(bool password, std::string * error);
+// A transfer as it would be in a script ("Generate Code" of the Upload / Download dialog)
+struct CodeTransfer
+{
+  bool upload = true, move = false;
+  std::vector<std::string> files;      // names in the source directory
+  std::string localDir, remoteDir, newName;       // newName: a name or a mask, "" = as they are
+  TransferSettings settings;
+};
+// Commands for WinSCP's scripting, one each (scriptcode.h): `open` for the active session, and the transfer, if there is one. `password`: with it
+std::vector<std::string> scriptCommands(bool password, const CodeTransfer * transfer, std::string * error);
 std::string sessionLabel(int i);    // "user@host" for tab i
 void switchSession(int i);          // make session i active (subsequent remote calls target it)
 void closeSession(int i);           // close + remove session i
@@ -1056,7 +1076,8 @@ struct SyncStatistics { std::int64_t uploaded = 0, uploadedBytes = 0, downloaded
 // `subdirs` = false compares the two directories' own files only.
 std::vector<SyncItem> synchronizeCollect(const std::string & localDir, const std::string & remoteDir,
                                          int mode, bool del, std::string * error = nullptr, bool subdirs = true,
-                                         const TransferSettings * settings = nullptr, bool existingOnly = false);
+                                         const TransferSettings * settings = nullptr, bool existingOnly = false,
+                                         const std::vector<std::string> & only = {});      // (names in the two directories; empty: all)
 bool synchronizeApply(std::string * error = nullptr, SyncStatistics * statistics = nullptr);    // execute what is checked
 void synchronizeRelease();                                // free the checklist
 

@@ -17,7 +17,7 @@
 #                       SSL_CERT_FILE names that CA, as a public certificate is by the system
 #   freescp-e2e-dav     Apache mod_dav, winscp/winscp123, port 8087
 #   freescp-e2e-s3      MinIO, minioadmin/minioadmin123, port 9101, bucket "testbucket"
-#   freescp-e2e-krb     Kerberos: a KDC (two realms, ports 10088 and 10089) and OpenSSH with GSSAPI on 2261-2266, see
+#   freescp-e2e-krb     Kerberos: a KDC (two realms, ports 10088 and 10089) and OpenSSH with GSSAPI on 2261-2266, WebDAV on 2267-2268, see
 #                       kerberos/start.sh; user alice/alicepw. Built here (kerberos/Dockerfile), on 127.0.0.1 only.
 #                       Tickets and the krb5.conf to use them with: <data-dir>/krb
 # All on the Docker network "freescp-e2e": the jump host reaches the others by container name,
@@ -37,6 +37,8 @@ set -uo pipefail
 CMD="${1:-}"; D="${2:-}"
 [ -n "$CMD" ] && [ -n "$D" ] || { echo "usage: $0 up|down|krb <data-dir>"; exit 2; }
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# (a version, not "latest": a new one came out on 2027-01-01 and a check failed that had passed an hour before. To be raised on purpose.)
+SSHD=linuxserver/openssh-server:10.6_p2-r0-ls251
 STACK="${E2E_STACK:-0}"; E=freescp-e2e; [ "$STACK" = 0 ] || E="freescp-e2e$STACK"
 NAMES="$E-sshd $E-jump $E-ftp $E-ftps $E-ftpsi $E-ftpsca $E-dav $E-s3"; [ "$STACK" != 0 ] || NAMES="$NAMES $E-krb"
 # port <the one of the first stack> : ...of this one. 200 for each stack, from 40000 on: above FreeSCP's tunnels (30000-32700), below the system's own (49152)
@@ -62,7 +64,7 @@ krb_start() {     # new realms and new tickets every time
   local p ports=()
   docker rm -f freescp-e2e-krb >/dev/null 2>&1
   rm -rf "$D/krb"; mkdir -p "$D/krb"
-  for p in 2261 2262 2263 2264 2265 2266 10088 10089 10088/udp 10089/udp; do ports+=(-p "127.0.0.1:${p%/udp}:$p"); done
+  for p in 2261 2262 2263 2264 2265 2266 2267 2268 10088 10089 10088/udp 10089/udp; do ports+=(-p "127.0.0.1:${p%/udp}:$p"); done
   # (through the tunnel it is also the host "elsewhere")
   docker run -d --name freescp-e2e-krb --init --network freescp-e2e --network-alias elsewhere "${ports[@]}" -v "$D/krb:/out" freescp-e2e-krb >/dev/null
   for i in $(seq 1 40); do [ -f "$D/krb/ready" ] && return 0; sleep 0.5; done
@@ -88,7 +90,7 @@ chmod -R 777 "$D/davdata" "$D/ftphome" "$D/ftpshome" "$D/ftpsihome" "$D/ftpscaho
 [ -f "$D/keys/k_agent" ]     || ssh-keygen -q -t ed25519 -N "" -f "$D/keys/k_agent" -C e2e-agent
 [ -f "$D/keys/k_agent_rsa" ] || ssh-keygen -q -t rsa -b 3072 -N "" -f "$D/keys/k_agent_rsa" -C e2e-agent-rsa
 mkdir -p "$D/agentkeys"
-for i in 1 2 3 4 5 6 7; do [ -f "$D/agentkeys/decoy$i" ] || ssh-keygen -q -t ed25519 -N "" -f "$D/agentkeys/decoy$i" -C "e2e-decoy$i"; done
+for i in $(seq 13); do [ -f "$D/agentkeys/decoy$i" ] || ssh-keygen -q -t ed25519 -N "" -f "$D/agentkeys/decoy$i" -C "e2e-decoy$i"; done
 [ -f "$D/tls/cert.pem" ]   || openssl req -x509 -newkey rsa:2048 -nodes -keyout "$D/tls/key.pem" -out "$D/tls/cert.pem" -days 365 -subj "/CN=localhost" 2>/dev/null
 if [ ! -f "$D/tlsca/cert.pem" ]; then
   openssl req -x509 -newkey rsa:2048 -nodes -keyout "$D/tlsca/ca.key" -out "$D/tlsca/ca.pem" -days 365 -subj "/CN=FreeSCP e2e root" \
@@ -110,9 +112,9 @@ docker network inspect $E >/dev/null 2>&1 || docker network create --subnet "198
 for c in $NAMES; do docker rm -f "$c" >/dev/null 2>&1; done
 U="$(id -u)"; G="$(id -g)"
 docker run -d --name $E-sshd --network $E --network-alias freescp-e2e-sshd -e PASSWORD_ACCESS=true -e USER_NAME=winscp -e USER_PASSWORD=winscp123 \
-  -e PUID=$U -e PGID=$G -p $(port 2223):2222 -p $(port 2225):2225 -v "$D/sshhome:/config" linuxserver/openssh-server >/dev/null
+  -e PUID=$U -e PGID=$G -p $(port 2223):2222 -p $(port 2225):2225 -v "$D/sshhome:/config" $SSHD >/dev/null
 docker run -d --name $E-jump --network $E --network-alias freescp-e2e-jump -e PASSWORD_ACCESS=true -e USER_NAME=jumper -e USER_PASSWORD=jump456 \
-  -e PUID=$U -e PGID=$G -p $(port 2224):2222 -v "$D/jumphome:/config" linuxserver/openssh-server >/dev/null
+  -e PUID=$U -e PGID=$G -p $(port 2224):2222 -v "$D/jumphome:/config" $SSHD >/dev/null
 docker run -d --name $E-ftp --network $E --network-alias freescp-e2e-ftp -e 'USERS=winscp|winscp123|/home/winscp' -e ADDRESS=127.0.0.1 -e MIN_PORT=$(port 21000) -e MAX_PORT=$(port 21010) \
   -p $(port 21):21 -p $(port 21000)-$(port 21010):$(port 21000)-$(port 21010) -v "$D/ftphome:/home/winscp" delfer/alpine-ftp-server >/dev/null
 docker run -d --name $E-ftps -e 'USERS=winscp|winscp123|/home/winscp' -e ADDRESS=127.0.0.1 -e MIN_PORT=$(port 21100) -e MAX_PORT=$(port 21110) \

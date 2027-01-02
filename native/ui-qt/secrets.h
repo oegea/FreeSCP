@@ -29,6 +29,7 @@
 
 #include <QList>
 #include <QString>
+#include <functional>
 
 class QWidget;
 
@@ -60,12 +61,15 @@ bool unlocked();
 // Ask for the master password if it is needed and was not given yet. False if the user cancelled
 // or it was wrong three times. Scripted runs take it from WINSCP_MASTER_PASSWORD and never ask.
 bool unlock(QWidget * parent);
+// Without a window (scripting): `ask` asks for the master password instead of the dialog, and nothing else is shown. False: not given.
+void setConsole(const std::function<bool(const QString & prompt, QString & given)> & ask);
 // Forget the master password given in this run (the next use asks again).
 void lock();
 // After the user cancelled the prompt (or the keychain refused) it is not tried again for every
 // site until this is called - at the start of an action the user asked for.
 void askAgain();
 
+// `site`: the key of a saved site, or "workspaces/<name>/<number>" for a tab of a workspace that is none.
 // The password of `site`'s field `key` ("pass", "proxyPass", "tunnelPass", "s3Token", "encryptKey", "ftpAccount", "certPass") in the form it is to be
 // stored in; with the keychain enabled this writes the item (and an empty password deletes it).
 // `who` ("user@host") is shown in Keychain Access. `ok` = false (and an empty result) if it cannot
@@ -84,6 +88,7 @@ bool isProtected(const QString & stored);
 bool isInKeychain(const QString & stored);
 // The site is deleted (or renamed - after the new name was saved): its keychain items go too.
 void forgetSite(const QString & site, QWidget * parent);
+void forgetItem(const QString & site, const QString & key, QWidget * parent);       // one of them, whatever the settings say
 
 // Set, change or remove the master password. Every saved site is rewritten in the new form; if any
 // existing value cannot be read nothing is changed and `error` says so. `current` is checked

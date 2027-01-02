@@ -22,6 +22,7 @@
 #include <QSpinBox>
 #include <QVBoxLayout>
 
+#include "secrets.h"
 #include "sites.h"
 #include "tempdirs.h"
 #include "uicommon.h"
@@ -93,8 +94,11 @@ PrefPage windowPage()
   const QString last = st.value("workspace/last").toString(), stored = st.value("workspace/autoName").toString(), now = !last.isEmpty() ? last : !stored.isEmpty() ? stored : T("My Workspace");
   name->setCurrentText(now);
   auto * nameLabel = new QLabel(T("&Default workspace name:")); nameLabel->setBuddy(name);
+  auto * passwords = box(secrets::masterEnabled() ? T("Save &passwords (protected by master password)") : secrets::keychainEnabled() ? T("Save &passwords") : T("Save &passwords (not recommended)"), "workspacePasswords", st.value("workspace/autoPasswords", false).toBool());
+  auto * all = box(T("&Connect all sessions of opened workspace or site folder"), "workspaceConnectAll", st.value("workspace/connectAll", false).toBool());
+  wl->addWidget(passwords, 2, 0, 1, 2); wl->addWidget(all, 3, 0, 1, 2);
   wl->addWidget(automatic, 0, 0, 1, 2); wl->addWidget(nameLabel, 1, 0); wl->addWidget(name, 1, 1); wl->setColumnStretch(1, 1);
-  auto sync = [=] { name->setEnabled(automatic->isChecked()); nameLabel->setEnabled(automatic->isChecked()); };
+  auto sync = [=] { name->setEnabled(automatic->isChecked()); nameLabel->setEnabled(automatic->isChecked()); passwords->setEnabled(automatic->isChecked()); };
   sync(); QObject::connect(automatic, &QCheckBox::toggled, page, sync);
   lay->addWidget(work); lay->addWidget(path); lay->addWidget(misc); lay->addStretch(1);
   PrefPage p; p.name = TN("Window"); p.widget = page;
@@ -112,7 +116,7 @@ PrefPage windowPage()
     gUi.loginWhenNoSession = login->isChecked(); s.setValue("window/loginWhenNoSession", gUi.loginWhenNoSession);
     gUi.truncateTabs = truncate->isChecked(); s.setValue("window/truncateTabs", gUi.truncateTabs);
     gUi.silentDisconnect = silent->isChecked(); s.setValue("window/silentDisconnect", gUi.silentDisconnect);
-    s.setValue("workspace/auto", automatic->isChecked());
+    s.setValue("workspace/auto", automatic->isChecked()); s.setValue("workspace/autoPasswords", passwords->isChecked()); s.setValue("workspace/connectAll", all->isChecked());
     if (const QString n = name->currentText().trimmed(); automatic->isChecked() && n != now) { s.setValue("workspace/autoName", n); s.setValue("workspace/last", n); }
   };
   return p;

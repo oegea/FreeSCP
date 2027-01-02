@@ -12,6 +12,7 @@
 #include <sys/xattr.h>
 #endif
 #include "dragfiles.h"
+#include "scriptcode.h"
 #include "textmark.h"
 #include "urllogic.h"
 #include "rclonefs.h"
@@ -89,7 +90,9 @@ int freescp_ppk_to_openssh(const char * in, const char * out, const char * passp
 
 void __fastcall PuttyInitialize();   // one-time PuTTY init (sk_init + appname)
 void __fastcall NeonInitialize();    // ne_sock_init (WebDAV/HTTP)
-extern void (*FreeSCPGuiPump)();     // native/harness/interface_stub.cpp: called by ::ProcessGUI()
+extern void (*FreeSCPGuiPump)();
+extern std::function<void(const UnicodeString &)> FreeSCPCopyText;
+extern std::function<bool(UnicodeString &)> FreeSCPPasteText;     // native/harness/interface_stub.cpp: called by ::ProcessGUI()
 
 extern thread_local std::function<bool(const UnicodeString & FileName)> WinscpLeaveOutLocalFile;       // source/core/Terminal.cpp
 namespace {
@@ -213,6 +216,8 @@ void CrashHandler(int sig)
   if (g_logFp) { fprintf(g_logFp, "\n*** CRASH: %s ***\n", name); fflush(g_logFp);
                  backtrace_symbols_fd(bt, n, fileno(g_logFp)); fflush(g_logFp); }
   backtrace_symbols_fd(bt, n, 2);
+  // Test runs end at once: where macOS's crash reporter does not answer, a crashed process stays until the next start of the computer, with its icon
+  if (getenv("FREESCP_LOG_DIR") != nullptr) _exit(128 + sig);
   signal(sig, SIG_DFL); raise(sig);   // re-raise for the default handler / core
 }
 
@@ -380,10 +385,11 @@ void StaysPlain(engine::TransferQuestion & q, TTerminal * term, const std::strin
 }
 // Asks the user a question of the engine: the buttons are the answers it offers, labelled with its
 // aliases (WinSCP's "Accept", "Connect Once", "Update", "Add", "Reconnect"). The engine's "Copy Key"
-// / "Paste Key" buttons of the identity questions (qaRetry / qaIgnore with a handler) are not
-// offered. Without a user (Interactive false or no callback) an identity question is refused and a
+// / "Paste Key" buttons of the identity questions (qaRetry / qaIgnore with a handler) are its `extras`.
+// Without a user (Interactive false or no callback) an identity question is refused and a
 // timed one is answered as WinSCP does when nobody answers (see NoUserTimedAnswer).
 unsigned int NoUserTimedAnswer(unsigned int Answers, const TQueryParams * Params);
+thread_local std::string * g_pasteSaid = nullptr;        // while "Copy Key" or "Paste key" is being done: where what the engine says goes
 //--- questions of a transfer (engine::TransferQuestion) ---
 static_assert(engine::TransferAnswer::Yes == qaYes && engine::TransferAnswer::No == qaNo && engine::TransferAnswer::Cancel == qaCancel && engine::TransferAnswer::YesToAll == qaYesToAll &&
               engine::TransferAnswer::NoToAll == qaNoToAll && engine::TransferAnswer::Retry == qaRetry && engine::TransferAnswer::Rename == qaIgnore && engine::TransferAnswer::Newer == qaAll, "the engine's answers");
@@ -500,6 +506,21 @@ unsigned int AskServerQuery(const UnicodeString & Query, TStrings * MoreMessages
     Q.buttons.push_back(WithoutHotkey(Label));
     Map.push_back(B.Answer);
   }
+  if (Identity && Params != nullptr)
+    for (unsigned int i = 0; i < Params->AliasesCount; i++)
+    {
+      const TQueryButtonAlias & A = Params->Aliases[i];
+      if (!A.OnSubmit || (Answers & A.Button) == 0) continue;
+      Q.extras.push_back({ WithoutHotkey(ToU8(A.Alias)), [Submit = A.OnSubmit, &Map](std::string & said) -> int {
+        // (the key does not match: the engine says it with a question of its own, which is shown by the window instead)
+        struct Saying { Saying() { g_pasteSaid = &text; } ~Saying() { g_pasteSaid = nullptr; } std::string text; } saying;
+        unsigned int R = 0;
+        try { Submit(nullptr, R); } catch (...) { return -1; }
+        said = saying.text;
+        for (size_t b = 0; R != 0 && b < Map.size(); b++) if (Map[b] == R) return (int)b;
+        return -1;
+      } });
+    }
   unsigned int Polled = 0;
   if (Timed)
   {
@@ -582,6 +603,10 @@ struct ConsoleRun
   const std::function<bool()> * cancelled = nullptr;
   bool stopped = false;
   std::function<void()> cut;                // no more data from the server
+  bool custom = false;                      // a custom command: what the engine asks is answered as for any other operation
+  bool asked = false;                       // the engine is in a question with a timer ("Host is not communicating")
+  std::function<bool()> runs;               // custom: the shell works on the command right now. Else it is the session's own connection that is waited
+                                            // for (the directory is read again), and giving up in the middle of an answer would break that one
   bool wanted() { if (!stopped && *cancelled && (*cancelled)()) { stopped = true; return true; } return false; }
 };
 thread_local ConsoleRun * g_console = nullptr;       // (of this thread only: those of the queue come by here, too)
@@ -595,14 +620,24 @@ unsigned int ConsoleAnswer(ConsoleRun * c, const UnicodeString & Query, TStrings
   if (Params != nullptr && Params->TimerEvent != nullptr)
   {
     // "Host is not communicating": a command may be silent for as long as it likes. Whoever does not want to wait cancels it.
+    struct Asked { ConsoleRun * c; explicit Asked(ConsoleRun * r) : c(r) { c->asked = true; } ~Asked() { c->asked = false; } } asked(c);
     for (unsigned int R = 0;;)
     {
       Params->TimerEvent(R);
       if (R != 0) return R;
-      if (c->stopped || c->wanted()) return GiveUp;
+      // Stopped from in here it would be a fatal error, which takes the session along (see StopCommand): back to waiting, where it is stopped at once
+      if (c->custom && !c->stopped && (Answers & qaRetry)) { 
+        if (*c->cancelled && (*c->cancelled)())
+        {
+          if (c->runs()) return qaRetry;
+          c->stopped = true; return GiveUp;        // it is the session's own connection that has been silent for a whole timeout: that one is given up
+        }
+      }
+      else if (c->stopped || c->wanted()) return GiveUp;
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
   }
+  if (c->stopped) return GiveUp;            // (not "Skip": the command would go on with the next file)
   // (a connection that is lost is not opened again here: the command would run a second time)
   g_lastTransferError = ToU8(RemoveMainInstructionsTag(Query));
   for (int i = 0; More != nullptr && i < More->Count; i++) g_lastTransferError += "\n" + ToU8(More->Strings[i]);
@@ -674,10 +709,21 @@ struct EngineLock
 // a transfer. (Opening a menu during a long one used to stop the whole window until its end.)
 #define SESSIONS_LOCK std::unique_lock<std::recursive_mutex> _slk(g_engineMutex, std::defer_lock); if (std::this_thread::get_id() != g_pumpThread) _slk.lock()
 
+void StopCommand(ConsoleRun & c)
+{
+  LogLine("console: cancelled");
+  c.cut();
+  if (!c.custom || c.term == g_terminal.get()) c.term->FatalAbort();
+  // A fatal error, even of the shell session, makes the engine close the session itself when it works on files one by one
+  // (TTerminal::CommandError). That one has nothing to do with it: only the shell is closed, and the work is given up.
+  try { c.term->FatalAbort(); } catch (Exception &) {}
+  Abort();
+}
+
 void GuiPump()
 {
   // Cancel in the console. A shell without a terminal cannot be sent Ctrl+C: closing its connection is what there is.
-  if (ConsoleRun * c = ConsoleHere()) { if (c->wanted()) { LogLine("console: cancelled"); c->cut(); c->term->FatalAbort(); } return; }
+  if (ConsoleRun * c = ConsoleHere()) { if (!(c->custom && (c->asked || !c->runs())) && c->wanted()) StopCommand(*c); return; }
   if (!g_pumpCb || g_uiInside || (std::this_thread::get_id() != g_pumpThread)) return;
   ++g_pumpCount;
   {
@@ -1168,16 +1214,19 @@ void FillCopyParam(TCopyParamType & cp, const engine::TransferSettings & x)
   if (!x.newNames.empty()) cp.FileMask = FromU8(x.newNames);
 }
 void FillCopyParam(TCopyParamType & cp) { FillCopyParam(cp, SettingsInUse(nullptr)); }
+std::string WithoutHidden(const std::string & mask)
+{
+  const std::string hidden = ".*; .*/";
+  const size_t bar = mask.find('|');
+  const bool more = bar != std::string::npos && mask.find_first_not_of(" ;", bar + 1) != std::string::npos;
+  return bar == std::string::npos ? mask + " | " + hidden : more ? mask + "; " + hidden : mask.substr(0, bar) + "| " + hidden;
+}
 // For downloads. SCP: the engine looks for the dot of a hidden file at the start of its whole path (TSCPFileSystem::SCPSink),
 // so that "Exclude hidden files" left nothing out: as a file mask it does.
 void FillDownloadCopyParam(TCopyParamType & cp, const engine::TransferSettings & x, TTerminal * term)
 {
   FillCopyParam(cp, x);
-  if (!x.excludeHidden || term->SessionData->FSProtocol != fsSCPonly) return;
-  const std::string mask = x.fileMask, hidden = ".*; .*/";
-  const size_t bar = mask.find('|');
-  const bool more = bar != std::string::npos && mask.find_first_not_of(" ;", bar + 1) != std::string::npos;
-  cp.IncludeFileMask.Masks = FromU8(bar == std::string::npos ? mask + " | " + hidden : more ? mask + "; " + hidden : mask.substr(0, bar) + "| " + hidden);
+  if (x.excludeHidden && term->SessionData->FSProtocol == fsSCPonly) cp.IncludeFileMask.Masks = FromU8(WithoutHidden(x.fileMask));
 }
 
 TCopyParamRuleData RuleData(const engine::TransferRule & r)
@@ -1976,7 +2025,8 @@ ConnectResult connect(const ConnectOptions & requested)
     g_terminal->OnQueryUser =
       [](TObject *, const UnicodeString & Query, TStrings * MoreMessages, unsigned int Answers, const TQueryParams * Params, unsigned int & Answer, TQueryType Type, void *)
       {
-        if (ConsoleRun * c = ConsoleHere()) { Answer = ConsoleAnswer(c, Query, MoreMessages, Answers, Params, Type); return; }
+        if (g_pasteSaid != nullptr) { *g_pasteSaid = ToU8(Query); Answer = (Answers & qaOK) ? qaOK : Answers; return; }
+        if (ConsoleRun * c = ConsoleHere(); c != nullptr && (!c->custom || c->stopped || (Params != nullptr && Params->TimerEvent != nullptr))) { Answer = ConsoleAnswer(c, Query, MoreMessages, Answers, Params, Type); return; }
         LogLine("  OnQueryUser type=" + std::to_string((int)Type) + " answers=" + std::to_string(Answers) + " msg='" + ToU8(Query) + "'");
         if (const Asks what = TransferQuery(Params); what != Asks::No && g_transferQuestions && std::this_thread::get_id() != g_queryThread)
         {
@@ -2475,6 +2525,11 @@ void debugDropConnection()
   try { if (g_terminal && g_terminal->Active) g_terminal->Close(); } catch (...) {}
 }
 bool cachesEmpty() { ENGINE_LOCK; return !remoteConnected() || g_terminal->AreCachesEmpty; }
+void setClipboard(const std::function<void(const std::string &)> & copy, const std::function<std::string()> & paste)
+{
+  FreeSCPCopyText = [copy](const UnicodeString & t) { copy(ToU8(t)); };
+  FreeSCPPasteText = [paste](UnicodeString & t) { t = FromU8(paste()); return !t.IsEmpty(); };
+}
 void clearCaches() { ENGINE_LOCK; if (remoteConnected()) g_terminal->ClearCaches(); }
 std::string remoteCurrentDir() { ENGINE_LOCK; return remoteConnected() ? ToU8(g_terminal->CurrentDirectory) : std::string(); }
 
@@ -2783,9 +2838,11 @@ protected:
   }
 };
 
-void FillPlainCopyParam(TCopyParamType & cp)
+// settings: only whether the file is text is taken from them (an external editor's "Force text transfer mode")
+void FillPlainCopyParam(TCopyParamType & cp, const TransferSettings * settings = nullptr)
 {
   cp.Default();
+  if (settings != nullptr && settings->mode == 1) cp.TransferMode = tmAscii;
   UnixFileNames(cp);
   cp.ResumeSupport = rsOff;      // a temporary copy needs no .filepart
   cp.EncryptNewFiles = SettingsInUse(nullptr).encryptNewFiles;
@@ -2803,7 +2860,7 @@ bool uploadToRemote(const std::string & localPathUtf8, const std::string & remot
   {
     std::unique_ptr<TStrings> files(new TStringList());
     files->Add(FromU8(localPathUtf8));
-    TCopyParamType cp; if (plain) FillPlainCopyParam(cp); else FillCopyParam(cp, SettingsInUse(settings));
+    TCopyParamType cp; if (plain) FillPlainCopyParam(cp, settings); else FillCopyParam(cp, SettingsInUse(settings));
     UnicodeString target = UnixIncludeTrailingBackslash(FromU8(remoteDirUtf8));
     LogLine("  upload: CopyToRemote ...");
     g_directFolder = IsLocalFolder(localPathUtf8);
@@ -2841,7 +2898,7 @@ bool downloadFromRemote(const std::string & remotePathUtf8, const std::string & 
     // A directory's FullFileName ends in '/'; the transfer code derives the local name with
     // UnixExtractFileName(), which is then empty - the folder's contents landed directly in the target.
     files->AddObject(UnixExcludeTrailingBackslash(rf->FullFileName), rf);
-    TCopyParamType cp; if (plain) FillPlainCopyParam(cp); else FillDownloadCopyParam(cp, SettingsInUse(settings), g_terminal.get());
+    TCopyParamType cp; if (plain) FillPlainCopyParam(cp, settings); else FillDownloadCopyParam(cp, SettingsInUse(settings), g_terminal.get());
     UnicodeString target = IncludeTrailingBackslash(FromU8(localDirUtf8));
     g_lastTransferError.clear();
     LogLine("  download: CopyToLocal ...");
@@ -3281,8 +3338,8 @@ bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, st
       // What is not to be changed is taken from the file: it has to be known, and as it is now (the engine would take away what is not)
       TNames names(g_terminal.get(), { rf->FullFileName }, false);
       LoadAcl(rf);
-      if (((rf->Rights->NumberSet | p.aclSet) & ~p.aclUnset) == rf->Rights->NumberSet) return true;
-      valid << vpRights;
+      const bool there = ((rf->Rights->NumberSet | p.aclSet) & ~p.aclUnset) == rf->Rights->NumberSet;       // (then only the rest is sent)
+      if (!there) valid << vpRights;
       props.Rights.AllowUndef = true; props.Rights.AllUndef();
       for (int r = TRights::rrFirst; r <= TRights::rrLast; r++)
       {
@@ -3290,6 +3347,13 @@ bool remoteSetProperties(const std::string & nameUtf8, const RemoteProps & p, st
         if (p.aclSet & TRights::RightToFlag(Right)) props.Rights.RightUndef[Right] = TRights::rsYes;
         else if (p.aclUnset & TRights::RightToFlag(Right)) props.Rights.RightUndef[Right] = TRights::rsNo;
       }
+    }
+    if (p.setTags)
+    {
+      if (rf->IsDirectory || !g_terminal->IsCapable[fcTags]) { if (error) *error = T("The server does not support tags."); return false; }
+      std::unique_ptr<TStrings> lines(new TStringList());
+      for (const auto & t : p.tags) { lines->Add(FromU8(t.first)); lines->Add(FromU8(t.second)); }
+      valid << vpTags; props.Tags = lines->Text;
     }
     if (p.setOwner) { valid << vpOwner; props.Owner = TokenOf(p.owner, false, rf); }
     if (p.setGroup) { valid << vpGroup; props.Group = TokenOf(p.group, true, rf); }
@@ -3600,6 +3664,29 @@ ManyResult remoteSetPropertiesMany(const std::vector<std::string> & names, const
   return r;
 }
 
+bool remoteTags(const std::string & nameUtf8, std::vector<std::pair<std::string, std::string>> & tags, std::string * error)
+{
+  ENGINE_LOCK;
+  tags.clear();
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return false; }
+  try
+  {
+    g_lastTransferError.clear();
+    TRemoteFile * rf = FindInListing(FromU8(nameUtf8));
+    if (rf == nullptr) { if (error) *error = T("file not in current listing"); return false; }
+    // (one file alone: then the engine asks for the tags, see LoadAcl)
+    std::unique_ptr<TStrings> files(new TStringList());
+    files->AddObject(UnixExcludeTrailingBackslash(rf->FullFileName), rf);
+    g_terminal->LoadFilesProperties(files.get());
+    if (!g_lastTransferError.empty()) { if (error) *error = g_lastTransferError; return false; }
+    if (rf->Tags == L"\x01") { rf->Tags = EmptyStr; if (error) *error = T("Access denied."); return false; }       // (S3FileSystem.cpp)
+    std::unique_ptr<TStrings> lines(TextToStringList(rf->Tags));
+    for (int i = 0; i + 1 < lines->Count; i += 2) tags.emplace_back(ToU8(lines->Strings[i]), ToU8(lines->Strings[i + 1]));
+    return true;
+  }
+  catch (Exception & E) { if (error) *error = OpError(E); return false; }
+}
+
 ManyResult remoteAclMany(const std::vector<std::string> & names, std::vector<FileAcl> & acls, const OperationStep & step)
 {
   ManyResult r;
@@ -3646,6 +3733,7 @@ bool remoteCapable(Capability capability)
     case Capability::Checksum: c = fcCalculatingChecksum; break;
     case Capability::ChangePassword: c = fcChangePassword; break;
     case Capability::ChangeAcl: c = fcAclChangingFiles; break;
+    case Capability::Tags: c = fcTags; break;
   }
   // a second name that is not encrypted, for contents that are
   if (c == fcHardLink && g_terminal->IsEncryptingFiles()) return false;
@@ -3891,6 +3979,8 @@ struct LogSwitch { typedef bool TSessionLog::* Type; friend Type MemberOf(LogSwi
 struct ShellOutput { typedef TStrings * TSCPFileSystem::* Type; friend Type MemberOf(ShellOutput); };
 template struct Reveal<LogSwitch, &TSessionLog::FLogging>;
 template struct Reveal<ShellOutput, &TSCPFileSystem::FOutput>;
+struct ShellCapture { typedef TCaptureOutputEvent TSCPFileSystem::* Type; friend Type MemberOf(ShellCapture); };
+template struct Reveal<ShellCapture, &TSCPFileSystem::FOnCaptureOutput>;
 struct FileSystemOf : TTerminal { static TCustomFileSystem * get(TTerminal * t) { return t->*(&FileSystemOf::FFileSystem); } };
 
 struct ShellOfScp { typedef TSecureShell * TSCPFileSystem::* Type; friend Type MemberOf(ShellOfScp); };
@@ -4011,14 +4101,24 @@ bool checkClientCertificate(const std::string & file, bool * encrypted, std::str
 }
 
 bool runRemoteCommand(const std::string & command, const std::vector<std::string> & names, const CommandScope & scope,
-                      std::vector<std::string> & output, std::string * error)
+                      std::vector<std::string> & output, std::string * error, const std::function<bool()> & cancelled, bool * stopped)
 {
   ENGINE_LOCK;
   output.clear();
+  if (stopped != nullptr) *stopped = false;
   if (!shellAvailable()) { if (error) *error = T("not connected"); return false; }
+  // Stopped as a command of the console: by closing the connection of its shell
+  ConsoleRun run;
+  run.custom = true; run.cancelled = &cancelled;
+  run.term = g_terminal->IsCapable[fcShellAnyCommand] ? g_terminal.get() : g_terminal->CommandSession;
+  run.cut = [&run] { CutShell(run.term); };
+  run.runs = [&run] { auto * shell = dynamic_cast<TSCPFileSystem *>(FileSystemOf::get(run.term)); return shell != nullptr && (shell->*MemberOf(ShellCapture())) != nullptr; };
+  struct Running { explicit Running(ConsoleRun * c) { g_console = c; } ~Running() { g_console = nullptr; } };
+  struct Tell { const ConsoleRun & run; bool * to; ~Tell() { if (to != nullptr) *to = run.stopped; } } tell{ run, stopped };
   try
   {
     g_lastTransferError.clear();
+    Running running(&run);
     struct Forget { ~Forget() { try { if (g_terminal && g_terminal->Active) g_terminal->ClearCaches(); } catch (...) {} } } forget;   // it may change any directory
     const UnicodeString cmd = FromU8(command);
     TCaptureOutputEvent capture = [&output](const UnicodeString & Line, TCaptureOutputType Type)
@@ -4037,6 +4137,7 @@ bool runRemoteCommand(const std::string & command, const std::vector<std::string
       g_terminal->CustomCommandOnFiles(cmd, FLAGMASK(scope.directories, ccApplyToDirectories) | FLAGMASK(scope.recursive, ccRecursive),
                                        files.get(), capture);
     }
+    if (run.stopped) return false;
     return FinishOp(error);
   }
   catch (Exception & E) { if (error) *error = OpError(E); return false; }
@@ -4388,9 +4489,9 @@ std::vector<SyncItem> synchronizeCompare(const std::string & localDir, const std
 
 std::vector<SyncItem> synchronizeCollect(const std::string & localDir, const std::string & remoteDir,
                                          int mode, bool del, std::string * error, bool subdirs, const TransferSettings * settings,
-                                         bool existingOnly)
+                                         bool existingOnly, const std::vector<std::string> & only)
 {
-  SyncOptions o; o.existingOnly = existingOnly; o.direction = (mode == 1) ? 1 : (mode == 2) ? 2 : 0; o.del = del; o.subdirs = subdirs;
+  SyncOptions o; o.selectedOnly = !only.empty(); o.selected = only; o.existingOnly = existingOnly; o.direction = (mode == 1) ? 1 : (mode == 2) ? 2 : 0; o.del = del; o.subdirs = subdirs;
   std::vector<SyncItem> out;
   // The checklist also carries what the engine noticed but will NOT do with these options (e.g. files that
   // exist only on the target when "delete" is off): unchecked items. SynchronizeApply skips them, so they are
@@ -5212,7 +5313,7 @@ std::vector<int> queueAdd(bool upload, const std::vector<std::string> & sources,
     const int session = s->id;
     SessionQueue * q = AcceptingQueue(*s);
     TCopyParamType cp;                                    // (the items keep a copy of it)
-    if (plain) FillPlainCopyParam(cp); else if (upload) FillCopyParam(cp, SettingsInUse(settings)); else FillDownloadCopyParam(cp, SettingsInUse(settings), term);
+    if (plain) FillPlainCopyParam(cp, settings); else if (upload) FillCopyParam(cp, SettingsInUse(settings)); else FillDownloadCopyParam(cp, SettingsInUse(settings), term);
     const int params = FLAGMASK(!confirm, cpNoConfirmation) | FLAGMASK(move, cpDelete);
     const auto group = std::make_shared<TransferGroup>();
     std::unordered_map<std::string, TRemoteFile *> listing;
@@ -5559,6 +5660,7 @@ TRemoteFile * HeldFile(int held, const std::string & name, Sess *& from, std::st
 }
 }
 
+void clearCachesOf(int tab) { ENGINE_LOCK; if (Sess * s = SessionById(sessionIdAt(tab)); s != nullptr && s->term && s->term->Active) s->term->ClearCaches(); }
 bool sessionReady(int session) { ENGINE_LOCK; Sess * s = SessionById(session); return s != nullptr && s->term && s->term->Active; }
 bool sessionQueues(int session) { ENGINE_LOCK; Sess * s = SessionById(session); return s != nullptr && s->term && s->params.valid && !s->params.interactive; }
 bool sessionDirectoryExists(int session, const std::string & path)
@@ -6360,14 +6462,65 @@ std::string generateUrl(const UrlParts & parts, const std::vector<std::string> &
   }
   catch (Exception & E) { if (error) *error = ExceptionToU8(E); return std::string(); }
 }
-std::string generateScript(bool password, std::string * error)
+namespace {
+// The engine writes the switches of a transfer for WinSCP's dialog, as RTF with links (Common.cpp, RtfText and RtfLink): the text of it
+std::string TextOfRtf(const UnicodeString & Rtf)
+{
+  UnicodeString r;
+  for (int i = 1; i <= Rtf.Length(); )
+  {
+    const wchar_t c = Rtf[i];
+    if (c == L'{' && Rtf.SubString(i, 3) == L"{\\*")          // the address of a link: to its end
+    {
+      int depth = 0;
+      do { if (Rtf[i] == L'\\') i++; else if (Rtf[i] == L'{') depth++; else if (Rtf[i] == L'}') depth--; i++; } while (depth > 0 && i <= Rtf.Length());
+    }
+    else if (c == L'{' || c == L'}') i++;
+    else if (c == L'\\' && i < Rtf.Length())
+    {
+      if (Rtf[i + 1] == L'\\' || Rtf[i + 1] == L'{' || Rtf[i + 1] == L'}') { r += Rtf[i + 1]; i += 2; continue; }
+      int e = i + 1; while (e <= Rtf.Length() && Rtf[e] >= L'a' && Rtf[e] <= L'z') e++;
+      const UnicodeString word = Rtf.SubString(i + 1, e - i - 1);
+      const int digits = e; while (e <= Rtf.Length() && Rtf[e] >= L'0' && Rtf[e] <= L'9') e++;
+      if (word == L"u") { r += static_cast<wchar_t>(StrToIntDef(Rtf.SubString(digits, e - digits), L'?')); e++; }       // "\\u1234?"
+      else if (e <= Rtf.Length() && Rtf[e] == L' ') e++;
+      i = e;
+    }
+    else { r += c; i++; }
+  }
+  return ToU8(r);
+}
+}
+std::vector<std::string> scriptCommands(bool password, const CodeTransfer * transfer, std::string * error)
 {
   ENGINE_LOCK;
-  if (!remoteConnected()) { if (error) *error = T("not connected"); return std::string(); }
+  std::vector<std::string> r;
+  if (!remoteConnected()) { if (error) *error = T("not connected"); return r; }
+  using scriptcode::parameter;
   // (without its key the script would upload readable files, without a word)
-  const std::string encrypts = !AS().params.o.encryptFiles ? std::string() : T("# This site encrypts files. Its key is not in this script: without -rawsettings EncryptKey=... files are uploaded unencrypted.") + "\n";
-  try { return encrypts + "open " + ToU8(DataForCode(password)->GenerateOpenCommandArgs(false)) + "\n\n# Your command 1\n# Your command 2\n\nexit\n"; }
-  catch (Exception & E) { if (error) *error = ExceptionToU8(E); return std::string(); }
+  if (AS().params.o.encryptFiles) r.push_back(T("# This site encrypts files. Its key is not in this script: without -rawsettings EncryptKey=... files are uploaded unencrypted."));
+  try
+  {
+    r.push_back("open " + ToU8(DataForCode(password)->GenerateOpenCommandArgs(false))); r.push_back("");
+    if (transfer == nullptr) { r.push_back("# Your command 1"); r.push_back("# Your command 2"); }
+    else
+    {
+      const CodeTransfer & t = *transfer;
+      const std::string local = "lcd " + parameter(t.localDir), remote = "cd " + parameter(t.remoteDir);
+      r.push_back(t.upload ? local : remote); r.push_back(t.upload ? remote : local); r.push_back("");
+      TCopyParamType cp; FillShownCopyParam(cp, t.settings);
+      const TUsableCopyParamAttrs limits = g_terminal->UsableCopyParamAttrs(0);
+      const std::string command = std::string(t.upload ? "put" : "get") + (t.move ? " -delete" : "") + TextOfRtf(cp.GenerateTransferCommandArgs(t.upload ? limits.Upload : limits.Download, UnicodeString()));
+      for (const std::string & f : t.files)
+        r.push_back(command + " " + parameter(scriptcode::fileName(t.upload ? f : scriptcode::literalMask(f))) + (t.newName.empty() ? std::string() : " " + parameter(scriptcode::fileName(t.newName))));
+      // (`put` takes masks, too, and a file called "*" would stand for all of them)
+      if (t.upload) for (const std::string & f : t.files) if (f.find_first_of("*?") != std::string::npos) { if (error) *error = T("The name \"%1\" would be taken for a mask in a script.", f); r.clear(); return r; }
+      for (const std::string & line : r) if (!scriptcode::writable(line)) { if (error) *error = T("There is a name with a line break in it. It cannot be written into a script."); r.clear(); return r; }
+    }
+    r.push_back(""); r.push_back("exit");
+  }
+  catch (Exception & E) { if (error) *error = ExceptionToU8(E); r.clear(); }
+  return r;
 }
 
 //--- sites of other programs ---
@@ -6740,3 +6893,56 @@ ImportedKeys importHostKeys(const std::string & iniFile, const std::vector<std::
 }
 
 } // namespace engine
+
+//--- for scriptrunner.cpp ---
+#include "scriptbridge.h"
+namespace scriptbridge
+{
+void init() { EnsureEngineInited(); }
+void configure(TSessionData * d, const engine::ConnectOptions & o, std::vector<std::string> & temps) { ConfigureSessionData(d, o, temps); }
+// What a site keeps although it is switched off at the moment (a proxy, a tunnel ...) is not in a session made for a login, nor taken from one
+#define KEPT_FIELDS(F) F(ProxyHost, proxyHost) F(ProxyUsername, proxyUser) F(ProxyLocalCommand, proxyLocalCommand) \
+  F(TunnelHostName, tunnelHost) F(TunnelUserName, tunnelUser) F(TunnelPublicKeyFile, tunnelKeyFile) F(PublicKeyFile, keyFile) F(DetachedCertificate, sshCert) \
+  F(TlsCertificateFile, tlsCert) F(RemoteDirectory, remoteDir) F(LocalDirectory, localDir) F(Note, note) \
+  F(S3DefaultRegion, s3Region) F(S3Profile, s3Profile) F(S3RoleArn, s3RoleArn) F(S3RoleSessionName, s3RoleSession)
+#define KEPT_NUMBERS(F) F(ProxyPort, proxyPort) F(TunnelPortNumber, tunnelPort) F(TunnelLocalPortNumber, tunnelLocalPort) F(S3RequesterPays, s3RequesterPays) F(S3CredentialsEnv, s3Env)
+void transfer(TCopyParamType & cp, const engine::TransferSettings & settings)
+{
+  // (with the mask that hidden files need with SCP: a script opens its sessions later)
+  FillCopyParam(cp, settings);
+  if (settings.excludeHidden) cp.IncludeFileMask.Masks = FromU8(WithoutHidden(settings.fileMask));
+}
+void stored(TSessionData * d, engine::ConnectOptions o, std::vector<std::string> & temps)
+{
+  const engine::ConnectOptions all = o;
+  // (nothing is connected: no key has to be there, and no command has to be confirmed)
+  o.encryptFiles = false; o.commandsUnseen = false; o.keyFile.clear(); o.tunnelKeyFile.clear(); o.sshCert.clear(); o.tlsCert.clear();
+  ConfigureSessionData(d, o, temps);
+#define F(Theirs, ours) d->Theirs = FromU8(all.ours);
+  KEPT_FIELDS(F)
+#undef F
+#define F(Theirs, ours) d->Theirs = all.ours;
+  KEPT_NUMBERS(F)
+#undef F
+  if (!all.proxyTelnetCommand.empty()) d->ProxyTelnetCommand = FromU8(all.proxyTelnetCommand);
+  d->S3UrlStyle = all.s3VirtualHost ? s3usVirtualHost : s3usPath;
+  d->Color = static_cast<int>(((all.color & 0xFF) << 16) | (all.color & 0xFF00) | ((all.color >> 16) & 0xFF));       // 0xBBGGRR
+}
+engine::ConnectOptions options(TSessionData * d)
+{
+  engine::ConnectOptions o = engine::SiteOf(d, true).o;
+#define F(Theirs, ours) o.ours = ToU8(d->Theirs);
+  KEPT_FIELDS(F)
+#undef F
+#define F(Theirs, ours) o.ours = d->Theirs;
+  KEPT_NUMBERS(F)
+#undef F
+  o.proxyTelnetCommand = ToU8(d->ProxyTelnetCommand); o.s3VirtualHost = d->S3UrlStyle == s3usVirtualHost;
+  for (std::string * secret : { &o.password, &o.proxyPassword, &o.tunnelPassword, &o.s3Token, &o.encryptKey, &o.certPass, &o.ftpAccount }) secret->clear();
+  return o;
+}
+UnicodeString prepareKey(const std::string & file, UnicodeString & passphrase, std::vector<std::string> & temps) { return PrepareKey(file, passphrase, temps); }
+void removeKeys(std::vector<std::string> & temps) { RemoveTempKeys(temps); }
+std::string text(const char * english) { return T(english); }
+std::string explain(Exception & E) { return ExceptionToU8(E); }
+}

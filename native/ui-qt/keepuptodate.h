@@ -7,12 +7,15 @@
 
 #include <QString>
 #include <functional>
+#include <string>
+#include <vector>
 
 class QWidget;
 
 struct KeepUpToDateContext
 {
   QString localDir, remoteDir;            // proposed (the panels' directories)
+  std::vector<std::string> selected;      // what is selected in them, for "Selected files only"
   // Take / give back the engine for one synchronization (the main window's "a transfer is running"
   // gate). acquire() returns false if the engine is busy.
   std::function<bool()> acquire;
