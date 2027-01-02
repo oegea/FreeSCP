@@ -56,7 +56,7 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ✅ **Queue**: Once Empty, Show / Hide when Empty / Hide, file list of an item.
 - ✅ **Panels**: sort menu, columns, a tab with two local panels (*Local Tab*, *Default to Remote Tab*).
 - ✅ **Synchronize**: moved files (*Find Move Candidate*, *Move*); unlike WinSCP it refuses to overwrite.
-- 🟡 Location profiles are done (without keyboard shortcuts of their own). Not there: extensions (`.WinSCPextension`).
+- ✅ Location profiles. Extensions ([extensions.md](../extensions.md)): WinSCP's format, run by a shell; its own ones need Windows.
 
 ## High value, next
 - 🟡 **Drag OUT** — files and folders. macOS: file promises, downloaded by the queue after the drop. Linux: local copies made when the
@@ -125,14 +125,13 @@ Of its 300 commands 154 have the same caption here; most of the others are one c
 - ✅ Duplicate: by the server, in a separate shell session (directories over SFTP) or via a local temporary copy; Move To has still our own
   dialog with two fields instead of WinSCP's path with a mask.
 - ✅ Custom commands (2026-12-28): remote and local, WinSCP's patterns and default list, prompts, results,
-  Enter... / Last, keyboard shortcuts, Preferences > Commands. Not there: extensions (`.WinSCPextension`),
-  seeing what a remote command prints while it runs (the console shows it).
+  Enter... / Last, keyboard shortcuts, Preferences > Commands. Not there: seeing what a remote command prints while it runs (the console shows it).
 - ✅ Internal editor: encodings detected (UTF-8 / BOM / UTF-16 / ISO-8859-1), and the Encoding button with WinSCP's two (read again and
   saved in it). As in WinSCP, a file is not converted from one to the other.
 - ✅ Editor list (0.6.0): Preferences > Editors as in WinSCP - internal editor, an external editor's
   command (`!.!`, a macOS `.app` opened with `open -a`) or the associated application, chosen by
   file mask; F4 uses the first match, a remote file is uploaded on every save; Edit With. Not done: text-only editors, the external editor option "opens each file in separate window (process)" (WinSCP needs it to know when the editor is closed; here the copy is watched until FreeSCP ends).
-- 🟡 Compare Files: read-only side-by-side view done; no merge / external diff tool hook (WinSCP does this through extensions).
+- 🟡 Compare Files: read-only side-by-side view done; no merge / external diff tool hook (WinSCP does this through extensions, which are there).
 
 ## UI / polish
 - ✅ Theme (automatic, light, dark), fonts of the panels and the editor (2026-12-29).

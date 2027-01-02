@@ -2,6 +2,7 @@
 // preferences.cpp - see preferences.h.
 //---------------------------------------------------------------------------
 #include "preferences.h"
+#include "extensions.h"
 
 #include <QCheckBox>
 #include <QDialog>
@@ -394,7 +395,8 @@ bool show(Context & context)
 
   // --- Commands: WinSCP's custom commands ---
   auto ccItems = std::make_shared<customcommands::List>(*context.commands);
-  tabs->addPage(customcommands::preferencesPage(&d, ccItems, context.shortcutsInUse), TN("Commands"));
+  const auto extensionChanges = std::make_shared<extensions::Changes>();
+  tabs->addPage(customcommands::preferencesPage(&d, ccItems, extensionChanges, context.site, context.shortcutsInUse), TN("Commands"));
   const int commandsPage = tabs->count() - 1;
   auto * upTab = new QWidget; auto * upLay = new QVBoxLayout(upTab);
   upLay->addWidget(cbUpd); upLay->addWidget(updHint); upLay->addStretch(1);
@@ -441,7 +443,7 @@ bool show(Context & context)
   engine::setConfirmations(gConfirmOverwrite, gConfirmResume);
   gNotifications = cbNote->isChecked(); s.setValue("prefs/notifications", gNotifications);
   gEditors = *edItems; saveEditors(gEditors);
-  *context.commands = *ccItems; customcommands::save(*context.commands);
+  *context.commands = *ccItems; customcommands::save(*context.commands); extensionChanges->accept(context.parent, *context.commands);
   gEndurance.reopenAuto = cbXfer->isChecked() ? spXfer->value() * 1000 : 0;
   gEndurance.reopenAutoStall = cbStall->isChecked() ? spStall->value() * 1000 : 0;
   gReopenAutoIdleMs = cbIdle->isChecked() ? spIdle->value() * 1000 : 0;

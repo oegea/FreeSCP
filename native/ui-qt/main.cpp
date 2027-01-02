@@ -138,6 +138,7 @@
 #include "connectwindow.h"
 #include "localnetwork.h"
 #include "customcommands.h"
+#include "extensions.h"
 #include "console.h"
 #include "queuespeed.h"
 #include "launcherenv.h"
@@ -4178,9 +4179,13 @@ int main(int argc, char ** argv)
     if (t.file && c.remoteFiles && !active->isRemote()) return -1;
     return (!t.file || !active->operandItems().isEmpty()) ? 1 : 0;
   };
-  auto runCustomCommand = [&](const customcommands::Command & c) {
+  // (of the session shown: an extension may keep some of its options for each)
+  auto sessionSite = [&]() -> QString { return !gTransferRunning.load() && right->isRemote() && engine::remoteConnected() ? QString("%1@%2").arg(u8(connOpts.user), u8(connOpts.host)) : QString(); };
+  auto extensionOptions = [&, sessionSite](QWidget * parent, customcommands::Command & c) -> bool {
+    return c.details == nullptr || extensions::askOptions(parent, c, sessionSite(), [&](const QString & text) { return u8(engine::completeForShow(s8(text), s8(left->path()))); }, c.command); };
+  auto runCustomCommand = [&, extensionOptions](customcommands::Command c) {
     const QString title = QString(c.name).remove('&');
-    const engine::CommandTraits t = engine::commandTraits(s8(c.command), c.local);
+    engine::CommandTraits t = engine::commandTraits(s8(c.command), c.local);
     if (!t.error.empty()) { appMessage(&window, T("Custom Command"), u8(t.error)); return; }
     if (qMax(commandState(c, true), commandState(c, false)) <= 0)
     {
@@ -4188,6 +4193,8 @@ int main(int argc, char ** argv)
                                                     "command or open a session first.", title));
       return;
     }
+    if (!extensionOptions(&window, c)) return;
+    if (c.details) { t = engine::commandTraits(s8(c.command), c.local); if (!t.error.empty()) { appMessage(&window, title, u8(t.error)); return; } }
     // a local command is given the paths of remote files, or copies of them
     const bool remoteOperands = t.file && (!c.local || t.localFile || active->isRemote());
     const bool download = c.local && remoteOperands && !c.remoteFiles;
@@ -4224,7 +4231,13 @@ int main(int argc, char ** argv)
     }
 
     if (!customcommands::ask(&window, c, localDir, command, error)) { failed(error); return; }
-    QString output; const bool capture = c.copyResults;
+    // (of a local command only an extension can ask for its results to be shown)
+    QString output; const bool capture = c.copyResults || c.showResults || c.messageResults;
+    auto results = [&] {
+      const QString text = output.endsWith('\n') ? output.chopped(1) : output;
+      if (c.copyResults) QApplication::clipboard()->setText(text);
+      if (c.showResults) customcommands::showResults(&window, title, text.split('\n'));
+      else if (c.messageResults && !text.isEmpty()) appInformation(&window, title, text); };
     auto run = [&](const QString & file, const QString & localFile, const QStringList & files) -> bool {
       std::vector<std::string> list; for (const QString & f : files) list.push_back(s8(f));
       std::string err;
@@ -4242,7 +4255,7 @@ int main(int argc, char ** argv)
       if (!err.empty()) { failed(u8(err)); return; }
       if (capture) { if (!run(QString(), QString(), QStringList())) return; }
       else if (!customcommands::startLocal(line, localDir)) failed(T("The command could not be run: %1", u8(line.command)));
-      if (capture) QApplication::clipboard()->setText(output.endsWith('\n') ? output.chopped(1) : output);
+      if (capture) results();
       return;
     }
 
@@ -4316,8 +4329,8 @@ int main(int argc, char ** argv)
       if (changed) right->refresh();
     }
     else if (!remoteOperands) panel->refresh();
-    if (ok && capture) QApplication::clipboard()->setText(output.endsWith('\n') ? output.chopped(1) : output);
     if (ok) window.statusBar()->showMessage(T("%1: done", title));
+    if (ok && capture) results();
   };
   auto shortcutsInUse = [&]() {
     QStringList r;
@@ -4335,11 +4348,13 @@ int main(int argc, char ** argv)
   auto fillCommandMenu = [&](QMenu * m, bool files) {
     m->clear();
     auto list = [&](QMenu * to, bool f) {
-      int n = 0;
+      int n = 0; bool extension = false;
       for (const customcommands::Command & c : gCommands)
       {
         const int state = commandState(c, f);
         if (state < 0) continue;
+        if (!c.extension.isEmpty() && !extension && n > 0) to->addSeparator();
+        extension = !c.extension.isEmpty();
         const QString keys = QKeySequence::fromString(c.shortcut, QKeySequence::PortableText).toString(QKeySequence::NativeText);
         QAction * a = to->addAction(keys.isEmpty() ? c.name : c.name + "\t" + keys, [&, c] { lastCommand = c; runCustomCommand(c); });
         a->setEnabled(state > 0); a->setToolTip(plainTip(c.command)); ++n;
@@ -4361,8 +4376,9 @@ int main(int argc, char ** argv)
   // TCustomScpExplorerForm::BothCustomCommand: once for each pair, with a copy of the remote file (or its path only)
   pairCommands = [] { customcommands::List r; for (const customcommands::Command & c : gCommands) if (const engine::CommandTraits t = engine::commandTraits(s8(c.command), c.local); c.local && t.error.empty() && t.localFile) r.push_back(c); return r; };
   customizePairCommands = [] { if (customizeCommands) customizeCommands(); };
-  runPairCommand = [&](const customcommands::Command & c, const std::vector<int> & items) {
+  runPairCommand = [&, extensionOptions](const customcommands::Command & given, const std::vector<int> & items) {
     if (busy()) return;
+    customcommands::Command c = given; if (!extensionOptions(QApplication::activeModalWidget(), c)) return;
     const QString title = QString(c.name).remove('&'), localDir = left->path();
     auto failed = [&](const QString & e) { if (!e.isEmpty()) appMessage(QApplication::activeModalWidget(), title, e); };
     const bool list = engine::commandTraits(s8(c.command), c.local).fileList;
@@ -4389,7 +4405,9 @@ int main(int argc, char ** argv)
       if (const QFileInfo now(file); !c.remoteFiles && now.exists() && (now.size() != before.size() || now.lastModified() != before.lastModified())
           && !engine::uploadToRemote(s8(file), engine::parentDir(remote), &err, true)) { failed(u8(err)); return; }
     }
-    if (c.copyResults) QApplication::clipboard()->setText(output.endsWith('\n') ? output.chopped(1) : output);
+    if (output.endsWith('\n')) output.chop(1);
+    if (c.copyResults) QApplication::clipboard()->setText(output);
+    if (c.showResults) customcommands::showResults(QApplication::activeModalWidget(), title, output.split('\n')); else if (c.messageResults && !output.isEmpty()) appInformation(QApplication::activeModalWidget(), title, output);
   };
 
   //--- panels: sorting, columns, directories (WinSCP's Local / Remote menus) ---
@@ -4577,7 +4595,7 @@ int main(int argc, char ** argv)
   auto showPreferences = [&]{
     engine::TransferRule here; here.hostName = s8(connHost); here.userName = s8(connUser); here.remoteDir = s8(right->path()); here.localDir = explorer ? std::string() : s8(left->path());
     preferences::Context c;
-    c.parent = prefsParent != nullptr ? prefsParent : &window; c.page = prefsPage; c.commands = &gCommands; c.shortcutsInUse = shortcutsInUse();
+    c.parent = prefsParent != nullptr ? prefsParent : &window; c.page = prefsPage; c.commands = &gCommands; c.site = sessionSite(); c.shortcutsInUse = shortcutsInUse();
     if (curTab >= 0 && right->isRemote()) c.here = &here;
     const UiOptions was = gUi;
     if (!preferences::show(c)) return;

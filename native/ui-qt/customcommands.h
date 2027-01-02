@@ -13,6 +13,8 @@
 #include <memory>
 #include <vector>
 
+namespace extensionlogic { struct Extension; }
+namespace extensions { class Changes; }
 class QDialog;
 class QWidget;
 
@@ -29,18 +31,22 @@ struct Command
   bool remoteFiles = false;    // local only: hand over the remote paths instead of downloading the files
   QString shortcut;            // QKeySequence::PortableText
   bool adHoc = false;          // typed for once (Enter...): it has no name of its own
+  // an extension (extensions.h): its id and file. `command` has the stored values of its options in it.
+  QString extension, file;
+  bool messageResults = false; // what it prints is shown as a message, if there is anything
+  std::shared_ptr<const extensionlogic::Extension> details;
 };
 typedef std::vector<Command> List;
 
 List defaults();
-List load();                   // the defaults until the list has been saved once
-void save(const List & list);
+List load();                   // the defaults until the list has been saved once; the extensions come after them
+void save(const List & list);  // without the extensions
 
 enum class Mode { Add, Edit, AdHoc };
 // `taken`: keyboard shortcuts in use elsewhere (portable text). False = cancelled.
 bool editDialog(QWidget * parent, Command & c, Mode mode, const List & list, const QStringList & taken);
-// The Preferences page; it edits `items`.
-QWidget * preferencesPage(QDialog * dialog, const std::shared_ptr<List> & items, const QStringList & taken);
+// The Preferences page; it edits `items`, and keeps in `changes` what has to be done about the extensions. `site`: of the session shown.
+QWidget * preferencesPage(QDialog * dialog, const std::shared_ptr<List> & items, const std::shared_ptr<extensions::Changes> & changes, const QString & site, const QStringList & taken);
 
 // Asks what the command wants to know and puts it in. False = cancelled, or `error`.
 bool ask(QWidget * parent, const Command & c, const QString & localDir, QString & answered, QString & error);

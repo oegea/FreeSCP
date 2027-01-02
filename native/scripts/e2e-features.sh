@@ -111,7 +111,7 @@ if [ -s "${2:-}/ports.sed" ] && [ -z "${E2E_SCRIPT:-}" ]; then
   export E2E_SCRIPT; bash "$E2E_SCRIPT" "$@"; R=$?; rm -f "$E2E_SCRIPT"; exit $R
 fi
 BUILD="$(cd "${1:?build dir}" && pwd)"; DATA="$(cd "${2:?data dir (servers.sh up)}" && pwd)"; shift 2
-SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync twolocal script gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites workspaces advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses language keys daily console tls background}"
+SECTIONS="${*:-conn auth agent tunnel proxy ftps xfer resume find sync twolocal script gui ops panels editor security keychain terminal review hostkey endurance editors selection custom queue dragout sites workspaces advanced update presets encrypt authtools commands answers prefs between urls kerberos explorer toolbars leaks losses language keys daily console tls background extensions}"
 . "$DATA/env.sh"
 C="$BUILD/ui-qt/freescp-bridge-cli"
 if [ -x "$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt" ]; then APP="$BUILD/ui-qt/winscp-qt.app/Contents/MacOS/winscp-qt"
@@ -8311,6 +8311,94 @@ if want background; then
   chk "cancelled: the computer stays on, and the session open" "! ghas '^.power' && ! ghas 'going to be shut down' && ghas \"protocol='SFTP-3'\" && [ -e $B/x12.txt ]"
   rm -rf "$B"
   fi
+fi
+
+if want extensions; then
+  # parts: add run remote
+  GO="$W/gui.out"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
+  AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"; SH="$W/shots"
+  gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
+  ghas() { grep -aq -- "$1" "$GO"; }
+  X="$W/ext"; export FREESCP_EXTENSIONS="$X/installed"; RX="$DATA/sshhome/e2e-ext"
+  fresh() { rm -rf "${X:?}"; mkdir -p "$X/l"; echo one > "$X/l/a.txt"; echo two > "$X/l/b ñ.txt"; defaults delete "$DOM" >/dev/null 2>&1; rm -rf "${HOME:?}/.config/$ORG"; }
+  # writes down what it is given: each argument, and the files' contents
+  cat > "$W/tell.sh" <<'K'
+#!/bin/sh
+# @name &Tell Arguments...
+# @command sh "%EXTENSION_PATH%" %Mode% "%Text%" %Pause% -- !&
+# @description Writes down what it is given
+# @flag ShowResultsInMsgBox
+# @shortcut Ctrl+Alt+Y
+# @require WinSCP 6.0
+# @option - -config group "Main"
+# @option Mode -config dropdownlist "&Mode:" "-fast" "-fast=Quick one" "-slow=Slow one"
+# @option Text -config -site textbox "&Text:" "none"
+# @option Pause -config pausecheckbox
+
+for a in "$@"; do printf '<%s>' "$a"; done
+K
+  sed 's/&Tell Arguments.../\&Ask First/; s/"%Text%"/"%Text%" "%Where%"/; s/^# @shortcut.*//; s/-config -site textbox.*/-run textbox "\&Text:" "none"/; s/^# @option Pause.*/# @option Where -run textbox "W\&here:" "!\/"/; s/ %Pause%//' "$W/tell.sh" > "$W/asks.sh"
+  PREFS="WINSCP_DIALOG_ACCEPT=preferences,addextension,extension"
+  added() { gui $PREFS WINSCP_DIALOG_SET="preferences.addExtension=1;addextension.extension=$1" WINSCP_UITEST="prefs;custommenu|left"; }
+
+  if part add; then
+  echo "== extensions: added, configured and removed in Preferences > Commands"
+  fresh; gui $PREFS WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="preferences.addExtension=1;addextension.extension=$W/tell.sh" WINSCP_UITEST="prefs;nav|left|$X/l;select|left|a.txt;custommenu|left"
+  chk "from a file: it is copied to the directory of the extensions, and is in the menu of the custom commands" "[ $RC -eq 0 ] && cmp -s $W/tell.sh '$X/installed/tell.WinSCPextension.sh' && ghas 'Tell Arguments' && [ -s $SH/addextension.png ]"
+  added "$W/tell.sh"; chk "a second one of this name: refused" "ghas 'already an extension with the name .*Tell Arguments' && [ \$(ls $X/installed | wc -l) -eq 1 ]"
+  N=6      # (the six commands of the beginning are before it)
+  gui $PREFS WINSCP_DIALOG_SHOTS=$SH WINSCP_DIALOG_SET="preferences.customCommandList=$N;preferences.commandEdit=1;extension.Mode=1;extension.Text=say \"x\" \$(touch $X/no) \`touch $X/no\`;extension.Pause=0" \
+    WINSCP_UITEST="prefs;nav|left|$X/l;select|left|*.txt;custom|left|Tell Arguments..."
+  chk "its options are asked for, kept and given to it; what has been typed is never run" \
+    "ghas '<-slow><say \"x\" \$(touch $X/no) .touch $X/no.><--><$X/l/a.txt><$X/l/b' && [ ! -e $X/no ] && [ -s $SH/extension.png ]"
+  gui WINSCP_UITEST="nav|left|$X/l;select|left|a.txt;custom|left|Tell Arguments..."; chk "...also after a restart" "ghas '<-slow><say '"
+  gui $PREFS WINSCP_DIALOG_SET="preferences.customCommandList=$N;preferences.commandRemove=1" WINSCP_UITEST="prefs;custommenu|left"
+  chk "removed: the file is in the recycle bin" "[ -z \"\$(ls $X/installed)\" ] && ghas '^.trash. .*tell.WinSCPextension.sh' && ! ghas 'Tell Arguments'"
+  gui WINSCP_DIALOG_ACCEPT=addextension WINSCP_DIALOG_SET="preferences.addExtension=1;addextension.extension=$W/tell.sh" WINSCP_UITEST="prefs;custommenu|left"
+  chk "Preferences cancelled: nothing stays" "[ -z \"\$(ls $X/installed)\" ] && ! ghas 'Tell Arguments'"
+  echo "echo hello" > "$X/none.sh"; added "$X/none.sh"; chk "a file that is no extension: said" "ghas 'No extension found in the document' && [ -z \"\$(ls $X/installed)\" ]"
+  sed 's/WinSCP 6.0/PowerShell 3.0/' "$W/tell.sh" > "$X/ps.ps1"; added "$X/ps.ps1"; chk "one that needs PowerShell for Windows: said" "ghas 'The extension requires powershell 3.0' && [ -z \"\$(ls $X/installed)\" ]"
+  mkdir -p "$X/installed"; printf '#@name Broken\n#@command x\n#@side Both\n' > "$X/installed/broken.WinSCPextension"; cp "$W/tell.sh" "$X/installed/good.WinSCPextension.sh"
+  gui WINSCP_UITEST="custommenu|left"; chk "a broken one in the directory does not disturb the others" "[ $RC -eq 0 ] && ghas 'Tell Arguments' && ! ghas 'Broken' && grep -rq 'broken.WinSCPextension: Invalid value .Both' $FREESCP_LOG_DIR"
+  # from the web: a program of somebody else
+  rm -rf "$X/installed"; mkdir -p "$X/web"; cp "$W/tell.sh" "$X/web/get.sh"; WP=$(freeport); (cd "$X/web" && exec python3 -m http.server --bind 127.0.0.1 $WP > /dev/null 2>&1) & WPID=$!; listening $WP
+  gui $PREFS WINSCP_MESSAGE_OK=1 WINSCP_DIALOG_SET="preferences.addExtension=1;addextension.extension=http://127.0.0.1:$WP/get.sh" WINSCP_UITEST="prefs"
+  chk "from an address: asked about first" "ghas 'does not come from a trusted source' && cmp -s $W/tell.sh $X/installed/get.WinSCPextension.sh"
+  rm -rf "$X/installed"; added "http://127.0.0.1:$WP/get.sh"; chk "...and not installed without an OK" "ghas 'does not come from a trusted source' && [ -z \"\$(ls $X/installed 2>/dev/null)\" ]"
+  added "http://127.0.0.1:$WP/gone.sh"; chk "...an address that does not exist" "ghas 'Error loading an extension from' && [ -z \"\$(ls $X/installed 2>/dev/null)\" ]"
+  kill $WPID; wait $WPID 2>/dev/null
+  fi
+
+  if part run; then
+  echo "== extensions: run on local files"
+  fresh; mkdir -p "$X/installed"; cp "$W/tell.sh" "$X/installed/tell.WinSCPextension.sh"
+  printf '#!/bin/sh\n# @name Count Lines\n# @command cat !& | wc -l | tr -d " "; echo end\n# @flag ShowResults\n# @flag CopyResults\n' > "$X/installed/Count.WinSCPextension"
+  printf '// @name Hello\n// @command echo hello > "!\\/said.txt"\n' > "$X/installed/hello.WinSCPextension.js"
+  gui WINSCP_UITEST="nav|left|$X/l;select|left|a.txt;custom|left|Tell Arguments..."
+  chk "defaults; its own path, with what it prints in a message" "ghas '<-fast><none><-pause><--><$X/l/a.txt>'"
+  gui WINSCP_UITEST="nav|left|$X/l;select|left|*.txt;custom|left|Count Lines"; chk "Show results, for several files at once" "ghas '^.result. 2' && ghas '^.result. end'"
+  gui WINSCP_UITEST="nav|left|$X/l;custommenu|left|static;custom|left|Hello;untilname|left|nothing|1500"; chk "one that takes no files" "until_true 5 '[ -s $X/l/said.txt ]'"
+  gui WINSCP_UITEST="nav|left|$X/l;select|left|a.txt;press|Ctrl+Alt+Y"; chk "its keyboard shortcut" "ghas '<-fast><none>'"
+  sed -n '/^#!\/bin\/sh/,/^```/p' "$(dirname "$0")/../../docs/extensions.md" | sed '$d' > "$X/installed/checksum.WinSCPextension.sh"
+  SUM="$(python3 -c 'import hashlib; print(hashlib.sha512(b"one\n").hexdigest())')"
+  gui WINSCP_DIALOG_ACCEPT=extension WINSCP_DIALOG_SET="extension.Kind=1" WINSCP_UITEST="nav|left|$X/l;select|left|a.txt;custom|left|Checksums..."; chk "the example of docs/extensions.md" "ghas '^.result. $SUM .*a.txt'"
+  fi
+
+  if part remote; then
+  echo "== extensions: on remote files"
+  fresh; mkdir -p "$X/installed"; cp "$W/tell.sh" "$X/installed/tell.WinSCPextension.sh"; cp "$W/asks.sh" "$X/installed/asks.WinSCPextension.sh"
+  printf '#!/bin/sh\n# @name Upper Case\n# @command tr a-z A-Z < "!" > "!.new" && mv "!.new" "!"\n' > "$X/installed/upper.WinSCPextension.sh"
+  printf '# @name On the Server\n# @command wc -c "!" "%%Text%%"\n# @side Remote\n# @flag ShowResults\n# @option Text -run textbox "T:" "/dev/null"\n' > "$X/installed/server.WinSCPextension"
+  rm -rf "$RX"; EVIL="$RX/\$(touch no)"; mkdir -p "$EVIL"; echo abc > "$RX/f.txt"; echo abc > "$EVIL/f.txt"; chmod -R 777 "$RX"; settle
+  gui $AC WINSCP_DIALOG_ACCEPT=extension WINSCP_UITEST="nav|left|$X/l;nav|right|/config/e2e-ext/\$(touch no);select|right|f.txt;custom|right|Ask First"
+  chk "asked before it runs; the directory's name fills in the field, and is not run ('\$(touch no)')" "ghas '<-fast><none></config/e2e-ext/\$(touch no).*><-->' && [ ! -e $X/l/no ] && ! ls $EVIL | grep -q '^no'"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-ext;select|right|f.txt;custom|right|Ask First"; chk "Cancel: not run" "! ghas '<-fast>'"
+  gui $AC WINSCP_UITEST="nav|right|/config/e2e-ext;select|right|f.txt;custom|right|Upper Case"; settle; chk "a copy of a remote file is given to it, and goes back changed" "[ \"\$(cat $RX/f.txt)\" = ABC ]"
+  gui $AC WINSCP_QUERY_ANSWER=OK WINSCP_MESSAGE_OK=1 WINSCP_DIALOG_ACCEPT=extension WINSCP_DIALOG_SET="extension.Text=\$(touch no)" WINSCP_UITEST="nav|right|/config/e2e-ext;select|right|f.txt;custom|right|On the Server"
+  settle; chk "a remote one: what was typed stays text there, too" "ghas '4 .*f.txt' && [ ! -e $RX/no ] && [ ! -e $DATA/sshhome/no ]"
+  rm -rf "$RX"
+  fi
+  unset FREESCP_EXTENSIONS
 fi
 
 if want daily; then

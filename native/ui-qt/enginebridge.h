@@ -733,6 +733,9 @@ struct CommandTraits
   bool session = false;     // needs a session ("!@", "!U", "!S", ...)
 };
 CommandTraits commandTraits(const std::string & command, bool local);
+// The patterns of a text that stand for the session and the directories, filled in to be shown (an extension's option)
+std::string completeForShow(const std::string & text, const std::string & localDir);
+const char * winscpVersion();             // the one this is a port of
 // "!?prompt?default!": what has to be asked before the command runs, in order
 struct CommandPrompt { std::string prompt, value; };
 std::vector<CommandPrompt> commandPrompts(const std::string & command, bool local);

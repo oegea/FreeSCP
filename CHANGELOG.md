@@ -6,6 +6,8 @@ What users notice, newest first. The format follows [Keep a Changelog](https://k
 ## Unreleased
 
 ### Added
+- **Extensions**, as WinSCP's: scripts with options of their own, added in Preferences > Commands from a file or an address. WinSCP's own ones need PowerShell for Windows; how to write one:
+  [docs/extensions.md](docs/extensions.md).
 - **The progress window has WinSCP's other buttons**: *Minimize*; *Proceed in Background* while files are deleted - the transfer queue goes on with the rest, and the session is free again;
   *Once Finished* - disconnect, sleep or shut down when it is done.
 - **Minimize to the system tray** (Linux) or the menu bar (macOS): Preferences > Window, and *Minimize* in *Keep Remote Directory up to Date*. A question or an error brings the window back. On GNOME it needs

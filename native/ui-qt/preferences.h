@@ -53,6 +53,7 @@ struct Context
   const engine::TransferRule * here = nullptr;     // the session and directories shown, for a preset's rule
   QStringList shortcutsInUse;
   customcommands::List * commands = nullptr;       // edited in place
+  QString site;                                    // "user@host" of the session shown: some options of extensions are kept for each
   bool presetsChanged = false;                     // out
 };
 // False = cancelled: nothing has changed.

@@ -3897,6 +3897,27 @@ CommandTraits commandTraits(const std::string & command, bool local)
   return r;
 }
 
+const char * winscpVersion() { return "6.7.2"; }        // (changed with the merge of a new version: docs/porting/UPSTREAM-PATCHES.md)
+
+std::string completeForShow(const std::string & text, const std::string & localDir)
+{
+  ENGINE_LOCK;
+  // (as it is, not quoted for a shell: TFileCustomCommand delimits what it puts in)
+  struct TShown : TShellCustomCommand
+  {
+    using TShellCustomCommand::TShellCustomCommand;
+    virtual bool __fastcall PatternReplacement(int Index, const UnicodeString & Pattern, UnicodeString & Replacement, bool & Delimit)
+    {
+      bool Result = true;
+      if (Pattern == L"!\\") Replacement = FromU8(Local); else Result = Pattern != L"!&" && Pattern != L"!^!" && TFileCustomCommand::PatternReplacement(Index, Pattern, Replacement, Delimit);
+      Delimit = false; return Result;
+    }
+    std::string Local;
+  };
+  try { TShown c(CommandData(), CommandPath(), FromU8(localDir), L"", L"", {}, nullptr); c.Local = localDir; return ToU8(c.Complete(FromU8(text), true)); }
+  catch (...) { return text; }
+}
+
 std::vector<CommandPrompt> commandPrompts(const std::string & command, bool local)
 {
   ENGINE_LOCK;

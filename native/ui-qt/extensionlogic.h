@@ -1,0 +1,227 @@
+//---------------------------------------------------------------------------
+// extensionlogic.h - WinSCP's extensions ("*.WinSCPextension*"): a script with lines like "@name ..." in the comments at its beginning.
+// What TCustomCommandType::LoadExtension, ParseOption and GetCommandWithExpandedOptions (source/windows/WinConfiguration.cpp) do,
+// without the interface and the engine (tests/logic_test.cpp).
+//
+// What differs: the command is run by a shell here. A value somebody has typed, or that comes from the server (the remote path as the
+// default of a field), is put into it so that it stays text: "$(...)" in it is not run. What the extension itself brings (its defaults
+// and the values of its lists) is part of the script, and goes in as it is.
+//---------------------------------------------------------------------------
+#ifndef WINSCP_UIQT_EXTENSIONLOGIC_H
+#define WINSCP_UIQT_EXTENSIONLOGIC_H
+
+#include <algorithm>
+#include <cctype>
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace extensionlogic
+{
+inline const char * const kSuffix = ".WinSCPextension";
+
+inline std::string lower(std::string s) { for (char & c : s) if (c >= 'A' && c <= 'Z') c = (char)(c + 32); return s; }
+inline std::string trim(const std::string & s)
+{
+  size_t a = 0, b = s.size();
+  while (a < b && (unsigned char)s[a] <= ' ') ++a;
+  while (b > a && (unsigned char)s[b - 1] <= ' ') --b;
+  return s.substr(a, b - a);
+}
+inline bool starts(const std::string & s, const std::string & with) { return s.size() >= with.size() && lower(s.substr(0, with.size())) == lower(with); }
+
+// "Name.WinSCPextension.sh" -> "Name"; "" = not the file of an extension
+inline std::string idOf(const std::string & fileName)
+{
+  const std::string suffix = lower(kSuffix); const size_t p = lower(fileName).find(suffix), end = p + suffix.size();
+  return p == std::string::npos || p == 0 || (end != fileName.size() && fileName[end] != '.') ? std::string() : fileName.substr(0, p);
+}
+// "a\"b c\" d" : the next word, WinSCP's CutTokenEx
+inline bool cutToken(std::string & s, std::string & token)
+{
+  token.clear(); size_t i = 0;
+  while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) ++i;
+  if (i == s.size()) { s.clear(); return false; }
+  bool quoting = false;
+  for (; i < s.size() && (quoting || (s[i] != ' ' && s[i] != '\t')); ++i)
+    if (s[i] != '"') token += s[i];
+    else if (quoting && i + 1 < s.size() && s[i + 1] == '"') { token += '"'; ++i; }
+    else quoting = !quoting;
+  s = i < s.size() ? s.substr(i + 1) : std::string();
+  return true;
+}
+
+struct Option
+{
+  enum Kind { Unknown, Label, Link, Separator, Group, TextBox, File, DropDownList, ComboBox, CheckBox };
+  enum Flag { Run = 1, Config = 2, Site = 4 };
+  std::string id; unsigned flags = 0; Kind kind = Unknown;
+  std::string caption, byDefault; std::vector<std::string> params;
+  bool sessionLog = false;                 // "sessionlogfile": its caption (if it has none) and where it is are the application's to say
+  bool pause = false;                      // "pausecheckbox": the same
+  bool isControl() const { return id != "-"; }
+  bool canHavePatterns() const { return kind == TextBox || kind == File; }
+};
+struct Extension
+{
+  std::string name, command, description, homePage, optionsPage, shortcut;
+  bool local = true, directories = false, recursive = false, showResults = false, copyResults = false, remoteFiles = false, messageResults = false;
+  std::vector<Option> options;
+  std::vector<std::pair<std::string, std::string>> require;      // "winscp", "6.5"
+  bool any(unsigned flag) const { return std::any_of(options.begin(), options.end(), [flag](const Option & o) { return (o.flags & flag) != 0; }); }
+};
+struct Problem { enum Kind { None, NotFound, BadValue, Missing } kind = None; std::string value, directive; };
+
+inline bool parseOption(std::string value, Option & o)
+{
+  std::string word;
+  if (!cutToken(value, o.id)) return false;
+  o.flags = 0;
+  while (cutToken(value, word) && !word.empty() && word[0] == '-')
+  {
+    word = lower(word);
+    if (word == "-run") o.flags |= Option::Run; else if (word == "-config") o.flags |= Option::Config; else if (word == "-site") o.flags |= Option::Site; else return false;
+  }
+  if ((o.flags & (Option::Run | Option::Config)) == 0) o.flags |= Option::Config;
+  word = lower(word);
+  static const std::map<std::string, Option::Kind> kinds = { { "label", Option::Label }, { "link", Option::Link }, { "separator", Option::Separator }, { "group", Option::Group }, { "textbox", Option::TextBox },
+    { "file", Option::File }, { "sessionlogfile", Option::File }, { "dropdownlist", Option::DropDownList }, { "combobox", Option::ComboBox }, { "checkbox", Option::CheckBox }, { "pausecheckbox", Option::CheckBox } };
+  const auto k = kinds.find(word); o.kind = k == kinds.end() ? Option::Unknown : k->second;
+  o.sessionLog = word == "sessionlogfile"; o.pause = word == "pausecheckbox";
+  if (o.kind == Option::Unknown) return true;              // (of a later version)
+  if (o.isControl() != (o.kind >= Option::TextBox)) return false;
+  if (o.kind == Option::Separator) return true;
+  if (!cutToken(value, o.caption) && !o.sessionLog && !o.pause) return false;
+  if (cutToken(value, o.byDefault)) { while (cutToken(value, word)) o.params.push_back(word); }
+  else if (o.pause) o.byDefault = "-pause";
+  if (o.pause && o.params.empty()) o.params.push_back("-pause");
+  return true;
+}
+
+inline Problem parse(const std::string & text, Extension & e)
+{
+  e = Extension(); bool any = false, ended = false; std::string collected;
+  const auto bad = [](const std::string & v, const std::string & d) { return Problem{ Problem::BadValue, v, d }; };
+  size_t at = text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0;
+  while (!ended && at <= text.size())
+  {
+    const size_t nl = std::min(text.find('\n', at), text.size());
+    std::string line = trim(text.substr(at, nl - at)); at = nl + 1;
+    std::replace(line.begin(), line.end(), '\t', ' ');
+    if (!line.empty())
+    {
+      // (a line that is no comment ends it; the one before, if it was to be continued, still counts)
+      if (line[0] == '@') {}
+      else if (starts(line, "rem ")) line = trim(line.substr(4));
+      else if (line[0] == '#' || line[0] == ';' || line[0] == '\'') line = trim(line.substr(1));
+      else if (starts(line, "//")) line = trim(line.substr(2));
+      else { ended = true; line.clear(); }
+    }
+    const bool more = !line.empty() && line.back() == '^';
+    if (more) line = trim(line.substr(0, line.size() - 1));
+    if (!line.empty()) collected += (collected.empty() ? "" : " ") + line;
+    if (more) continue;
+    const size_t space = collected.find(' ');
+    if (!collected.empty() && collected[0] == '@' && space != std::string::npos && space >= 2)
+    {
+      const std::string key = lower(collected.substr(1, space - 1)), directive = "@" + key, value = trim(collected.substr(space + 1));
+      const std::string v = lower(value); bool known = true;
+      if (key == "name") e.name = value;
+      else if (key == "command") e.command = value;
+      else if (key == "require") { std::string rest = value, what; cutToken(rest, what); e.require.emplace_back(lower(what), trim(rest)); }
+      else if (key == "side") { if (v != "local" && v != "remote") return bad(value, directive); e.local = v == "local"; }
+      else if (key == "flag")
+      {
+        if (v == "applytodirectories") e.directories = true; else if (v == "recursive") e.recursive = true; else if (v == "showresults") e.showResults = true;
+        else if (v == "copyresults") e.copyResults = true; else if (v == "remotefiles") e.remoteFiles = true; else if (v == "showresultsinmsgbox") e.messageResults = true;
+        else return bad(value, directive);
+      }
+      else if (key == "shortcut") e.shortcut = value;
+      else if (key == "option") { Option o; if (!parseOption(value, o)) return bad(value, directive); e.options.push_back(o); }
+      else if (key == "description") e.description = value;
+      else if (key == "homepage") e.homePage = value;
+      else if (key == "optionspage") e.optionsPage = value;
+      else if (key != "author" && key != "version" && key != "source") known = false;
+      any = any || known;
+    }
+    collected.clear();
+  }
+  if (!any) return Problem{ Problem::NotFound, "", "" };
+  if (e.name.empty()) return Problem{ Problem::Missing, "", "@name" };
+  if (e.command.empty()) return Problem{ Problem::Missing, "", "@command" };
+  return Problem();
+}
+
+// "6.5.3" is enough for "6.5" : compared number by number
+inline bool versionEnough(const std::string & have, const std::string & want)
+{
+  size_t a = 0, b = 0;
+  const auto next = [](const std::string & s, size_t & i) { long n = 0; while (i < s.size() && std::isdigit((unsigned char)s[i])) n = std::min(n * 10 + (s[i++] - '0'), 99999999L); while (i < s.size() && !std::isdigit((unsigned char)s[i])) ++i; return n; };
+  while (a < have.size() || b < want.size()) { const long x = next(have, a), y = next(want, b); if (x != y) return x > y; }
+  return true;
+}
+
+// The value of a list's entry "value=Text shown", and its text
+inline std::pair<std::string, std::string> entry(const std::string & param)
+{ const size_t p = param.find('='); return p == std::string::npos || p == 0 ? std::make_pair(param, param) : std::make_pair(param.substr(0, p), param.substr(p + 1)); }
+
+// Is this what the extension itself brings?
+inline bool ownValue(const Option & o, const std::string & value)
+{
+  if (value == o.byDefault) return true;
+  return std::any_of(o.params.begin(), o.params.end(), [&](const std::string & p) { return value == (o.kind == Option::CheckBox ? p : entry(p).first); });
+}
+// `text` as it stays text for a shell, at a place inside of `quote` (0: none). Blanks divide it where there are no quotes, as they always do.
+inline std::string shellText(const std::string & text, char quote)
+{
+  std::string r;
+  for (const char c : text)
+    if (c == '\0') continue;
+    else if (quote == '\'') r += c == '\'' ? std::string("'\\''") : std::string(1, c);
+    else if (c == '\n' || c == '\r') r += quote != 0 ? c : ' ';
+    else if (quote == '"') { if (c == '$' || c == '`' || c == '"' || c == '\\') r += '\\'; r += c; }
+    else { if (std::string("$`\"'\\;&|<>()*?[]{}~#").find(c) != std::string::npos) r += '\\'; r += c; }
+  return r;
+}
+inline std::string escapePatterns(const std::string & s) { std::string r; for (const char c : s) { r += c; if (c == '!') r += '!'; } return r; }
+
+// The command with the values of its options ("%Id%") and its own path ("%EXTENSION_PATH%"). `stored`: false = no value is stored.
+// `foreign`: this value is not the extension's own, whatever it looks like (the patterns in its default have been filled in).
+struct Value { std::string text; bool foreign = false; };
+inline std::string expand(const Extension & e, const std::string & path, const std::function<bool(const Option &, Value &)> & stored)
+{
+  std::string r; char quote = 0;
+  for (size_t i = 0; i < e.command.size(); ++i)
+  {
+    const char c = e.command[i];
+    if (c == '%')
+    {
+      const size_t end = e.command.find('%', i + 1);
+      if (end != std::string::npos)
+      {
+        const std::string id = e.command.substr(i + 1, end - i - 1);
+        if (id == "EXTENSION_PATH") { r += escapePatterns(shellText(path, quote)); i = end; continue; }
+        const auto o = std::find_if(e.options.begin(), e.options.end(), [&](const Option & x) { return x.isControl() && lower(x.id) == lower(id); });
+        if (o != e.options.end())
+        {
+          Value v; const bool has = stored(*o, v);
+          if (!has) v.text = o->byDefault;
+          std::string t = !v.foreign && ownValue(*o, v.text) ? v.text : shellText(v.text, quote);
+          r += has || !o->canHavePatterns() ? escapePatterns(t) : t;
+          i = end; continue;
+        }
+      }
+    }
+    if (c == '\\' && quote != '\'' && i + 1 < e.command.size()) { r += c; r += e.command[++i]; continue; }
+    if ((c == '"' || c == '\'') && (quote == 0 || quote == c)) quote = quote == c ? 0 : c;
+    r += c;
+  }
+  return r;
+}
+// Under which name a value is kept: per site, if the option says so
+inline std::string optionKey(const std::string & id, const Option & o, const std::string & site)
+{ return id + "/" + o.id + ((o.flags & Option::Site) ? "/" + site : std::string()); }
+}
+
+#endif

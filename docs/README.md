@@ -4,6 +4,7 @@
 |---|---|
 | [keyboard-shortcuts.md](keyboard-shortcuts.md) | every key, with what differs on macOS and from WinSCP |
 | [scripting.md](scripting.md) | commands and scripts without a window, as `winscp.com` |
+| [extensions.md](extensions.md) | scripts as custom commands with options, as WinSCP's extensions |
 | [cloud-storage.md](cloud-storage.md) | Google Drive, OneDrive, Dropbox and others |
 | [architecture.md](architecture.md) | how the parts fit together |
 | [development.md](development.md) | build, run, debug |

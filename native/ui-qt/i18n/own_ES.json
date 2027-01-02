@@ -1362,6 +1362,8 @@
 "Not all files were deleted in the background.\n\n%1": "No se han borrado todos los archivos en segundo plano.\n\n%1",
 "%1 item(s) are being deleted in the background": "%1 elemento(s) se están borrando en segundo plano",
 "%1 item(s) could not be deleted:\n\n%2\n\n%3": "No se han podido borrar %1 elemento(s):\n\n%2\n\n%3",
-"This desktop does not show icons of applications.": "Este escritorio no muestra iconos de aplicaciones."
+"This desktop does not show icons of applications.": "Este escritorio no muestra iconos de aplicaciones.",
+"The directory \"%1\" could not be created.": "No se ha podido crear el directorio «%1».",
+"The extension could not be removed:\n\n%1\n\n%2": "No se ha podido quitar la extensión:\n\n%1\n\n%2"
 }
 }

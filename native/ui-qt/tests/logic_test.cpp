@@ -11,6 +11,7 @@
 #include "../textdiff.h"
 #include "../panelcompare.h"
 #include "../panellogic.h"
+#include "../extensionlogic.h"
 #include "../keeplogic.h"
 #include "../scriptcode.h"
 #include "../startlogic.h"
@@ -789,6 +790,48 @@ int main()
            && url("advanced", "Security") == "https://winscp.net/eng/docs/ui_login_advanced" && url("advanced", "TLS/SSL") == "https://winscp.net/eng/docs/ui_login_tls" && url("copy", "x") == "https://winscp.net/eng/docs/ui_copy");
     assert(url("cloudstorage").empty() && url("").empty());
     for (const helppages::Page & p : helppages::kPages) for (const char * c = p.keyword; *c; ++c) assert((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_');
+  }
+
+  // extensionlogic: reading an extension, and its command
+  {
+    using namespace extensionlogic;
+    assert(idOf("Sum.WinSCPextension.sh") == "Sum" && idOf("a b.winscpEXTENSION") == "a b" && idOf("x.WinSCPextensions").empty() && idOf(".WinSCPextension").empty() && idOf("x.sh").empty());
+    auto words = [](std::string s) { std::string r, w; while (cutToken(s, w)) r += "<" + w + ">"; return r; };
+    assert(words("a \"b c\" \"\" \"say \"\"x\"\"\" d") == "<a><b c><><say \"x\"><d>" && words(" \t ").empty() && words("-x=\"a b\"c") == "<-x=a bc>");
+
+    Extension e;
+    const std::string text = "\xEF\xBB\xBF#!/bin/sh\r\n# @name &Compare ^\r\n#   Files...\r\n# @command sh \"%EXTENSION_PATH%\" %Mode% \"%Out%\" %Pause% !&\r\n# @side Local\r\n# @flag RemoteFiles\r\n# @flag ShowResultsInMsgBox\r\n"
+      "# @description What it does\r\n# @require WinSCP 6.5\r\n# @shortcut Ctrl+Alt+S\r\n# @homepage https://example.com/\r\n# @unknown thing\r\n# @option - -config group \"Main\"\r\n"
+      "# @option Mode -config dropdownlist \"&Mode:\" \"-fast\" \"-fast=Quick one\" -slow=Slow\r\n# @option Out -run -site textbox \"Out:\" \"!/\"\r\n# @option Pause -config -run pausecheckbox\r\n# @option Later -config slider \"x\"\r\n\r\n"
+      "echo run\r\n# @name Not any more\r\n";
+    assert(parse(text, e).kind == Problem::None);
+    assert(e.name == "&Compare Files..." && e.command == "sh \"%EXTENSION_PATH%\" %Mode% \"%Out%\" %Pause% !&" && e.local && e.remoteFiles && e.messageResults && !e.copyResults && e.description == "What it does" && e.shortcut == "Ctrl+Alt+S");
+    assert(e.require.size() == 1 && e.require[0].first == "winscp" && e.require[0].second == "6.5" && e.options.size() == 5 && e.any(Option::Run) && e.any(Option::Site));
+    assert(e.options[0].kind == Option::Group && e.options[1].params.size() == 2 && entry(e.options[1].params[0]).second == "Quick one" && e.options[2].flags == (Option::Run | Option::Site) && e.options[3].pause && e.options[3].byDefault == "-pause" && e.options[4].kind == Option::Unknown);
+    auto problem = [&](const std::string & s) { const Problem p = parse(s, e); return std::to_string((int)p.kind) + p.value + p.directive; };
+    assert(problem("echo hello") == "1" && problem("# nothing here\n") == "1" && problem("# @command x") == "3@name" && problem("# @name x\n") == "3@command" && problem("") == "1");
+    assert(problem("// @name x\n; @side Both") == "2Both@side" && problem("rem @flag Fast") == "2Fast@flag" && problem("@option X label \"a\"") == "2X label \"a\"@option" && problem("@option - textbox \"a\"") == "2- textbox \"a\"@option" && problem("@option X -fast textbox \"a\"")[0] == '2');
+    assert(problem("@name x\n@command y ^\nz") == "0" && e.command == "y");
+
+    assert(versionEnough("6.5.3", "6.5") && versionEnough("6.5", "6.5.0") && !versionEnough("6.5.3", "6.10") && !versionEnough("", "1") && versionEnough("7", ""));
+
+    // the command: what the extension brings is its script, everything else stays text
+    parse(text, e);
+    auto with = [&](std::map<std::string, std::string> m, bool foreign = false) { return expand(e, "/a b/$x!.sh", [m, foreign](const Option & o, Value & v) { const auto i = m.find(o.id); if (i == m.end()) return false; v = { i->second, foreign }; return true; }); };
+    assert(with({}) == "sh \"/a b/\\$x!!.sh\" -fast \"!/\" -pause !&");
+    assert(with({ { "Mode", "-slow" }, { "Out", "a`b\"!" }, { "Pause", "" } }) == "sh \"/a b/\\$x!!.sh\" -slow \"a\\`b\\\"!!\"  !&");
+    assert(with({ { "Mode", "-x;rm *" } }) == "sh \"/a b/\\$x!!.sh\" -x\\;rm \\* \"!/\" -pause !&" && with({ { "Out", "%Mode%" } }).find("\"%Mode%\"") != std::string::npos);
+    e.command = "%Out%"; assert(with({ { "Out", "!/" } }) == "!!/" && with({ { "Out", "!/" } }, true) == "!!/"); e.options[2].byDefault = "$(x)"; assert(with({ { "Out", "$(x)" } }) == "$(x)" && with({ { "Out", "$(x)" } }, true) == "\\$\\(x\\)");
+    assert(optionKey("Sum", e.options[2], "me@host") == "Sum/Out/me@host" && optionKey("Sum", e.options[3], "me@host") == "Sum/Pause");
+    // ...for a real shell, too
+    const std::string nasty = "$(echo no) `echo no` $HOME \"q\" 'r' \\ ;echo no & * ? [a] {a,b} ~ #c | < > (x) !";
+    for (const std::string quote : { "\"", "'" })
+    {
+      e.options[2].byDefault.clear(); e.command = "printf %%s " + quote + "%Out%" + quote;
+      std::string cmd = with({ { "Out", nasty } }), got; for (size_t i; (i = cmd.find("!!")) != std::string::npos;) cmd.erase(i, 1);
+      cmd.replace(cmd.find("%%"), 2, "%"); FILE * p = popen(cmd.c_str(), "r"); assert(p != nullptr); for (int c; (c = fgetc(p)) != EOF;) got += (char)c; assert(pclose(p) == 0 && got == nasty);
+    }
+    e.command = "printf X%sX %Out%"; { std::string cmd = with({ { "Out", "$(echo no) *;x" } }), got; FILE * p = popen(cmd.c_str(), "r"); for (int c; (c = fgetc(p)) != EOF;) got += (char)c; pclose(p); assert(got == "X$(echoXXno)XX*;xX"); }
   }
 
   std::printf("ui logic: all assertions passed\n");
