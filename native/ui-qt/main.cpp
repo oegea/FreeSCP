@@ -762,7 +762,7 @@ int main(int argc, char ** argv)
     for (int id : queueSelection()) if (queueState.value(id).state == Q::Question)
     { menu.addAction(T("&Show Query"), [id] { if (showQuery) showQuery(id); }); menu.addSeparator(); break; }
     add(T("&Execute Now"), btnExecute); add(T("&Suspend"), btnSuspend); add(T("&Resume"), btnResume);
-    menu.addAction(T("&Cancel"), cancelTransfers)->setEnabled(anySelected({ Q::Waiting, Q::Connecting, Q::Active, Q::Suspended, Q::Question }));
+    menu.addAction(T("&Cancel"), cancelTransfers)->setEnabled((!queueSelection().isEmpty() && erasing.count(queueSelection().first()) != 0) || anySelected({ Q::Waiting, Q::Connecting, Q::Active, Q::Suspended, Q::Question }));
     queuespeed::fillMenu(menu, queueSelection());
     menu.addSeparator(); add(T("Move &Up"), btnUp); add(T("Move &Down"), btnDown); menu.addSeparator();
     auto * process = menu.addAction(T("&Process Queue")); process->setCheckable(true); process->setChecked(cbProcess->isChecked());
@@ -968,7 +968,7 @@ int main(int argc, char ** argv)
     FilePanel * from = nullptr, * to = nullptr;      // `from` is null for files dropped from outside
     QString fromDir, toDir;
     int session = 0, total = 0, ok = 0, ended = 0, skipped = 0, drag = 0;
-    bool upload = false, move = false, changed = false, remove = false;
+    bool upload = false, move = false, changed = false, remove = false, cancelled = false;
     qint64 refreshed = 0;
     QString error;
   };
@@ -1103,7 +1103,7 @@ int main(int argc, char ** argv)
       if (!b) continue;
       ++b->ended;
       b->changed = true;        // also a failed or cancelled one: part of a directory may have been transferred
-      if (q.state != Q::Done) { if (q.state == Q::Failed) b->error = u8(q.error); if (q.state == Q::Skipped) ++b->skipped; continue; }
+      if (q.state != Q::Done) { if (q.state == Q::Failed) b->error = u8(q.error); if (q.state == Q::Skipped) ++b->skipped; if (q.state == Q::Cancelled) b->cancelled = true; continue; }
       ++b->ok;
       // done: no longer selected; what failed or was cancelled stays selected
       if (b->from != nullptr && (b->upload || engine::shownSessionId() == b->session) && b->from->isRemote() != b->upload)
@@ -1142,7 +1142,7 @@ int main(int argc, char ** argv)
       }
       if (!over) continue;
       batches.removeAll(b);
-      if (b->remove) window.statusBar()->showMessage(b->ok > 0 ? T("The files were deleted in the background.") : T("Not all files were deleted in the background."));
+      if (b->remove) window.statusBar()->showMessage(b->cancelled ? T("Cancelled") : b->ok > 0 ? T("The files were deleted in the background.") : T("Not all files were deleted in the background."));
       else window.statusBar()->showMessage(transferred(b->ok, b->total, b->skipped));
       if (b->remove) log(QString("Deleted in the background in %1: %2").arg(b->toDir, b->ok > 0 ? "done" : "not all"));
       else log(QString("Transferred %1/%2 item(s) to %3").arg(b->ok).arg(b->total).arg(b->toDir) + (b->skipped > 0 ? QString(", %1 left out by the transfer settings").arg(b->skipped) : QString()));
@@ -2331,12 +2331,21 @@ int main(int argc, char ** argv)
   //--- Once Empty: what happens when the last transfer has ended (for this time only, as in WinSCP) ---
   enum { OnceIdle = opwindow::Idle, OnceDisconnect = opwindow::Disconnect, OnceSleep = opwindow::Sleep, OnceShutDown = opwindow::ShutDown };
   static int onceEmpty = OnceIdle;
+  static int onceSession = 0;                    // ...the session it was done in
   static bool onceOperation = false;             // chosen in the progress window of an operation ("Once Finished"), which has ended
   auto anythingQueued = [] { return engine::queueBusy() || !erasing.empty() || gTransferRunning.load() || !exportsWaiting.isEmpty() || !batches.isEmpty(); };
   std::function<void()> disconnectNow;           // set below
   auto checkOnceEmpty = [&, anythingQueued] {
     static bool deciding = false;
-    if (onceEmpty == OnceIdle || deciding || anythingQueued() || engine::insideEngine() || QApplication::activeModalWidget() != nullptr) return;
+    if (onceEmpty == OnceIdle || deciding || engine::insideEngine() || QApplication::activeModalWidget() != nullptr) return;
+    // After an operation it is its session that is to be disconnected: not the one that is shown by now, and no other one's transfers matter
+    if (onceOperation && onceEmpty == OnceDisconnect)
+    {
+      if (gTransferRunning.load() || engine::queueBusy(onceSession)) return;
+      if (!engine::sessionReady(onceSession)) { onceEmpty = OnceIdle; onceOperation = false; return; }
+      if (engine::shownSessionId() != onceSession) return;       // (when its tab is shown again)
+    }
+    else if (anythingQueued()) return;
     deciding = true;
     const int what = onceEmpty; onceEmpty = OnceIdle;
     const bool operation = onceOperation; onceOperation = false;
@@ -2621,8 +2630,13 @@ int main(int argc, char ** argv)
     const opwindow::Outcome o = opwindow::run(&window, title, icon, total, work, options);
     if (!was) gTransferRunning = false;                      // (else it is that transfer's: it may have ended meanwhile)
     if (closeWhenStopped) closeStopped();
-    if (o.once != opwindow::Idle) { onceEmpty = o.once; onceOperation = true; }      // (after what the caller still has to say: checkOnceEmpty)
     return o;
+  };
+  // What was chosen under "Once Finished", if all of it has been done: an error or an answer "Cancel" is for somebody who is there
+  auto onceFinished = [&](const opwindow::Outcome & o, bool allDone) {
+    if (o.once == opwindow::Idle) return;
+    if (!allDone || engine::sessionLost()) { log("Once Finished: not done, because the operation was not completed"); return; }
+    onceEmpty = o.once; onceOperation = true; onceSession = engine::shownSessionId();      // (checkOnceEmpty)
   };
   // (not from a session that is lost: the empty listing would take the marks with it, which are what has not been done. It is read after reconnecting.)
   auto refreshAfter = [&](FilePanel * p) { if (!p->isRemote() || !engine::sessionLost()) p->refresh(); };
@@ -3289,6 +3303,7 @@ int main(int argc, char ** argv)
       for (const QString & name : names)
       {
         if (*stop) break;
+        if (const int slow = uiScripted() ? qEnvironmentVariableIntValue("FREESCP_OPERATION_MS") : 0; slow > 0) std::this_thread::sleep_for(std::chrono::milliseconds(slow));
         const QString path = dir + (dir.endsWith('/') ? "" : "/") + name; QString error;
         // (without a recycle bin it is not deleted for good: there is nobody to ask)
         if (!(toTrash ? localTrash(path, &error) : localDelete(path, [&](const QString &) { return !*stop; }, &error)) && !*stop) { failed << name; why = error; }
@@ -3297,12 +3312,14 @@ int main(int argc, char ** argv)
       }
       QMetaObject::invokeMethod(&window, [&, id, dir, stop, failed, why] {
         if (const auto x = erasing.find(id); x != erasing.end()) { x->second.thread.join(); erasing.erase(x); }
+        syncQueueButtons();
         queueStatus(id, *stop ? "cancelled" : failed.isEmpty() ? "done" : "failed: " + why.section('\n', 0, 0));
         for (FilePanel * p : { left, right }) if (!p->isRemote() && p->path() == dir) p->refresh();
         window.statusBar()->showMessage(*stop ? T("Cancelled") : failed.isEmpty() ? T("The files were deleted in the background.") : T("Not all files were deleted in the background."));
         if (!failed.isEmpty() && !*stop) appMessage(&window, T("Delete"), T("%1 item(s) could not be deleted:\n\n%2\n\n%3", failed.size(), failed.mid(0, 10).join("\n") + (failed.size() > 10 ? "\n\xE2\x80\xA6" : ""), why));
       }, Qt::QueuedConnection);
     });
+    syncQueueButtons();
     window.statusBar()->showMessage(T("%1 item(s) are being deleted in the background", translate::number(names.size())));
     return true;
   };
@@ -3342,7 +3359,7 @@ int main(int argc, char ** argv)
     if (o.background && r.cancelled)
     {
       QStringList rest;
-      for (const QString & n : sel) if (std::find(r.finished.begin(), r.finished.end(), s8(n)) == r.finished.end() && std::find(r.failed.begin(), r.failed.end(), s8(n)) == r.failed.end()) rest << n;
+      for (const QString & n : sel) if (!noTrash.contains(n) && std::find(r.finished.begin(), r.finished.end(), s8(n)) == r.finished.end() && std::find(r.failed.begin(), r.failed.end(), s8(n)) == r.failed.end()) rest << n;
       engine::logLine("[ui] doDelete: " + std::to_string(r.done) + " done, " + std::to_string(rest.size()) + " go on in the background");
       if (rest.isEmpty() || (remote ? deleteRemoteInBackground(rest, alternative, dir) : deleteLocalInBackground(rest, recycle, dir))) behind = true, r.cancelled = false, r.done = total - (int)r.failed.size();
     }
@@ -3359,6 +3376,7 @@ int main(int argc, char ** argv)
     refreshAfter(panel);
     if (!behind) window.statusBar()->showMessage(recycle ? T("Moved %1/%2 item(s) to recycle bin", translate::number(r.done), translate::number(total)) : T("Deleted %1/%2 item(s)", translate::number(r.done), translate::number(total)));
     operationComplete(o.ms);
+    onceFinished(o, !r.cancelled && r.done == total);
     if (sel.isEmpty()) return;
     if (recycle && noTrash.isEmpty()) reportOperation(T("Delete"), TN("%1 of %2 item(s) were moved to the recycle bin. The others are still marked."), TN("%1 of %2 item(s) could not be moved to the recycle bin:"), r, total, T("They were not deleted."));
     else reportOperation(T("Delete"), TN("%1 of %2 item(s) were deleted. The others are still marked."), TN("%1 of %2 item(s) could not be deleted:"), r, total);
@@ -3475,9 +3493,9 @@ int main(int argc, char ** argv)
         p.setGroup = r.groupChanged; p.group = s8(r.group);
         p.recursive = r.recursive;
         engine::ManyResult result;
-        fileOperation(T("Setting properties"), "properties", (int)sel.size(), [&](const opwindow::Step & step) {
+        const opwindow::Outcome o = fileOperation(T("Setting properties"), "properties", (int)sel.size(), [&](const opwindow::Step & step) {
           result = engine::remoteSetPropertiesMany(namesOf(sel), p, [&](const std::string & f, int n) { return step(u8(f), n); }); }, opwindow::Options{ false, true });
-        refreshAfter(panel);
+        refreshAfter(panel); onceFinished(o, !result.cancelled && result.done == (int)sel.size());
         if (p.setAcl && result.done > 0 && !engine::sessionLost()) { std::vector<engine::FileAcl> now; loadAcl(now); }      // (for the column)
         window.statusBar()->showMessage(T("Properties changed for %1 of %2 item(s)", result.done, sel.size()));
         reportOperation(T("Properties"), TN("The properties of %1 of %2 item(s) were changed."), TN("The properties of %1 of %2 item(s) could not be changed:"), result, (int)sel.size());
@@ -3552,7 +3570,7 @@ int main(int argc, char ** argv)
     panel->saveSelection();
     const QString tdir = resolveTarget(panel, targetDir), from = panel->path();      // "archive" = a directory below this one, never "/"
     engine::ManyResult r;
-    fileOperation(move ? T("Moving") : T("Copying"), move ? "move" : "duplicate", (int)names.size(), [&](const opwindow::Step & step) {
+    const opwindow::Outcome o = fileOperation(move ? T("Moving") : T("Copying"), move ? "move" : "duplicate", (int)names.size(), [&](const opwindow::Step & step) {
       if (panel->isRemote())
       { r = engine::remoteCopyOrMoveMany(move, namesOf(names), s8(tdir), names.size() == 1 ? s8(newName) : std::string(), [&](const std::string & f, int n) { return step(u8(f), n); }); return; }
       for (const QString & n : names)
@@ -3563,7 +3581,7 @@ int main(int argc, char ** argv)
         if (localCopyOrMove(from + "/" + n, tdir + (tdir.endsWith('/') ? "" : "/") + nn, move, &err)) ++r.done; else { r.failed.push_back(s8(n)); r.error = s8(err); }
       }
     }, opwindow::Options{ false, panel->isRemote() });
-    refreshAfter(left); refreshAfter(right);
+    refreshAfter(left); refreshAfter(right); onceFinished(o, !r.cancelled && r.done == names.size());
     window.statusBar()->showMessage(move ? T("Moved %1 of %2 item(s)", r.done, names.size()) : T("Duplicated %1 of %2 item(s)", r.done, names.size()));
     if (move) reportOperation(T("Move"), TN("%1 of %2 item(s) were moved. The others are still marked."), TN("%1 of %2 item(s) could not be moved:"), r, (int)names.size());
     else reportOperation(T("Duplicate"), TN("%1 of %2 item(s) were duplicated."), TN("%1 of %2 item(s) could not be duplicated:"), r, (int)names.size());
@@ -4214,8 +4232,9 @@ int main(int argc, char ** argv)
       engine::CommandScope scope; scope.directories = c.directories; scope.recursive = c.recursive;
       window.statusBar()->showMessage(T("Executing %1…", title));
       std::string err; bool ok = false, stopped = false;
-      fileOperation(T("Executing custom command"), "terminal", 0, [&](const opwindow::Step & step) {
+      const opwindow::Outcome o = fileOperation(T("Executing custom command"), "terminal", 0, [&](const opwindow::Step & step) {
         ok = engine::runRemoteCommand(s8(command), list, scope, output, &err, [&] { return !step(title, 0); }, &stopped); }, opwindow::Options{ false, true });
+      onceFinished(o, ok && !stopped);
       log(QString("Custom command '%1': %2").arg(title, ok ? QString("done") : u8(err)));
       window.statusBar()->showMessage(ok ? T("%1: done", title) : stopped ? T("The operation was cancelled.") : T("%1: failed", title));
       QStringList lines; for (const std::string & l : output) lines << u8(l);
@@ -5787,7 +5806,7 @@ int main(int argc, char ** argv)
     if (!there) fprintf(stderr, "[until] not said in %s ms\n", a.value(0).toUtf8().constData());
   };
   uiCmd["waitidle"] = [&](const QStringList &) {   // until the background transfer batch has finished
-    QEventLoop l; QTimer tm; QObject::connect(&tm, &QTimer::timeout, [&]{ if (!gTransferRunning.load() && !engine::queueBusy() && batches.isEmpty() && exportsWaiting.isEmpty()) l.quit(); });
+    QEventLoop l; QTimer tm; QObject::connect(&tm, &QTimer::timeout, [&]{ if (!gTransferRunning.load() && !engine::queueBusy() && erasing.empty() && batches.isEmpty() && exportsWaiting.isEmpty()) l.quit(); });
     tm.start(50); l.exec();
     QEventLoop l2; QTimer::singleShot(150, &l2, &QEventLoop::quit); l2.exec();   // let the queued completion handlers run
   };
@@ -6072,6 +6091,7 @@ int main(int argc, char ** argv)
     });
     t->start(20);
   };
+  uiCmd["quitevent"] = [&](const QStringList &) { QEvent e(QEvent::Quit); e.setAccepted(true); QCoreApplication::sendEvent(&app, &e); fprintf(stdout, "[quitevent] accepted=%d visible=%d\n", e.isAccepted() ? 1 : 0, window.isVisible() ? 1 : 0); fflush(stdout); };   // Quit of the system's menu
   uiCmd["restore"] = [&](const QStringList &) { minimizer::restore(); fprintf(stdout, "[restore] visible=%d minimized=%d\n", window.isVisible() ? 1 : 0, window.isMinimized() ? 1 : 0); fflush(stdout); };
   uiCmd["minimize"] = [&](const QStringList &) { window.showMinimized(); QElapsedTimer t; t.start(); while (t.elapsed() < 2000 && (gUi.minimizeToTray ? window.isVisible() : !minimizer::minimized())) QApplication::processEvents(QEventLoop::WaitForMoreEvents, 20);
     fprintf(stdout, "[minimize] visible=%d minimized=%d\n", window.isVisible() ? 1 : 0, minimizer::minimized() ? 1 : 0); fflush(stdout); };

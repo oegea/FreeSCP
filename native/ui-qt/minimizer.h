@@ -20,6 +20,7 @@ void minimize(QWidget * dialog, bool toTray);
 bool minimized();
 void show(QWidget * dialog);                  // at once, or with the main window if that is minimized
 void restore();
+void forget(QWidget * dialog);                // it is over
 // QDialog::exec() for a dialog that may be minimized. Returns when it has been closed.
 void run(QDialog & dialog);
 }

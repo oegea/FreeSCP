@@ -232,7 +232,7 @@ atkeys() {
     cat > "$X/script"
     # (the variable for the loader is set last: macOS takes it away from the programs of the system on the way)
     ( unset XDG_CONFIG_HOME XDG_DATA_HOME; tmo "${TMO:-120}" env HOME="$KH" FREESCP_TRASH="$X/trash" FREESCP_KEYCHAIN=off WINSCP_UPDATE_URL=http://127.0.0.1:9/ QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1 WINSCP_SETTINGS_ORG="$org" \
-        FREESCP_KEYS="$X/script" "$@" perl -e 'my ($so, $run, $app) = @ARGV; if ($run) { exec(split(" ", $run), "-e", "DYLD_INSERT_LIBRARIES=$so", $app) } $ENV{DYLD_INSERT_LIBRARIES} = $ENV{LD_PRELOAD} = $so; exec($app)' \
+        FREESCP_KEYS="$X/script" FREESCP_AT_KEYS=1 "$@" perl -e 'my ($so, $run, $app) = @ARGV; if ($run) { exec(split(" ", $run), "-e", "DYLD_INSERT_LIBRARIES=$so", $app) } $ENV{DYLD_INSERT_LIBRARIES} = $ENV{LD_PRELOAD} = $so; exec($app)' \
         "$KSO" "${E2E_RUN:-}" "$APPBIN" ) 2>&1 | grep -v 'propagateSizeHints\|qt.qpa\|This plugin does not' > "$OUT"
   }
   # The script has come to its end, and nothing in it waited in vain
@@ -8242,7 +8242,7 @@ fi
 
 #==============================================================================================
 if want background; then
-  # parts: delete local minimize once
+  # parts: delete local minimize question once
   GO="$W/gui.out"; export QT_QPA_PLATFORM=offscreen WINSCP_NO_AUTOLOGIN=1
   AC="WINSCP_AUTOCONNECT=127.0.0.1:2223:winscp:winscp123:sftp"; SH="$W/shots"
   gui() { tmo 120 env "$@" "$APP" > "$GO" 2>&1; RC=$?; cp "$GO" "$OUT"; }
@@ -8280,6 +8280,10 @@ if want background; then
   chk "the same without a session" "[ $RC -eq 0 ] && ghas '^.opbutton. .*: Minimize,Background\$' && ghas 'Delete/Completed' && [ \"\$(left $BL)\" = 'keep.txt ' ]"
   fill "$BL"; gui $SLOW WINSCP_UITEST="nav|left|$BL;select|left|x*;stopwindow|700;delete|left|alt;print|left"
   chk "Cancel is still Cancel: the rest stays" "[ -e $BL/x12.txt ] && ghas 'was cancelled' && ! ghas 'in the background'"
+  fill "$BL"; gui $SLOW WINSCP_UITEST="nav|left|$BL;select|left|x*;opbutton|Background;delete|left|alt;cancelxfer;waitidle;queuetext;print|left"
+  chk "Cancel in the queue stops it at once, with nothing selected there" "ghas 'Delete/Cancelled' && [ -e $BL/x12.txt ]"
+  fill "$BL"; gui $SLOW FREESCP_TRASH=none WINSCP_UITEST="nav|left|$BL;select|left|x*;opbutton|Background;delete|left;waitidle;untilsaid|Not all files|9000"
+  chk "no recycle bin: nothing is deleted for good, and no file is handed on that has been refused" "[ \$(ls $BL | wc -l) -eq 14 ] && ghas 'Delete: [0-9]* item(s) could not be moved' && ghas 'Delete: [0-9]* item(s) could not be deleted' && [ \$(sed -n 's/.*Delete: \([0-9]*\) item(s) could not be.*/\1/p' $GO | paste -sd+ - | bc) -eq 13 ]"
   rm -rf "$BL"
   fi
 
@@ -8291,6 +8295,11 @@ if want background; then
   gui FREESCP_TEST_TRAY=1 WINSCP_DIALOG_SET="preferences.minimizeToTray=1" WINSCP_DIALOG_ACCEPT=preferences WINSCP_UITEST="prefs;minimize;restore;minimize;prefs;restore"
   chk "Preferences > Window: to the tray, and back" "[ $RC -eq 0 ] && ghas '^.minimizer. tray' && ghas '^.minimize. visible=0 minimized=1' && ghas '^.restore. visible=1 minimized=0'"
   chk "a dialog brings the window back" "[ \$(grep -ac '^.minimizer. restored' $GO) = 2 ]"
+  head -c 400000 /dev/urandom > "$B/big.bin"; mkdir -p "$BL"; rm -f "$BL"/*; settle
+  gui $AC FREESCP_TEST_TRAY=1 WINSCP_UITEST="setting|window/minimizeToTray|true"
+  gui $AC FREESCP_TEST_TRAY=1 WINSCP_UITEST="setxfer|speed=100;nav|left|$BL;nav|right|/config/e2e-bg;select|right|big.bin;xfer|right;minimize;quitevent;waitidle"
+  chk "Quit while it is in the tray: asked about the transfers, as always" "ghas 'still some background transfers in queue' && ghas '^.quitevent. accepted=0 visible=1' && cmp -s $B/big.bin $BL/big.bin"
+  defaults delete "$DOM" >/dev/null 2>&1; rm -rf "${HOME:?}/.config/$ORG"
   gui WINSCP_UITEST="minimize;restore"; chk "a desktop without icons: minimized as always" "[ $RC -eq 0 ] && ghas '^.minimize. visible=1 minimized=1' && ghas '^.restore. visible=1 minimized=0'"
   for how in "" "|tray"; do
     fill "$B"; rm -rf "$BL"; mkdir -p "$BL"; defaults delete "$DOM" >/dev/null 2>&1; rm -rf "${HOME:?}/.config/$ORG"
@@ -8301,6 +8310,16 @@ if want background; then
   rm -rf "$B" "$BL"
   fi
 
+  if part question; then
+  echo "== background: a question while it is minimized (by keyboard and mouse)"
+  atkeys "$W/bgk"; mkdir -p "$W/bgk"
+  fill "$B"; mkdir -p "$B/zz"; echo old > "$B/zz/x10.txt"; chmod -R 777 "$B"; settle
+  { login; printf '%s\n' "until @127.0.0.1 –"; goto right /config/e2e-bg; printf '%s\n' "untilrow x01.txt" "clickrow x01.txt" "key Shift+Down*11" "key Shift+F6" "until Move" "type zz" "key Return" "until Moving" "click operationMinimize" "until already exists" "click No" "gone already exists" "until Moving" "mark back" "until could not be moved" "key Return" "gone could not" "where"; } > "$X/q" 
+  kb FREESCP_OPERATION_MS=150 < "$X/q"
+  chk "the question is in front, and can be answered; then the window of the operation is back" "kend && [ \$(ls $B/zz | wc -l) -eq 12 ] && [ \"\$(cat $B/zz/x10.txt)\" = old ] && [ -e $B/x10.txt ]"
+  rm -rf "$B"
+  fi
+
   if part once; then
   echo "== background: Once Finished"
   fill "$B"; gui $AC $SLOW WINSCP_UITEST="$ND;opbutton||1;delete|right;untilsaid|Connection was closed|9000;mainstatus"
@@ -8309,6 +8328,12 @@ if want background; then
   chk "Sleep Computer: announced first" "ghas 'query. The computer is going to sleep' && ghas '^.power. sleep'"
   fill "$B"; gui $AC $SLOW WINSCP_UITEST="$ND;opbutton|Cancel|3;delete|right;mainstatus"
   chk "cancelled: the computer stays on, and the session open" "! ghas '^.power' && ! ghas 'going to be shut down' && ghas \"protocol='SFTP-3'\" && [ -e $B/x12.txt ]"
+  fill "$B"; chmod 555 "$B/x-dir/in"; gui $AC $SLOW WINSCP_UITEST="$ND;opbutton||3;delete|right;untilsaid|Connection was closed|1500;mainstatus"; chmod -R u+rwX "$B"
+  chk "one file could not be deleted: the computer stays on, and the session open" "! ghas '^.power' && ! ghas 'going to be shut down' && ghas \"protocol='SFTP-3'\" && [ ! -e $B/x12.txt ]"
+  fill "$B"; head -c 300000 /dev/urandom > "$B/big.bin"; rm -rf "$BL"; mkdir -p "$BL"; settle
+  gui $AC $SLOW WINSCP_UITEST="setxfer|speed=60;nav|left|$BL;nav|right|/config/e2e-bg;select|right|big.bin;xfer|right;select|right|x*;opbutton||1;delete|right;connect|127.0.0.1:2223:winscp:winscp123:scp;waitidle;mainstatus;tab|0;untilsaid|Connection was closed|9000;mainstatus"
+  chk "Disconnect Session is for the session of the operation, whichever is shown when its transfers have ended" "ghas \"protocol='SCP'\" && ghas '^.untilsaid. said' && cmp -s $B/big.bin $BL/big.bin"
+  rm -rf "$BL"
   rm -rf "$B"
   fi
 fi

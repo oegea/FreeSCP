@@ -103,7 +103,7 @@ opwindow::Outcome opwindow::run(QWidget * parent, const QString & title, const Q
   QEventLoop loop;
   std::thread thread([&] {
     // (scripted runs: as slow as a server far away, however fast this computer is)
-    const int slow = uiScripted() ? qEnvironmentVariableIntValue("FREESCP_OPERATION_MS") : 0;
+    const int slow = uiScripted() || !qEnvironmentVariableIsEmpty("FREESCP_AT_KEYS") ? qEnvironmentVariableIntValue("FREESCP_OPERATION_MS") : 0;
     work([&, slow](const QString & at, int finished) { if (slow > 0 && !state->stop) std::this_thread::sleep_for(std::chrono::milliseconds(slow)); { std::lock_guard<std::mutex> lk(state->mtx); state->file = at; state->finished = finished; } return !state->stop.load(); });
     state->ended = true;
     QMetaObject::invokeMethod(&loop, &QEventLoop::quit, Qt::QueuedConnection);
@@ -125,7 +125,7 @@ opwindow::Outcome opwindow::run(QWidget * parent, const QString & title, const Q
   while (!state->ended) { state->stop = true; loop.processEvents(QEventLoop::AllEvents, 50); }
   thread.join();
   const bool unseen = minimizer::minimized();
-  w.hide();
+  minimizer::forget(&w); w.hide();
   current = outer;
   Outcome o; o.cancelled = state->stop.load(); o.ms = clock.elapsed(); o.background = o.cancelled && state->background; o.once = o.cancelled ? Idle : state->once;
   if (unseen && !o.cancelled)            // (WinSCP's balloon)

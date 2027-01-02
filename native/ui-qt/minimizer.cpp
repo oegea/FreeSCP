@@ -46,6 +46,13 @@ struct Minimizer : QObject
   {
     if (!down) return;
     down = false; say("restored");
+    dialogs();
+  }
+  // Not while a question is open: shown after it, a modal dialog would be in front of it, and neither could be answered
+  void dialogs()
+  {
+    if (down) return;
+    if (QWidget * m = QApplication::activeModalWidget(); m != nullptr) { if (!hidden.isEmpty()) QTimer::singleShot(50, this, [this] { dialogs(); }); return; }
     const QList<QPointer<QWidget>> all = hidden; hidden.clear();
     for (const QPointer<QWidget> & d : all) if (d) { d->show(); d->raise(); d->activateWindow(); }
   }
@@ -57,6 +64,8 @@ struct Minimizer : QObject
       else if (!inTray) QTimer::singleShot(0, this, [this] { if (window && !window->isMinimized()) back(); });
     }
     else if (o == window && e->type() == QEvent::WindowTitleChange && inTray) icon->setToolTip(window->windowTitle());
+    // Quit: Qt asks the windows that are visible whether they may be closed. Hidden, it would not ask, and the transfers would just end.
+    else if (o == qApp && e->type() == QEvent::Quit && inTray) minimizer::restore();
     // A question, or an error: it is for the user, who would not know what it is about without the window
     else if (down && e->type() == QEvent::Show && o != window)
       if (auto * d = qobject_cast<QDialog *>(o); d != nullptr && d->isWindow() && d->isModal() && !hidden.contains(QPointer<QWidget>(d)))
@@ -78,7 +87,7 @@ void minimizer::install(QWidget * window)
 
 bool minimizer::trayPossible()
 {
-  if (uiScripted()) return !qEnvironmentVariableIsEmpty("FREESCP_TEST_TRAY");        // (no icon in the developer's menu bar; off screen there is none)
+  if (uiScripted() || !qEnvironmentVariableIsEmpty("FREESCP_AT_KEYS")) return !qEnvironmentVariableIsEmpty("FREESCP_TEST_TRAY");        // (no icon in the developer's menu bar; off screen there is none)
   return QSystemTrayIcon::isSystemTrayAvailable();
 }
 
@@ -91,6 +100,7 @@ void minimizer::minimize(QWidget * dialog, bool toTray)
   if (toTray || gUi.minimizeToTray) it->toTray();
 }
 
+void minimizer::forget(QWidget * dialog) { if (it != nullptr) it->hidden.removeAll(QPointer<QWidget>(dialog)); }
 bool minimizer::minimized() { return it != nullptr && it->down; }
 
 void minimizer::show(QWidget * dialog)
@@ -113,5 +123,5 @@ void minimizer::run(QDialog & dialog)
   dialog.setWindowModality(Qt::ApplicationModal);
   QEventLoop loop; QObject::connect(&dialog, &QDialog::finished, &loop, &QEventLoop::quit);
   dialog.show(); loop.exec();
-  if (it != nullptr) it->hidden.removeAll(QPointer<QWidget>(&dialog));
+  forget(&dialog);
 }
