@@ -990,16 +990,18 @@ K
   if part transfer; then
   echo "== script: the transfer settings of Preferences"
   defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null; export FREESCP_KEYCHAIN=off
-  TH="$DATA/sshhome/e2e-sctr"; rm -rf "$TH" "$X/t"; mkdir -p "$TH" "$X/t"; chmod 777 "$TH"; for f in a.txt b.log .hid; do echo $f > "$X/t/$f"; done; settle; TR=/config/e2e-sctr; WARN='different from factory defaults'
-  send() { rm -rf "$TH"/* "$TH"/.hid; SC "$@" -command "open $U" "lcd $X/t" "put $PUT $TR/" exit; }; PUT="a.txt"
+  TB="${DATA:?}/sshhome/e2e-sctr"; rm -rf "${TB:?}" "${X:?}/t"; mkdir -p "$TB" "$X/t"; for f in a.txt b.log .hid; do echo $f > "$X/t/$f"; done; settle; WARN='different from factory defaults'
+  # (a new directory each time: what is deleted here the server may still see for a second)
+  TN=0; fresh() { TN=$((TN+1)); TH="$TB/$TN"; TR=/config/e2e-sctr/$TN; mkdir "$TH"; chmod 777 "$TH"; }
+  send() { fresh; SC "$@" -command "open $U" "lcd $X/t" "put $PUT $TR/" exit; }; PUT="a.txt"
   send; chk "the factory's: nothing is said" "[ $RC -eq 0 ] && ! has '$WARN' && [ -f $TH/a.txt ]"
   gui WINSCP_UITEST="setxfer|case=upper|rights=600|mask=^ *.log"
   PUT="a.txt b.log"; send; chk "those of Preferences are used, and it is said" "[ $RC -eq 0 ] && has '$WARN' && [ -f $TH/A.TXT ] && [ ! -e $TH/B.LOG ] && [ ! -e $TH/b.log ] && ls -l $TH/A.TXT | grep -q '^-rw-------'"
-  rm -rf "$TH"/*; SC -ini=nul -command "open $U -hostkey=*" "lcd $X/t" "put $PUT $TR/" exit; chk "-ini=nul: the factory's" "[ $RC -eq 0 ] && ! has '$WARN' && [ -f $TH/a.txt ] && [ -f $TH/b.log ]"
-  rm -rf "$TH"/*; SC -command "open $U" "lcd $X/t" "put -filemask=*.log -permissions=644 b.log $TR/" exit; chk "a switch of the command counts more" "[ $RC -eq 0 ] && [ -f $TH/B.LOG ] && ls -l $TH/B.LOG | grep -q '^-rw-r--r--'"
-  gui WINSCP_UITEST="setxfer|defaults=1|hidden=exclude"; echo h > "$TH/.hid"; echo v > "$TH/v.txt"; chmod 666 "$TH"/.hid "$TH"/v.txt
-  for P in sftp scp; do rm -rf "$X/back"; mkdir "$X/back"; SC -command "open ${U/sftp:/$P:}" "lcd $X/back" "get $TR/* ./" exit; chk "$P: without hidden files" "[ $RC -eq 0 ] && [ -f $X/back/v.txt ] && [ ! -e $X/back/.hid ]"; done
-  rm -rf "$TH" "$X/t" "$X/back"; defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null; unset FREESCP_KEYCHAIN
+  fresh; SC -ini=nul -command "open $U -hostkey=*" "lcd $X/t" "put $PUT $TR/" exit; chk "-ini=nul: the factory's" "[ $RC -eq 0 ] && ! has '$WARN' && [ -f $TH/a.txt ] && [ -f $TH/b.log ]"
+  fresh; SC -command "open $U" "lcd $X/t" "put -filemask=*.log -permissions=644 b.log $TR/" exit; chk "a switch of the command counts more" "[ $RC -eq 0 ] && [ -f $TH/B.LOG ] && ls -l $TH/B.LOG | grep -q '^-rw-r--r--'"
+  gui WINSCP_UITEST="setxfer|defaults=1|hidden=exclude"; fresh; echo h > "$TH/.hid"; echo v > "$TH/v.txt"; chmod 666 "$TH"/.hid "$TH"/v.txt
+  for P in sftp scp; do rm -rf "${X:?}/back"; mkdir "$X/back"; SC -command "open ${U/sftp:/$P:}" "lcd $X/back" "get $TR/* ./" exit; chk "$P: without hidden files" "[ $RC -eq 0 ] && [ -f $X/back/v.txt ] && [ ! -e $X/back/.hid ]"; done
+  rm -rf "${TB:?}" "${X:?}/t" "${X:?}/back"; defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null; unset FREESCP_KEYCHAIN
   fi
 
   if part sites; then
@@ -6288,20 +6290,20 @@ if want urls; then
   echo late > "$CL/late.txt"; EXTRA=(WINSCP_KEEP_UNTIL="late.txt" WINSCP_KEEP_MS=20000); ARGS=(Work/web -keepuptodate "$CL" /config/e2e-cl)
   gui "${EXTRA[@]}" WINSCP_DIALOG_SET="keepuptodate.initial=1" WINSCP_UITEST="startargs"; ARGS=(); EXTRA=(); settle; chk "-keepuptodate" "cmp -s $CL/late.txt $CH/late.txt"
   # -upload
-  rm -rf "$CH"/*; mkdir -p "$CL/d ir"; echo in > "$CL/d ir/in.txt"; echo "a b" > "$CL/a b.txt"
+  rm -rf "${CH:?}"/*; mkdir -p "$CL/d ir"; echo in > "$CL/d ir/in.txt"; echo "a b" > "$CL/a b.txt"
   ustart() { ARGS=("$@"); gui ${EXTRA[@]+"${EXTRA[@]}"} WINSCP_MESSAGE_OK=1 WINSCP_UITEST="startargs;waitidle;say;queueprint"; ARGS=(); EXTRA=(); settle; }
   EXTRA=(WINSCP_DIALOG_ACCEPT=copy); ustart Work/web -upload "$CL/a b.txt" "$CL/d ir/"; chk "-upload: files and a directory, after the dialog" "cmp -s '$CL/a b.txt' '$CH/a b.txt' && cmp -s '$CL/d ir/in.txt' '$CH/d ir/in.txt'"
-  rm -rf "$CH"/*; ustart Work/web -upload "$CL/a b.txt"; chk "...not without its OK" "ghas 'Transfer cancelled' && [ ! -e '$CH/a b.txt' ]"
+  rm -rf "${CH:?}"/*; ustart Work/web -upload "$CL/a b.txt"; chk "...not without its OK" "ghas 'Transfer cancelled' && [ ! -e '$CH/a b.txt' ]"
   ustart Work/web -upload "$CL/a b.txt" "$CL/none.txt" -defaults; chk "...one that is not there: said, and nothing is uploaded" "ghas 'Nothing was uploaded' && [ ! -e '$CH/a b.txt' ]"
   ustart Work/web -upload "$CL/a b.txt" -defaults; chk "...-defaults: without the dialog" "cmp -s '$CL/a b.txt' '$CH/a b.txt'"
   echo theirs > "$CH/a b.txt"; chmod 666 "$CH/a b.txt"; EXTRA=("FREESCP_ASK=No"); ustart Work/web -upload "$CL/a b.txt" -defaults; chk "...a file that is there is asked about all the same" "ghas '^.ask. ' && [ \"\$(cat '$CH/a b.txt')\" = theirs ]"
   # -defaults: without a question only to where the command line says
-  gui WINSCP_UITEST="savesite|Work/gone|127.0.0.1:2223:winscp:winscp123||||/config/e2e-cl/gone"; rm -rf "$CH"/*
+  gui WINSCP_UITEST="savesite|Work/gone|127.0.0.1:2223:winscp:winscp123||||/config/e2e-cl/gone"; rm -rf "${CH:?}"/*
   ustart Work/gone -upload "$CL/a b.txt" -defaults; chk "...a site whose directory is gone: the dialog is shown after all, nothing goes elsewhere" "ghas 'Transfer cancelled' && [ ! -e '$DATA/sshhome/a b.txt' ] && [ ! -e '$CH/a b.txt' ]"
   EXTRA=(WINSCP_DIALOG_ACCEPT=login); ustart "sftp://winscp:winscp123@127.0.0.1:2223/config/e2e-cl/gone" -upload "$CL/a b.txt" -defaults; chk "...an address, the same" "[ ! -e '$DATA/sshhome/a b.txt' ] && [ ! -e '$CH/a b.txt' ]"
   EXTRA=(WINSCP_DIALOG_ACCEPT=login); ustart "sftp://winscp:winscp123@127.0.0.1:2223/config/e2e-cl/" -upload "$CL/a b.txt" -defaults; chk "...one that is there" "cmp -s '$CL/a b.txt' '$CH/a b.txt'"
   # -refresh: the window that is open
-  RS="$(mktemp -d /tmp/fseru.XXXXXX)"; rm -rf "$CH"/*
+  RS="$(mktemp -d /tmp/fseru.XXXXXX)"; rm -rf "${CH:?}"/*
   env FREESCP_URL_SOCKET="$RS" WINSCP_UITEST="connect|127.0.0.1:2223:winscp:winscp123:sftp;nav|right|/config/e2e-cl;untilname|right|new.txt|15000;print|right" "$APP" > "$X/rf.out" 2>&1 & RW=$!
   until_true 20 "grep -q 'uitest. untilname' $X/rf.out"; echo n > "$CH/new.txt"; settle
   tmo 20 env FREESCP_URL_SOCKET="$RS" "$APP" nosuchsite -refresh; tmo 20 env FREESCP_URL_SOCKET="$RS" "$APP" -refresh /etc; grep -aq 'untilname. found' "$X/rf.out"; R1=$?
@@ -6311,8 +6313,8 @@ if want urls; then
   env FREESCP_URL_SOCKET="$RS" WINSCP_MESSAGE_OK=1 WINSCP_UITEST="customadd|Forever||timeout 40 tail -f /dev/null;connect|127.0.0.1:2223:winscp:winscp123:sftp;nav|right|/config/e2e-cl;stopwindow|4000;custom|right|Forever;untilname|right|later.txt|9000" "$APP" > "$X/rf.out" 2>&1 & RW=$!
   until_true 20 "grep -q 'uitest. custom|right|Forever' $X/rf.out"; T0=$SECONDS; echo n > "$CH/later.txt"; for i in 1 2 3; do tmo 20 env FREESCP_URL_SOCKET="$RS" "$APP" -refresh; done
   wait $RW; T1=$((SECONDS-T0)); cp "$X/rf.out" "$OUT"; chk "-refresh during a command that does not end: its Cancel works, and then it is read again ($T1 s)" "[ $T1 -lt 25 ] && has '^.stopwindow. ' && has 'untilname. found'"
-  tmo 20 env FREESCP_URL_SOCKET="$RS" "$APP" -refresh; chk "...and without a window: nothing, no error" "[ $? -eq 0 ]"; rm -rf "$RS"
-  rm -rf "$CL" "$CH"; defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null; unset FREESCP_KEYCHAIN
+  tmo 20 env FREESCP_URL_SOCKET="$RS" "$APP" -refresh; chk "...and without a window: nothing, no error" "[ $? -eq 0 ]"; rm -rf "${RS:?}"
+  rm -rf "${CL:?}" "${CH:?}"; defaults delete "$DOM" >/dev/null 2>&1; rm -rf "$HOME/.config/$ORG" 2>/dev/null; unset FREESCP_KEYCHAIN
   fi
 
   if part opened; then
