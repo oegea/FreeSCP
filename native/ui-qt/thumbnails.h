@@ -30,6 +30,7 @@ public:
   static bool possible(const QString & name, qint64 size);      // a picture, and not too large (WinSCP's masks and limit)
   // `side`: in pixels of the screen. Null: there is none, or not yet
   QImage of(const File & file, int side);
+  void again() { FNone.clear(); }                 // the directory has been read: what could not be had before may be there now
   ~Thumbnails() override;
   explicit Thumbnails(QObject * parent);
 private:
@@ -40,6 +41,7 @@ private:
   QCache<QString, QImage> FMade{ 64 * 1024 };     // (by kilobytes)
   QSet<QString> FNone, FAsked; QList<Job> FWaiting;
   Job FFetching; int FId = 0; QString FInto;      // the remote file that is being downloaded, and its directory
+  bool FStopped = false, FTooLarge = false;       // ...is not wanted for now; has more in it than the listing said
   QThreadPool FPool; QTimer FTimer;
 };
 

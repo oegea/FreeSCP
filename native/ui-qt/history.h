@@ -11,6 +11,8 @@
 #include <QSettings>
 #include <QStringList>
 
+#include "consoletext.h"
+
 namespace history
 {
 // The lists are WinSCP's: one of the masks for all dialogs, and the directories by what they are for
@@ -20,6 +22,8 @@ inline QStringList list(const QString & key) { return QSettings().value("history
 inline void remember(const QString & key, const QString & text)
 {
   if (text.trimmed().isEmpty()) return;
+  // (commands, and what is entered for them: not with a password in it, as in the console)
+  if ((key == "CustomCommand" || key == "ExternalEditor" || key.startsWith("extension/")) && !console::forHistory(text)) return;
   QStringList l = list(key); l.removeAll(text); l.prepend(text);
   while (l.size() > 30) l.removeLast();
   QSettings().setValue("history/" + key, l);

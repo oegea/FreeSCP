@@ -19,6 +19,10 @@ const qint64 kMaxPixels = 120 * 1000 * 1000;      // of the picture: a small fil
 // Not "svg", which WinSCP has, too: such a file can name others, and is a program more than a picture
 const char * const kFormats[] = { "jpeg", "png", "gif", "bmp", "ico", "webp", "heic", "heif" };
 
+// A transfer of the user that waits for its turn: a picture does not take its place
+bool waiting(const engine::QueueItem & q, int session) { return !q.hidden && q.session == session && q.state == engine::QueueItem::Waiting; }
+bool busy(int session) { for (const engine::QueueItem & q : engine::queueItems()) if (waiting(q, session)) return true; return false; }
+
 QImage decoded(const QString & path, int side)
 {
   const QFileInfo f(path);
@@ -69,12 +73,12 @@ void Thumbnails::next()
     const Job job = FWaiting[i]; const QString key = job.file.key() + "|" + QString::number(job.side);
     if (!wanted || !wanted(job.file)) { FAsked.remove(key); FWaiting.removeAt(i); continue; }      // (asked for again when it is painted)
     if (!job.file.remote) { FWaiting.removeAt(i); make(job, job.file.dir + "/" + job.file.name, QString()); continue; }
-    if (FId != 0 || !engine::engineFree()) { ++i; continue; }
+    if (FId != 0 || !engine::engineFree() || busy(job.file.session)) { ++i; continue; }
     FWaiting.removeAt(i);
     QTemporaryDir into(privateTempDir("thumbnails") + "/p"); into.setAutoRemove(false); std::string why;
     FInto = into.path(); FFetching = job;
     FId = into.isValid() ? engine::thumbnailFetch(s8(job.file.dir), s8(job.file.name), s8(FInto), &why) : 0;
-    if (FId == 0) { engine::logLine("[thumbnails] " + s8(job.file.name) + ": " + why); QDir(FInto).removeRecursively(); FInto.clear(); FAsked.remove(key); FNone.insert(key); }
+    if (FId == 0) { engine::logLine("[thumbnails] " + s8(job.file.name) + ": " + why); QDir(FInto).removeRecursively(); FInto.clear(); FAsked.remove(key); }      // (asked for again when it is painted again)
   }
   if (FWaiting.isEmpty() && FId == 0) FTimer.stop();
 }
@@ -83,17 +87,25 @@ void Thumbnails::fetched()
 {
   if (FId == 0) return;
   engine::QueueItem::State state = engine::QueueItem::Cancelled; std::string why;
-  for (const engine::QueueItem & q : engine::queueItems()) if (q.id == FId) { state = q.state; why = q.error; }      // (gone: its session has been closed)
+  bool waits = false; qint64 got = 0;
+  for (const engine::QueueItem & q : engine::queueItems())
+    if (q.id == FId) { state = q.state; why = q.error; got = q.transferred; }      // (none: its session has been closed)
+    else waits = waits || waiting(q, FFetching.file.session);
   if (state < engine::QueueItem::Done)
   {
-    if (wanted && !wanted(FFetching.file)) engine::queueCancel(FId);
+    FTooLarge = FTooLarge || got > kMaxSize;
+    if (!FTooLarge && !FStopped) FStopped = waits || !wanted || !wanted(FFetching.file);
+    if (FTooLarge || FStopped) engine::queueCancel(FId);
     return;
   }
+  const bool stopped = FStopped && !FTooLarge; FStopped = FTooLarge = false;
   engine::queueRemove(FId); FId = 0;
   const QString key = FFetching.file.key() + "|" + QString::number(FFetching.side), into = FInto; FInto.clear();
   if (state == engine::QueueItem::Done) { make(FFetching, into + "/" + FFetching.file.name, into); return; }
   QDir(into).removeRecursively(); FAsked.remove(key);
-  if (state != engine::QueueItem::Cancelled) { FNone.insert(key); engine::logLine("[thumbnails] " + s8(FFetching.file.name) + ": " + why); }
+  // (it may be in view again by now: painted, it is asked for again)
+  if (stopped) { if (changed) changed(); return; }
+  FNone.insert(key); engine::logLine("[thumbnails] " + s8(FFetching.file.name) + ": " + why);
 }
 
 // `directory`: a temporary one, to be removed

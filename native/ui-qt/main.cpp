@@ -5944,6 +5944,7 @@ int main(int argc, char ** argv)
     FilePanel * p = a.value(0) == "left" ? left : right; QElapsedTimer t; t.start(); QStringList l;
     while ((l = p->pictures()).size() < a.value(1).toInt() && t.elapsed() < a.value(2).toInt()) QApplication::processEvents(QEventLoop::WaitForMoreEvents, 50);
     fprintf(stdout, "[pictures] %s\n", l.join(" ").toUtf8().constData()); fflush(stdout); };
+  uiCmd["chmodfile"] = [&](const QStringList & a) { QFile::setPermissions(a.value(0), QFile::Permissions(0x6644)); };      // chmodfile|<file of the test server> : 644 while the application runs
   uiCmd["viewas"] = [&](const QStringList & a) { (a.value(0) == "left" ? left : right)->setLook(static_cast<FileList::Look>(a.value(1).toInt())); };
   uiCmd["tiles"] = [&](const QStringList & a) {
     auto * v = static_cast<FileList *>(right->view());

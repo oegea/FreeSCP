@@ -712,6 +712,7 @@ public:
       FView->onPicture = [this](int row, int side) {
         if (row < 0 || row >= (int)FEntries.size() || FEntries[(size_t)row].isDir || FEntries[(size_t)row].undecryptable) return QImage();
         const engine::DirEntry & e = FEntries[(size_t)row]; Thumbnails::File f;
+        if (FRemote && e.isLink) return QImage();      // (its size is not that of what it points to, which may be a device without an end)
         f.remote = FRemote; f.session = FRemote ? engine::shownSessionId() : 0; f.dir = FPath; f.name = u8(e.name); f.size = e.size; f.time = e.mtimeSecs;
         return FThumbnails->of(f, side); };
     }
@@ -1000,6 +1001,7 @@ public:
     });
     std::vector<engine::DirEntry> sorted; sorted.reserve(FEntries.size());
     for (const Item & x : order) sorted.push_back(std::move(FEntries[x.at]));
+    if (FThumbnails != nullptr) FThumbnails->again();
     FEntries = std::move(sorted);
   }
 
