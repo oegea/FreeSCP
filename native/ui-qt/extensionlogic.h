@@ -4,7 +4,7 @@
 // without the interface and the engine (tests/logic_test.cpp).
 //
 // What differs: the command is run by a shell here. A value somebody has typed, or that comes from the server (the remote path as the
-// default of a field), is put into it so that it stays text: "$(...)" in it is not run. What the extension itself brings (its defaults
+// default of a field), stays text: "$(...)" in it is not run (expand()). What the extension itself brings (its defaults
 // and the values of its lists) is part of the script, and goes in as it is.
 //---------------------------------------------------------------------------
 #ifndef WINSCP_UIQT_EXTENSIONLOGIC_H
@@ -99,6 +99,7 @@ inline bool parseOption(std::string value, Option & o)
   return true;
 }
 
+inline bool optionAskedFirst(const Extension & e);
 inline Problem parse(const std::string & text, Extension & e)
 {
   e = Extension(); bool any = false, ended = false; std::string collected;
@@ -150,6 +151,7 @@ inline Problem parse(const std::string & text, Extension & e)
   if (!any) return Problem{ Problem::NotFound, "", "" };
   if (e.name.empty()) return Problem{ Problem::Missing, "", "@name" };
   if (e.command.empty()) return Problem{ Problem::Missing, "", "@command" };
+  if (optionAskedFirst(e)) return bad(e.command, "@command");
   return Problem();
 }
 
@@ -169,55 +171,117 @@ inline std::pair<std::string, std::string> entry(const std::string & param)
 // Is this what the extension itself brings?
 inline bool ownValue(const Option & o, const std::string & value)
 {
-  if (value == o.byDefault) return true;
+  if (value.empty() || value == o.byDefault) return true;            // (nothing: a box that is not ticked)
   return std::any_of(o.params.begin(), o.params.end(), [&](const std::string & p) { return value == (o.kind == Option::CheckBox ? p : entry(p).first); });
 }
-// `text` as it stays text for a shell, at a place inside of `quote` (0: none). Blanks divide it where there are no quotes, as they always do.
-inline std::string shellText(const std::string & text, char quote)
-{
-  std::string r;
-  for (const char c : text)
-    if (c == '\0') continue;
-    else if (quote == '\'') r += c == '\'' ? std::string("'\\''") : std::string(1, c);
-    else if (c == '\n' || c == '\r') r += quote != 0 ? c : ' ';
-    else if (quote == '"') { if (c == '$' || c == '`' || c == '"' || c == '\\') r += '\\'; r += c; }
-    else { if (std::string("$`\"'\\;&|<>()*?[]{}~#").find(c) != std::string::npos) r += '\\'; r += c; }
-  return r;
-}
 inline std::string escapePatterns(const std::string & s) { std::string r; for (const char c : s) { r += c; if (c == '!') r += '!'; } return r; }
+// `text` as one word of a shell, whatever is in it. (Of several lines one is made: a command for a server is a line.)
+inline std::string quoted(const std::string & text)
+{
+  std::string r = "'";
+  for (const char c : text) if (c == '\'') r += "'\\''"; else if (c == '\n' || c == '\r') r += ' '; else if (c != '\0') r += c;
+  return r + "'";
+}
+
+// Where in a command a place is: inside of '...', "...", $(...) or `...`, which can be in one another
+class Place
+{
+public:
+  void step(const std::string & s, size_t & i)            // goes on by what is at s[i], a character or two
+  {
+    const char c = s[i], top = FIn.empty() ? 0 : FIn.back();
+    if (top == '\'') { if (c == '\'') FIn.pop_back(); ++i; return; }
+    if (c == '\\' && i + 1 < s.size()) { i += 2; return; }
+    if (c == '$' && i + 1 < s.size() && s[i + 1] == '(') { FIn += '('; i += 2; return; }
+    if (c == '`' || c == '"') { if (top == c) FIn.pop_back(); else FIn += c; }
+    else if (top != '"') { if (c == '\'' || c == '(') FIn += c; else if (c == ')' && top == '(') FIn.pop_back(); }
+    ++i;
+  }
+  char quote() const { const char top = FIn.empty() ? 0 : FIn.back(); return top == '\'' || top == '"' ? top : 0; }
+private:
+  std::string FIn;
+};
+// The length of "!`command`" or "!?prompt?default!" at s[i], 0 if there is none. WinSCP runs or asks these before the command.
+inline size_t askedFirst(const std::string & s, size_t i)
+{
+  if (s[i] != '!' || i + 1 >= s.size()) return 0;
+  if (s[i + 1] == '`') { const size_t end = s.find('`', i + 2); return end == std::string::npos ? 0 : end + 1 - i; }
+  if (s[i + 1] != '?') return 0;
+  const size_t second = s.find('?', i + 2); if (second == std::string::npos) return 0;
+  const size_t end = s.find('!', second + 1); return end == std::string::npos ? 0 : end + 1 - i;
+}
+// Is there an option at command[i]? `end`: its second "%"
+inline const Option * optionAt(const Extension & e, size_t i, size_t & end)
+{
+  if (e.command[i] != '%' || (end = e.command.find('%', i + 1)) == std::string::npos) return nullptr;
+  const std::string id = lower(e.command.substr(i + 1, end - i - 1));
+  const auto o = std::find_if(e.options.begin(), e.options.end(), [&](const Option & x) { return x.isControl() && lower(x.id) == id; });
+  return o == e.options.end() ? nullptr : &*o;
+}
+// An option in "!`...`" or "!?...!" would be read by others before a shell sees it: not possible here
+inline bool optionAskedFirst(const Extension & e)
+{
+  for (size_t i = 0; i < e.command.size();)
+  {
+    if (e.command.compare(i, 2, "!!") == 0) { i += 2; continue; }
+    const size_t n = askedFirst(e.command, i); size_t end;
+    for (size_t k = i; k < i + n; ++k) if (optionAt(e, k, end) != nullptr) return true;
+    i += n > 0 ? n : 1;
+  }
+  return false;
+}
 
 // The command with the values of its options ("%Id%") and its own path ("%EXTENSION_PATH%"). `stored`: false = no value is stored.
-// `foreign`: this value is not the extension's own, whatever it looks like (the patterns in its default have been filled in).
+// A value that is not the extension's own is never part of the command: it is assigned to a variable before it, and the command names that. So
+// wherever the place is, and however it was understood here, a shell takes the value for text.
+// `foreign`: it is not the extension's own, whatever it looks like (the patterns in its default have been filled in).
 struct Value { std::string text; bool foreign = false; };
 inline std::string expand(const Extension & e, const std::string & path, const std::function<bool(const Option &, Value &)> & stored)
 {
-  std::string r; char quote = 0;
-  for (size_t i = 0; i < e.command.size(); ++i)
+  std::string r, before; Place place; int n = 0;
+  const auto variable = [&](const std::string & value, bool oneWord) {
+    const std::string name = "FREESCP_OPTION_" + std::to_string(++n), ref = "${" + name + "}";
+    before += name + "=" + escapePatterns(quoted(value)) + "; ";
+    return place.quote() == '"' ? ref : place.quote() == '\'' ? "'\"" + ref + "\"'" : oneWord ? "\"" + ref + "\"" : ref; };
+  const std::string own = "%EXTENSION_PATH%";
+  for (size_t i = 0; i < e.command.size();)
   {
-    const char c = e.command[i];
-    if (c == '%')
+    if (e.command.compare(i, 2, "!!") == 0) { r += "!!"; i += 2; continue; }
+    if (const size_t asked = askedFirst(e.command, i); asked > 0)
     {
-      const size_t end = e.command.find('%', i + 1);
-      if (end != std::string::npos)
-      {
-        const std::string id = e.command.substr(i + 1, end - i - 1);
-        if (id == "EXTENSION_PATH") { r += escapePatterns(shellText(path, quote)); i = end; continue; }
-        const auto o = std::find_if(e.options.begin(), e.options.end(), [&](const Option & x) { return x.isControl() && lower(x.id) == lower(id); });
-        if (o != e.options.end())
-        {
-          Value v; const bool has = stored(*o, v);
-          if (!has) v.text = o->byDefault;
-          std::string t = !v.foreign && ownValue(*o, v.text) ? v.text : shellText(v.text, quote);
-          r += has || !o->canHavePatterns() ? escapePatterns(t) : t;
-          i = end; continue;
-        }
-      }
+      std::string s = e.command.substr(i, asked); i += asked;
+      // (only a path with nothing in it that a shell or WinSCP would read; else it stays, and the command fails)
+      const bool plain = std::none_of(path.begin(), path.end(), [](char c) { return std::string("$`\"'\\;&|<>()*?[]{}~#!\n%").find(c) != std::string::npos; });
+      for (size_t p; plain && (p = s.find(own)) != std::string::npos;) s.replace(p, own.size(), path);
+      r += s; continue;
     }
-    if (c == '\\' && quote != '\'' && i + 1 < e.command.size()) { r += c; r += e.command[++i]; continue; }
-    if ((c == '"' || c == '\'') && (quote == 0 || quote == c)) quote = quote == c ? 0 : c;
-    r += c;
+    if (e.command.compare(i, own.size(), own) == 0) { r += variable(path, true); i += own.size(); continue; }
+    size_t end;
+    if (const Option * o = optionAt(e, i, end); o != nullptr)
+    {
+      Value v; const bool has = stored(*o, v);
+      if (!has) v.text = o->byDefault;
+      if (!v.foreign && ownValue(*o, v.text)) r += has || !o->canHavePatterns() ? escapePatterns(v.text) : v.text;
+      else r += variable(v.text, v.foreign);
+      i = end + 1; continue;
+    }
+    const size_t from = i; place.step(e.command, i); r += e.command.substr(from, i - from);
   }
-  return r;
+  return before + r;
+}
+// A default that is not filled in to be shown: a password is in it (!P, the address !S, and the key's !E), or it is asked or run first
+inline bool keepsPatterns(const std::string & byDefault)
+{
+  for (size_t i = 0; i + 1 < byDefault.size(); ++i)
+    if (byDefault[i] == '!') { if (std::string("pPsSeE?`").find(byDefault[i + 1]) != std::string::npos) return true; if (byDefault[i + 1] == '!') ++i; }
+  return false;
+}
+// IsCustomShortCut: Ctrl and a number, or a letter with at least two of Shift, Ctrl and Alt ("Ctrl+Shift+A"), so that no key of the window is taken
+inline bool shortcutAllowed(const std::string & portable)
+{
+  std::string s = lower(portable); int held = 0; bool ctrl = false;
+  for (const char * m : { "ctrl+", "alt+", "shift+", "meta+" }) if (const size_t p = s.find(m); p != std::string::npos) { s.erase(p, std::string(m).size()); ++held; ctrl = ctrl || std::string(m) == "ctrl+"; }
+  return s.size() == 1 && ((s[0] >= '0' && s[0] <= '9' && held == 1 && ctrl) || (s[0] >= 'a' && s[0] <= 'z' && held >= 2));
 }
 // Under which name a value is kept: per site, if the option says so
 inline std::string optionKey(const std::string & id, const Option & o, const std::string & site)

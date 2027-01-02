@@ -4180,7 +4180,7 @@ int main(int argc, char ** argv)
     return (!t.file || !active->operandItems().isEmpty()) ? 1 : 0;
   };
   // (of the session shown: an extension may keep some of its options for each)
-  auto sessionSite = [&]() -> QString { return !gTransferRunning.load() && right->isRemote() && engine::remoteConnected() ? QString("%1@%2").arg(u8(connOpts.user), u8(connOpts.host)) : QString(); };
+  auto sessionSite = [&]() -> QString { return right->isRemote() ? QString("%1@%2:%3").arg(u8(connOpts.user), u8(connOpts.host)).arg(connOpts.port) : QString(); };
   auto extensionOptions = [&, sessionSite](QWidget * parent, customcommands::Command & c) -> bool {
     return c.details == nullptr || extensions::askOptions(parent, c, sessionSite(), [&](const QString & text) { return u8(engine::completeForShow(s8(text), s8(left->path()))); }, c.command); };
   auto runCustomCommand = [&, extensionOptions](customcommands::Command c) {
@@ -4223,7 +4223,7 @@ int main(int argc, char ** argv)
       if (!lines.isEmpty())
       {
         if (c.copyResults) QApplication::clipboard()->setText(lines.join('\n'));
-        if (c.showResults) customcommands::showResults(&window, title, lines);
+        if (c.showResults) customcommands::showResults(&window, title, lines); else if (c.messageResults) appInformation(&window, title, lines.join('\n'));
       }
       if (!ok && engine::sessionLost()) offerReconnect(u8(err));      // (SCP: its shell was the session)
       else if (!ok && !stopped) failed(u8(err));
@@ -4341,7 +4341,7 @@ int main(int argc, char ** argv)
   auto enterCommand = [&] {
     customcommands::Command c = lastCommand;
     if (!customcommands::editDialog(&window, c, customcommands::Mode::AdHoc, gCommands, QStringList())) return;
-    c.name = T("Ad Hoc"); c.adHoc = true; lastCommand = c;
+    c.name = T("Ad Hoc"); c.adHoc = true; c.extension.clear(); c.file.clear(); c.details.reset(); c.messageResults = false; lastCommand = c;      // (the last one may have been an extension)
     runCustomCommand(c);
   };
   static std::function<void()> customizeCommands;       // Preferences on the Commands page; set below
@@ -5412,6 +5412,9 @@ int main(int argc, char ** argv)
     {
       const QKeySequence k = QKeySequence::fromString(c.shortcut, QKeySequence::PortableText);
       if (k.isEmpty()) continue;
+      // (what an extension asks for it does not get from another one: of two with the same key Qt runs neither)
+      if (const QList<QAction *> all = window.findChildren<QAction *>(); !c.extension.isEmpty() && std::any_of(all.begin(), all.end(), [&](QAction * a) { return window.actions().contains(a) && a->shortcuts().contains(k); }))
+      { engine::logLine(s8("[extensions] " + c.extension + ": the keyboard shortcut " + c.shortcut + " is in use")); continue; }
       auto * a = new QAction(&window); a->setShortcut(k); a->setProperty("customCommand", c.name);
       QObject::connect(a, &QAction::triggered, [&, c] { lastCommand = c; runCustomCommand(c); });
       window.addAction(a);

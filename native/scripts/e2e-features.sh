@@ -8360,6 +8360,13 @@ K
   sed 's/WinSCP 6.0/PowerShell 3.0/' "$W/tell.sh" > "$X/ps.ps1"; added "$X/ps.ps1"; chk "one that needs PowerShell for Windows: said" "ghas 'The extension requires powershell 3.0' && [ -z \"\$(ls $X/installed)\" ]"
   mkdir -p "$X/installed"; printf '#@name Broken\n#@command x\n#@side Both\n' > "$X/installed/broken.WinSCPextension"; cp "$W/tell.sh" "$X/installed/good.WinSCPextension.sh"
   gui WINSCP_UITEST="custommenu|left"; chk "a broken one in the directory does not disturb the others" "[ $RC -eq 0 ] && ghas 'Tell Arguments' && ! ghas 'Broken' && grep -rq 'broken.WinSCPextension: Invalid value .Both' $FREESCP_LOG_DIR"
+  # a name that is a file mask, too
+  rm -rf "$X/installed"; mkdir -p "$X/installed"; sed 's/Tell Arguments/Mine/' "$W/tell.sh" > "$X/installed/tool[1].WinSCPextension.sh"; cp "$W/tell.sh" "$X/tool[1].sh"; cp "$X/installed/tool[1].WinSCPextension.sh" "$X/mine"
+  added "$X/tool[1].sh"; chk "a file that is there already is never replaced" "cmp -s $X/mine '$X/installed/tool[1].WinSCPextension.sh' && [ \$(ls $X/installed | wc -l) -eq 2 ]"
+  rm -rf "$X/installed"; mkdir -p "$X/installed"; cp "$W/tell.sh" "$X/installed/"m.WinSCPextension.sh
+  gui $PREFS WINSCP_DIALOG_SET="preferences.customCommandList=$N;preferences.commandRemove=1;preferences.addExtension=1;addextension.extension=$X/l/../installed/m.WinSCPextension.sh" WINSCP_UITEST="prefs;custommenu|left"
+  chk "removed and added again at once: it stays" "[ -e $X/installed/m.WinSCPextension.sh ] && ghas 'Tell Arguments'"
+  sed 's/Ctrl+Alt+Y/F5/' "$W/tell.sh" > "$X/f5.sh"; rm -rf "$X/installed"; added "$X/f5.sh"; chk "a keyboard shortcut that would take one of the window's: refused" "ghas 'Invalid value .F5. of extension directive @shortcut' && [ -z \"\$(ls $X/installed 2>/dev/null)\" ]"
   # from the web: a program of somebody else
   rm -rf "$X/installed"; mkdir -p "$X/web"; cp "$W/tell.sh" "$X/web/get.sh"; WP=$(freeport); (cd "$X/web" && exec python3 -m http.server --bind 127.0.0.1 $WP > /dev/null 2>&1) & WPID=$!; listening $WP
   gui $PREFS WINSCP_MESSAGE_OK=1 WINSCP_DIALOG_SET="preferences.addExtension=1;addextension.extension=http://127.0.0.1:$WP/get.sh" WINSCP_UITEST="prefs"
@@ -8377,6 +8384,8 @@ K
   gui WINSCP_UITEST="nav|left|$X/l;select|left|a.txt;custom|left|Tell Arguments..."
   chk "defaults; its own path, with what it prints in a message" "ghas '<-fast><none><-pause><--><$X/l/a.txt>'"
   gui WINSCP_UITEST="nav|left|$X/l;select|left|*.txt;custom|left|Count Lines"; chk "Show results, for several files at once" "ghas '^.result. 2' && ghas '^.result. end'"
+  rm -f "$X/l/typed"; gui WINSCP_DIALOG_ACCEPT=customcommand WINSCP_DIALOG_SET="customcommand.local=1;customcommand.command=touch typed" WINSCP_UITEST="nav|left|$X/l;select|left|a.txt;custom|left|Tell Arguments...;customenter|left"
+  chk "Enter... after an extension: what has been typed is run, not the extension again" "until_true 5 '[ -e $X/l/typed ]' && [ \$(grep -ac '<-fast><none>' $GO) = 1 ]"; rm -f "$X/l/typed"
   gui WINSCP_UITEST="nav|left|$X/l;custommenu|left|static;custom|left|Hello;untilname|left|nothing|1500"; chk "one that takes no files" "until_true 5 '[ -s $X/l/said.txt ]'"
   gui WINSCP_UITEST="nav|left|$X/l;select|left|a.txt;press|Ctrl+Alt+Y"; chk "its keyboard shortcut" "ghas '<-fast><none>'"
   sed -n '/^#!\/bin\/sh/,/^```/p' "$(dirname "$0")/../../docs/extensions.md" | sed '$d' > "$X/installed/checksum.WinSCPextension.sh"
@@ -8396,6 +8405,17 @@ K
   gui $AC WINSCP_UITEST="nav|right|/config/e2e-ext;select|right|f.txt;custom|right|Upper Case"; settle; chk "a copy of a remote file is given to it, and goes back changed" "[ \"\$(cat $RX/f.txt)\" = ABC ]"
   gui $AC WINSCP_QUERY_ANSWER=OK WINSCP_MESSAGE_OK=1 WINSCP_DIALOG_ACCEPT=extension WINSCP_DIALOG_SET="extension.Text=\$(touch no)" WINSCP_UITEST="nav|right|/config/e2e-ext;select|right|f.txt;custom|right|On the Server"
   settle; chk "a remote one: what was typed stays text there, too" "ghas '4 .*f.txt' && [ ! -e $RX/no ] && [ ! -e $DATA/sshhome/no ]"
+  printf '# @name Says\n# @command echo from the server\n# @side Remote\n# @flag ShowResultsInMsgBox\n' > "$X/installed/says.WinSCPextension"
+  gui $AC WINSCP_QUERY_ANSWER=OK WINSCP_MESSAGE_OK=1 WINSCP_UITEST="nav|right|/config/e2e-ext;custom|right|Says"; chk "...its results as a message" "ghas '^.dialog. Says: from the server'"
+  # !P, and the address with the password in it
+  printf '# @name Secret\n# @command echo "%%A%%" "%%B%%" "%%C%%" > /dev/null\n# @option A -run textbox "A:" "!p"\n# @option B -run textbox "B:" "!S"\n# @option C -run textbox "C:" "!@"\n' > "$X/installed/secret.WinSCPextension"
+  gui $AC WINSCP_DIALOG_DUMP=1 WINSCP_DIALOG_ACCEPT=extension WINSCP_UITEST="nav|right|/config/e2e-ext;custom|right|Secret"
+  chk "a default with the password in it is not shown, and not kept" "ghas 'extension.A=<!p>' && ghas 'extension.B=<!S>' && ghas 'extension.C=<127.0.0.1>' && ! ghas winscp123 && ! { defaults read $DOM 2>/dev/null; cat ${HOME}/.config/$ORG/* 2>/dev/null; } | grep -q winscp123"
+  # the same server at another port is another site
+  OP=$(freeport); echo 127.0.0.1:2223 > "$X/to"; python3 "$(dirname "$0")/e2e/switchfwd.py" $OP "$X/to" > /dev/null 2>&1 & OPID=$!; listening $OP
+  gui $AC $(echo WINSCP_DIALOG_ACCEPT=preferences,extension) WINSCP_DIALOG_SET="preferences.customCommandList=10;preferences.commandEdit=1;extension.Text=here" WINSCP_UITEST="nav|right|/config/e2e-ext;prefs;select|right|f.txt;custom|right|Tell Arguments...;connect|127.0.0.1:$OP:winscp:winscp123:sftp;nav|right|/config/e2e-ext;select|right|f.txt;custom|right|Tell Arguments..."
+  chk "a value kept for each site: not that of another port" "[ \$(grep -ac '<-fast><here>' $GO) = 1 ] && [ \$(grep -ac '<-fast><none>' $GO) = 1 ]"
+  kill $OPID; wait $OPID 2>/dev/null
   rm -rf "$RX"
   fi
   unset FREESCP_EXTENSIONS

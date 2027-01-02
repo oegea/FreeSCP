@@ -41,6 +41,10 @@ The lines are comments (`#`, `//`, `;`, `'` or `rem`), or begin with `@`. The fi
 ## What differs from WinSCP
 
 - The command is run by `/bin/sh`. WinSCP's own extensions are for PowerShell and its .NET assembly: they say so, and are not added.
-- What is typed into an option, and what comes from the server, is text: `$(...)` in it is not run. Put quotes around a `%Id%` that may have blanks in it.
+- What is typed into an option, and what comes from the server, is text: `$(...)` in it is not run. It is assigned to a variable before the command, and the command names that. Put quotes around a
+  `%Id%` that may have blanks or a `*` in it.
+- An option cannot stand in `` !`...` `` or `!?...!`, which are run or asked before the command.
+- A default with the password in it (`!P`, `!S`) is not filled in where it would be seen.
+- `@shortcut` can be Ctrl and a number, or a letter with two of Ctrl, Alt and Shift. If the key is in use already, it does nothing.
 - There is one directory for them: `~/Library/Application Support/FreeSCP/Extensions` on macOS, `~/.local/share/FreeSCP/Extensions` on Linux. A removed extension goes to the recycle bin.
 - The names and captions are shown as they are, without translations.

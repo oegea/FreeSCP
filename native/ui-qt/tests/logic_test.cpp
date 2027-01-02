@@ -2,9 +2,10 @@
 // Unit tests for the UI's pure logic: text comparison (textdiff) and Compare Directories
 // (panelcompare). No Qt and no engine needed.
 //---------------------------------------------------------------------------
-#undef NDEBUG   // these tests ARE the asserts
-#include <cassert>
 #include <cstdio>
+#include <cstdlib>
+// These tests ARE the asserts. Not those of the library: they end in abort(), and macOS then writes a crash report first, for minutes.
+#define assert(...) ((__VA_ARGS__) ? (void)0 : (std::fprintf(stderr, "%s:%d: failed: %s\n", __FILE__, __LINE__, #__VA_ARGS__), std::exit(1)))
 #include <random>
 #include <string>
 #include <vector>
@@ -815,23 +816,31 @@ int main()
 
     assert(versionEnough("6.5.3", "6.5") && versionEnough("6.5", "6.5.0") && !versionEnough("6.5.3", "6.10") && !versionEnough("", "1") && versionEnough("7", ""));
 
-    // the command: what the extension brings is its script, everything else stays text
+    // the command: what the extension brings is its script; anything else is assigned to a variable before it
     parse(text, e);
     auto with = [&](std::map<std::string, std::string> m, bool foreign = false) { return expand(e, "/a b/$x!.sh", [m, foreign](const Option & o, Value & v) { const auto i = m.find(o.id); if (i == m.end()) return false; v = { i->second, foreign }; return true; }); };
-    assert(with({}) == "sh \"/a b/\\$x!!.sh\" -fast \"!/\" -pause !&");
-    assert(with({ { "Mode", "-slow" }, { "Out", "a`b\"!" }, { "Pause", "" } }) == "sh \"/a b/\\$x!!.sh\" -slow \"a\\`b\\\"!!\"  !&");
-    assert(with({ { "Mode", "-x;rm *" } }) == "sh \"/a b/\\$x!!.sh\" -x\\;rm \\* \"!/\" -pause !&" && with({ { "Out", "%Mode%" } }).find("\"%Mode%\"") != std::string::npos);
-    e.command = "%Out%"; assert(with({ { "Out", "!/" } }) == "!!/" && with({ { "Out", "!/" } }, true) == "!!/"); e.options[2].byDefault = "$(x)"; assert(with({ { "Out", "$(x)" } }) == "$(x)" && with({ { "Out", "$(x)" } }, true) == "\\$\\(x\\)");
-    assert(optionKey("Sum", e.options[2], "me@host") == "Sum/Out/me@host" && optionKey("Sum", e.options[3], "me@host") == "Sum/Pause");
-    // ...for a real shell, too
-    const std::string nasty = "$(echo no) `echo no` $HOME \"q\" 'r' \\ ;echo no & * ? [a] {a,b} ~ #c | < > (x) !";
-    for (const std::string quote : { "\"", "'" })
+    const std::string own = "FREESCP_OPTION_1='/a b/$x!!.sh'; ";
+    assert(with({}) == own + "sh \"${FREESCP_OPTION_1}\" -fast \"!/\" -pause !&");
+    assert(with({ { "Mode", "-slow" }, { "Out", "a'b!" }, { "Pause", "" } }) == own + "FREESCP_OPTION_2='a'\\''b!!'; sh \"${FREESCP_OPTION_1}\" -slow \"${FREESCP_OPTION_2}\"  !&");
+    assert(with({ { "Out", "%Mode%" } }).find("='%Mode%'; ") != std::string::npos);
+    e.command = "%Out%"; e.options[2].byDefault = "$(x)"; assert(with({ { "Out", "$(x)" } }) == "$(x)" && with({ { "Out", "$(x)" } }, true) == "FREESCP_OPTION_1='$(x)'; \"${FREESCP_OPTION_1}\"");
+    e.command = "!`a \"%EXTENSION_PATH%\"` !! !?What's %Nothing%?x! '%Out%'"; assert(with({ { "Out", "1" } }) == "FREESCP_OPTION_1='1'; !`a \"%EXTENSION_PATH%\"` !! !?What's %Nothing%?x! ''\"${FREESCP_OPTION_1}\"''");
+    assert(expand(e, "/p/x.sh", [](const Option &, Value &) { return false; }).find("!`a \"/p/x.sh\"` ") == 0);
+    assert(optionKey("Sum", e.options[2], "me@host:22") == "Sum/Out/me@host:22" && optionKey("Sum", e.options[3], "me@host") == "Sum/Pause");
+    // ...read by a shell, wherever the option is: always the text, never run
+    auto shell = [](std::string cmd) { std::string got; for (size_t i; (i = cmd.find("!!")) != std::string::npos;) cmd.erase(i, 1); FILE * p = popen(cmd.c_str(), "r"); assert(p != nullptr); for (int c; (c = fgetc(p)) != EOF;) got += (char)c; assert(pclose(p) == 0); return got; };
+    e.options[2].byDefault.clear();
+    for (const std::string & nasty : { std::string("$(echo no) `echo no` $HOME \"q\" 'r' \\ ;echo no & * ? [a] {a,b} ~ #c | < > (x) ! %Mode%"), std::string("a'&echo no&'"), std::string("a`&echo no&#"), std::string("a\"&echo no&\""), std::string("a)&echo no&(") })
     {
-      e.options[2].byDefault.clear(); e.command = "printf %%s " + quote + "%Out%" + quote;
-      std::string cmd = with({ { "Out", nasty } }), got; for (size_t i; (i = cmd.find("!!")) != std::string::npos;) cmd.erase(i, 1);
-      cmd.replace(cmd.find("%%"), 2, "%"); FILE * p = popen(cmd.c_str(), "r"); assert(p != nullptr); for (int c; (c = fgetc(p)) != EOF;) got += (char)c; assert(pclose(p) == 0 && got == nasty);
+      for (const char * place : { "printf '%s' \"%Out%\"", "printf '%s' '%Out%'", "printf '%s' \"$(printf '%s' '%Out%')\"", "printf '%s' \"$(printf '%s' \"%Out%\")\"", "printf '%s' \"`printf '%s' '%Out%'`\"", "printf '%s' \"$(echo \"$(printf '%s' \"%Out%\")\")\"", "(printf '%s' \"%Out%\")", "echo \"it's\" > /dev/null; printf '%s' \"%Out%\"" })
+      { e.command = place; assert(shell(with({ { "Out", nasty } })) == nasty); }
+      e.command = "printf '%s|' %Out%"; assert(shell(with({ { "Out", nasty } }, true)) == nasty + "|" && shell(with({ { "Out", nasty } })).find("no") == (nasty.find("no")));
     }
-    e.command = "printf X%sX %Out%"; { std::string cmd = with({ { "Out", "$(echo no) *;x" } }), got; FILE * p = popen(cmd.c_str(), "r"); for (int c; (c = fgetc(p)) != EOF;) got += (char)c; pclose(p); assert(got == "X$(echoXXno)XX*;xX"); }
+    e.command = "printf '<%s>' %Out%"; assert(shell(with({ { "Out", "-a -b" } })) == "<-a><-b>" && shell(with({ { "Out", "a b" } }, true)) == "<a b>");
+    for (const char * c : { "echo !`basename '%M%'`", "echo !?Which %M%??! x", "echo !?W?%M%!" }) { const std::string s = std::string("@name x\n@option M textbox \"m\"\n@command ") + c; assert(parse(s, e).kind == Problem::BadValue); }
+    assert(parse("@name x\n@option M textbox \"m\"\n@command echo !!`basename \"%M%\"` !?a?b! %M%", e).kind == Problem::None);
+    assert(keepsPatterns("!P") && keepsPatterns("x!s") && keepsPatterns("!e") && keepsPatterns("!?a?b!") && keepsPatterns("!`x`") && !keepsPatterns("!/") && !keepsPatterns("!!P") && !keepsPatterns("a!") && !keepsPatterns("!@!U"));
+    assert(shortcutAllowed("Ctrl+Alt+Y") && shortcutAllowed("Ctrl+5") && shortcutAllowed("Shift+Alt+A") && !shortcutAllowed("F5") && !shortcutAllowed("Ctrl+C") && !shortcutAllowed("A") && !shortcutAllowed("") && !shortcutAllowed("Ctrl+Del") && !shortcutAllowed("Ctrl+Alt+Y, A"));
   }
 
   std::printf("ui logic: all assertions passed\n");

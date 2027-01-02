@@ -22,7 +22,6 @@
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
@@ -66,7 +65,7 @@ QString unmet(const extensionlogic::Extension & e)
 bool parsed(const QByteArray & text, extensionlogic::Extension & e, QString & error)
 {
   error = said(extensionlogic::parse(text.toStdString(), e));
-  if (error.isEmpty() && !e.shortcut.empty() && QKeySequence::fromString(u8(e.shortcut), QKeySequence::PortableText).isEmpty()) error = T("Invalid value \"%1\" of extension directive %2.", u8(e.shortcut), "@shortcut");
+  if (error.isEmpty() && !e.shortcut.empty() && !extensionlogic::shortcutAllowed(s8(QKeySequence::fromString(u8(e.shortcut), QKeySequence::PortableText).toString(QKeySequence::PortableText)))) error = T("Invalid value \"%1\" of extension directive %2.", u8(e.shortcut), "@shortcut");
   if (error.isEmpty()) error = unmet(e);
   return error.isEmpty();
 }
@@ -271,7 +270,7 @@ bool extensions::askOptions(QWidget * parent, const customcommands::Command & c,
       if (!o.canHavePatterns() || !(o.flags & Option::Run) || (o.flags & Option::Config) || !QString(u8(o.byDefault)).contains('!')) continue;
       const QString key = keyOf(c, o, site);
       // (a password is not shown, and not kept in the list of what was entered before)
-      if (QString(u8(o.byDefault)).contains("!P")) { untouched << key; values.remove(key); continue; }
+      if (extensionlogic::keepsPatterns(o.byDefault)) { untouched << key; values.remove(key); continue; }
       values.insert(key, complete(u8(o.byDefault))); foreign << key;
     }
     if (!optionsDialog(parent, c, Option::Run, site, values, untouched, nullptr)) return false;
@@ -322,10 +321,15 @@ bool extensions::Changes::add(QWidget * parent, const customcommands::List & lis
   // WinSCP trusts the files on the computer and its own site's. It is a program that is going to be run: of one from the web the user decides.
   if (web && appWarning(parent, title, T("The extension does not come from a trusted source. Are you sure you want to install it?"), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return false;
   QString path = from;
-  if (there) FRemoved.removeAll(from);
+  if (there)
+  {
+    path = dir + "/" + name;             // (however it was written)
+    FRemoved.removeIf([&](const QString & f) { return QFileInfo(f).fileName() == name; });
+  }
   else
   {
-    name.replace(QRegularExpression("[/\\\\:*?\"<>|\\x00-\\x1F]"), "_"); while (name.startsWith('.')) name.remove(0, 1);
+    name.replace(QRegularExpression("[^\\w .,+@=()-]", QRegularExpression::UseUnicodePropertiesOption), "_");      // (nothing in it that a shell or a file mask would read)
+    while (name.startsWith('.')) name.remove(0, 1);
     if (extensionlogic::idOf(s8(name)).empty())
     {
       const QString base = QFileInfo(name).completeBaseName(), suffix = QFileInfo(name).suffix();
@@ -334,11 +338,14 @@ bool extensions::Changes::add(QWidget * parent, const customcommands::List & lis
     if (!QDir().mkpath(dir)) return fail(T("The directory \"%1\" could not be created.", dir));
     const QString id = u8(extensionlogic::idOf(s8(name))), rest = name.mid(id.size());
     // (not only the name of a file: what a removed one had as its options is not for this one)
-    const auto used = [&](const QString & i) { return !QDir(dir).entryList({ i + extensionlogic::kSuffix + "*" }, QDir::AllEntries | QDir::Hidden | QDir::System).isEmpty(); };
+    const QStringList files = QDir(dir).entryList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+    const auto used = [&](const QString & i) { return std::any_of(files.begin(), files.end(), [&](const QString & f) { return u8(extensionlogic::idOf(s8(f))).compare(i, Qt::CaseInsensitive) == 0; }); };
     QString as = id; for (int n = 2; used(as); ++n) as = id + QString::number(n);
     path = dir + "/" + as + rest;
-    QSaveFile f(path);
-    if (!f.open(QIODevice::WriteOnly) || f.write(text) != text.size() || !f.commit()) return fail(f.errorString());
+    QFile f(path);                           // (NewOnly: whatever is there, it is not replaced)
+    if (!f.open(QIODevice::WriteOnly | QIODevice::NewOnly)) return fail(f.errorString());
+    if (f.write(text) != text.size() || !f.flush()) { const QString why = f.errorString(); f.close(); f.remove(); return fail(why); }
+    f.close();
     // (as it was: a script may be meant to be run by itself. Not one from the web.)
     QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | (!web && QFileInfo(from).isExecutable() ? QFile::ExeOwner : QFile::Permissions()));
     FAdded << path;
