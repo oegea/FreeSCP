@@ -82,7 +82,7 @@ Remote Directory up to Date, automatic reconnect and custom commands.
 
 Since 0.9.0: the Commander or the **Explorer** interface, **your language** (Spanish complete, 31 more with WinSCP's translations), copying **from one
 server to another**, a console and a command line, **file encryption**, Kerberos, client certificates and transfer settings presets.
-Since 0.11.0: synchronizing two directories of your computer, toolbars that can be moved, all of WinSCP's FTP proxies, permissions of files on S3. Since 0.10.0: **cloud storage** (Google Drive, OneDrive, Dropbox and about 70 more, through [rclone](https://rclone.org/)) and Catalan. The [changelog](CHANGELOG.md) says what came when.
+Since 0.12.0: **WinSCP's [scripting](docs/scripting.md)** and command line, icon views in the Explorer interface, Kerberos for WebDAV, S3 tags. Since 0.11.0: synchronizing two directories of your computer, toolbars that can be moved, all of WinSCP's FTP proxies, permissions of files on S3. Since 0.10.0: **cloud storage** (Google Drive, OneDrive, Dropbox and about 70 more, through [rclone](https://rclone.org/)) and Catalan. The [changelog](CHANGELOG.md) says what came when.
 
 What is still missing compared with WinSCP is tracked in
 [`docs/porting/ROADMAP.md`](docs/porting/ROADMAP.md).
