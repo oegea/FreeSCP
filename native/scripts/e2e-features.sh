@@ -8391,7 +8391,7 @@ K
   printf '# @name On the Server\n# @command wc -c "!" "%%Text%%"\n# @side Remote\n# @flag ShowResults\n# @option Text -run textbox "T:" "/dev/null"\n' > "$X/installed/server.WinSCPextension"
   rm -rf "$RX"; EVIL="$RX/\$(touch no)"; mkdir -p "$EVIL"; echo abc > "$RX/f.txt"; echo abc > "$EVIL/f.txt"; chmod -R 777 "$RX"; settle
   gui $AC WINSCP_DIALOG_ACCEPT=extension WINSCP_UITEST="nav|left|$X/l;nav|right|/config/e2e-ext/\$(touch no);select|right|f.txt;custom|right|Ask First"
-  chk "asked before it runs; the directory's name fills in the field, and is not run ('\$(touch no)')" "ghas '<-fast><none></config/e2e-ext/\$(touch no).*><-->' && [ ! -e $X/l/no ] && ! ls $EVIL | grep -q '^no'"
+  chk "asked before it runs; the directory's name fills in the field, and is not run ('\$(touch no)')" "ghas '<-fast><none></config/e2e-ext/\$(touch no).*><-->' && [ ! -e $X/l/no ] && [ ! -e no ] && ! ls \"\$EVIL\" | grep -q '^no'"
   gui $AC WINSCP_UITEST="nav|right|/config/e2e-ext;select|right|f.txt;custom|right|Ask First"; chk "Cancel: not run" "! ghas '<-fast>'"
   gui $AC WINSCP_UITEST="nav|right|/config/e2e-ext;select|right|f.txt;custom|right|Upper Case"; settle; chk "a copy of a remote file is given to it, and goes back changed" "[ \"\$(cat $RX/f.txt)\" = ABC ]"
   gui $AC WINSCP_QUERY_ANSWER=OK WINSCP_MESSAGE_OK=1 WINSCP_DIALOG_ACCEPT=extension WINSCP_DIALOG_SET="extension.Text=\$(touch no)" WINSCP_UITEST="nav|right|/config/e2e-ext;select|right|f.txt;custom|right|On the Server"
