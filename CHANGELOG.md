@@ -3,7 +3,7 @@
 What users notice, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/); the
 [releases](https://github.com/oegea/FreeSCP/releases) have the full notes and the downloads.
 
-## Unreleased
+## 0.12.0 - 2027-01-02
 
 ### Added
 - **WinSCP's scripting**: `open`, `get`, `put`, `synchronize`, `keepuptodate` and the other commands from a script file, the command line, a pipe or typed at a terminal, without a window
